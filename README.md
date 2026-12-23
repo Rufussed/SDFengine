@@ -2,12 +2,21 @@
 
 An experiment to create destructible environments using signed distance fields in Rust with Bevy, displayed on the web.
 
-Play it at https://rufussed.github.io/SDFengine/ (built for phones, also works with a mouse).
+Play it at https://rufussed.github.io/SDFengine/ (phones, laptops and desktops).
+
+On a phone:
 
 - **Drag** to look around.
 - **Tap** to launch a ball from the camera towards the point you tapped. It flies 1000 m and vanishes.
 - **Hold the arrow buttons** to fly. Forward goes wherever you look, up to 400 m high. Towers and the ground block you, but you fit through the holes.
-- The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
+
+On a laptop or desktop, click the game to take control:
+
+- **Move the mouse** to look around, and **click** to fire at the crosshair.
+- **WASD** or the **arrow keys** fly.
+- **Esc** lets go of the mouse.
+
+The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
 
 ## How it works
 
@@ -18,12 +27,12 @@ Play it at https://rufussed.github.io/SDFengine/ (built for phones, also works w
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
 | `src/city.rs` | Where the towers stand, and keeping what is on screen in step with the physics. |
 | `src/shots.rs` | The balls you fire. |
-| `src/camera.rs` | The flying camera, and telling taps from drags. |
+| `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
 | `src/particles.rs` | How glass shards and dust move. |
 | `src/effects.rs`, `src/particle.wesl` | Draws those particles as one mesh. |
 | `src/main.rs` | Puts the parts together. |
-| `src/steer.rs`, `index.html` | The on-screen move buttons, which are part of the web page. |
+| `src/controls.rs`, `index.html` | The on-screen move buttons and capturing the mouse, which are up to the web page. |
 
 The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Cut surfaces show coarse grey noise.
 

@@ -2,6 +2,7 @@
 
 mod camera;
 mod city;
+mod controls;
 mod effects;
 mod particles;
 mod physics;
@@ -9,7 +10,6 @@ mod piece;
 mod render;
 mod shots;
 mod sky;
-mod steer;
 
 use bevy::{
     asset::AssetMetaCheck,

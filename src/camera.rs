@@ -1,12 +1,15 @@
-//! The flying camera, and the touches and mouse presses that steer it.
+//! The flying camera, and the touches, keys and mouse that steer it.
 
 use crate::{
     city::Simulation,
+    controls,
     sky::{HAZE, SkyImage, SkyMaterial},
-    steer,
 };
 use bevy::{
-    camera::Exposure, core_pipeline::tonemapping::Tonemapping, input::touch::Touches, prelude::*,
+    camera::Exposure,
+    core_pipeline::tonemapping::Tonemapping,
+    input::{mouse::AccumulatedMouseMotion, touch::Touches},
+    prelude::*,
     window::PrimaryWindow,
 };
 
@@ -23,6 +26,8 @@ const TAP_SLOP: f32 = 12.0;
 const TAP_TIME: f32 = 0.4;
 /// Radians turned by dragging across the full height of the screen.
 const TURN_PER_SCREEN: f32 = 1.6;
+/// Radians turned per pixel of mouse movement.
+const TURN_PER_MOUSE_PIXEL: f32 = 0.0025;
 
 pub struct CameraPlugin;
 
@@ -30,11 +35,11 @@ impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Tap>()
             .add_systems(Startup, spawn_camera)
-            .add_systems(Update, (follow_press, fly).chain());
+            .add_systems(Update, (follow_touch, follow_mouse, fly).chain());
     }
 }
 
-/// A tap, at this position on the screen.
+/// A tap or click, at this position on the screen.
 #[derive(Message)]
 pub struct Tap(pub Vec2);
 
@@ -47,6 +52,12 @@ pub struct Pov {
 }
 
 impl Pov {
+    /// Turns by these angles, in radians: sideways, then up.
+    fn turn(&mut self, by: Vec2) {
+        self.yaw += by.x;
+        self.pitch = (self.pitch + by.y).clamp(-1.5, 1.5);
+    }
+
     fn transform(&self) -> Transform {
         let rotation = Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0);
         let back = rotation * Vec3::Z * PIVOT_DISTANCE;
@@ -54,12 +65,9 @@ impl Pov {
     }
 }
 
-/// The finger or mouse press being followed.
-#[derive(Default)]
+/// The finger being followed.
 struct Press {
-    /// Touch id, or `None` for the mouse.
-    pointer: Option<u64>,
-    active: bool,
+    finger: u64,
     last: Vec2,
     moved: f32,
     seconds: f32,
@@ -106,50 +114,28 @@ fn spawn_camera(
 }
 
 /// Tells drags, which turn the camera, from taps, which are passed on as [`Tap`] messages.
-fn follow_press(
-    mut press: Local<Press>,
+fn follow_touch(
+    mut followed: Local<Option<Press>>,
     touches: Res<Touches>,
-    buttons: Res<ButtonInput<MouseButton>>,
     time: Res<Time>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut pov: Single<&mut Pov>,
     mut taps: MessageWriter<Tap>,
 ) {
-    if !press.active {
-        if let Some(touch) = touches.iter_just_pressed().next() {
-            *press = Press {
-                pointer: Some(touch.id()),
-                active: true,
-                last: touch.position(),
-                ..default()
-            };
-        } else if buttons.just_pressed(MouseButton::Left)
-            && let Some(cursor) = window.cursor_position()
-        {
-            *press = Press {
-                active: true,
-                last: cursor,
-                ..default()
-            };
-        }
+    if followed.is_none() {
+        *followed = touches.iter_just_pressed().next().map(|touch| Press {
+            finger: touch.id(),
+            last: touch.position(),
+            moved: 0.0,
+            seconds: 0.0,
+        });
     }
-    if !press.active {
+    let Some(press) = followed.as_mut() else {
         return;
-    }
-
-    let (position, released, cancelled) = match press.pointer {
-        Some(id) => (
-            touches.get_pressed(id).map(|t| t.position()),
-            touches.just_released(id),
-            touches.just_canceled(id) || touches.get_pressed(id).is_none(),
-        ),
-        None => (
-            window.cursor_position(),
-            buttons.just_released(MouseButton::Left),
-            !buttons.pressed(MouseButton::Left),
-        ),
     };
-    let position = position.unwrap_or(press.last);
+
+    let touch = touches.get_pressed(press.finger);
+    let position = touch.map_or(press.last, |touch| touch.position());
     let delta = position - press.last;
     press.last = position;
     press.moved += delta.length();
@@ -157,26 +143,65 @@ fn follow_press(
 
     if press.moved > TAP_SLOP {
         // The scene follows the finger.
-        let turn = delta * TURN_PER_SCREEN / window.height().max(1.0);
-        pov.yaw += turn.x;
-        pov.pitch = (pov.pitch + turn.y).clamp(-1.5, 1.5);
+        pov.turn(delta * TURN_PER_SCREEN / window.height().max(1.0));
     }
-    if released && press.moved <= TAP_SLOP && press.seconds <= TAP_TIME {
+    if touches.just_released(press.finger) && press.moved <= TAP_SLOP && press.seconds <= TAP_TIME {
         taps.write(Tap(press.last));
     }
-    if released || cancelled {
-        press.active = false;
+    if touch.is_none() {
+        *followed = None;
     }
 }
 
-/// Flies the camera while the on-screen buttons are held. Forward is wherever it looks.
+/// While the page has captured the mouse, moving it turns the camera and a click fires at the
+/// crosshair in the middle of the screen.
+fn follow_mouse(
+    mut was_captured: Local<bool>,
+    motion: Res<AccumulatedMouseMotion>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut pov: Single<&mut Pov>,
+    mut taps: MessageWriter<Tap>,
+) {
+    let captured = controls::mouse_captured();
+    // The click that captures the mouse shouldn't fire as well.
+    if captured && *was_captured {
+        // The view follows the mouse, so the scene moves the other way.
+        pov.turn(-motion.delta / window.scale_factor() * TURN_PER_MOUSE_PIXEL);
+        if buttons.just_pressed(MouseButton::Left) {
+            taps.write(Tap(window.size() * 0.5));
+        }
+    }
+    *was_captured = captured;
+}
+
+/// Which way the held keys point: right and forward, each -1, 0 or 1.
+fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
+    let axis = |plus: [KeyCode; 2], minus: [KeyCode; 2]| {
+        f32::from(keys.any_pressed(plus)) - f32::from(keys.any_pressed(minus))
+    };
+    // These are positions on the keyboard, so they also work on layouts other than QWERTY.
+    Vec2::new(
+        axis(
+            [KeyCode::KeyD, KeyCode::ArrowRight],
+            [KeyCode::KeyA, KeyCode::ArrowLeft],
+        ),
+        axis(
+            [KeyCode::KeyW, KeyCode::ArrowUp],
+            [KeyCode::KeyS, KeyCode::ArrowDown],
+        ),
+    )
+}
+
+/// Flies the camera while the on-screen buttons or keys are held. Forward is wherever it looks.
 pub fn fly(
     camera: Single<(&mut Pov, &mut Transform)>,
     simulation: Res<Simulation>,
+    keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
 ) {
     let (mut pov, mut transform) = camera.into_inner();
-    let held = steer::direction().normalize_or_zero();
+    let held = (controls::direction() + key_direction(&keys)).normalize_or_zero();
     let heading = pov.transform().rotation * Vec3::new(held.x, 0.0, -held.y);
     // Capped so that a slow frame can't step through a wall.
     let step = heading * MOVE_SPEED * time.delta_secs().min(0.05);
