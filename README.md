@@ -5,7 +5,8 @@ An experiment to create destructible environments using signed distance fields i
 Play it at https://rufussed.github.io/SDFengine/ (built for phones, also works with a mouse).
 
 - **Drag** to look around.
-- **Tap** to launch a ball from the camera along its view axis, through the ring in the middle of the screen. It flies 1000 m and vanishes.
+- **Tap** to launch a ball from the camera towards the point you tapped. It flies 1000 m and vanishes.
+- **Hold the arrow buttons** to move across the horizontal plane. Towers block you, but you fit through the holes.
 - The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
 
 ## How it works
@@ -16,6 +17,7 @@ Play it at https://rufussed.github.io/SDFengine/ (built for phones, also works w
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
 | `src/main.rs` | The scene, camera and touch controls. |
+| `src/steer.rs`, `index.html` | The on-screen move buttons, which are part of the web page. |
 
 Every tower has its own grid, with a node every 0.5 m. Rendering and collision both read it, so what you see is what things bump into.
 

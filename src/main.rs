@@ -1,6 +1,7 @@
 mod physics;
 mod piece;
 mod render;
+mod steer;
 
 use bevy::{
     asset::AssetMetaCheck,
@@ -18,8 +19,11 @@ use render::{PieceMaterial, PieceRenderPlugin, grid_image};
 const BALL_RADIUS: f32 = 3.0;
 const BALL_SPEED: f32 = 250.0;
 const BALL_RANGE: f32 = 1000.0;
-/// Distance from the camera to the point it turns around. At zero it turns on the spot, which lets
-/// the shot along its axis be aimed anywhere. Larger values orbit a point that far ahead.
+const MOVE_SPEED: f32 = 25.0;
+/// How close the camera can get to a wall. Smaller than the ball, so it fits through the holes.
+const CAMERA_RADIUS: f32 = 1.5;
+/// Distance from the camera to the point it turns around. At zero it turns on the spot.
+/// Larger values orbit a point that far ahead.
 const PIVOT_DISTANCE: f32 = 0.0;
 /// A finger that moves less than this many pixels, for less than this many seconds, is a tap.
 const TAP_SLOP: f32 = 12.0;
@@ -73,8 +77,9 @@ struct Ball(Shot);
 #[derive(Resource)]
 struct BallLook(Handle<Mesh>, Handle<StandardMaterial>);
 
+/// A tap, at this position on the screen.
 #[derive(Message)]
-struct Fire;
+struct Fire(Vec2);
 
 /// The finger or mouse press being followed.
 #[derive(Default)]
@@ -117,7 +122,10 @@ fn main() {
         .init_resource::<Simulation>()
         .add_message::<Fire>()
         .add_systems(Startup, setup)
-        .add_systems(Update, (control, fire, draw_balls, draw_pieces).chain())
+        .add_systems(
+            Update,
+            (control, walk, fire, draw_balls, draw_pieces).chain(),
+        )
         .add_systems(FixedUpdate, simulate)
         .run();
 }
@@ -206,7 +214,7 @@ fn control(
     buttons: Res<ButtonInput<MouseButton>>,
     time: Res<Time>,
     window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<(&mut Pov, &mut Transform)>,
+    mut pov: Single<&mut Pov>,
     mut shots: MessageWriter<Fire>,
 ) {
     if !press.active {
@@ -250,31 +258,46 @@ fn control(
     press.seconds += time.delta_secs();
 
     if press.moved > TAP_SLOP {
-        let (mut pov, mut transform) = camera.into_inner();
         // The scene follows the finger.
         let turn = delta * TURN_PER_SCREEN / window.height().max(1.0);
         pov.yaw += turn.x;
         pov.pitch = (pov.pitch + turn.y).clamp(-1.5, 1.5);
-        *transform = pov.transform();
     }
     if released && press.moved <= TAP_SLOP && press.seconds <= TAP_TIME {
-        shots.write(Fire);
+        shots.write(Fire(press.last));
     }
     if released || cancelled {
         press.active = false;
     }
 }
 
+/// Moves the camera across the horizontal plane while the on-screen buttons are held.
+fn walk(camera: Single<(&mut Pov, &mut Transform)>, simulation: Res<Simulation>, time: Res<Time>) {
+    let (mut pov, mut transform) = camera.into_inner();
+    let held = steer::direction().normalize_or_zero();
+    let heading = Quat::from_rotation_y(pov.yaw) * Vec3::new(held.x, 0.0, -held.y);
+    // Capped so that a slow frame can't step through a wall.
+    let step = heading * MOVE_SPEED * time.delta_secs().min(0.05);
+    // Checked even when standing still, because towers can fall on the camera.
+    pov.pivot = simulation.0.push_out(pov.pivot + step, CAMERA_RADIUS);
+    *transform = pov.transform();
+}
+
+/// Launches a ball from the camera towards whatever is under the tapped point.
 fn fire(
     mut shots: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<BallLook>,
-    camera: Single<&Transform, With<Pov>>,
+    camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
-    for _ in shots.read() {
+    let (camera, transform) = *camera;
+    for Fire(tapped) in shots.read() {
+        let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
+            continue;
+        };
         let shot = Shot::new(
-            camera.translation,
-            *camera.forward(),
+            transform.translation,
+            *ray.direction,
             BALL_RADIUS,
             BALL_RANGE,
         );

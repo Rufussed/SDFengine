@@ -179,6 +179,22 @@ impl Piece {
         Some((-box_distance, normal))
     }
 
+    /// Distance from a point to the nearest solid, negative inside it, and the direction away.
+    /// Away from holes this is exact. Near them it can be an underestimate.
+    pub fn clearance(&self, p: Vec3) -> (f32, Vec3) {
+        if let Some((depth, normal)) = self.penetration(p) {
+            return (-depth, normal);
+        }
+        let on_box = p.clamp(self.min, self.min + self.size());
+        let gap = p - on_box;
+        let hole = self.sample_grid(on_box);
+        if hole > gap.length() {
+            (hole, self.grid_gradient(on_box))
+        } else {
+            (gap.length(), gap.normalize_or(Vec3::Y))
+        }
+    }
+
     /// For a tower standing upright: finds the horizontal cross-section under the most stress, and
     /// if that is more than the material can take, removes that one layer of nodes and returns true.
     pub fn snap_weak_layer(&mut self) -> bool {
@@ -551,6 +567,17 @@ mod tests {
         assert!(normal.y < -0.95, "normal {normal}");
         // Shooting through the same hole again removes nothing.
         assert!(!shoot(&mut piece, 0.0, 0.0));
+    }
+
+    #[test]
+    fn clearance_knows_about_holes() {
+        let mut piece = tower();
+        let (distance, away) = piece.clearance(Vec3::new(9.0, 0.0, 0.0));
+        assert!((distance - 3.0).abs() < 1e-3 && away.x > 0.99);
+        assert!(piece.clearance(Vec3::ZERO).0 < 0.0);
+        shoot(&mut piece, 0.0, 0.0);
+        let (distance, _) = piece.clearance(Vec3::ZERO);
+        assert!((distance - 3.0).abs() < 0.3, "distance {distance}");
     }
 
     #[test]

@@ -4319,6 +4319,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "half",
+ "wasm-bindgen",
 ]
 
 [[package]]

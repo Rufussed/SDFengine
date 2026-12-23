@@ -174,6 +174,22 @@ impl World {
         self.next_id - 1
     }
 
+    /// Slides a ball sideways, never up or down, until it no longer overlaps any body.
+    pub fn push_out(&self, mut centre: Vec3, radius: f32) -> Vec3 {
+        for _ in 0..4 {
+            for body in &self.bodies {
+                let (distance, away) = body.piece.clearance(body.to_local(centre));
+                let away = body.rotation * away;
+                let sideways = Vec3::new(away.x, 0.0, away.z);
+                // Skip floors and ceilings: moving sideways doesn't help there.
+                if distance < radius && sideways.length() > 0.3 {
+                    centre += sideways.normalize() * (radius - distance);
+                }
+            }
+        }
+        centre
+    }
+
     /// Moves a shot forward, cutting one cylinder out of each body it reaches.
     pub fn advance_shot(&mut self, shot: &mut Shot, distance: f32) {
         let start = shot.position();
@@ -542,6 +558,22 @@ mod tests {
         assert!(mass(0) < before[0] - 200.0);
         assert!(mass(1) < before[1] - 200.0);
         assert_eq!(mass(2), before[2]);
+    }
+
+    #[test]
+    fn walls_block_a_ball_but_holes_let_it_through() {
+        let mut world = World::default();
+        world.add_tower(0.0, 0.0, Vec3::new(12.0, 60.0, 12.0), 0.0);
+        let walk = |world: &World| {
+            let mut p = Vec3::new(0.0, 30.0, 20.0);
+            for _ in 0..200 {
+                p = world.push_out(p - Vec3::Z * 0.4, 1.5);
+            }
+            p
+        };
+        assert!((walk(&world).z - 7.5).abs() < 0.1, "{}", walk(&world));
+        shoot(&mut world, Vec3::new(0.0, 30.0, 80.0), Vec3::NEG_Z);
+        assert!(walk(&world).z < -20.0, "{}", walk(&world));
     }
 
     #[test]
