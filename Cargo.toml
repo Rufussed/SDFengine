@@ -21,6 +21,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
 ] }
 half = "2"
 wasm-bindgen = "0.2"
+zune-jpeg = "0.5"
 
 # Only so the crate compiles and its tests run on a Linux desktop.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

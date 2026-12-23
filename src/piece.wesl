@@ -3,6 +3,7 @@
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
+import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::prepass::io::VertexOutput;
@@ -30,11 +31,15 @@ struct Piece {
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> piece: Piece;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var grid: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var grid_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var sky_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var sky_sampler: sampler;
 
 const MAX_STEPS: i32 = 64;
 // Glass panels are 1 m wide and 2 m tall, in dark grey frames.
 const PANEL: vec2<f32> = vec2<f32>(1.0, 2.0);
 const FRAME_WIDTH: f32 = 0.09;
+// Light coming off the ground.
+const GROUND: vec3<f32> = vec3<f32>(0.170, 0.212, 0.128);
 const FRAME_COLOR: vec3<f32> = vec3<f32>(0.035, 0.037, 0.042);
 
 struct Hit {
@@ -208,15 +213,12 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 
 @if(!PREPASS_PIPELINE)
 fn sky(dir: vec3<f32>) -> vec3<f32> {
-    let height = clamp(dir.y, 0.0, 1.0);
-    let base = mix(vec3(0.62, 0.72, 0.82), vec3(0.08, 0.20, 0.48), pow(height, 0.55));
-    let glow = max(dot(dir, piece.sun), 0.0);
-    return base + vec3(1.0, 0.85, 0.6) * (0.35 * pow(glow, 24.0) + 2.0 * pow(glow, 900.0));
+    return unpack_sky(textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb, dir);
 }
 
 @if(!PREPASS_PIPELINE)
 fn glass_tint(color: vec3<f32>) -> vec3<f32> {
-    return mix(color, vec3(1.0), 0.45);
+    return mix(color, vec3(1.0), 0.3);
 }
 
 // What a mirror at `origin` shows in direction `dir`: another tower, the ground, or the sky.
@@ -227,7 +229,7 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
     if dir.y < -1e-3 {
         nearest = origin.y / -dir.y;
         let haze = smoothstep(200.0, 900.0, nearest);
-        color = mix(vec3(0.155, 0.190, 0.120), vec3(0.62, 0.72, 0.82), haze);
+        color = mix(GROUND, HAZE, haze);
     }
     for (var i = 0u; i < piece.mirrored_count; i++) {
         let other = piece.mirrored[i];
@@ -248,7 +250,7 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
             let at = on_face(o + d * enter + other.half_size.xyz, normal);
             let frame = frame_coverage(at, vec2(enter * pixel));
             // One more bounce would cost too much, so assume it shows sky or ground.
-            let glass = select(vec3(0.155, 0.190, 0.120), sky(bounced), bounced.y > 0.0);
+            let glass = select(GROUND, sky(bounced), bounced.y > 0.0);
             color = mix(glass * glass_tint(other.color.rgb), FRAME_COLOR, frame);
         }
     }
@@ -305,7 +307,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let glancing = pow(1.0 - facing, 5.0);
         let tint = mix(glass_tint(piece.color.rgb), vec3(1.0), glancing);
         let glass = surroundings(world_p, world_dir, pixel) * tint;
-        color = mix(glass, FRAME_COLOR, frame_coverage(at, blur));
+        color = mix(to_screen(glass), FRAME_COLOR, frame_coverage(at, blur));
     }
 
     let clip = view.clip_from_world * vec4(eye + ray * hit.t, 1.0);

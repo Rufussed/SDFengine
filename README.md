@@ -6,7 +6,7 @@ Play it at https://rufussed.github.io/SDFengine/ (built for phones, also works w
 
 - **Drag** to look around.
 - **Tap** to launch a ball from the camera towards the point you tapped. It flies 1000 m and vanishes.
-- **Hold the arrow buttons** to move across the horizontal plane. Towers block you, but you fit through the holes.
+- **Hold the arrow buttons** to fly. Forward goes wherever you look, up to 400 m high. Towers and the ground block you, but you fit through the holes.
 - The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
 
 ## How it works
@@ -24,6 +24,8 @@ The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky
 Every tower has its own grid, with a node every 0.5 m. Rendering and collision both read it, so what you see is what things bump into.
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
+
+The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 
 Things worth tuning are constants at the top of each file, such as `BALL_RADIUS`, `BALL_SPEED`, `TOWERS` and `PIVOT_DISTANCE` in `src/main.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 

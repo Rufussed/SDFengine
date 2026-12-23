@@ -174,18 +174,16 @@ impl World {
         self.next_id - 1
     }
 
-    /// Slides a ball sideways, never up or down, until it no longer overlaps any body.
+    /// Moves a ball until it no longer overlaps the ground or any body.
     pub fn push_out(&self, mut centre: Vec3, radius: f32) -> Vec3 {
         for _ in 0..4 {
             for body in &self.bodies {
                 let (distance, away) = body.piece.clearance(body.to_local(centre));
-                let away = body.rotation * away;
-                let sideways = Vec3::new(away.x, 0.0, away.z);
-                // Skip floors and ceilings: moving sideways doesn't help there.
-                if distance < radius && sideways.length() > 0.3 {
-                    centre += sideways.normalize() * (radius - distance);
+                if distance < radius {
+                    centre += body.rotation * away * (radius - distance);
                 }
             }
+            centre.y = centre.y.max(radius);
         }
         centre
     }
@@ -574,6 +572,9 @@ mod tests {
         assert!((walk(&world).z - 7.5).abs() < 0.1, "{}", walk(&world));
         shoot(&mut world, Vec3::new(0.0, 30.0, 80.0), Vec3::NEG_Z);
         assert!(walk(&world).z < -20.0, "{}", walk(&world));
+        let landed = world.push_out(Vec3::new(1.0, 59.0, 1.0), 1.5);
+        assert!((landed.y - 61.5).abs() < 0.1, "roof {landed}");
+        assert_eq!(world.push_out(Vec3::new(30.0, -2.0, 0.0), 1.5).y, 1.5);
     }
 
     #[test]

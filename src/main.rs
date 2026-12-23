@@ -11,15 +11,22 @@ use bevy::{
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight},
     platform::collections::HashMap,
     prelude::*,
+    render::{
+        RenderPlugin,
+        settings::{WgpuLimits, WgpuSettings},
+    },
     window::PrimaryWindow,
 };
 use physics::{Shot, World as Physics};
-use render::{MAX_MIRRORED, MirroredBox, PieceMaterial, PieceRenderPlugin, grid_image};
+use render::{
+    MAX_MIRRORED, MirroredBox, PieceMaterial, PieceRenderPlugin, SkyMaterial, grid_image, sky_image,
+};
 
 const BALL_RADIUS: f32 = 3.0;
 const BALL_SPEED: f32 = 250.0;
 const BALL_RANGE: f32 = 1000.0;
 const MOVE_SPEED: f32 = 25.0;
+const CEILING: f32 = 400.0;
 /// How close the camera can get to a wall. Smaller than the ball, so it fits through the holes.
 const CAMERA_RADIUS: f32 = 1.5;
 /// Distance from the camera to the point it turns around. At zero it turns on the spot.
@@ -30,7 +37,8 @@ const TAP_SLOP: f32 = 12.0;
 const TAP_TIME: f32 = 0.4;
 /// Radians turned by dragging across the full height of the screen.
 const TURN_PER_SCREEN: f32 = 1.6;
-const SKY: Color = Color::srgb(0.62, 0.76, 0.90);
+/// Average colour of the sky photograph along the horizon.
+const HAZE: Color = Color::srgb(0.782, 0.799, 0.838);
 const SUN_POSITION: Vec3 = Vec3::new(60.0, 110.0, 80.0);
 
 /// x, z, width, height, depth and turn of each tower.
@@ -45,12 +53,15 @@ const TOWERS: [[f32; 6]; 8] = [
     [2.0, -84.0, 18.0, 96.0, 16.0, 0.2],
 ];
 /// Tints of the mirror glass.
-const TOWER_COLORS: [Color; 5] = [
-    Color::srgb(0.80, 0.82, 0.85),
-    Color::srgb(0.52, 0.64, 0.74),
-    Color::srgb(0.86, 0.78, 0.66),
-    Color::srgb(0.46, 0.58, 0.58),
-    Color::srgb(0.72, 0.66, 0.74),
+const TOWER_COLORS: [Color; 8] = [
+    Color::srgb(0.84, 0.87, 0.90), // silver
+    Color::srgb(0.50, 0.68, 0.92), // blue
+    Color::srgb(0.93, 0.76, 0.48), // gold
+    Color::srgb(0.44, 0.80, 0.78), // teal
+    Color::srgb(0.92, 0.62, 0.66), // rose
+    Color::srgb(0.58, 0.82, 0.58), // green
+    Color::srgb(0.72, 0.62, 0.92), // violet
+    Color::srgb(0.90, 0.62, 0.46), // copper
 ];
 
 #[derive(Resource, Default)]
@@ -74,6 +85,9 @@ impl Pov {
 
 #[derive(Component)]
 struct Ball(Shot);
+
+#[derive(Resource)]
+struct SkyImage(Handle<Image>);
 
 #[derive(Resource)]
 struct BallLook(Handle<Mesh>, Handle<StandardMaterial>);
@@ -114,13 +128,26 @@ fn main() {
                     }),
                     ..default()
                 })
+                .set(RenderPlugin {
+                    render_creation: WgpuSettings {
+                        limits: WgpuLimits {
+                            // The sky is this wide. Every phone with WebGL2 can handle it, but
+                            // Bevy's default for the web is 2048.
+                            max_texture_dimension_2d: 4096,
+                            ..WgpuSettings::default().limits
+                        },
+                        ..default()
+                    }
+                    .into(),
+                    ..default()
+                })
                 .set(AssetPlugin {
                     meta_check: AssetMetaCheck::Never,
                     ..default()
                 }),
             PieceRenderPlugin,
         ))
-        .insert_resource(ClearColor(SKY))
+        .insert_resource(ClearColor(HAZE))
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.75, 0.85, 1.0),
@@ -144,7 +171,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut simulation: ResMut<Simulation>,
+    mut images: ResMut<Assets<Image>>,
+    mut sky_materials: ResMut<Assets<SkyMaterial>>,
 ) {
+    let sky = images.add(sky_image());
+    commands.insert_resource(SkyImage(sky.clone()));
+
     for [x, z, width, height, depth, turn] in TOWERS {
         simulation
             .0
@@ -168,7 +200,7 @@ fn setup(
         Exposure { ev100: 0.0 },
         Msaa::Off,
         DistanceFog {
-            color: SKY,
+            color: HAZE,
             falloff: FogFalloff::Linear {
                 start: 200.0,
                 end: 900.0,
@@ -177,6 +209,11 @@ fn setup(
         },
         pov.transform(),
         pov,
+        // Moves with the camera, so it always surrounds it.
+        children![(
+            Mesh3d(meshes.add(Cuboid::from_length(100.0))),
+            MeshMaterial3d(sky_materials.add(SkyMaterial { sky })),
+        )],
     ));
 
     commands.spawn((
@@ -189,7 +226,7 @@ fn setup(
         CascadeShadowConfigBuilder {
             num_cascades: 1,
             minimum_distance: 1.0,
-            maximum_distance: 320.0,
+            maximum_distance: 600.0,
             ..default()
         }
         .build(),
@@ -197,7 +234,7 @@ fn setup(
     ));
 
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(3000.0, 3000.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(20000.0, 20000.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(0.50, 0.56, 0.48),
             perceptual_roughness: 1.0,
@@ -280,15 +317,16 @@ fn control(
     }
 }
 
-/// Moves the camera across the horizontal plane while the on-screen buttons are held.
+/// Flies the camera while the on-screen buttons are held. Forward is wherever it looks.
 fn walk(camera: Single<(&mut Pov, &mut Transform)>, simulation: Res<Simulation>, time: Res<Time>) {
     let (mut pov, mut transform) = camera.into_inner();
     let held = steer::direction().normalize_or_zero();
-    let heading = Quat::from_rotation_y(pov.yaw) * Vec3::new(held.x, 0.0, -held.y);
+    let heading = pov.transform().rotation * Vec3::new(held.x, 0.0, -held.y);
     // Capped so that a slow frame can't step through a wall.
     let step = heading * MOVE_SPEED * time.delta_secs().min(0.05);
     // Checked even when standing still, because towers can fall on the camera.
     pov.pivot = simulation.0.push_out(pov.pivot + step, CAMERA_RADIUS);
+    pov.pivot.y = pov.pivot.y.min(CEILING);
     *transform = pov.transform();
 }
 
@@ -344,6 +382,7 @@ fn draw_balls(mut balls: Query<(&Ball, &mut Transform)>, time: Res<Time<Fixed>>)
 
 /// Keeps one entity per physics body, re-uploading its grid only when it has been cut.
 fn draw_pieces(
+    sky: Res<SkyImage>,
     mut drawn: Local<HashMap<u32, Drawn>>,
     simulation: Res<Simulation>,
     mut commands: Commands,
@@ -379,6 +418,7 @@ fn draw_pieces(
         let material = materials.add(PieceMaterial::new(
             &body.piece,
             images.add(grid_image(&body.piece)),
+            sky.0.clone(),
             tower_color(body.tower),
             SUN_POSITION.normalize(),
         ));
