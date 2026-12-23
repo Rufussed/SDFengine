@@ -29,6 +29,9 @@ pub struct Piece {
     pub grid: Vec<f32>,
     /// Corner of the box, relative to the centre of mass.
     pub min: Vec3,
+    /// The same corner, relative to the corner of the tower this was cut from. Keeps surface
+    /// patterns in place when a tower breaks up.
+    pub tower_corner: Vec3,
     /// Solid volume in cubic metres. Density is 1, so this is also the mass.
     pub mass: f32,
     pub inv_inertia: Mat3,
@@ -45,6 +48,7 @@ impl Piece {
             dims,
             grid,
             min: Vec3::ZERO,
+            tower_corner: Vec3::ZERO,
             mass: 0.0,
             inv_inertia: Mat3::ZERO,
             shell: Vec::new(),
@@ -373,6 +377,7 @@ impl Piece {
                     dims: hi - lo + 1,
                     grid: Vec::new(),
                     min: self.position(lo),
+                    tower_corner: self.tower_corner + lo.as_vec3() * CELL,
                     mass: 0.0,
                     inv_inertia: Mat3::ZERO,
                     shell: Vec::new(),
@@ -616,6 +621,14 @@ mod tests {
         let mut heights: Vec<f32> = chunks.iter().map(|c| c.1.y).collect();
         heights.sort_by(f32::total_cmp);
         assert!(heights[0] < -5.0 && heights[1] > 5.0, "{heights:?}");
+        for (chunk, com) in &chunks {
+            // The tower's own corner must still be where it was.
+            let corner = *com + chunk.min - chunk.tower_corner;
+            assert!(
+                (corner - Vec3::new(-6.0, -20.0, -6.0)).length() < 1.5,
+                "{corner}"
+            );
+        }
     }
 
     #[test]

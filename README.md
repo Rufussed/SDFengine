@@ -19,6 +19,8 @@ Play it at https://rufussed.github.io/SDFengine/ (built for phones, also works w
 | `src/main.rs` | The scene, camera and touch controls. |
 | `src/steer.rs`, `index.html` | The on-screen move buttons, which are part of the web page. |
 
+The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Cut surfaces show coarse grey noise.
+
 Every tower has its own grid, with a node every 0.5 m. Rendering and collision both read it, so what you see is what things bump into.
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.

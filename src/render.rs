@@ -25,15 +25,31 @@ impl Plugin for PieceRenderPlugin {
     }
 }
 
+/// How many towers and fragments can show up in reflections, biggest first.
+pub const MAX_MIRRORED: usize = 24;
+
+/// A plain box, as seen in the mirrors of other pieces. Holes are left out.
+#[derive(Clone, Copy, Default, ShaderType)]
+pub struct MirroredBox {
+    pub centre: Vec4,
+    pub half_size: Vec4,
+    pub rotation: Vec4,
+    pub color: Vec4,
+}
+
 #[derive(Clone, Copy, ShaderType)]
 pub struct PieceUniform {
     color: Vec4,
     half_size: Vec3,
     cell: f32,
+    /// Position of the box's corner within its original tower.
+    tower_corner: Vec3,
+    mirrored_count: u32,
     /// Number of grid nodes along each axis.
     dims: Vec3,
     /// Direction from the scene towards the sun.
     sun: Vec3,
+    mirrored: [MirroredBox; MAX_MIRRORED],
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -52,11 +68,21 @@ impl PieceMaterial {
                 color: color.to_linear().to_vec4(),
                 half_size: piece.size() * 0.5,
                 cell: CELL,
+                tower_corner: piece.tower_corner,
+                mirrored_count: 0,
                 dims: piece.dims.as_vec3(),
                 sun,
+                mirrored: [default(); MAX_MIRRORED],
             },
             grid,
         }
+    }
+
+    /// Sets what this piece's glass reflects, besides sky and ground.
+    pub fn reflect(&mut self, boxes: &[MirroredBox]) {
+        let count = boxes.len().min(MAX_MIRRORED);
+        self.uniform.mirrored[..count].copy_from_slice(&boxes[..count]);
+        self.uniform.mirrored_count = count as u32;
     }
 }
 

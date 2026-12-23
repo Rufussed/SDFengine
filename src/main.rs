@@ -14,7 +14,7 @@ use bevy::{
     window::PrimaryWindow,
 };
 use physics::{Shot, World as Physics};
-use render::{PieceMaterial, PieceRenderPlugin, grid_image};
+use render::{MAX_MIRRORED, MirroredBox, PieceMaterial, PieceRenderPlugin, grid_image};
 
 const BALL_RADIUS: f32 = 3.0;
 const BALL_SPEED: f32 = 250.0;
@@ -44,6 +44,7 @@ const TOWERS: [[f32; 6]; 8] = [
     [54.0, -38.0, 14.0, 78.0, 14.0, -0.15],
     [2.0, -84.0, 18.0, 96.0, 16.0, 0.2],
 ];
+/// Tints of the mirror glass.
 const TOWER_COLORS: [Color; 5] = [
     Color::srgb(0.80, 0.82, 0.85),
     Color::srgb(0.52, 0.64, 0.74),
@@ -80,6 +81,14 @@ struct BallLook(Handle<Mesh>, Handle<StandardMaterial>);
 /// A tap, at this position on the screen.
 #[derive(Message)]
 struct Fire(Vec2);
+
+/// What is on screen for one physics body.
+struct Drawn {
+    entity: Entity,
+    version: u32,
+    transform: Transform,
+    material: Handle<PieceMaterial>,
+}
 
 /// The finger or mouse press being followed.
 #[derive(Default)]
@@ -335,41 +344,85 @@ fn draw_balls(mut balls: Query<(&Ball, &mut Transform)>, time: Res<Time<Fixed>>)
 
 /// Keeps one entity per physics body, re-uploading its grid only when it has been cut.
 fn draw_pieces(
-    mut drawn: Local<HashMap<u32, (Entity, u32)>>,
+    mut drawn: Local<HashMap<u32, Drawn>>,
     simulation: Res<Simulation>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<PieceMaterial>>,
 ) {
-    drawn.retain(|id, (entity, _)| {
-        let alive = simulation.0.bodies.iter().any(|b| b.id == *id);
+    let bodies = &simulation.0.bodies;
+    let mut changed = false;
+    drawn.retain(|id, drawn| {
+        let alive = bodies.iter().any(|b| b.id == *id);
         if !alive {
-            commands.entity(*entity).despawn();
+            commands.entity(drawn.entity).despawn();
+            changed = true;
         }
         alive
     });
-    for body in &simulation.0.bodies {
-        let transform =
-            Transform::from_translation(body.position + body.rotation * body.piece.box_centre())
-                .with_rotation(body.rotation);
-        let entry = drawn
-            .entry(body.id)
-            .or_insert_with(|| (commands.spawn_empty().id(), u32::MAX));
-        let mut entity = commands.entity(entry.0);
-        entity.insert(transform);
-        if entry.1 != body.version {
-            entry.1 = body.version;
-            let color = TOWER_COLORS[body.tower as usize % TOWER_COLORS.len()];
-            entity.insert((
-                Mesh3d(meshes.add(Cuboid::from_size(body.piece.size()))),
-                MeshMaterial3d(materials.add(PieceMaterial::new(
-                    &body.piece,
-                    images.add(grid_image(&body.piece)),
-                    color,
-                    SUN_POSITION.normalize(),
-                ))),
-            ));
+    for body in bodies {
+        let centre = body.position + body.rotation * body.piece.box_centre();
+        let transform = Transform::from_translation(centre).with_rotation(body.rotation);
+        if let Some(drawn) = drawn.get_mut(&body.id)
+            && drawn.version == body.version
+        {
+            if drawn.transform != transform {
+                drawn.transform = transform;
+                commands.entity(drawn.entity).insert(transform);
+                changed = true;
+            }
+            continue;
+        }
+
+        changed = true;
+        let material = materials.add(PieceMaterial::new(
+            &body.piece,
+            images.add(grid_image(&body.piece)),
+            tower_color(body.tower),
+            SUN_POSITION.normalize(),
+        ));
+        let entity = drawn
+            .get(&body.id)
+            .map_or_else(|| commands.spawn_empty().id(), |drawn| drawn.entity);
+        commands.entity(entity).insert((
+            Mesh3d(meshes.add(Cuboid::from_size(body.piece.size()))),
+            MeshMaterial3d(material.clone()),
+            transform,
+        ));
+        drawn.insert(
+            body.id,
+            Drawn {
+                entity,
+                version: body.version,
+                transform,
+                material,
+            },
+        );
+    }
+
+    // The towers mirror each other, so when one moves they all need to know.
+    if changed {
+        let mut biggest: Vec<_> = bodies.iter().collect();
+        biggest.sort_by(|a, b| b.piece.mass.total_cmp(&a.piece.mass));
+        let boxes: Vec<MirroredBox> = biggest
+            .into_iter()
+            .take(MAX_MIRRORED)
+            .map(|body| MirroredBox {
+                centre: drawn[&body.id].transform.translation.extend(0.0),
+                half_size: (body.piece.size() * 0.5).extend(0.0),
+                rotation: Vec4::from(body.rotation),
+                color: tower_color(body.tower).to_linear().to_vec4(),
+            })
+            .collect();
+        for drawn in drawn.values() {
+            if let Some(mut material) = materials.get_mut(&drawn.material) {
+                material.reflect(&boxes);
+            }
         }
     }
+}
+
+fn tower_color(tower: u32) -> Color {
+    TOWER_COLORS[tower as usize % TOWER_COLORS.len()]
 }

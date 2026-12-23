@@ -9,12 +9,22 @@ import bevy_pbr::prepass::io::VertexOutput;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::forward_io::VertexOutput;
 
+struct MirroredBox {
+    centre: vec4<f32>,
+    half_size: vec4<f32>,
+    rotation: vec4<f32>,
+    color: vec4<f32>,
+}
+
 struct Piece {
     color: vec4<f32>,
     half_size: vec3<f32>,
     cell: f32,
+    tower_corner: vec3<f32>,
+    mirrored_count: u32,
     dims: vec3<f32>,
     sun: vec3<f32>,
+    mirrored: array<MirroredBox, 24>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> piece: Piece;
@@ -22,8 +32,10 @@ struct Piece {
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var grid_sampler: sampler;
 
 const MAX_STEPS: i32 = 64;
-// Colour of freshly cut concrete.
-const CUT_COLOR: vec3<f32> = vec3<f32>(0.75, 0.28, 0.10);
+// Glass panels are 1 m wide and 2 m tall, in dark grey frames.
+const PANEL: vec2<f32> = vec2<f32>(1.0, 2.0);
+const FRAME_WIDTH: f32 = 0.09;
+const FRAME_COLOR: vec3<f32> = vec3<f32>(0.035, 0.037, 0.042);
 
 struct Hit {
     found: bool,
@@ -134,6 +146,115 @@ struct ColorOutput {
     @builtin(frag_depth) depth: f32,
 }
 
+// Share of a pixel covered by lines of the given width, one per unit of x. `blur` is the size of
+// the pixel on the surface, so distant lines fade to an even grey instead of flickering.
+@if(!PREPASS_PIPELINE)
+fn line_coverage(x: f32, width: f32, blur: f32) -> f32 {
+    let size = max(blur, 1e-4);
+    let a = x + 0.5 * width - 0.5 * size;
+    let b = a + size;
+    let covered = (floor(b) - floor(a)) * width + min(fract(b), width) - min(fract(a), width);
+    return clamp(covered / size, 0.0, 1.0);
+}
+
+@if(!PREPASS_PIPELINE)
+fn frame_coverage(at: vec2<f32>, blur: vec2<f32>) -> f32 {
+    let x = line_coverage(at.x / PANEL.x, FRAME_WIDTH / PANEL.x, blur.x / PANEL.x);
+    let y = line_coverage(at.y / PANEL.y, FRAME_WIDTH / PANEL.y, blur.y / PANEL.y);
+    return 1.0 - (1.0 - x) * (1.0 - y);
+}
+
+// Position across and up a face of the box, whichever way the face points.
+@if(!PREPASS_PIPELINE)
+fn on_face(p: vec3<f32>, normal: vec3<f32>) -> vec2<f32> {
+    let n = abs(normal);
+    if n.y > 0.5 {
+        return p.xz;
+    }
+    return select(p.xy, p.zy, n.x > 0.5);
+}
+
+@if(!PREPASS_PIPELINE)
+fn hash(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.1031);
+    q += dot(q, q.zyx + 31.32);
+    return fract((q.x + q.y) * q.z);
+}
+
+// Smooth random values between 0 and 1, changing over a distance of about 1.
+@if(!PREPASS_PIPELINE)
+fn noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let e = vec2(0.0, 1.0);
+    let low = mix(
+        mix(hash(i), hash(i + e.yxx), u.x),
+        mix(hash(i + e.xyx), hash(i + e.yyx), u.x),
+        u.y,
+    );
+    let high = mix(
+        mix(hash(i + e.xxy), hash(i + e.yxy), u.x),
+        mix(hash(i + e.xyy), hash(i + e.yyy), u.x),
+        u.y,
+    );
+    return mix(low, high, u.z);
+}
+
+@if(!PREPASS_PIPELINE)
+fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+@if(!PREPASS_PIPELINE)
+fn sky(dir: vec3<f32>) -> vec3<f32> {
+    let height = clamp(dir.y, 0.0, 1.0);
+    let base = mix(vec3(0.62, 0.72, 0.82), vec3(0.08, 0.20, 0.48), pow(height, 0.55));
+    let glow = max(dot(dir, piece.sun), 0.0);
+    return base + vec3(1.0, 0.85, 0.6) * (0.35 * pow(glow, 24.0) + 2.0 * pow(glow, 900.0));
+}
+
+@if(!PREPASS_PIPELINE)
+fn glass_tint(color: vec3<f32>) -> vec3<f32> {
+    return mix(color, vec3(1.0), 0.45);
+}
+
+// What a mirror at `origin` shows in direction `dir`: another tower, the ground, or the sky.
+@if(!PREPASS_PIPELINE)
+fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
+    var nearest = 1e6;
+    var color = sky(dir);
+    if dir.y < -1e-3 {
+        nearest = origin.y / -dir.y;
+        let haze = smoothstep(200.0, 900.0, nearest);
+        color = mix(vec3(0.155, 0.190, 0.120), vec3(0.62, 0.72, 0.82), haze);
+    }
+    for (var i = 0u; i < piece.mirrored_count; i++) {
+        let other = piece.mirrored[i];
+        let back = vec4(-other.rotation.xyz, other.rotation.w);
+        let o = rotate(back, origin - other.centre.xyz);
+        let d = rotate(back, dir);
+        let safe_d = select(d, vec3(1e-6), abs(d) < vec3(1e-6));
+        let t0 = (-other.half_size.xyz - o) / safe_d;
+        let t1 = (other.half_size.xyz - o) / safe_d;
+        let near = min(t0, t1);
+        let far = max(t0, t1);
+        let enter = max(near.x, max(near.y, near.z));
+        // A mirror never sees its own box: rays leaving it have already entered.
+        if enter > 0.01 && enter < min(nearest, min(far.x, min(far.y, far.z))) {
+            nearest = enter;
+            let normal = -sign(safe_d) * step(vec3(enter), near);
+            let bounced = rotate(other.rotation, reflect(d, normal));
+            let at = on_face(o + d * enter + other.half_size.xyz, normal);
+            let frame = frame_coverage(at, vec2(enter * pixel));
+            // One more bounce would cost too much, so assume it shows sky or ground.
+            let glass = select(vec3(0.155, 0.190, 0.120), sky(bounced), bounced.y > 0.0);
+            color = mix(glass * glass_tint(other.color.rgb), FRAME_COLOR, frame);
+        }
+    }
+    return color;
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
@@ -148,27 +269,48 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     }
 
     let p = origin + dir * hit.t;
-    let sun = to_local_dir(m, piece.sun);
-    let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
-    var normal = hit.face_normal;
-    var base = piece.color.rgb;
-    var open = 1.0;
-    var lit = 1.0;
+    // Patterns are fixed to the original tower, so broken pieces keep theirs.
+    let pattern = p + piece.half_size + piece.tower_corner;
+    // Size of one pixel at a distance of 1 m.
+    let pixel = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
+    var color: vec3<f32>;
     if hit.carved {
-        normal = carved_normal(p);
-        base = CUT_COLOR;
+        let normal = carved_normal(p);
+        let sun = to_local_dir(m, piece.sun);
+        let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
         // Narrow spaces are darker, and the rest of the piece can block the sun.
-        open = clamp(0.35 + 0.25 * distance_at(p + normal * 2.0), 0.35, 1.0);
-        if dot(normal, sun) > 0.0 && trace(p + normal * piece.cell * 0.5, sun, 0.0).found {
-            lit = 0.0;
+        let open = clamp(0.35 + 0.25 * distance_at(p + normal * 2.0), 0.35, 1.0);
+        var direct = max(dot(normal, sun), 0.0);
+        if direct > 0.0 && trace(p + normal * piece.cell * 0.5, sun, 0.0).found {
+            direct = 0.0;
         }
+        let grain = 0.6 * noise(pattern * 1.0) + 0.4 * noise(pattern * 3.0 + 17.0);
+        let grey = vec3(mix(0.08, 0.75, smoothstep(0.2, 0.8, grain)));
+        let ambient = mix(0.22, 0.45, 0.5 + 0.5 * dot(normal, up)) * open;
+        color = grey * (direct * 0.9 + ambient);
+    } else {
+        let normal = hit.face_normal;
+        let facing = max(-dot(dir, normal), 0.02);
+        let at = on_face(pattern, normal);
+        let slant = on_face(dir, normal) / facing;
+        let blur = hit.t * pixel * sqrt(1.0 + slant * slant);
+        // No two panels hang perfectly straight, which breaks up the reflections a little.
+        let panel = vec3(floor(at / PANEL + 0.5 * FRAME_WIDTH / PANEL), dot(normal, vec3(1.0, 2.0, 3.0)));
+        let tilt = vec3(hash(panel), hash(panel + 7.7), hash(panel + 13.3)) - 0.5;
+        let steady = clamp(1.0 - blur.x, 0.0, 1.0);
+        let mirrored = reflect(dir, normalize(normal + tilt * 0.012 * steady));
+        let world_dir = (m * vec4(mirrored, 0.0)).xyz;
+        let world_p = eye + ray * hit.t;
+        // Glass is tinted seen straight on, and a clean mirror at a glancing angle.
+        let glancing = pow(1.0 - facing, 5.0);
+        let tint = mix(glass_tint(piece.color.rgb), vec3(1.0), glancing);
+        let glass = surroundings(world_p, world_dir, pixel) * tint;
+        color = mix(glass, FRAME_COLOR, frame_coverage(at, blur));
     }
-    let direct = max(dot(normal, sun), 0.0) * lit * vec3(0.95, 0.88, 0.75);
-    let sky = mix(vec3(0.22, 0.20, 0.20), vec3(0.38, 0.45, 0.58), 0.5 + 0.5 * dot(normal, up));
 
     let clip = view.clip_from_world * vec4(eye + ray * hit.t, 1.0);
     var out: ColorOutput;
-    out.color = vec4(base * (direct + sky * open), 1.0);
+    out.color = vec4(min(color, vec3(1.0)), 1.0);
     out.depth = clip.z / clip.w;
     return out;
 }
