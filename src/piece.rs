@@ -296,6 +296,28 @@ impl Piece {
         true
     }
 
+    /// Breaks the piece in two along a slightly jagged plane. Results are as for [`Self::split`].
+    pub fn crack(self, point: Vec3, normal: Vec3) -> Vec<(Piece, Vec3)> {
+        let (across, along) = normal.any_orthonormal_pair();
+        let side = |p: Vec3| {
+            let p = p - point;
+            let (u, v) = (p.dot(across), p.dot(along));
+            let jagged = 0.45 * (1.1 * u + 0.6 * v).sin() + 0.3 * (1.9 * v - 0.8 * u).sin();
+            // Scaled down so the slopes can't make it overestimate the distance.
+            (p.dot(normal) + jagged) * 0.75
+        };
+        let mut other = self.clone();
+        let mut piece = self;
+        for (i, n) in piece.nodes().enumerate() {
+            let d = side(piece.position(n)).clamp(-BAND, BAND);
+            piece.grid[i] = piece.grid[i].max(d);
+            other.grid[i] = other.grid[i].max(-d);
+        }
+        let mut chunks = piece.split();
+        chunks.extend(other.split());
+        chunks
+    }
+
     /// Breaks the piece into its connected chunks. Each comes with the position of its centre of
     /// mass, relative to this piece's old one. Dust is dropped, so the result can be empty.
     pub fn split(self) -> Vec<(Piece, Vec3)> {
@@ -639,6 +661,20 @@ mod tests {
         shoot(&mut piece, -0.4, 0.0);
         assert!(piece.penetration(Vec3::new(2.95, 0.0, 0.0)).is_some());
         assert!(piece.snap_weak_layer());
+    }
+
+    #[test]
+    fn a_crack_makes_two_halves_and_loses_nothing() {
+        let piece = tower();
+        let mass = piece.mass;
+        let chunks = piece.crack(
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::new(0.3, 1.0, 0.0).normalize(),
+        );
+        assert_eq!(chunks.len(), 2);
+        let total: f32 = chunks.iter().map(|c| c.0.mass).sum();
+        assert!((total / mass - 1.0).abs() < 0.02, "{total} of {mass}");
+        assert!(chunks[0].1.y < 0.0 && chunks[1].1.y > 5.0);
     }
 
     #[test]

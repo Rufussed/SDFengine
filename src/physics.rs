@@ -18,6 +18,21 @@ const MAX_PUSH_SPEED: f32 = 3.0;
 const GROUND_MARGIN: f32 = 0.1;
 /// Approach speed that knocks a sleeping body awake.
 const WAKE_SPEED: f32 = 1.0;
+/// A piece can crack when something hits it faster than this at one spot...
+const CRACK_SPEED: f32 = 10.0;
+/// ...or faster than this when the hit is spread along more than `SPREAD` of its length.
+const FLAT_CRACK_SPEED: f32 = 25.0;
+const SPREAD: f32 = 0.4;
+/// Cracks never leave a stub shorter than this.
+const MIN_STUB: f32 = 4.0;
+/// Speed kept by the halves. The rest goes into the crack.
+const CRACK_KEEPS: f32 = 0.95;
+/// Seconds before a freshly broken piece can crack again.
+const CRACK_PAUSE: f32 = 0.3;
+/// Cracking stops at this many bodies, to keep phones fast. Each crack also costs some time, so
+/// only the hardest hits in a step count.
+const MAX_BODIES: usize = 40;
+const MAX_CRACKS_PER_STEP: usize = 2;
 const SLEEP_SPEED: f32 = 0.12;
 const SLEEP_SPIN: f32 = 0.01;
 const SLEEP_DELAY: f32 = 1.0;
@@ -37,6 +52,7 @@ pub struct Body {
     pub asleep: bool,
     still_for: f32,
     last_spin: f32,
+    crack_pause: f32,
 }
 
 impl Body {
@@ -63,6 +79,53 @@ impl Body {
         let axes = Mat3::from_quat(self.rotation).abs();
         let half = axes * (self.piece.size() * 0.5);
         (centre - half, centre + half)
+    }
+
+    /// Decides whether a hit cracks this body, and if so along which plane. Like a stick snapped over
+    /// a knee, the crack runs from the hit along the contact normal, as squarely as it can across
+    /// the body's long side.
+    fn crack_plane(
+        &self,
+        hits: &[(&Contact, f32)],
+        hardest: &Contact,
+        speed: f32,
+    ) -> Option<(Vec3, Vec3)> {
+        let size = self.piece.size();
+        let axis = if size.x >= size.max_element() {
+            Vec3::X
+        } else if size.y >= size.max_element() {
+            Vec3::Y
+        } else {
+            Vec3::Z
+        };
+        let axis = self.rotation * axis;
+        let lean = axis.dot(hardest.normal);
+        if lean.abs() > 0.8 {
+            // Hit on its end: the crack would have to run down the whole length.
+            return None;
+        }
+        let normal = (axis - hardest.normal * lean).normalize();
+
+        let reach = |points: &mut dyn Iterator<Item = Vec3>| {
+            points.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+                let along = p.dot(normal);
+                (lo.min(along), hi.max(along))
+            })
+        };
+        let (start, end) = reach(&mut self.piece.shell.iter().map(|&p| self.to_world(p)));
+        let (hit_start, hit_end) = reach(&mut hits.iter().map(|(c, _)| c.point));
+        let point = if hit_end - hit_start > SPREAD * (end - start) {
+            if speed < FLAT_CRACK_SPEED {
+                return None;
+            }
+            // A slam along the whole side breaks it where the slam was hardest on average.
+            let total: f32 = hits.iter().map(|(_, speed)| speed).sum();
+            hits.iter().map(|(c, speed)| c.point * *speed).sum::<Vec3>() / total
+        } else {
+            hardest.point
+        };
+        let at = point.dot(normal);
+        (at - start > MIN_STUB && end - at > MIN_STUB).then_some((point, normal))
     }
 
     /// Where a ball of the given radius, flying from `origin` along `dir`, touches this body's box:
@@ -119,6 +182,14 @@ impl Shot {
     }
 }
 
+/// Where and how a body is about to crack.
+struct Crack {
+    body: u32,
+    speed: f32,
+    point: Vec3,
+    normal: Vec3,
+}
+
 struct Contact {
     a: usize,
     /// `None` is the ground.
@@ -164,6 +235,7 @@ impl World {
             asleep: true,
             still_for: 0.0,
             last_spin: 0.0,
+            crack_pause: 0.0,
         });
     }
 
@@ -229,8 +301,21 @@ impl World {
             return false;
         }
 
+        let mut old = self.bodies.swap_remove(index);
+        let upright = (old.rotation * Vec3::Y).y > 0.98 && old.spin.length() < 0.05;
+        let grounded = old.bounds().0.y < 0.5;
+        if upright && grounded {
+            old.piece.snap_weak_layer();
+        }
+        let chunks = old.piece.clone().split();
+        self.replace(old, chunks, ids);
+        true
+    }
+
+    /// Puts the chunks of a broken body in its place, moving as they did when they were part of it.
+    fn replace(&mut self, old: Body, mut chunks: Vec<(Piece, Vec3)>, ids: &mut Vec<u32>) {
         // Anything leaning on this body may have just lost its support.
-        let (lo, hi) = body.bounds();
+        let (lo, hi) = old.bounds();
         for other in &mut self.bodies {
             let (other_lo, other_hi) = other.bounds();
             if (lo - 0.5).cmple(other_hi).all() && (hi + 0.5).cmpge(other_lo).all() {
@@ -238,30 +323,22 @@ impl World {
             }
         }
 
-        let mut old = self.bodies.swap_remove(index);
-        let upright = (old.rotation * Vec3::Y).y > 0.98 && old.spin.length() < 0.05;
-        let grounded = old.bounds().0.y < 0.5;
-        if upright && grounded {
-            old.piece.snap_weak_layer();
-        }
-        let (rotation, spin) = (old.rotation, old.spin);
-        let (position, velocity) = (old.position, old.velocity);
-        let mut chunks = old.piece.split();
         chunks.sort_by(|a, b| b.0.mass.total_cmp(&a.0.mass));
         for (n, (piece, com)) in chunks.into_iter().enumerate() {
-            let offset = rotation * com;
+            let offset = old.rotation * com;
             let body = Body {
                 id: old.id,
                 version: old.version + 1,
                 tower: old.tower,
                 piece,
-                position: position + offset,
-                rotation,
-                velocity: velocity + spin.cross(offset),
-                spin,
+                position: old.position + offset,
+                rotation: old.rotation,
+                velocity: old.velocity + old.spin.cross(offset),
+                spin: old.spin,
                 asleep: false,
                 still_for: 0.0,
                 last_spin: 0.0,
+                crack_pause: old.crack_pause,
             };
             if n == 0 {
                 // The biggest chunk carries on as the original body.
@@ -270,15 +347,76 @@ impl World {
                 ids.push(self.add(body));
             }
         }
-        true
+    }
+
+    /// Finds the bodies that are being hit hard enough to crack, hardest hits first.
+    fn find_cracks(&self, contacts: &[Contact]) -> Vec<Crack> {
+        let mut cracks: Vec<Crack> = Vec::new();
+        // Contacts between the same two bodies are next to each other in the list.
+        for hits in contacts.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b)) {
+            let closing = |c: &Contact| {
+                let other =
+                    c.b.map_or(Vec3::ZERO, |b| self.bodies[b].velocity_at(c.point));
+                (other - self.bodies[c.a].velocity_at(c.point)).dot(c.normal)
+            };
+            let hits: Vec<(&Contact, f32)> = hits
+                .iter()
+                .map(|c| (c, closing(c)))
+                .filter(|(_, speed)| *speed > CRACK_SPEED)
+                .collect();
+            let Some(&(hardest, speed)) = hits.iter().max_by(|x, y| x.1.total_cmp(&y.1)) else {
+                continue;
+            };
+            for index in [Some(hardest.a), hardest.b].into_iter().flatten() {
+                let body = &self.bodies[index];
+                let known = cracks.iter().any(|c| c.body == body.id && c.speed >= speed);
+                if body.crack_pause > 0.0 || known {
+                    continue;
+                }
+                if let Some((point, normal)) = body.crack_plane(&hits, hardest, speed) {
+                    cracks.retain(|c| c.body != body.id);
+                    cracks.push(Crack {
+                        body: body.id,
+                        speed,
+                        point,
+                        normal,
+                    });
+                }
+            }
+        }
+        cracks.sort_by(|x, y| y.speed.total_cmp(&x.speed));
+        cracks.truncate(MAX_CRACKS_PER_STEP);
+        cracks
     }
 
     pub fn step(&mut self, dt: f32) {
         for body in self.bodies.iter_mut().filter(|b| !b.asleep) {
             body.velocity += GRAVITY * dt;
+            body.crack_pause = (body.crack_pause - dt).max(0.0);
         }
 
-        let contacts = self.find_contacts();
+        let mut contacts = self.find_contacts();
+        let mut cracked = false;
+        for crack in self.find_cracks(&contacts) {
+            if self.bodies.len() >= MAX_BODIES {
+                break;
+            }
+            let Some(index) = self.bodies.iter().position(|b| b.id == crack.body) else {
+                continue;
+            };
+            let mut old = self.bodies.swap_remove(index);
+            old.velocity *= CRACK_KEEPS;
+            old.spin *= CRACK_KEEPS;
+            old.crack_pause = CRACK_PAUSE;
+            let point = old.to_local(crack.point);
+            let normal = old.rotation.inverse() * crack.normal;
+            let chunks = old.piece.clone().crack(point, normal);
+            self.replace(old, chunks, &mut Vec::new());
+            cracked = true;
+        }
+        if cracked {
+            contacts = self.find_contacts();
+        }
         for c in &contacts {
             let Some(b) = c.b else { continue };
             let approach =
@@ -575,6 +713,37 @@ mod tests {
         let landed = world.push_out(Vec3::new(1.0, 59.0, 1.0), 1.5);
         assert!((landed.y - 61.5).abs() < 0.1, "roof {landed}");
         assert_eq!(world.push_out(Vec3::new(30.0, -2.0, 0.0), 1.5).y, 1.5);
+    }
+
+    /// Drops a beam, lying along x, from rest at the given height above whatever is below it.
+    fn drop_beam(world: &mut World, base: f32, fall: f32) {
+        world.add_tower(0.0, 0.0, Vec3::new(40.0, 8.0, 8.0), 0.0);
+        let beam = world.bodies.last_mut().unwrap();
+        beam.position.y = base + 4.0 + fall;
+        beam.asleep = false;
+        run(world, 6.0);
+    }
+
+    #[test]
+    fn a_beam_dropped_on_a_post_snaps_in_two() {
+        let mut world = World::default();
+        world.add_tower(1.0, 0.0, Vec3::new(4.0, 12.0, 8.0), 0.0);
+        drop_beam(&mut world, 12.0, 9.0);
+        let beams: Vec<_> = world.bodies.iter().filter(|b| b.tower == 1).collect();
+        assert!(beams.len() >= 2, "{} pieces", beams.len());
+        assert!(beams.iter().all(|b| b.piece.size().x < 30.0));
+    }
+
+    #[test]
+    fn gentle_and_flat_landings_do_not_crack_a_beam() {
+        let mut world = World::default();
+        world.add_tower(1.0, 0.0, Vec3::new(4.0, 12.0, 8.0), 0.0);
+        drop_beam(&mut world, 12.0, 2.0);
+        assert_eq!(world.bodies.iter().filter(|b| b.tower == 1).count(), 1);
+
+        let mut world = World::default();
+        drop_beam(&mut world, 0.0, 15.0);
+        assert_eq!(world.bodies.len(), 1);
     }
 
     #[test]

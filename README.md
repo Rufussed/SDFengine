@@ -27,6 +27,8 @@ After each cut to a standing tower, every horizontal cross-section is checked. I
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 
+Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `src/physics.rs`.
+
 Things worth tuning are constants at the top of each file, such as `BALL_RADIUS`, `BALL_SPEED`, `TOWERS` and `PIVOT_DISTANCE` in `src/main.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 
 ## Building
