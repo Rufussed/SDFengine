@@ -10,6 +10,7 @@
     #view { position: fixed; inset: 0; }
     #game { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
     #pad { position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom)); display: grid; grid-template: repeat(3, 68px) / repeat(3, 68px); gap: 4px; pointer-events: none; }
+    #pad[hidden] { display: none; }
     #pad button { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; padding: 0; border: 2px solid #fffc; border-radius: 18px; background: #1b2a3a66; display: grid; place-items: center; }
     #pad button.held { background: #fff9; }
     #pad svg { width: 30px; fill: #fff; pointer-events: none; }
@@ -18,13 +19,13 @@
 </head>
 <body>
   <div id="view"><canvas id="game"></canvas></div>
-  <div id="pad">
+  <div id="pad" hidden>
     <button data-forward="1" style="grid-area: 1 / 2" aria-label="Move forward"><svg viewBox="0 0 10 10"><path d="M5 1 9.5 9h-9z"/></svg></button>
     <button data-right="-1" style="grid-area: 2 / 1" aria-label="Move left"><svg viewBox="0 0 10 10"><path d="M1 5 9 .5v9z"/></svg></button>
     <button data-right="1" style="grid-area: 2 / 3" aria-label="Move right"><svg viewBox="0 0 10 10"><path d="M9 5 1 .5v9z"/></svg></button>
     <button data-forward="-1" style="grid-area: 3 / 2" aria-label="Move back"><svg viewBox="0 0 10 10"><path d="M5 9 9.5 1h-9z"/></svg></button>
   </div>
-  <div id="note">Loading…</div>
+  <div id="note">Loading, this can take a minute the first time…</div>
   <script>
     // Phones report up to 4 device pixels per CSS pixel. Drawing at 2 looks nearly the same and
     // costs far less. winit reads both of these to size the canvas.
@@ -33,13 +34,19 @@
     delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;
 
     const note = document.getElementById("note");
-    addEventListener("TrunkApplicationStarted", () => { note.textContent = "Drag to look, tap to fire"; });
+    // The functions exported from Rust. Trunk makes them available early, but calling one before
+    // the game has loaded is an error, so the buttons stay hidden until then too.
+    let rust;
+    addEventListener("TrunkApplicationStarted", () => {
+      rust = window.wasmBindings;
+      document.getElementById("pad").hidden = false;
+      if (!note.dataset.error) note.textContent = "Drag to look, tap to fire";
+    });
 
     const buttons = [...document.querySelectorAll("#pad button")];
     const steer = () => {
       const sum = (axis) => buttons.reduce((total, b) => total + (b.classList.contains("held") ? Number(b.dataset[axis] ?? 0) : 0), 0);
-      // Trunk puts the functions exported from Rust here once the game has loaded.
-      window.wasmBindings?.steer(sum("right"), sum("forward"));
+      rust?.steer(sum("right"), sum("forward"));
     };
     for (const button of buttons) {
       const hold = (held) => () => { button.classList.toggle("held", held); steer(); };
@@ -49,8 +56,9 @@
       button.addEventListener("contextmenu", (e) => e.preventDefault());
     }
     addEventListener("blur", () => { buttons.forEach((b) => b.classList.remove("held")); steer(); });
-    addEventListener("pointerup", () => { if (!note.dataset.error) note.textContent = ""; });
-    const fail = (message) => { note.dataset.error = 1; note.textContent = "Something went wrong: " + message; };
+    addEventListener("pointerup", () => { if (rust && !note.dataset.error) note.textContent = ""; });
+    // Only the first error is shown, because later ones tend to follow from it.
+    const fail = (message) => { if (note.dataset.error) return; note.dataset.error = 1; note.textContent = "Something went wrong: " + message; };
     addEventListener("error", (e) => fail(e.message));
     addEventListener("unhandledrejection", (e) => {
       // winit leaves its start-up call by throwing this. It isn't a failure.
