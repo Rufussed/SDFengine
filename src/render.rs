@@ -1,0 +1,118 @@
+//! Draws pieces by raymarching their distance grid inside an ordinary box mesh.
+
+use crate::piece::{CELL, Piece};
+use bevy::{
+    asset::{RenderAssetUsages, embedded_asset},
+    image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{MaterialPipeline, MaterialPipelineKey},
+    prelude::*,
+    render::render_resource::{
+        AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        TextureDimension, TextureFormat,
+    },
+    shader::ShaderRef,
+};
+
+const SHADER: &str = "embedded://sdfengine/piece.wesl";
+
+pub struct PieceRenderPlugin;
+
+impl Plugin for PieceRenderPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "piece.wesl");
+        app.add_plugins(MaterialPlugin::<PieceMaterial>::default());
+    }
+}
+
+#[derive(Clone, Copy, ShaderType)]
+pub struct PieceUniform {
+    color: Vec4,
+    half_size: Vec3,
+    cell: f32,
+    /// Number of grid nodes along each axis.
+    dims: Vec3,
+    /// Direction from the scene towards the sun.
+    sun: Vec3,
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct PieceMaterial {
+    #[uniform(0)]
+    uniform: PieceUniform,
+    #[texture(1, dimension = "3d")]
+    #[sampler(2)]
+    grid: Handle<Image>,
+}
+
+impl PieceMaterial {
+    pub fn new(piece: &Piece, grid: Handle<Image>, color: Color, sun: Vec3) -> Self {
+        Self {
+            uniform: PieceUniform {
+                color: color.to_linear().to_vec4(),
+                half_size: piece.size() * 0.5,
+                cell: CELL,
+                dims: piece.dims.as_vec3(),
+                sun,
+            },
+            grid,
+        }
+    }
+}
+
+impl Material for PieceMaterial {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    /// The shader discards pixels that look straight through a hole.
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Mask(0.5)
+    }
+
+    fn enable_prepass() -> bool {
+        // The camera has no prepass. Shadow maps are drawn either way.
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // Draw the far side of the box, so each ray runs once and still works from inside it.
+        descriptor.primitive.cull_mode = Some(bevy::render::render_resource::Face::Front);
+        Ok(())
+    }
+}
+
+/// Packs a piece's grid into a 3D texture.
+pub fn grid_image(piece: &Piece) -> Image {
+    let data = piece
+        .grid
+        .iter()
+        .flat_map(|&d| half::f16::from_f32(d).to_le_bytes())
+        .collect();
+    let mut image = Image::new(
+        Extent3d {
+            width: piece.dims.x,
+            height: piece.dims.y,
+            depth_or_array_layers: piece.dims.z,
+        },
+        TextureDimension::D3,
+        data,
+        TextureFormat::R16Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
+}
