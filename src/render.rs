@@ -1,9 +1,9 @@
-//! Draws pieces by raymarching their distance grid inside an ordinary box mesh, and the sky.
+//! Draws pieces by raymarching their distance grid inside an ordinary box mesh.
 
 use crate::piece::{CELL, Piece};
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
-    image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
+    image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     mesh::MeshVertexBufferLayoutRef,
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
@@ -11,29 +11,17 @@ use bevy::{
         AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
         TextureDimension, TextureFormat,
     },
-    shader::{ShaderRef, load_shader_library},
-};
-use zune_jpeg::{
-    JpegDecoder,
-    zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
+    shader::ShaderRef,
 };
 
 const SHADER: &str = "embedded://sdfengine/piece.wesl";
-const SKY_SHADER: &str = "embedded://sdfengine/background.wesl";
-/// Kloofendal 48d Partly Cloudy (Pure Sky) by Greg Zaal, from Poly Haven. Public domain (CC0).
-const SKY_JPEG: &[u8] = include_bytes!("../assets/sky.jpg");
 
 pub struct PieceRenderPlugin;
 
 impl Plugin for PieceRenderPlugin {
     fn build(&self, app: &mut App) {
-        load_shader_library!(app, "sky.wesl");
         embedded_asset!(app, "piece.wesl");
-        embedded_asset!(app, "background.wesl");
-        app.add_plugins((
-            MaterialPlugin::<PieceMaterial>::default(),
-            MaterialPlugin::<SkyMaterial>::default(),
-        ));
+        app.add_plugins(MaterialPlugin::<PieceMaterial>::default());
     }
 }
 
@@ -137,65 +125,6 @@ impl Material for PieceMaterial {
         descriptor.primitive.cull_mode = Some(bevy::render::render_resource::Face::Front);
         Ok(())
     }
-}
-
-/// The background. Put it on a box around the camera.
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub struct SkyMaterial {
-    #[texture(0)]
-    #[sampler(1)]
-    pub sky: Handle<Image>,
-}
-
-impl Material for SkyMaterial {
-    fn fragment_shader() -> ShaderRef {
-        SKY_SHADER.into()
-    }
-
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        // The camera sees the box from inside.
-        descriptor.primitive.cull_mode = None;
-        Ok(())
-    }
-}
-
-/// Unpacks the sky photograph. Its colours stay packed on a log scale until the shader reads them.
-pub fn sky_image() -> Image {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(SKY_JPEG), options);
-    let data = decoder.decode().expect("the built-in sky is a valid JPEG");
-    let (width, height) = decoder.dimensions().expect("the header has been read");
-    let mut image = Image::new(
-        Extent3d {
-            width: width as u32,
-            height: height as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        ..default()
-    });
-    image
 }
 
 /// Packs a piece's grid into a 3D texture.

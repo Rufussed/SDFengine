@@ -1,0 +1,366 @@
+//! Glass shards and dust. A small simulation on the CPU, because WebGL2 has no compute shaders,
+//! drawn as a single mesh that is rebuilt every frame.
+
+use crate::physics::{Effect, World};
+use bevy::math::{Mat3, Quat, Vec2, Vec3};
+use std::f32::consts::TAU;
+
+const MAX_SHARDS: usize = 1500;
+/// Dust covers a lot of the screen, so it is the expensive kind.
+const MAX_DUST: usize = 220;
+const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+const DUST_COLOR: Vec3 = Vec3::new(0.50, 0.48, 0.45);
+
+enum Kind {
+    Shard {
+        rotation: Quat,
+        spin: Vec3,
+        /// Corners of the triangle, before rotation.
+        shape: [Vec3; 3],
+        landed: bool,
+    },
+    Dust {
+        growth: f32,
+        /// Picks a different cloud pattern for each puff.
+        seed: f32,
+        opacity: f32,
+    },
+}
+
+struct Particle {
+    kind: Kind,
+    position: Vec3,
+    velocity: Vec3,
+    color: Vec3,
+    size: f32,
+    age: f32,
+    life: f32,
+}
+
+/// Vertices for the renderer. Every three make a triangle.
+#[derive(Default)]
+pub struct Vertices {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub colors: Vec<[f32; 4]>,
+}
+
+pub struct Particles {
+    particles: Vec<Particle>,
+    random: u32,
+}
+
+impl Default for Particles {
+    fn default() -> Self {
+        Self {
+            particles: Vec::new(),
+            random: 0x9E37_79B9,
+        }
+    }
+}
+
+impl Particles {
+    /// A random number between `lo` and `hi`.
+    fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        lo + (hi - lo) * (self.random >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// A random point in a ball of radius 1.
+    fn in_ball(&mut self) -> Vec3 {
+        let angle = self.range(0.0, TAU);
+        let y = self.range(-1.0, 1.0);
+        let flat = (1.0 - y * y).sqrt();
+        let radius = self.range(0.0, 1.0).cbrt();
+        Vec3::new(flat * angle.cos(), y, flat * angle.sin()) * radius
+    }
+
+    fn count(&self, dust: bool) -> usize {
+        self.particles
+            .iter()
+            .filter(|p| matches!(p.kind, Kind::Dust { .. }) == dust)
+            .count()
+    }
+
+    fn add_shards(
+        &mut self,
+        count: usize,
+        color: Vec3,
+        mut place: impl FnMut(&mut Self) -> (Vec3, Vec3),
+    ) {
+        for _ in 0..count.min(MAX_SHARDS.saturating_sub(self.count(false))) {
+            let (position, velocity) = place(self);
+            let size = self.range(0.25, 0.8);
+            let start = self.range(0.0, TAU);
+            let shape = [0.0, 1.0, 2.0].map(|corner| {
+                let angle = start + (corner + self.range(-0.25, 0.25)) * TAU / 3.0;
+                Vec3::new(angle.cos(), 0.0, angle.sin()) * size * self.range(0.5, 1.0)
+            });
+            let turn = self.in_ball() * 3.0;
+            let spin = self.in_ball() * 14.0;
+            let life = self.range(3.0, 6.0);
+            self.particles.push(Particle {
+                kind: Kind::Shard {
+                    rotation: Quat::from_scaled_axis(turn),
+                    spin,
+                    shape,
+                    landed: false,
+                },
+                position,
+                velocity,
+                color,
+                size,
+                age: 0.0,
+                life,
+            });
+        }
+    }
+
+    fn add_dust(
+        &mut self,
+        count: usize,
+        size: f32,
+        mut place: impl FnMut(&mut Self) -> (Vec3, Vec3),
+    ) {
+        for _ in 0..count.min(MAX_DUST.saturating_sub(self.count(true))) {
+            let (position, velocity) = place(self);
+            let size = size * self.range(0.7, 1.3);
+            let shade = self.range(0.85, 1.15);
+            let life = self.range(2.0, 4.5);
+            let kind = Kind::Dust {
+                growth: size * self.range(0.5, 0.9),
+                seed: self.range(0.0, 60.0).floor(),
+                opacity: self.range(0.35, 0.6),
+            };
+            self.particles.push(Particle {
+                kind,
+                position,
+                velocity,
+                color: DUST_COLOR * shade,
+                size,
+                age: 0.0,
+                life,
+            });
+        }
+    }
+
+    /// Starts the particles for something that happened. `glass` is the tower's tint.
+    pub fn burst(&mut self, effect: &Effect, glass: Vec3) {
+        match *effect {
+            Effect::Glass {
+                point,
+                out,
+                radius,
+                speed,
+                ..
+            } => {
+                let (t1, t2) = out.any_orthonormal_pair();
+                self.add_shards(70, glass, |s| {
+                    let spread = s.in_ball();
+                    let side = (t1 * spread.x + t2 * spread.z) * radius;
+                    let burst = out * s.range(0.15, 1.0) * speed + side * speed * 0.12;
+                    (point + side + out * 0.4, burst + s.in_ball() * 3.0)
+                });
+                self.add_dust(6, 2.0, |s| {
+                    let side = s.in_ball() * radius * 0.7;
+                    (point + side + out, out * s.range(0.1, 0.4) * speed + side)
+                });
+            }
+            Effect::Crack {
+                point,
+                normal,
+                reach,
+                ..
+            } => {
+                let (t1, t2) = normal.any_orthonormal_pair();
+                let along = |s: &mut Self| {
+                    let angle = s.range(0.0, TAU);
+                    (t1 * angle.cos() + t2 * angle.sin()) * reach
+                };
+                self.add_shards(60, glass, |s| {
+                    let away = along(s);
+                    (point + away, away * s.range(0.3, 1.2) + s.in_ball() * 6.0)
+                });
+                self.add_dust(18, 2.5, |s| {
+                    let away = along(s) * s.range(0.4, 1.0);
+                    (point + away, away * s.range(0.3, 0.9) + s.in_ball() * 2.0)
+                });
+            }
+            Effect::Slam {
+                point,
+                normal,
+                speed,
+                ..
+            } => {
+                let (t1, t2) = normal.any_orthonormal_pair();
+                let strength = (speed / 20.0).min(1.5);
+                self.add_dust((3.0 + 5.0 * strength) as usize, 2.0 + 2.0 * strength, |s| {
+                    // Rolls outwards along the surface that was hit.
+                    let angle = s.range(0.0, TAU);
+                    let away = t1 * angle.cos() + t2 * angle.sin();
+                    let velocity =
+                        away * s.range(4.0, 14.0) * strength + normal * s.range(0.5, 3.0);
+                    (point + away * s.range(0.0, 3.0) + normal, velocity)
+                });
+                self.add_shards((14.0 * strength) as usize, glass, |s| {
+                    let velocity = (s.in_ball() + normal) * speed * 0.4;
+                    (point + normal * 0.5 + s.in_ball(), velocity)
+                });
+            }
+        }
+    }
+
+    pub fn step(&mut self, dt: f32, world: &World) {
+        self.particles.retain_mut(|p| {
+            p.age += dt;
+            match &mut p.kind {
+                Kind::Shard {
+                    rotation,
+                    spin,
+                    landed,
+                    ..
+                } if !*landed => {
+                    p.velocity += GRAVITY * dt;
+                    p.velocity *= 1.0 - 0.25 * dt;
+                    p.position += p.velocity * dt;
+                    *rotation = (Quat::from_scaled_axis(*spin * dt) * *rotation).normalize();
+                    if let Some((depth, normal)) = world.surface_at(p.position) {
+                        p.position += normal * depth;
+                        let into = p.velocity.dot(normal);
+                        if into < 0.0 {
+                            // Bounces a little and loses some sideways speed.
+                            p.velocity = (p.velocity - normal * into) * 0.6 - normal * into * 0.3;
+                            *spin *= 0.6;
+                        }
+                        if normal.y > 0.7 && p.velocity.length() < 1.0 {
+                            *landed = true;
+                            // Come to rest lying flat.
+                            *rotation = Quat::from_rotation_arc(Vec3::Y, normal);
+                            p.position += normal * 0.05;
+                        }
+                    }
+                }
+                Kind::Shard { .. } => {}
+                Kind::Dust { growth, .. } => {
+                    p.velocity *= (1.0 - 1.6 * dt).max(0.0);
+                    p.velocity.y += 0.25 * dt;
+                    p.position += p.velocity * dt;
+                    p.position.y = p.position.y.max(p.size * 0.3);
+                    p.size += *growth * dt;
+                }
+            }
+            p.age < p.life
+        });
+    }
+
+    /// Builds triangles for all particles, with dust turned to face the camera.
+    pub fn vertices(&self, eye: Vec3, facing: Mat3) -> Vertices {
+        let mut out = Vertices::default();
+        let mut push = |position: Vec3, normal: Vec3, uv: Vec2, color: Vec3, alpha: f32| {
+            out.positions.push(position.to_array());
+            out.normals.push(normal.to_array());
+            out.uvs.push(uv.to_array());
+            out.colors.push(color.extend(alpha).to_array());
+        };
+        let mut dust = Vec::new();
+        for p in &self.particles {
+            match &p.kind {
+                Kind::Shard {
+                    rotation, shape, ..
+                } => {
+                    // Shrinks away in its last second.
+                    let scale = (p.life - p.age).min(1.0);
+                    let normal = *rotation * Vec3::Y;
+                    for corner in shape {
+                        let corner = p.position + *rotation * *corner * scale;
+                        // A negative uv tells the shader that this is glass.
+                        push(corner, normal, Vec2::NEG_ONE, p.color, 1.0);
+                    }
+                }
+                Kind::Dust { seed, opacity, .. } => {
+                    dust.push((p.position.distance_squared(eye), p, *seed, *opacity));
+                }
+            }
+        }
+
+        // See-through things have to be drawn from back to front.
+        dust.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (distance_squared, p, seed, opacity) in dust {
+            let left = 1.0 - p.age / p.life;
+            // Thins out close to the camera, where it would fill the screen.
+            let near = (distance_squared.sqrt() / (p.size * 2.0) - 0.5).clamp(0.0, 1.0);
+            let alpha = opacity * left * (p.age * 8.0).min(1.0) * near;
+            for (x, y) in [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)] {
+                let (x, y) = (x as f32, y as f32);
+                let corner = p.position + (facing.x_axis * x + facing.y_axis * y) * p.size;
+                // The whole part of u is the seed. The rest runs from 0.1 to 0.9 across the puff.
+                let uv = Vec2::new(seed + 0.5 + 0.4 * x, 0.5 + 0.4 * y);
+                push(corner, facing.z_axis, uv, p.color, alpha);
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glass(point: Vec3, out: Vec3) -> Effect {
+        Effect::Glass {
+            tower: 0,
+            point,
+            out,
+            radius: 3.0,
+            speed: 25.0,
+        }
+    }
+
+    #[test]
+    fn shards_land_on_the_ground_and_disappear() {
+        let mut particles = Particles::default();
+        let world = World::default();
+        particles.burst(&glass(Vec3::new(0.0, 20.0, 0.0), Vec3::Z), Vec3::ONE);
+        assert!(particles.count(false) > 0 && particles.count(true) > 0);
+        for _ in 0..7 * 60 {
+            particles.step(1.0 / 60.0, &world);
+            for p in &particles.particles {
+                assert!(p.position.is_finite() && p.position.y > -1e-3);
+            }
+        }
+        assert!(particles.particles.is_empty());
+    }
+
+    #[test]
+    fn shards_bounce_off_towers() {
+        let mut particles = Particles::default();
+        let mut world = World::default();
+        world.add_tower(0.0, 0.0, Vec3::new(40.0, 60.0, 10.0), 0.0);
+        // Thrown straight at the wall.
+        particles.burst(&glass(Vec3::new(0.0, 40.0, 15.0), Vec3::NEG_Z), Vec3::ONE);
+        for _ in 0..120 {
+            particles.step(1.0 / 60.0, &world);
+        }
+        let through = particles
+            .particles
+            .iter()
+            .filter(|p| matches!(p.kind, Kind::Shard { .. }) && p.position.z < 4.9)
+            .count();
+        assert_eq!(through, 0);
+    }
+
+    #[test]
+    fn the_number_of_particles_is_limited() {
+        let mut particles = Particles::default();
+        for _ in 0..200 {
+            particles.burst(&glass(Vec3::Y * 50.0, Vec3::Z), Vec3::ONE);
+        }
+        assert_eq!(particles.count(false), MAX_SHARDS);
+        assert_eq!(particles.count(true), MAX_DUST);
+        let vertices = particles.vertices(Vec3::ZERO, Mat3::IDENTITY);
+        assert_eq!(vertices.positions.len(), MAX_SHARDS * 3 + MAX_DUST * 6);
+    }
+}

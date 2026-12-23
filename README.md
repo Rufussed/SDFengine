@@ -16,7 +16,13 @@ Play it at https://rufussed.github.io/SDFengine/ (built for phones, also works w
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
-| `src/main.rs` | The scene, camera and touch controls. |
+| `src/city.rs` | Where the towers stand, and keeping what is on screen in step with the physics. |
+| `src/shots.rs` | The balls you fire. |
+| `src/camera.rs` | The flying camera, and telling taps from drags. |
+| `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
+| `src/particles.rs` | How glass shards and dust move. |
+| `src/effects.rs`, `src/particle.wesl` | Draws those particles as one mesh. |
+| `src/main.rs` | Puts the parts together. |
 | `src/steer.rs`, `index.html` | The on-screen move buttons, which are part of the web page. |
 
 The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Cut surfaces show coarse grey noise.
@@ -29,7 +35,9 @@ The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/klo
 
 Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `src/physics.rs`.
 
-Things worth tuning are constants at the top of each file, such as `BALL_RADIUS`, `BALL_SPEED`, `TOWERS` and `PIVOT_DISTANCE` in `src/main.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
+The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU because WebGL2 has no compute shaders. Particles bounce off the same grids as everything else.
+
+Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `TOWERS` in `src/city.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 
 ## Building
 

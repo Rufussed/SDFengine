@@ -33,6 +33,8 @@ const CRACK_PAUSE: f32 = 0.3;
 /// only the hardest hits in a step count.
 const MAX_BODIES: usize = 40;
 const MAX_CRACKS_PER_STEP: usize = 2;
+/// Hits faster than this raise dust.
+const DUST_SPEED: f32 = 4.0;
 const SLEEP_SPEED: f32 = 0.12;
 const SLEEP_SPIN: f32 = 0.01;
 const SLEEP_DELAY: f32 = 1.0;
@@ -128,6 +130,29 @@ impl Body {
         (at - start > MIN_STUB && end - at > MIN_STUB).then_some((point, normal))
     }
 
+    /// The glass broken by a shot: where it goes in and out, unless there already is a hole.
+    fn broken_glass(&self, shot: &Shot, start: Vec3, remaining: f32) -> Vec<Effect> {
+        let Some((near, far)) = self.path_overlap(start, shot.dir, 0.0) else {
+            return Vec::new();
+        };
+        // Less glass sprays back at the shooter than out of the far side.
+        [(near, 1.0, 14.0), (far.min(remaining), -1.0, 30.0)]
+            .into_iter()
+            .filter_map(|(at, inwards, speed)| {
+                let point = start + shot.dir * at;
+                let inside = self.to_local(point + shot.dir * inwards * 0.5);
+                self.piece.penetration(inside)?;
+                Some(Effect::Glass {
+                    tower: self.tower,
+                    point,
+                    out: -shot.dir * inwards,
+                    radius: shot.radius,
+                    speed,
+                })
+            })
+            .collect()
+    }
+
     /// Where a ball of the given radius, flying from `origin` along `dir`, touches this body's box:
     /// the distances along the path at which contact starts and ends.
     fn path_overlap(&self, origin: Vec3, dir: Vec3, radius: f32) -> Option<(f32, f32)> {
@@ -182,6 +207,35 @@ impl Shot {
     }
 }
 
+/// Something worth showing. The simulation itself doesn't use these.
+pub enum Effect {
+    /// The ball broke through a glass wall.
+    Glass {
+        tower: u32,
+        point: Vec3,
+        /// Direction the shards fly.
+        out: Vec3,
+        radius: f32,
+        speed: f32,
+    },
+    /// A piece broke in two.
+    Crack {
+        tower: u32,
+        point: Vec3,
+        /// Direction across the crack.
+        normal: Vec3,
+        /// Distance from the middle of the crack to the outside of the piece.
+        reach: f32,
+    },
+    /// Two things hit each other hard.
+    Slam {
+        tower: u32,
+        point: Vec3,
+        normal: Vec3,
+        speed: f32,
+    },
+}
+
 /// Where and how a body is about to crack.
 struct Crack {
     body: u32,
@@ -215,6 +269,8 @@ struct Row {
 #[derive(Default)]
 pub struct World {
     pub bodies: Vec<Body>,
+    /// What happened since this list was last emptied.
+    pub effects: Vec<Effect>,
     next_id: u32,
 }
 
@@ -274,6 +330,8 @@ impl World {
                     let from = start + shot.dir * enter;
                     let to = start + shot.dir * exit.min(remaining);
                     shot.cut.push(body.id);
+                    self.effects
+                        .extend(body.broken_glass(shot, start, remaining));
                     let replaced = self.carve(i, from, to, shot.radius, &mut shot.cut);
                     if !replaced {
                         i += 1;
@@ -304,8 +362,16 @@ impl World {
         let mut old = self.bodies.swap_remove(index);
         let upright = (old.rotation * Vec3::Y).y > 0.98 && old.spin.length() < 0.05;
         let grounded = old.bounds().0.y < 0.5;
-        if upright && grounded {
-            old.piece.snap_weak_layer();
+        if upright
+            && grounded
+            && let Some(point) = old.piece.snap_weak_layer()
+        {
+            self.effects.push(Effect::Crack {
+                tower: old.tower,
+                point: old.to_world(point),
+                normal: old.rotation * Vec3::Y,
+                reach: old.piece.size().x.min(old.piece.size().z) * 0.5,
+            });
         }
         let chunks = old.piece.clone().split();
         self.replace(old, chunks, ids);
@@ -349,19 +415,32 @@ impl World {
         }
     }
 
+    /// How fast the two sides of a contact are moving into each other.
+    fn closing_speed(&self, c: &Contact) -> f32 {
+        let other =
+            c.b.map_or(Vec3::ZERO, |b| self.bodies[b].velocity_at(c.point));
+        (other - self.bodies[c.a].velocity_at(c.point)).dot(c.normal)
+    }
+
+    /// If a point is inside something solid: how deep, and the way out. Includes the ground.
+    pub fn surface_at(&self, point: Vec3) -> Option<(f32, Vec3)> {
+        if point.y < 0.0 {
+            return Some((-point.y, Vec3::Y));
+        }
+        self.bodies.iter().find_map(|body| {
+            let (depth, normal) = body.piece.penetration(body.to_local(point))?;
+            Some((depth, body.rotation * normal))
+        })
+    }
+
     /// Finds the bodies that are being hit hard enough to crack, hardest hits first.
     fn find_cracks(&self, contacts: &[Contact]) -> Vec<Crack> {
         let mut cracks: Vec<Crack> = Vec::new();
         // Contacts between the same two bodies are next to each other in the list.
         for hits in contacts.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b)) {
-            let closing = |c: &Contact| {
-                let other =
-                    c.b.map_or(Vec3::ZERO, |b| self.bodies[b].velocity_at(c.point));
-                (other - self.bodies[c.a].velocity_at(c.point)).dot(c.normal)
-            };
             let hits: Vec<(&Contact, f32)> = hits
                 .iter()
-                .map(|c| (c, closing(c)))
+                .map(|c| (c, self.closing_speed(c)))
                 .filter(|(_, speed)| *speed > CRACK_SPEED)
                 .collect();
             let Some(&(hardest, speed)) = hits.iter().max_by(|x, y| x.1.total_cmp(&y.1)) else {
@@ -396,6 +475,18 @@ impl World {
         }
 
         let mut contacts = self.find_contacts();
+        for c in &contacts {
+            let speed = self.closing_speed(c);
+            if speed > DUST_SPEED {
+                self.effects.push(Effect::Slam {
+                    tower: self.bodies[c.a].tower,
+                    point: c.point,
+                    normal: c.normal,
+                    speed,
+                });
+            }
+        }
+
         let mut cracked = false;
         for crack in self.find_cracks(&contacts) {
             if self.bodies.len() >= MAX_BODIES {
@@ -411,6 +502,16 @@ impl World {
             let point = old.to_local(crack.point);
             let normal = old.rotation.inverse() * crack.normal;
             let chunks = old.piece.clone().crack(point, normal);
+            // The hit was on the surface. The middle of the crack is level with the piece's own.
+            let to_crack = (crack.point - old.position).dot(crack.normal);
+            let size = old.piece.size();
+            let middle_side = size.element_sum() - size.min_element() - size.max_element();
+            self.effects.push(Effect::Crack {
+                tower: old.tower,
+                point: old.position + crack.normal * to_crack,
+                normal: crack.normal,
+                reach: middle_side * 0.5,
+            });
             self.replace(old, chunks, &mut Vec::new());
             cracked = true;
         }
@@ -694,6 +795,11 @@ mod tests {
         assert!(mass(0) < before[0] - 200.0);
         assert!(mass(1) < before[1] - 200.0);
         assert_eq!(mass(2), before[2]);
+        let glass = |e: &&Effect| matches!(e, Effect::Glass { .. });
+        assert_eq!(world.effects.iter().filter(glass).count(), 4);
+        // Nothing is left to break the second time.
+        shoot(&mut world, Vec3::new(0.0, 30.0, 80.0), Vec3::NEG_Z);
+        assert_eq!(world.effects.iter().filter(glass).count(), 4);
     }
 
     #[test]
@@ -732,6 +838,9 @@ mod tests {
         let beams: Vec<_> = world.bodies.iter().filter(|b| b.tower == 1).collect();
         assert!(beams.len() >= 2, "{} pieces", beams.len());
         assert!(beams.iter().all(|b| b.piece.size().x < 30.0));
+        let has = |wanted: fn(&Effect) -> bool| world.effects.iter().any(wanted);
+        assert!(has(|e| matches!(e, Effect::Crack { .. })));
+        assert!(has(|e| matches!(e, Effect::Slam { .. })));
     }
 
     #[test]

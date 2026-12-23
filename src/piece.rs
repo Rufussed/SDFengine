@@ -200,8 +200,9 @@ impl Piece {
     }
 
     /// For a tower standing upright: finds the horizontal cross-section under the most stress, and
-    /// if that is more than the material can take, removes that one layer of nodes and returns true.
-    pub fn snap_weak_layer(&mut self) -> bool {
+    /// if that is more than the material can take, removes that one layer of nodes
+    /// and returns its middle.
+    pub fn snap_weak_layer(&mut self) -> Option<Vec3> {
         const DIRECTIONS: usize = 16;
         let directions: [Vec2; DIRECTIONS] = std::array::from_fn(|i| {
             Vec2::from_angle(i as f32 / DIRECTIONS as f32 * std::f32::consts::TAU)
@@ -248,7 +249,7 @@ impl Piece {
 
         let mut above = 0.0;
         let mut moment = Vec2::ZERO;
-        let mut worst: Option<(f32, usize)> = None;
+        let mut worst: Option<(f32, usize, Vec2)> = None;
         for (y, layer) in layers.iter().enumerate().rev() {
             if above > MIN_VOLUME && layer.volume > 0.0 && y > 0 {
                 // Beam theory: weight W, centred a distance e from the middle of a section with
@@ -275,16 +276,14 @@ impl Piece {
                     .unwrap_or(0);
                 let reach = layer.extent[nearest] - centre.dot(directions[nearest]);
                 let stress = above * CELL * (1.0 / layer.volume + slope.length() * reach);
-                if stress > MAX_LOAD && worst.is_none_or(|(s, _)| stress > s) {
-                    worst = Some((stress, y));
+                if stress > MAX_LOAD && worst.is_none_or(|(s, ..)| stress > s) {
+                    worst = Some((stress, y, centre));
                 }
             }
             above += layer.volume;
             moment += layer.moment;
         }
-        let Some((_, y)) = worst else {
-            return false;
-        };
+        let (_, y, centre) = worst?;
         // Subtract a thin slab, keeping true distances around it.
         let (nx, ny) = (self.dims.x as usize, self.dims.y as usize);
         for (row, distances) in self.grid.chunks_exact_mut(nx).enumerate() {
@@ -293,7 +292,8 @@ impl Piece {
                 *d = d.max(slab);
             }
         }
-        true
+        let height = self.min.y + y as f32 * CELL;
+        Some(Vec3::new(centre.x, height, centre.y))
     }
 
     /// Breaks the piece in two along a slightly jagged plane. Results are as for [`Self::split`].
@@ -621,7 +621,7 @@ mod tests {
     fn one_central_hole_leaves_the_tower_standing() {
         let mut piece = tower();
         shoot(&mut piece, 0.0, 0.0);
-        assert!(!piece.snap_weak_layer());
+        assert!(piece.snap_weak_layer().is_none());
         assert_eq!(piece.split().len(), 1);
     }
 
@@ -629,7 +629,7 @@ mod tests {
     fn losing_almost_half_is_survivable() {
         let mut piece = Piece::cuboid(Vec3::new(14.0, 70.0, 14.0));
         shoot(&mut piece, -4.6, -6.0);
-        assert!(!piece.snap_weak_layer());
+        assert!(piece.snap_weak_layer().is_none());
     }
 
     #[test]
@@ -637,7 +637,7 @@ mod tests {
         let mut piece = tower();
         shoot(&mut piece, -4.0, 0.0);
         shoot(&mut piece, 0.5, 0.0);
-        assert!(piece.snap_weak_layer());
+        assert!(piece.snap_weak_layer().is_some());
         let chunks = piece.split();
         assert_eq!(chunks.len(), 2);
         let mut heights: Vec<f32> = chunks.iter().map(|c| c.1.y).collect();
@@ -660,7 +660,7 @@ mod tests {
         shoot(&mut piece, 6.3, 0.0);
         shoot(&mut piece, -0.4, 0.0);
         assert!(piece.penetration(Vec3::new(2.95, 0.0, 0.0)).is_some());
-        assert!(piece.snap_weak_layer());
+        assert!(piece.snap_weak_layer().is_some());
     }
 
     #[test]
