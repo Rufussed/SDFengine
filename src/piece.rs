@@ -12,7 +12,7 @@ pub const BAND: f32 = 4.0;
 /// Severed bits smaller than this many cubic metres are discarded as dust.
 const MIN_VOLUME: f32 = 8.0;
 /// Strength of the material, as the height in metres of a column that would crush its own base.
-const MAX_LOAD: f32 = 250.0;
+const MAX_LOAD: f32 = 350.0;
 /// Collision points are spread out at one per block of this many nodes per side.
 const SHELL_BLOCK: u32 = 4;
 
@@ -572,6 +572,13 @@ mod tests {
     }
 
     #[test]
+    fn losing_almost_half_is_survivable() {
+        let mut piece = Piece::cuboid(Vec3::new(14.0, 70.0, 14.0));
+        shoot(&mut piece, -4.6, -6.0);
+        assert!(!piece.snap_weak_layer());
+    }
+
+    #[test]
     fn undercutting_one_side_snaps_the_tower_in_two() {
         let mut piece = tower();
         shoot(&mut piece, -4.0, 0.0);
@@ -588,9 +595,9 @@ mod tests {
     fn a_sliver_cannot_hold_up_a_tower() {
         let mut piece = Piece::cuboid(Vec3::new(12.0, 70.0, 12.0));
         // Leaves one side standing, plus a pillar under a metre thick between the holes.
-        shoot(&mut piece, 5.1, 0.0);
-        shoot(&mut piece, -1.6, 0.0);
-        assert!(piece.penetration(Vec3::new(1.75, 0.0, 0.0)).is_some());
+        shoot(&mut piece, 6.3, 0.0);
+        shoot(&mut piece, -0.4, 0.0);
+        assert!(piece.penetration(Vec3::new(2.95, 0.0, 0.0)).is_some());
         assert!(piece.snap_weak_layer());
     }
 
