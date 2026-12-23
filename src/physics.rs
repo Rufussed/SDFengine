@@ -1,0 +1,576 @@
+//! Rigid bodies whose colliders are the carved grids themselves.
+//!
+//! Contacts come from testing each piece's surface points against the ground plane and against the
+//! other pieces' distance grids. A sequential impulse solver then resolves them.
+
+use crate::piece::Piece;
+use bevy::math::{Mat3, Quat, Vec3};
+
+const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+const FRICTION: f32 = 0.6;
+const ITERATIONS: usize = 16;
+/// Overlap that is left alone, so resting contacts persist from step to step.
+const SLOP: f32 = 0.02;
+/// Fraction of the remaining overlap pushed out each step, and the fastest it may push.
+const PUSH_OUT: f32 = 0.15;
+const MAX_PUSH_SPEED: f32 = 3.0;
+/// Ground contacts are created this far ahead of touching.
+const GROUND_MARGIN: f32 = 0.1;
+/// Approach speed that knocks a sleeping body awake.
+const WAKE_SPEED: f32 = 1.0;
+const SLEEP_SPEED: f32 = 0.12;
+const SLEEP_SPIN: f32 = 0.01;
+const SLEEP_DELAY: f32 = 1.0;
+
+pub struct Body {
+    pub id: u32,
+    /// Bumped whenever the shape changes, so the renderer knows to upload it again.
+    pub version: u32,
+    /// Which original tower this came from.
+    pub tower: u32,
+    pub piece: Piece,
+    /// World position of the centre of mass.
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub velocity: Vec3,
+    pub spin: Vec3,
+    pub asleep: bool,
+    still_for: f32,
+    last_spin: f32,
+}
+
+impl Body {
+    pub fn to_local(&self, p: Vec3) -> Vec3 {
+        self.rotation.inverse() * (p - self.position)
+    }
+
+    fn to_world(&self, p: Vec3) -> Vec3 {
+        self.position + self.rotation * p
+    }
+
+    fn velocity_at(&self, p: Vec3) -> Vec3 {
+        self.velocity + self.spin.cross(p - self.position)
+    }
+
+    fn wake(&mut self) {
+        self.asleep = false;
+        self.still_for = 0.0;
+    }
+
+    /// World-space bounds.
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let centre = self.to_world(self.piece.box_centre());
+        let axes = Mat3::from_quat(self.rotation).abs();
+        let half = axes * (self.piece.size() * 0.5);
+        (centre - half, centre + half)
+    }
+
+    /// Where a ball of the given radius, flying from `origin` along `dir`, touches this body's box:
+    /// the distances along the path at which contact starts and ends.
+    fn path_overlap(&self, origin: Vec3, dir: Vec3, radius: f32) -> Option<(f32, f32)> {
+        let o = self.to_local(origin) - self.piece.box_centre();
+        let d = self.rotation.inverse() * dir;
+        let half = self.piece.size() * 0.5 + radius;
+        let (mut enter, mut exit) = (f32::NEG_INFINITY, f32::INFINITY);
+        for axis in 0..3 {
+            if d[axis].abs() < 1e-6 {
+                if o[axis].abs() > half[axis] {
+                    return None;
+                }
+                continue;
+            }
+            let t = [-half[axis], half[axis]].map(|side| (side - o[axis]) / d[axis]);
+            enter = enter.max(t[0].min(t[1]));
+            exit = exit.min(t[0].max(t[1]));
+        }
+        (enter < exit && exit > 0.0).then_some((enter.max(0.0), exit))
+    }
+}
+
+/// A ball in flight. It cuts through whatever it meets and is never slowed down.
+pub struct Shot {
+    pub origin: Vec3,
+    pub dir: Vec3,
+    pub radius: f32,
+    pub range: f32,
+    pub travelled: f32,
+    /// Bodies this shot has already cut, so each gets a single cylinder.
+    cut: Vec<u32>,
+}
+
+impl Shot {
+    pub fn new(origin: Vec3, dir: Vec3, radius: f32, range: f32) -> Self {
+        Self {
+            origin,
+            dir,
+            radius,
+            range,
+            travelled: 0.0,
+            cut: Vec::new(),
+        }
+    }
+
+    pub fn position(&self) -> Vec3 {
+        self.origin + self.dir * self.travelled
+    }
+
+    pub fn finished(&self) -> bool {
+        self.travelled >= self.range
+    }
+}
+
+struct Contact {
+    a: usize,
+    /// `None` is the ground.
+    b: Option<usize>,
+    point: Vec3,
+    /// Points from b towards a.
+    normal: Vec3,
+    depth: f32,
+}
+
+/// A contact with everything the solver needs precomputed, along the normal and two tangents.
+struct Row {
+    a: usize,
+    b: Option<usize>,
+    arm_a: Vec3,
+    arm_b: Vec3,
+    axes: [Vec3; 3],
+    effective_mass: [f32; 3],
+    impulse: [f32; 3],
+    target_speed: f32,
+}
+
+#[derive(Default)]
+pub struct World {
+    pub bodies: Vec<Body>,
+    next_id: u32,
+}
+
+impl World {
+    /// Stands a solid tower on the ground.
+    pub fn add_tower(&mut self, x: f32, z: f32, size: Vec3, turn: f32) {
+        let piece = Piece::cuboid(size);
+        let position = Vec3::new(x, piece.size().y * 0.5, z);
+        self.add(Body {
+            id: 0,
+            version: 0,
+            tower: self.next_id,
+            piece,
+            position,
+            rotation: Quat::from_rotation_y(turn),
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            asleep: true,
+            still_for: 0.0,
+            last_spin: 0.0,
+        });
+    }
+
+    fn add(&mut self, mut body: Body) -> u32 {
+        body.id = self.next_id;
+        self.next_id += 1;
+        self.bodies.push(body);
+        self.next_id - 1
+    }
+
+    /// Moves a shot forward, cutting one cylinder out of each body it reaches.
+    pub fn advance_shot(&mut self, shot: &mut Shot, distance: f32) {
+        let start = shot.position();
+        let distance = distance.min(shot.range - shot.travelled);
+        let remaining = shot.range - shot.travelled;
+        let mut i = 0;
+        while i < self.bodies.len() {
+            let body = &self.bodies[i];
+            let overlap = body.path_overlap(start, shot.dir, shot.radius);
+            match overlap {
+                Some((enter, exit)) if enter <= distance && !shot.cut.contains(&body.id) => {
+                    let from = start + shot.dir * enter;
+                    let to = start + shot.dir * exit.min(remaining);
+                    shot.cut.push(body.id);
+                    let replaced = self.carve(i, from, to, shot.radius, &mut shot.cut);
+                    if !replaced {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        shot.travelled += distance;
+    }
+
+    /// Cuts a cylinder out of one body and breaks it up if that severed it. The ids of the
+    /// resulting bodies are added to `ids`. Returns whether the body at `index` was replaced.
+    fn carve(
+        &mut self,
+        index: usize,
+        from: Vec3,
+        to: Vec3,
+        radius: f32,
+        ids: &mut Vec<u32>,
+    ) -> bool {
+        let body = &mut self.bodies[index];
+        let (from, to) = (body.to_local(from), body.to_local(to));
+        if !body.piece.carve_cylinder(from, to, radius) {
+            return false;
+        }
+
+        // Anything leaning on this body may have just lost its support.
+        let (lo, hi) = body.bounds();
+        for other in &mut self.bodies {
+            let (other_lo, other_hi) = other.bounds();
+            if (lo - 0.5).cmple(other_hi).all() && (hi + 0.5).cmpge(other_lo).all() {
+                other.wake();
+            }
+        }
+
+        let mut old = self.bodies.swap_remove(index);
+        let upright = (old.rotation * Vec3::Y).y > 0.98 && old.spin.length() < 0.05;
+        let grounded = old.bounds().0.y < 0.5;
+        if upright && grounded {
+            old.piece.snap_weak_layer();
+        }
+        let (rotation, spin) = (old.rotation, old.spin);
+        let (position, velocity) = (old.position, old.velocity);
+        let mut chunks = old.piece.split();
+        chunks.sort_by(|a, b| b.0.mass.total_cmp(&a.0.mass));
+        for (n, (piece, com)) in chunks.into_iter().enumerate() {
+            let offset = rotation * com;
+            let body = Body {
+                id: old.id,
+                version: old.version + 1,
+                tower: old.tower,
+                piece,
+                position: position + offset,
+                rotation,
+                velocity: velocity + spin.cross(offset),
+                spin,
+                asleep: false,
+                still_for: 0.0,
+                last_spin: 0.0,
+            };
+            if n == 0 {
+                // The biggest chunk carries on as the original body.
+                self.bodies.push(body);
+            } else {
+                ids.push(self.add(body));
+            }
+        }
+        true
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        for body in self.bodies.iter_mut().filter(|b| !b.asleep) {
+            body.velocity += GRAVITY * dt;
+        }
+
+        let contacts = self.find_contacts();
+        for c in &contacts {
+            let Some(b) = c.b else { continue };
+            let approach =
+                self.bodies[b].velocity_at(c.point) - self.bodies[c.a].velocity_at(c.point);
+            if approach.dot(c.normal) > WAKE_SPEED {
+                for i in [c.a, b] {
+                    if self.bodies[i].asleep {
+                        self.bodies[i].wake();
+                    }
+                }
+            }
+        }
+        self.solve(&contacts, dt);
+
+        for body in self.bodies.iter_mut().filter(|b| !b.asleep) {
+            body.position += body.velocity * dt;
+            body.rotation = (Quat::from_scaled_axis(body.spin * dt) * body.rotation).normalize();
+
+            // A tower balanced at the start of its fall is slow, but its spin keeps growing.
+            let spin = body.spin.length();
+            let settling = spin <= body.last_spin + 1e-5 || spin < 3e-3;
+            body.last_spin = spin;
+            if body.velocity.length() < SLEEP_SPEED && spin < SLEEP_SPIN && settling {
+                body.still_for += dt;
+                if body.still_for > SLEEP_DELAY {
+                    body.asleep = true;
+                    body.velocity = Vec3::ZERO;
+                    body.spin = Vec3::ZERO;
+                }
+            } else {
+                body.still_for = 0.0;
+            }
+        }
+    }
+
+    fn find_contacts(&self) -> Vec<Contact> {
+        let mut contacts = Vec::new();
+        let mut found = Vec::new();
+        let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
+        for (a, body) in self.bodies.iter().enumerate() {
+            if !body.asleep && bounds[a].0.y < GROUND_MARGIN {
+                found.extend(body.piece.shell.iter().filter_map(|&p| {
+                    let point = body.to_world(p);
+                    (point.y < GROUND_MARGIN).then_some(Contact {
+                        a,
+                        b: None,
+                        point,
+                        normal: Vec3::Y,
+                        depth: -point.y,
+                    })
+                }));
+                keep_representative(&mut found, &mut contacts);
+            }
+            for (b, other) in self.bodies.iter().enumerate().skip(a + 1) {
+                let apart =
+                    bounds[a].0.cmpgt(bounds[b].1).any() || bounds[b].0.cmpgt(bounds[a].1).any();
+                if apart || (body.asleep && other.asleep) {
+                    continue;
+                }
+                self.shell_against(a, b, &mut found);
+                self.shell_against(b, a, &mut found);
+                keep_representative(&mut found, &mut contacts);
+            }
+        }
+        contacts
+    }
+
+    /// Tests the surface points of `a` against the solid of `b`.
+    fn shell_against(&self, a: usize, b: usize, found: &mut Vec<Contact>) {
+        let (body, other) = (&self.bodies[a], &self.bodies[b]);
+        let turn = other.rotation.inverse() * body.rotation;
+        let shift = other.to_local(body.position);
+        found.extend(body.piece.shell.iter().filter_map(|&p| {
+            let (depth, normal) = other.piece.penetration(shift + turn * p)?;
+            Some(Contact {
+                a,
+                b: Some(b),
+                point: body.to_world(p),
+                normal: other.rotation * normal,
+                depth,
+            })
+        }));
+    }
+
+    fn solve(&mut self, contacts: &[Contact], dt: f32) {
+        // Sleeping bodies act as immovable until something wakes them.
+        let inverse: Vec<(f32, Mat3)> = self
+            .bodies
+            .iter()
+            .map(|b| {
+                if b.asleep {
+                    return (0.0, Mat3::ZERO);
+                }
+                let turn = Mat3::from_quat(b.rotation);
+                (
+                    1.0 / b.piece.mass,
+                    turn * b.piece.inv_inertia * turn.transpose(),
+                )
+            })
+            .collect();
+
+        let mut rows: Vec<Row> = contacts
+            .iter()
+            .map(|c| {
+                let arm_a = c.point - self.bodies[c.a].position;
+                let arm_b =
+                    c.b.map_or(Vec3::ZERO, |b| c.point - self.bodies[b].position);
+                let (t1, t2) = c.normal.any_orthonormal_pair();
+                let axes = [c.normal, t1, t2];
+                let effective_mass = axes.map(|axis| {
+                    let term = |i: usize, arm: Vec3| {
+                        let (inv_mass, inv_inertia) = inverse[i];
+                        let lever = arm.cross(axis);
+                        inv_mass + lever.dot(inv_inertia * lever)
+                    };
+                    let total = term(c.a, arm_a) + c.b.map_or(0.0, |b| term(b, arm_b));
+                    if total > 0.0 { 1.0 / total } else { 0.0 }
+                });
+                let target_speed = if c.depth < 0.0 {
+                    // Not touching yet: allow just enough speed to close the gap.
+                    c.depth / dt
+                } else {
+                    ((c.depth - SLOP).max(0.0) * PUSH_OUT / dt).min(MAX_PUSH_SPEED)
+                };
+                Row {
+                    a: c.a,
+                    b: c.b,
+                    arm_a,
+                    arm_b,
+                    axes,
+                    effective_mass,
+                    impulse: [0.0; 3],
+                    target_speed,
+                }
+            })
+            .collect();
+
+        for _ in 0..ITERATIONS {
+            for row in &mut rows {
+                for k in 0..3 {
+                    let axis = row.axes[k];
+                    let speed_at = |i: usize, arm: Vec3| {
+                        let b = &self.bodies[i];
+                        (b.velocity + b.spin.cross(arm)).dot(axis)
+                    };
+                    let speed =
+                        speed_at(row.a, row.arm_a) - row.b.map_or(0.0, |b| speed_at(b, row.arm_b));
+                    let old = row.impulse[k];
+                    row.impulse[k] = if k == 0 {
+                        (old + (row.target_speed - speed) * row.effective_mass[0]).max(0.0)
+                    } else {
+                        let limit = FRICTION * row.impulse[0];
+                        (old - speed * row.effective_mass[k]).clamp(-limit, limit)
+                    };
+                    let push = axis * (row.impulse[k] - old);
+                    let mut apply = |i: usize, arm: Vec3, push: Vec3| {
+                        let (inv_mass, inv_inertia) = inverse[i];
+                        let b = &mut self.bodies[i];
+                        b.velocity += push * inv_mass;
+                        b.spin += inv_inertia * arm.cross(push);
+                    };
+                    apply(row.a, row.arm_a, push);
+                    if let Some(b) = row.b {
+                        apply(b, row.arm_b, -push);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Moves the contacts between one pair of bodies into `kept`, thinned to the ones that matter: the
+/// outermost in eight directions, which decide whether it balances, plus the deepest.
+fn keep_representative(found: &mut Vec<Contact>, kept: &mut Vec<Contact>) {
+    if found.len() > 9 {
+        let normal = found.iter().map(|c| c.normal).sum::<Vec3>();
+        let (t1, t2) = normal.normalize_or(Vec3::Y).any_orthonormal_pair();
+        let outermost = |dir: Vec3| {
+            (0..found.len())
+                .max_by(|&i, &j| found[i].point.dot(dir).total_cmp(&found[j].point.dot(dir)))
+        };
+        let mut picks: Vec<usize> = (0..8)
+            .filter_map(|k| {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4 + 0.3;
+                outermost(t1 * angle.cos() + t2 * angle.sin())
+            })
+            .chain((0..found.len()).max_by(|&i, &j| found[i].depth.total_cmp(&found[j].depth)))
+            .collect();
+        picks.sort_unstable();
+        picks.dedup();
+        for pick in picks.into_iter().rev() {
+            kept.push(found.swap_remove(pick));
+        }
+        found.clear();
+    } else {
+        kept.append(found);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn world() -> World {
+        let mut world = World::default();
+        world.add_tower(0.0, 0.0, Vec3::new(12.0, 60.0, 12.0), 0.3);
+        world
+    }
+
+    fn shoot(world: &mut World, origin: Vec3, dir: Vec3) {
+        let mut shot = Shot::new(origin, dir, 3.0, 1000.0);
+        while !shot.finished() {
+            world.advance_shot(&mut shot, 5.0);
+        }
+    }
+
+    fn run(world: &mut World, seconds: f32) {
+        for _ in 0..(seconds / DT) as usize {
+            world.step(DT);
+        }
+    }
+
+    fn top(world: &World) -> f32 {
+        world
+            .bodies
+            .iter()
+            .map(|b| b.bounds().1.y)
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn an_awake_tower_stands_still_and_falls_asleep() {
+        let mut world = world();
+        world.bodies[0].asleep = false;
+        run(&mut world, 5.0);
+        assert!(world.bodies[0].asleep);
+        assert!((top(&world) - 60.0).abs() < 0.1, "top {}", top(&world));
+    }
+
+    #[test]
+    fn a_hole_through_the_middle_does_not_topple_it() {
+        let mut world = world();
+        shoot(&mut world, Vec3::new(0.0, 15.0, 80.0), Vec3::NEG_Z);
+        assert!(!world.bodies[0].asleep, "the shot should have hit");
+        run(&mut world, 10.0);
+        assert_eq!(world.bodies.len(), 1);
+        assert!(top(&world) > 59.0, "top {}", top(&world));
+    }
+
+    #[test]
+    fn cutting_one_side_away_topples_it() {
+        let mut world = world();
+        for x in [-6.0, -1.5, 2.5] {
+            shoot(&mut world, Vec3::new(x, 15.0, 80.0), Vec3::NEG_Z);
+        }
+        assert_eq!(world.bodies.len(), 2);
+        run(&mut world, 20.0);
+        assert!(top(&world) < 35.0, "top {}", top(&world));
+        for body in &world.bodies {
+            assert!(body.bounds().0.y > -0.5, "sank to {}", body.bounds().0.y);
+            assert!(body.asleep, "speed {} spin {}", body.velocity, body.spin);
+        }
+    }
+
+    #[test]
+    fn one_shot_cuts_every_tower_in_its_path() {
+        let mut world = world();
+        world.add_tower(0.0, -40.0, Vec3::new(12.0, 60.0, 12.0), 0.0);
+        world.add_tower(40.0, 0.0, Vec3::new(12.0, 60.0, 12.0), 0.0);
+        let before: Vec<f32> = world.bodies.iter().map(|b| b.piece.mass).collect();
+        shoot(&mut world, Vec3::new(0.0, 30.0, 80.0), Vec3::NEG_Z);
+        let mass = |id: u32| world.bodies.iter().find(|b| b.id == id).unwrap().piece.mass;
+        assert!(mass(0) < before[0] - 200.0);
+        assert!(mass(1) < before[1] - 200.0);
+        assert_eq!(mass(2), before[2]);
+    }
+
+    #[test]
+    fn a_shot_stops_at_its_range() {
+        let mut world = world();
+        let mut shot = Shot::new(Vec3::new(0.0, 30.0, 80.0), Vec3::NEG_Z, 3.0, 80.0);
+        while !shot.finished() {
+            world.advance_shot(&mut shot, 5.0);
+        }
+        assert_eq!(shot.position(), Vec3::new(0.0, 30.0, 0.0));
+        let body = &world.bodies[0];
+        let solid = |z| {
+            body.piece
+                .penetration(body.to_local(Vec3::new(0.0, 30.0, z)))
+                .is_some()
+        };
+        assert!(!solid(3.0) && solid(-3.0));
+    }
+
+    #[test]
+    fn a_falling_tower_knocks_over_its_neighbour() {
+        let mut world = world();
+        world.add_tower(-22.0, 0.0, Vec3::new(8.0, 50.0, 8.0), 0.0);
+        for x in [-6.0, -1.5, 2.5] {
+            shoot(&mut world, Vec3::new(x, 15.0, 80.0), Vec3::NEG_Z);
+        }
+        run(&mut world, 25.0);
+        let neighbour = world.bodies.iter().find(|b| b.id == 1).unwrap();
+        let lean = (neighbour.rotation * Vec3::Y).y;
+        assert!(lean < 0.9, "still upright: {lean}");
+    }
+}

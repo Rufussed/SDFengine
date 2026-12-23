@@ -1,0 +1,6 @@
+[build]
+release = true
+public_url = "/SDFengine/"
+
+[tools]
+wasm_bindgen = "0.2.130"

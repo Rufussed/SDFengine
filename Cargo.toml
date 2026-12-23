@@ -1,0 +1,40 @@
+[package]
+name = "sdfengine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "std",
+    "async_executor",
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_light",
+    "bevy_log",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_window",
+    "bevy_winit",
+    "mouse",
+    "touch",
+    "webgl2",
+] }
+half = "2"
+
+# Only so the crate compiles and its tests run on a Linux desktop.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["x11"] }
+
+# Physics is unusably slow without optimisation, even in debug builds.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

@@ -1,0 +1,352 @@
+mod physics;
+mod piece;
+mod render;
+
+use bevy::{
+    asset::AssetMetaCheck,
+    camera::Exposure,
+    core_pipeline::tonemapping::Tonemapping,
+    input::touch::Touches,
+    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight},
+    platform::collections::HashMap,
+    prelude::*,
+    window::PrimaryWindow,
+};
+use physics::{Shot, World as Physics};
+use render::{PieceMaterial, PieceRenderPlugin, grid_image};
+
+const BALL_RADIUS: f32 = 3.0;
+const BALL_SPEED: f32 = 250.0;
+const BALL_RANGE: f32 = 1000.0;
+/// Distance from the camera to the point it turns around. At zero it turns on the spot, which lets
+/// the shot along its axis be aimed anywhere. Larger values orbit a point that far ahead.
+const PIVOT_DISTANCE: f32 = 0.0;
+/// A finger that moves less than this many pixels, for less than this many seconds, is a tap.
+const TAP_SLOP: f32 = 12.0;
+const TAP_TIME: f32 = 0.4;
+/// Radians turned by dragging across the full height of the screen.
+const TURN_PER_SCREEN: f32 = 1.6;
+const SKY: Color = Color::srgb(0.62, 0.76, 0.90);
+const SUN_POSITION: Vec3 = Vec3::new(60.0, 110.0, 80.0);
+
+/// x, z, width, height, depth and turn of each tower.
+const TOWERS: [[f32; 6]; 8] = [
+    [0.0, 0.0, 14.0, 70.0, 14.0, 0.1],
+    [-30.0, -8.0, 12.0, 52.0, 16.0, -0.2],
+    [28.0, -6.0, 16.0, 58.0, 12.0, 0.25],
+    [-14.0, -42.0, 16.0, 84.0, 16.0, 0.0],
+    [18.0, -46.0, 12.0, 74.0, 14.0, 0.5],
+    [-52.0, -40.0, 14.0, 64.0, 14.0, 0.3],
+    [54.0, -38.0, 14.0, 78.0, 14.0, -0.15],
+    [2.0, -84.0, 18.0, 96.0, 16.0, 0.2],
+];
+const TOWER_COLORS: [Color; 5] = [
+    Color::srgb(0.80, 0.82, 0.85),
+    Color::srgb(0.52, 0.64, 0.74),
+    Color::srgb(0.86, 0.78, 0.66),
+    Color::srgb(0.46, 0.58, 0.58),
+    Color::srgb(0.72, 0.66, 0.74),
+];
+
+#[derive(Resource, Default)]
+struct Simulation(Physics);
+
+/// The camera's rig: where it pivots, and which way it faces.
+#[derive(Component)]
+struct Pov {
+    pivot: Vec3,
+    yaw: f32,
+    pitch: f32,
+}
+
+impl Pov {
+    fn transform(&self) -> Transform {
+        let rotation = Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0);
+        let back = rotation * Vec3::Z * PIVOT_DISTANCE;
+        Transform::from_translation(self.pivot + back).with_rotation(rotation)
+    }
+}
+
+#[derive(Component)]
+struct Ball(Shot);
+
+#[derive(Resource)]
+struct BallLook(Handle<Mesh>, Handle<StandardMaterial>);
+
+#[derive(Message)]
+struct Fire;
+
+/// The finger or mouse press being followed.
+#[derive(Default)]
+struct Press {
+    /// Touch id, or `None` for the mouse.
+    pointer: Option<u64>,
+    active: bool,
+    last: Vec2,
+    moved: f32,
+    seconds: f32,
+}
+
+fn main() {
+    App::new()
+        .add_plugins((
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "SDFengine".into(),
+                        canvas: Some("#game".into()),
+                        fit_canvas_to_parent: true,
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(AssetPlugin {
+                    meta_check: AssetMetaCheck::Never,
+                    ..default()
+                }),
+            PieceRenderPlugin,
+        ))
+        .insert_resource(ClearColor(SKY))
+        .insert_resource(DirectionalLightShadowMap { size: 2048 })
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.75, 0.85, 1.0),
+            brightness: 0.45,
+            ..default()
+        })
+        .insert_resource(Time::<Fixed>::from_hz(60.0))
+        .init_resource::<Simulation>()
+        .add_message::<Fire>()
+        .add_systems(Startup, setup)
+        .add_systems(Update, (control, fire, draw_balls, draw_pieces).chain())
+        .add_systems(FixedUpdate, simulate)
+        .run();
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut simulation: ResMut<Simulation>,
+) {
+    for [x, z, width, height, depth, turn] in TOWERS {
+        simulation
+            .0
+            .add_tower(x, z, Vec3::new(width, height, depth), turn);
+    }
+
+    let pov = Pov {
+        pivot: Vec3::new(0.0, 32.0, 95.0),
+        yaw: 0.0,
+        pitch: -0.05,
+    };
+    commands.spawn((
+        Camera3d::default(),
+        Projection::from(PerspectiveProjection {
+            fov: 1.05,
+            far: 3000.0,
+            ..default()
+        }),
+        // Plain colours, matching what the piece shader writes.
+        Tonemapping::None,
+        Exposure { ev100: 0.0 },
+        Msaa::Off,
+        DistanceFog {
+            color: SKY,
+            falloff: FogFalloff::Linear {
+                start: 200.0,
+                end: 900.0,
+            },
+            ..default()
+        },
+        pov.transform(),
+        pov,
+    ));
+
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(1.0, 0.95, 0.85),
+            illuminance: 3.2,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            num_cascades: 1,
+            minimum_distance: 1.0,
+            maximum_distance: 320.0,
+            ..default()
+        }
+        .build(),
+        Transform::from_translation(SUN_POSITION).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(3000.0, 3000.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.50, 0.56, 0.48),
+            perceptual_roughness: 1.0,
+            reflectance: 0.0,
+            ..default()
+        })),
+    ));
+
+    commands.insert_resource(BallLook(
+        meshes.add(Sphere::new(BALL_RADIUS)),
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.90, 0.16, 0.10),
+            perceptual_roughness: 0.6,
+            ..default()
+        }),
+    ));
+}
+
+/// Drag to turn the camera, tap to fire.
+fn control(
+    mut press: Local<Press>,
+    touches: Res<Touches>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    time: Res<Time>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&mut Pov, &mut Transform)>,
+    mut shots: MessageWriter<Fire>,
+) {
+    if !press.active {
+        if let Some(touch) = touches.iter_just_pressed().next() {
+            *press = Press {
+                pointer: Some(touch.id()),
+                active: true,
+                last: touch.position(),
+                ..default()
+            };
+        } else if buttons.just_pressed(MouseButton::Left)
+            && let Some(cursor) = window.cursor_position()
+        {
+            *press = Press {
+                active: true,
+                last: cursor,
+                ..default()
+            };
+        }
+    }
+    if !press.active {
+        return;
+    }
+
+    let (position, released, cancelled) = match press.pointer {
+        Some(id) => (
+            touches.get_pressed(id).map(|t| t.position()),
+            touches.just_released(id),
+            touches.just_canceled(id) || touches.get_pressed(id).is_none(),
+        ),
+        None => (
+            window.cursor_position(),
+            buttons.just_released(MouseButton::Left),
+            !buttons.pressed(MouseButton::Left),
+        ),
+    };
+    let position = position.unwrap_or(press.last);
+    let delta = position - press.last;
+    press.last = position;
+    press.moved += delta.length();
+    press.seconds += time.delta_secs();
+
+    if press.moved > TAP_SLOP {
+        let (mut pov, mut transform) = camera.into_inner();
+        // The scene follows the finger.
+        let turn = delta * TURN_PER_SCREEN / window.height().max(1.0);
+        pov.yaw += turn.x;
+        pov.pitch = (pov.pitch + turn.y).clamp(-1.5, 1.5);
+        *transform = pov.transform();
+    }
+    if released && press.moved <= TAP_SLOP && press.seconds <= TAP_TIME {
+        shots.write(Fire);
+    }
+    if released || cancelled {
+        press.active = false;
+    }
+}
+
+fn fire(
+    mut shots: MessageReader<Fire>,
+    mut commands: Commands,
+    look: Res<BallLook>,
+    camera: Single<&Transform, With<Pov>>,
+) {
+    for _ in shots.read() {
+        let shot = Shot::new(
+            camera.translation,
+            *camera.forward(),
+            BALL_RADIUS,
+            BALL_RANGE,
+        );
+        commands.spawn((
+            Mesh3d(look.0.clone()),
+            MeshMaterial3d(look.1.clone()),
+            Transform::from_translation(shot.position()),
+            Ball(shot),
+        ));
+    }
+}
+
+fn simulate(
+    mut simulation: ResMut<Simulation>,
+    mut balls: Query<(Entity, &mut Ball)>,
+    mut commands: Commands,
+    time: Res<Time>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut ball) in &mut balls {
+        simulation.0.advance_shot(&mut ball.0, BALL_SPEED * dt);
+        if ball.0.finished() {
+            commands.entity(entity).despawn();
+        }
+    }
+    simulation.0.step(dt);
+}
+
+fn draw_balls(mut balls: Query<(&Ball, &mut Transform)>, time: Res<Time<Fixed>>) {
+    let ahead = BALL_SPEED * time.overstep().as_secs_f32();
+    for (ball, mut transform) in &mut balls {
+        transform.translation = ball.0.position() + ball.0.dir * ahead;
+    }
+}
+
+/// Keeps one entity per physics body, re-uploading its grid only when it has been cut.
+fn draw_pieces(
+    mut drawn: Local<HashMap<u32, (Entity, u32)>>,
+    simulation: Res<Simulation>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<PieceMaterial>>,
+) {
+    drawn.retain(|id, (entity, _)| {
+        let alive = simulation.0.bodies.iter().any(|b| b.id == *id);
+        if !alive {
+            commands.entity(*entity).despawn();
+        }
+        alive
+    });
+    for body in &simulation.0.bodies {
+        let transform =
+            Transform::from_translation(body.position + body.rotation * body.piece.box_centre())
+                .with_rotation(body.rotation);
+        let entry = drawn
+            .entry(body.id)
+            .or_insert_with(|| (commands.spawn_empty().id(), u32::MAX));
+        let mut entity = commands.entity(entry.0);
+        entity.insert(transform);
+        if entry.1 != body.version {
+            entry.1 = body.version;
+            let color = TOWER_COLORS[body.tower as usize % TOWER_COLORS.len()];
+            entity.insert((
+                Mesh3d(meshes.add(Cuboid::from_size(body.piece.size()))),
+                MeshMaterial3d(materials.add(PieceMaterial::new(
+                    &body.piece,
+                    images.add(grid_image(&body.piece)),
+                    color,
+                    SUN_POSITION.normalize(),
+                ))),
+            ));
+        }
+    }
+}

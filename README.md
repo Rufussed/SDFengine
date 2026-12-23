@@ -1,2 +1,33 @@
 # SDFengine
-An experiment to create destructible environments using signed distance fields in rust with bevy and display via web
+
+An experiment to create destructible environments using signed distance fields in Rust with Bevy, displayed on the web.
+
+Play it at https://rufussed.github.io/SDFengine/ (built for phones, also works with a mouse).
+
+- **Drag** to look around.
+- **Tap** to launch a ball from the camera along its view axis, through the ring in the middle of the screen. It flies 1000 m and vanishes.
+- The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
+
+## How it works
+
+| File | What it does |
+| --- | --- |
+| `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
+| `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
+| `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
+| `src/main.rs` | The scene, camera and touch controls. |
+
+Every tower has its own grid, with a node every 0.5 m. Rendering and collision both read it, so what you see is what things bump into.
+
+After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
+
+Things worth tuning are constants at the top of each file, such as `BALL_RADIUS`, `BALL_SPEED`, `TOWERS` and `PIVOT_DISTANCE` in `src/main.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
+
+## Building
+
+```
+cargo test
+trunk serve
+```
+
+GitHub Actions tests and builds every pull request, and publishes `main` to GitHub Pages. This needs Settings > Pages > Source set to "GitHub Actions".
