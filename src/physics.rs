@@ -8,6 +8,7 @@ use crate::{
     piece::{MAX_LOAD, Piece},
     solid::Solid,
     structure::{Part, Weld},
+    substance::{MAX_ROUGHNESS, Substance},
 };
 use bevy::math::{Mat3, Quat, Vec3};
 
@@ -49,7 +50,7 @@ const SLEEP_SPIN: f32 = 0.01;
 const SLEEP_DELAY: f32 = 1.0;
 /// The top of a building that was cut off, but moves no faster than this for this long, gets a push.
 /// Has to come before it can fall asleep.
-const STALL_SPEED: f32 = 0.6;
+const STALL_SPEED: f32 = 1.2;
 const STALL_DELAY: f32 = 0.9;
 
 pub struct Body {
@@ -65,8 +66,6 @@ pub struct Body {
     pub velocity: Vec3,
     pub spin: Vec3,
     pub asleep: bool,
-    /// Concrete, or else glass.
-    pub concrete: bool,
     /// What it does in the building it belongs to, if any. See `structure.rs`.
     pub part: Option<Part>,
     /// Bodies with the same number move as one.
@@ -163,6 +162,11 @@ impl Body {
         let (origin, dir) = (self.to_local(origin), self.rotation.inverse() * dir);
         self.piece
             .first_material(origin, dir, enter, exit.min(reach))
+    }
+
+    /// Whether it is made of concrete, and not of glass.
+    pub fn is_concrete(&self) -> bool {
+        self.piece.substance == Substance::Concrete
     }
 
     /// The glass broken by a shot: where it goes in and out, unless there already is a hole.
@@ -453,7 +457,6 @@ impl World {
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             asleep,
-            concrete: false,
             part: None,
             cluster: self.next_id,
             founded: false,
@@ -539,7 +542,8 @@ impl World {
                     self.effects
                         .extend(body.broken_glass(shot, start, remaining));
                     let radius = shot.radius;
-                    let area = (from.min(to) - radius, from.max(to) + radius);
+                    let reach = radius + MAX_ROUGHNESS;
+                    let area = (from.min(to) - reach, from.max(to) + reach);
                     let replaced = self.carve(i, area, &mut shot.cut, |body| {
                         let (from, to) = (body.to_local(from), body.to_local(to));
                         body.piece.carve_cylinder(from, to, radius)
@@ -637,7 +641,6 @@ impl World {
                 velocity: old.velocity + old.spin.cross(offset),
                 spin: old.spin,
                 asleep: old.anchored,
-                concrete: old.concrete,
                 part: old.part,
                 cluster: old.cluster,
                 founded: old.founded,
@@ -971,7 +974,12 @@ impl World {
         let settling = spin <= first.last_spin + 1e-5 || spin < 3e-3;
         let still = mover.velocity.length() < SLEEP_SPEED && spin < SLEEP_SPIN && settling;
         let stalled = mover.velocity.length() < STALL_SPEED;
-        let stalled_for = if stalled { first.stalled_for + dt } else { 0.0 };
+        // Rough ends make it rattle, so a moment of moving faster doesn't mean that it is on its way.
+        let stalled_for = if stalled {
+            first.stalled_for + dt
+        } else {
+            (first.stalled_for - 0.5 * dt).max(0.0)
+        };
         let still_for = if still { first.still_for + dt } else { 0.0 };
 
         mover.carry(&mut self.bodies, dt);

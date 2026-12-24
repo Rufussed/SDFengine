@@ -1,0 +1,150 @@
+//! What pieces are made of, as far as it decides the shape of a cut: concrete crumbles away in
+//! lumps, and glass breaks into jagged teeth.
+//!
+//! Everything here bends the distance to a smooth cut. A hole only ever gets wider than whatever made
+//! it, never narrower, because nothing can stay where that went through. Positions are relative to the corner of the
+//! tower, so a cut has the same shape whichever way a tower has broken up.
+
+use bevy::math::{IVec3, Vec3};
+use std::f32::consts::TAU;
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Substance {
+    #[default]
+    Glass,
+    Concrete,
+}
+
+/// No cut reaches further than this past its smooth shape, in metres.
+pub const MAX_ROUGHNESS: f32 = 0.9;
+/// Distances to a very rough cut are scaled down by this, so that its slopes can't make them too
+/// long. Drawing and collision both rely on that.
+const SAFETY: f32 = 0.75;
+/// Size of the lumps in concrete, in metres.
+const LUMPS: f32 = 2.2;
+/// Width of the teeth around a hole in glass, in metres.
+const TEETH: f32 = 1.4;
+
+impl Substance {
+    /// How far past its radius a hole can break out, in metres. Small holes stay round: there is
+    /// less to break off, and the grid is too coarse to show it.
+    pub fn roughness(self, radius: f32) -> f32 {
+        let most = match self {
+            Self::Glass => MAX_ROUGHNESS,
+            Self::Concrete => 0.9,
+        };
+        most * (radius / 3.0).powi(2).min(1.0)
+    }
+
+    /// Bends the distance to a cylindrical hole. `p` is where that was measured and `centre` a point
+    /// on the hole's `axis`.
+    pub fn roughen_hole(self, hole: f32, p: Vec3, centre: Vec3, axis: Vec3, radius: f32) -> f32 {
+        let bump = match self {
+            Self::Concrete => lumps(p),
+            Self::Glass => teeth(p, centre, axis, radius),
+        };
+        let roughness = self.roughness(radius);
+        let safety = 1.0 - (1.0 - SAFETY) * roughness / MAX_ROUGHNESS;
+        (hole - roughness * (0.5 - 0.5 * bump)) * safety
+    }
+
+    /// Bends the distance to a flat crack through `centre`. `across` and `along` span its plane.
+    pub fn roughen_crack(self, distance: f32, p: Vec3, across: Vec3, along: Vec3) -> f32 {
+        let bump = match self {
+            Self::Concrete => 0.6 * lumps(p),
+            Self::Glass => {
+                let (u, v) = (p.dot(across), p.dot(along));
+                0.45 * zigzag((1.1 * u + 0.6 * v) / TAU) + 0.3 * zigzag((1.9 * v - 0.8 * u) / TAU)
+            }
+        };
+        (distance + bump) * SAFETY
+    }
+}
+
+/// Two sizes of smooth lumps, from -1 to 1.
+fn lumps(p: Vec3) -> f32 {
+    let both = 0.65 * noise(p / LUMPS) + 0.35 * noise(p / (LUMPS * 0.5) + 17.3);
+    // Noise hardly ever gets near its limits.
+    (both * 1.8).clamp(-1.0, 1.0)
+}
+
+/// Pointed teeth all around a hole, each of its own size, from -1 to 1.
+fn teeth(p: Vec3, centre: Vec3, axis: Vec3, radius: f32) -> f32 {
+    let (across, along) = axis.any_orthonormal_pair();
+    let depth = p.dot(axis);
+    let p = p - centre;
+    let angle = p.dot(along).atan2(p.dot(across)) / TAU + 0.5;
+    let count = (TAU * radius / TEETH).round().max(3.0);
+    // Each hole gets its own teeth. They lean this way and that on the way through thick glass.
+    let place = (centre - axis * centre.dot(axis)).round().as_ivec3();
+    let turn = (angle * count + 0.5 * zigzag(depth / 9.0)).rem_euclid(count);
+    let size = 0.4 + 0.6 * random(place + IVec3::new(0, 0, turn as i32 * 31));
+    // Near the axis the teeth would be infinitely thin.
+    let fade = ((p - axis * p.dot(axis)).length() / radius).min(1.0);
+    (1.0 - size * (1.0 + zigzag(turn))) * fade
+}
+
+/// A wave with straight flanks, from -1 at whole numbers to 1 halfway between them.
+fn zigzag(x: f32) -> f32 {
+    1.0 - 4.0 * (x.rem_euclid(1.0) - 0.5).abs()
+}
+
+/// Smooth noise from -1 to 1 that changes over a distance of about 1.
+fn noise(p: Vec3) -> f32 {
+    let cell = p.floor();
+    let f = p - cell;
+    let f = f * f * (3.0 - 2.0 * f);
+    let at = |x: i32, y: i32, z: i32| random(cell.as_ivec3() + IVec3::new(x, y, z));
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let row = |y, z| mix(at(0, y, z), at(1, y, z), f.x);
+    let layer = |z| mix(row(0, z), row(1, z), f.y);
+    mix(layer(0), layer(1), f.z) * 2.0 - 1.0
+}
+
+/// A number from 0 to 1 that only depends on the place.
+fn random(n: IVec3) -> f32 {
+    let n = n.as_uvec3();
+    let mut h = n.x.wrapping_mul(0x9E37_79B1)
+        ^ n.y.wrapping_mul(0x85EB_CA77)
+        ^ n.z.wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    (h ^ (h >> 15)) as f32 / u32::MAX as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The drawn surface has holes in it if a distance is longer than the way to the cut really is.
+    #[test]
+    fn distances_never_change_faster_than_the_way_there() {
+        let (centre, axis) = (
+            Vec3::new(20.3, 41.0, 6.1),
+            Vec3::new(0.2, -0.3, 1.0).normalize(),
+        );
+        for substance in [Substance::Glass, Substance::Concrete] {
+            let hole = |p: Vec3| {
+                let from = p - centre;
+                let radial = (from - axis * from.dot(axis)).length() - 3.0;
+                (substance.roughen_hole(radial, p, centre, axis, 3.0), radial)
+            };
+            let (mut steepest, mut widest) = (0.0f32, 0.0f32);
+            for i in 0..200_000 {
+                let spot = |k| random(IVec3::new(i, k, 7)) * 2.0 - 1.0;
+                let p = centre + Vec3::new(spot(0), spot(1), spot(2)) * 6.0;
+                let (distance, radial) = hole(p);
+                if !(-0.8..0.8).contains(&radial) {
+                    continue;
+                }
+                let step = Vec3::new(spot(3), spot(4), spot(5)).normalize() * 0.01;
+                steepest = steepest.max((hole(p + step).0 - distance).abs() / 0.01);
+                widest = widest.max((distance / SAFETY - radial).abs());
+            }
+            println!("{substance:?}: slope {steepest}, strays {widest} m");
+            // Only right at the points of the teeth is it any steeper than the 1 it should be.
+            assert!(steepest < 1.6);
+            assert!((0.5..=MAX_ROUGHNESS + 0.01).contains(&widest));
+        }
+    }
+}

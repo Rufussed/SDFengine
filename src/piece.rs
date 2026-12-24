@@ -3,6 +3,7 @@
 //! The box itself is exact. The holes live in a grid of signed distances, positive in empty space
 //! and negative in solid. Rendering and collision both read this one grid, so they always agree.
 
+use crate::substance::Substance;
 use bevy::math::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
 
@@ -60,6 +61,8 @@ pub struct Piece {
     pub inv_inertia: Mat3,
     /// Points on the surface used to detect contacts, relative to the centre of mass.
     pub shell: Vec<Vec3>,
+    /// Decides how rough the holes shot in it are.
+    pub substance: Substance,
 }
 
 /// What is left of a piece that broke up.
@@ -83,6 +86,7 @@ impl Piece {
             mass: 0.0,
             inv_inertia: Mat3::ZERO,
             shell: Vec::new(),
+            substance: Substance::default(),
         };
         piece.recentre();
         piece
@@ -133,16 +137,20 @@ impl Piece {
         .map(|m| m.as_uvec3())
     }
 
-    /// Subtracts a cylinder between two points given relative to the centre of mass.
-    /// Returns whether any solid was removed.
+    /// Subtracts a cylinder between two points given relative to the centre of mass. Its sides come
+    /// out as rough as the substance makes them. Returns whether any solid was removed.
     pub fn carve_cylinder(&mut self, a: Vec3, b: Vec3, radius: f32) -> bool {
         let axis = (b - a).normalize_or(Vec3::Y);
         let length = (b - a).length();
-        self.carve(a, b, radius, |p| {
-            let p = p - a;
-            let along = p.dot(axis);
-            let radial = (p - axis * along).length() - radius;
-            radial.max(-along).max(along - length)
+        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let reach = radius + substance.roughness(radius);
+        self.carve(a, b, reach, |p| {
+            let from_a = p - a;
+            let along = from_a.dot(axis);
+            let radial = (from_a - axis * along).length() - radius;
+            let (p, centre) = (p + to_pattern, a + to_pattern);
+            let rough = substance.roughen_hole(radial, p, centre, axis, radius);
+            rough.max(-along).max(along - length)
         })
     }
 
@@ -457,12 +465,10 @@ impl Piece {
     /// Breaks the piece in two along a slightly jagged plane. Results are as for [`Split::chunks`].
     pub fn crack(self, point: Vec3, normal: Vec3) -> Vec<(Piece, Vec3)> {
         let (across, along) = normal.any_orthonormal_pair();
+        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
         let side = |p: Vec3| {
-            let p = p - point;
-            let (u, v) = (p.dot(across), p.dot(along));
-            let jagged = 0.45 * (1.1 * u + 0.6 * v).sin() + 0.3 * (1.9 * v - 0.8 * u).sin();
-            // Scaled down so the slopes can't make it overestimate the distance.
-            (p.dot(normal) + jagged) * 0.75
+            let distance = (p - point).dot(normal);
+            substance.roughen_crack(distance, p + to_pattern, across, along)
         };
         let mut other = self.clone();
         let mut piece = self;
@@ -605,6 +611,7 @@ impl Piece {
                     mass: 0.0,
                     inv_inertia: Mat3::ZERO,
                     shell: Vec::new(),
+                    substance: self.substance,
                 };
                 let mut deleted = Vec::new();
                 let grid = piece
@@ -845,8 +852,9 @@ mod tests {
         assert!(piece.penetration(Vec3::ZERO).is_none());
         // Just above the hole the way out is down into it.
         let (depth, normal) = piece.penetration(Vec3::new(0.0, 3.4, 0.0)).unwrap();
-        assert!((depth - 0.4).abs() < 0.1, "depth {depth}");
-        assert!(normal.y < -0.95, "normal {normal}");
+        // The hole is a little wider than the ball in some places.
+        assert!((0.0..0.45).contains(&depth), "depth {depth}");
+        assert!(normal.y < -0.6, "normal {normal}");
         // Shooting through the same hole again removes nothing.
         assert!(!shoot(&mut piece, 0.0, 0.0));
     }
@@ -859,17 +867,19 @@ mod tests {
         assert!(piece.clearance(Vec3::ZERO).0 < 0.0);
         shoot(&mut piece, 0.0, 0.0);
         let (distance, _) = piece.clearance(Vec3::ZERO);
-        assert!((distance - 3.0).abs() < 0.3, "distance {distance}");
+        // Never longer than it is, but it can be shorter. See `substance.rs`.
+        assert!((2.2..3.9).contains(&distance), "distance {distance}");
     }
 
     #[test]
-    fn hole_volume_matches_a_cylinder() {
+    fn hole_volume_is_a_bit_more_than_a_cylinder() {
         let mut piece = tower();
         let before = piece.mass;
         shoot(&mut piece, 0.0, 0.0);
         piece.recentre();
         let expected = std::f32::consts::PI * 9.0 * 12.0;
-        assert!(((before - piece.mass) / expected - 1.0).abs() < 0.05);
+        let ratio = (before - piece.mass) / expected;
+        assert!((1.05..1.5).contains(&ratio), "{ratio}");
     }
 
     #[test]
@@ -912,9 +922,9 @@ mod tests {
     fn a_sliver_cannot_hold_up_a_tower() {
         let mut piece = Piece::cuboid(Vec3::new(12.0, 70.0, 12.0));
         // Leaves one side standing, plus a pillar under a metre thick between the holes.
-        shoot(&mut piece, 6.3, 0.0);
+        shoot(&mut piece, 6.8, 0.0);
         shoot(&mut piece, -0.4, 0.0);
-        assert!(piece.penetration(Vec3::new(2.95, 0.0, 0.0)).is_some());
+        assert!(piece.penetration(Vec3::new(3.2, 0.0, 0.0)).is_some());
         assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_some());
     }
 

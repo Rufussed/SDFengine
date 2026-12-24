@@ -188,7 +188,7 @@ pub fn draw_pieces(
         let shows = |body: &&Body| match body.part {
             None => true,
             Some(Part::Cladding) => several || !body.anchored,
-            Some(Part::Column) if !body.concrete => true,
+            Some(Part::Column) if !body.is_concrete() => true,
             Some(_) => !body.anchored && body.cluster == body.id,
         };
         let mut biggest: Vec<_> = bodies.iter().filter(shows).collect();
@@ -208,7 +208,7 @@ pub fn draw_pieces(
             .chain(pieces)
             .take(MAX_MIRRORED)
             .collect();
-        let glass = bodies.iter().filter(|body| !body.concrete);
+        let glass = bodies.iter().filter(|body| !body.is_concrete());
         for drawn in glass.filter_map(|body| drawn.get(&body.id)) {
             if let Some(mut material) = materials.get_mut(&drawn.material) {
                 material.reflect(&boxes);

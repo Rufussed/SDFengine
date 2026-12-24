@@ -10,6 +10,7 @@ use crate::{
     level::BoxShape,
     physics::{Body, Contact, Effect, World},
     piece::{Burden, CELL, MAX_LOAD, MIN_VOLUME, Piece},
+    substance::Substance,
 };
 use bevy::{
     math::{Mat3, Quat, UVec3, Vec2, Vec3},
@@ -134,7 +135,7 @@ impl World {
                 let body = &mut self.bodies[i];
                 // A segment does what the whole box does, whatever its own proportions.
                 let size = blocks[body.tower as usize].shape.size;
-                let part = if !body.concrete && size.min_element() < SOLID_GLASS {
+                let part = if !body.is_concrete() && size.min_element() < SOLID_GLASS {
                     Part::Cladding
                 } else if size.y >= size.x.min(size.z) {
                     Part::Column
@@ -171,6 +172,11 @@ impl World {
                     let (lo, hi) = (cells * n / segments, cells * (n + 1) / segments);
                     let mut piece = Piece::cuboid((hi - lo).as_vec3() * CELL);
                     piece.tower_corner = lo.as_vec3() * CELL;
+                    piece.substance = if block.concrete {
+                        Substance::Concrete
+                    } else {
+                        Substance::Glass
+                    };
                     let middle = corner + (lo + hi).as_vec3() * 0.5 * CELL;
                     let mut position = shape.centre + shape.rotation * middle;
 
@@ -193,6 +199,7 @@ impl World {
                         // Buildings repeat themselves, and copies share their memory.
                         let same = self.bodies.iter().find(|b| {
                             b.piece.tower_corner == piece.tower_corner
+                                && b.piece.substance == piece.substance
                                 && b.piece.dims == piece.dims
                                 && b.piece.grid == piece.grid
                         });
@@ -209,7 +216,6 @@ impl World {
                     }
                     let i = self.place(piece, position, shape.rotation, false);
                     self.bodies[i].tower = tower;
-                    self.bodies[i].concrete = block.concrete;
                 }
             }
         }
@@ -466,7 +472,7 @@ impl World {
                 }
                 let Some((least, edge_on)) = (match body.part {
                     // Solid all through, so it tips over its broken edge instead of sinking in.
-                    Some(Part::Column) if !body.concrete => None,
+                    Some(Part::Column) if !body.is_concrete() => None,
                     Some(Part::Column) => Some((COLUMN_CRUSH_SPEED, true)),
                     Some(Part::Cladding) if glazing::withstands(heaviest) => None,
                     Some(Part::Cladding) if hopeless => Some((0.0, false)),
@@ -647,25 +653,31 @@ impl World {
             return false;
         }
         let middle = props.iter().map(|(point, _)| point).sum::<Vec3>() / props.len() as f32;
-        let towards = (centre - middle).with_y(0.0).normalize_or(Vec3::X);
-        let glass = columns.clone().all(|b| !b.concrete);
+        let glass = columns.clone().all(|b| !b.is_concrete());
         let lean = columns.clone().map(|b| b.rotation * Vec3::Y).sum::<Vec3>();
         let lean = (lean / columns.count().max(1) as f32).with_y(0.0);
+        // Keeps to the side that it leans to already, or it would be straightened up again.
+        let towards = if lean.length() > 0.03 {
+            lean.normalize()
+        } else {
+            (centre - middle).with_y(0.0).normalize_or(Vec3::X)
+        };
         for body in self.bodies.iter_mut().filter(|b| b.cluster == cluster) {
             body.stalled_for = 0.0;
         }
         if glass {
             let props = props.iter().flat_map(|(_, ids)| ids.iter().flatten());
-            let towards = if lean.length() > 0.03 {
-                lean.normalize()
-            } else {
-                towards
-            };
             return self.undermine(cluster, props.copied().collect(), middle, towards);
         }
+        // Once it clearly leans, breaking the far side too would only set it upright again.
+        let past = if lean.length() > 0.1 {
+            0.0
+        } else {
+            BUCKLE_PAST
+        };
         let mut crushes = 0;
         for (point, ids) in props {
-            if (point - middle).dot(towards) < -BUCKLE_PAST {
+            if (point - middle).dot(towards) < -past {
                 continue;
             }
             for id in ids.into_iter().flatten() {
@@ -759,7 +771,7 @@ impl World {
                 })
                 .collect();
             let mut piece = column.piece.clone();
-            let strength = if column.concrete {
+            let strength = if column.is_concrete() {
                 COLUMN_STRENGTH
             } else {
                 GLASS_STRENGTH
@@ -770,7 +782,7 @@ impl World {
             // The side under the most stress gives way, and the building leans over it.
             let towards = Vec3::new(towards.x, 0.0, towards.y);
             let size = piece.size();
-            let height = if column.concrete {
+            let height = if column.is_concrete() {
                 BUCKLE_HEIGHT
             } else {
                 size.x.min(size.z) * GLASS_BUCKLE

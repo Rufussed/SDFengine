@@ -1,8 +1,11 @@
 //! Water, as cells of 1 m that are more or less full.
 //!
 //! Only cells that can change are worked on. Water falls if there is space below it, and otherwise
-//! spreads sideways into emptier cells. It never flows up. A cell with nowhere to go falls asleep, so
+//! spreads sideways into emptier cells. A cell with nowhere to go falls asleep, so
 //! still water costs nothing. It wakes when the water beside it moves, or something near it breaks.
+//!
+//! The one thing that does push water up is the pressure of higher water it is connected to. That is
+//! in `water/pressure.rs`.
 //!
 //! `water_surface.rs` turns the cells into a mesh, and `water_view.rs` puts that on screen.
 
@@ -21,7 +24,7 @@ pub const RATE: f32 = 30.0;
 const GRAVITY: f32 = 9.81;
 /// How far the water can spread past the buildings before it is gone, in metres.
 const MARGIN: f32 = 45.0;
-/// Every cell takes 7 bytes, wet or dry.
+/// Every cell takes 8 bytes, wet or dry.
 const MAX_CELLS: u32 = 12_000_000;
 /// Cells that are worked on at a time. When there are more, they take turns, so that a flood slows
 /// down instead of the game.
@@ -49,10 +52,14 @@ const NOTICEABLE: f32 = 0.25;
 const MAX_SPRAY: usize = 6;
 /// Cells along the side of a chunk, which is what gets drawn as one mesh.
 pub const CHUNK: u32 = 16;
+/// The surface in a chunk depends on cells this far outside it.
+const LOOKS: u32 = 3;
 /// Stands in for how open a cell is until somebody needs to know.
 const UNKNOWN: u8 = u8::MAX;
 /// A cell is tested for solid material at this many points.
 const SAMPLES: u8 = 8;
+
+mod pressure;
 
 pub struct Water {
     /// World position of the lowest corner of the grid.
@@ -74,6 +81,8 @@ pub struct Water {
     walls: HashMap<u32, (Vec3, Vec3)>,
     /// How far each falling thing that holds water has come since that last fell by a cell.
     fallen: HashMap<u32, f32>,
+    /// Which cells the search for connected water has been to. See `water/pressure.rs`.
+    visited: pressure::Visited,
     ticks: u32,
     random: u32,
 }
@@ -155,6 +164,7 @@ impl Water {
             dirty: vec![false; chunks.element_product() as usize],
             walls: HashMap::default(),
             fallen: HashMap::default(),
+            visited: pressure::Visited::new(cells),
             ticks: 0,
             random: 0x2545_F491,
         };
@@ -245,12 +255,12 @@ impl Water {
         }
     }
 
-    /// Marks a cell's chunk to be drawn again, and the ones that it touches.
+    /// Marks a cell's chunk to be drawn again, and the ones close to it.
     fn touch(&mut self, i: usize) {
         let cell = self.cell(i);
         let chunks = self.dims.map(|d| d.div_ceil(CHUNK));
-        let lo = cell.saturating_sub(UVec3::ONE) / CHUNK;
-        let hi = (cell + 1).min(self.dims - 1) / CHUNK;
+        let lo = cell.saturating_sub(UVec3::splat(LOOKS)) / CHUNK;
+        let hi = (cell + LOOKS).min(self.dims - 1) / CHUNK;
         for y in lo.y..=hi.y {
             for z in lo.z..=hi.z {
                 for x in lo.x..=hi.x {
@@ -300,7 +310,7 @@ impl Water {
             }
         }
         let mut spray = Vec::new();
-        for i in awake {
+        for &i in &awake {
             let i = i as usize;
             self.is_awake[i] = false;
             let block = self.cell(i) / 4;
@@ -309,6 +319,9 @@ impl Water {
             } else {
                 self.flow(i, &around, &mut spray);
             }
+        }
+        if self.ticks.is_multiple_of(pressure::EVERY) {
+            self.equalise(&awake, &around);
         }
         spray
     }
@@ -320,7 +333,7 @@ impl Water {
             .world
             .bodies
             .iter()
-            .filter(|b| !is_wall(b) && b.concrete && b.piece.mass > CARRIER_MASS);
+            .filter(|b| !is_wall(b) && b.is_concrete() && b.piece.mass > CARRIER_MASS);
         let mut fallen = HashMap::default();
         for body in falling {
             let before = self.fallen.get(&body.id).copied().unwrap_or(0.0);
@@ -610,7 +623,7 @@ impl Water {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
     Wall,
     Dry,
@@ -629,7 +642,7 @@ impl Look {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::structure::tests::{from_glb, run, shoot};
 
@@ -641,7 +654,7 @@ mod tests {
 
     /// Runs both for some seconds. Returns the time that the water took per move, on average, and
     /// the longest, in milliseconds.
-    fn flow(world: &mut World, water: &mut Water, seconds: f32) -> (f32, f32) {
+    pub fn flow(world: &mut World, water: &mut Water, seconds: f32) -> (f32, f32) {
         let (mut total, mut longest) = (0.0, 0.0f32);
         let moves = (seconds * RATE) as usize;
         for _ in 0..moves {
@@ -656,7 +669,7 @@ mod tests {
         (total / moves as f32, longest)
     }
 
-    fn wet_in(water: &mut Water, lo: Vec3, hi: Vec3) -> f32 {
+    pub fn wet_in(water: &mut Water, lo: Vec3, hi: Vec3) -> f32 {
         let mut sum = 0.0;
         water.for_cells(lo, hi, |water, i| sum += water.amount[i]);
         sum
@@ -693,10 +706,10 @@ mod tests {
                 water.awake.len(),
             );
         }
-        // The hole starts at 104 m, so about 1 of the 5.5 m stays.
+        // The hole starts a little under 104 m, so less than 1 of the 5.5 m stays.
         // That takes over a minute, as it would in earnest.
         let left = wet_in(&mut water, lo, hi) / before;
-        assert!((0.2..0.6).contains(&left), "{left}");
+        assert!((0.08..0.5).contains(&left), "{left}");
     }
 
     #[test]

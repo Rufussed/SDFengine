@@ -23,11 +23,12 @@ enum Scene {
 }
 
 /// The Next button goes through these in order, and then starts again.
-const SCENES: [Scene; 4] = [
+const SCENES: [Scene; 5] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.

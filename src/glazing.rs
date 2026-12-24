@@ -59,7 +59,9 @@ impl World {
         let floors = self.welds.iter().filter_map(|weld| {
             let side = weld.ids.iter().position(|&id| id == glass.id)?;
             let other = weld.ids[1 - side];
-            self.bodies.iter().find(|b| b.id == other && b.concrete)
+            self.bodies
+                .iter()
+                .find(|b| b.id == other && b.is_concrete())
         });
         // Any floor will do, as they all lie on the same side.
         let floor = floors.into_iter().next()?;

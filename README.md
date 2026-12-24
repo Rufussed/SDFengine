@@ -23,13 +23,14 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 
 **Next**, below it, goes to the next scene. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
-The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
+The ball cuts one cylinder, of at least its own radius, out of every tower it passes through. What the tower is made of decides the edges: concrete breaks away in rough lumps, glass in jagged teeth. Undercut a tower and it topples.
 
 ## How it works
 
 | File | What it does |
 | --- | --- |
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
+| `src/substance.rs` | What concrete and glass do to the shape of a cut. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
 | `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next. |
@@ -37,6 +38,7 @@ The ball cuts one cylinder, of its own radius, out of every tower it passes thro
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/water.rs` | How water flows, falls and comes to rest. |
+| `src/water/pressure.rs` | How connected waters push each other up until they are level. |
 | `src/water_surface.rs`, `src/water_view.rs`, `src/water.wesl` | Turning the water into a mesh, and drawing it. |
 | `src/movers.rs` | Lets joined pieces move as one. |
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
@@ -63,7 +65,9 @@ The third scene is a skyscraper with a hollow concrete core, 42 floors, a roof a
 
 The fourth scene has three buildings, each with a round tank of water on its roof: two skyscrapers of 50 x 50 x 100 m like that of the third scene, and a smaller tower of solid mirror glass like those of the first. Its sizes are at the top of `tools/make_scene4.py`, which works in the same way.
 
-Water is made of cells of 1 m, each more or less full. Only cells that can change are worked on, 30 times a second: water falls if there is room below, or else spreads into emptier cells beside it, and never flows up. Cells with nowhere to go sleep until the water next to them moves or something near them breaks, so a full tank costs nothing. Deeper water pours out faster. When there is too much moving water to handle, it slows down instead of the game. Falling tanks carry their water along, but otherwise moving pieces don't push it, and its weight doesn't count. Thin puddles dry up, and floods drain away about 45 m past the buildings.
+The fifth scene is a basin with three chambers. The first is full of water and the others are empty. Shoot through the concrete between them, below the water, and the levels even out. Its sizes are at the top of `tools/make_scene5.py`.
+
+Water is made of cells of 1 m, each more or less full. Only cells that can change are worked on, 30 times a second: water falls if there is room below, or else spreads into emptier cells beside it. Only pressure pushes it up: a few times a second, moving water is followed to all the full cells it is connected to, and where that has several surfaces, water goes from the higher ones to the lower ones, as fast as the narrowest part on the way lets it through. The surface is drawn as a smooth mesh around the cells. Cells with nowhere to go sleep until the water next to them moves or something near them breaks, so a full tank costs nothing. Deeper water pours out faster. When there is too much moving water to handle, it slows down instead of the game. Falling tanks carry their water along, but otherwise moving pieces don't push it, and its weight doesn't count. Thin puddles dry up, and floods drain away about 45 m past the buildings.
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 
