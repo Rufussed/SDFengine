@@ -19,7 +19,7 @@ On a laptop or desktop, click the game to take control:
 The button at the bottom right with a weapon's name on it swaps weapons:
 
 - **ultraCanon** launches a ball that flies 1000 m and cuts through everything on the way.
-- **autoRifle** sprays 4 rounds over 1 second. Each stops 2.2 m into what it hits and leaves a narrow hole.
+- **autoRifle** sprays 4 rounds over 1 second. Each stops 2.2 m into what it hits and leaves a small hole.
 
 **Next**, below it, goes to the next scene. The second one comes from a GLB file. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -51,7 +51,7 @@ The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky
 
 Every tower has its own grid, with a node every 0.5 m. Rendering and collision both read it, so what you see is what things bump into.
 
-Holes from the autoRifle are 0.2 m wide, too narrow for that grid. Each piece keeps a list of its last 128, which the shader and the rounds go by, so they look exact. They are cut from the grid too, where one in every few removes a node. That way they weaken a tower as much as their volume should, though it takes well over a thousand to bring one down.
+Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 

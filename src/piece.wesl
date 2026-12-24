@@ -18,12 +18,6 @@ struct MirroredBox {
     color: vec4<f32>,
 }
 
-// The hole of a rifle round: a cylinder that starts outside the surface, with a cone on its far end.
-struct NarrowHole {
-    start: vec4<f32>,
-    dir: vec4<f32>,
-}
-
 struct Piece {
     color: vec4<f32>,
     half_size: vec3<f32>,
@@ -31,12 +25,8 @@ struct Piece {
     tower_corner: vec3<f32>,
     mirrored_count: u32,
     dims: vec3<f32>,
-    hole_count: u32,
     sun: vec3<f32>,
-    // Radius, length, and length of the cone.
-    hole_shape: vec3<f32>,
     mirrored: array<MirroredBox, 24>,
-    holes: array<NarrowHole, 128>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> piece: Piece;
@@ -58,10 +48,7 @@ struct Hit {
     t: f32,
     // True when the ray stopped on a carved wall and not on the outside of the box.
     carved: bool,
-    // On the outside of the box, or in a narrow hole.
-    normal: vec3<f32>,
-    // How far the ray went through narrow holes, or negative if it didn't stop in one.
-    hole_depth: f32,
+    face_normal: vec3<f32>,
 }
 
 // Positive in carved-out space, negative in solid. `p` is relative to the centre of the box.
@@ -70,24 +57,30 @@ fn distance_at(p: vec3<f32>) -> f32 {
     return textureSampleLevel(grid, grid_sampler, (node + 0.5) / piece.dims, 0.0).r;
 }
 
-// Where a ray first meets solid, going by the grid alone.
-struct Wall {
-    found: bool,
-    t: f32,
-    // The ray was in solid from the start.
-    at_once: bool,
-}
+fn trace(origin: vec3<f32>, dir: vec3<f32>, t_min: f32) -> Hit {
+    var hit: Hit;
+    hit.found = false;
 
-fn march(origin: vec3<f32>, dir: vec3<f32>, start: f32, exit: f32) -> Wall {
-    var wall: Wall;
-    wall.found = false;
-    wall.t = start;
-    var t = start;
-    if distance_at(origin + dir * t) <= 0.0 {
-        wall.found = true;
-        wall.at_once = true;
-        return wall;
+    // Avoid dividing by zero for rays that run along a face.
+    let safe_dir = select(dir, vec3(1e-6), abs(dir) < vec3(1e-6));
+    let t0 = (-piece.half_size - origin) / safe_dir;
+    let t1 = (piece.half_size - origin) / safe_dir;
+    let near = min(t0, t1);
+    let far = max(t0, t1);
+    let enter = max(near.x, max(near.y, near.z));
+    let exit = min(far.x, min(far.y, far.z));
+    if exit <= max(enter, t_min) {
+        return hit;
     }
+
+    var t = max(enter, t_min);
+    if distance_at(origin + dir * t) <= 0.0 {
+        hit.found = true;
+        hit.t = t;
+        hit.face_normal = -sign(safe_dir) * step(vec3(enter), near);
+        return hit;
+    }
+
     var last_empty = t;
     for (var i = 0; i < MAX_STEPS; i++) {
         let d = distance_at(origin + dir * t);
@@ -102,137 +95,17 @@ fn march(origin: vec3<f32>, dir: vec3<f32>, start: f32, exit: f32) -> Wall {
                     last_empty = middle;
                 }
             }
-            wall.found = true;
-            wall.t = last_empty;
-            return wall;
+            hit.found = true;
+            hit.carved = true;
+            hit.t = last_empty;
+            return hit;
         }
         last_empty = t;
         t += max(d * 0.9, piece.cell * 0.1);
         if t >= exit {
-            return wall;
-        }
-    }
-    return wall;
-}
-
-// The way out of the narrow holes that a point is in. `t` is zero if it isn't in any.
-struct WayOut {
-    t: f32,
-    normal: vec3<f32>,
-}
-
-// Shadow maps are too coarse to show narrow holes.
-@if(PREPASS_PIPELINE)
-fn leave_holes(p: vec3<f32>, dir: vec3<f32>) -> WayOut {
-    return WayOut(0.0, vec3(0.0));
-}
-
-@if(!PREPASS_PIPELINE)
-fn positive_or_far(t: f32) -> f32 {
-    return select(1e6, t, t > 0.0);
-}
-
-@if(!PREPASS_PIPELINE)
-fn leave_holes(p: vec3<f32>, dir: vec3<f32>) -> WayOut {
-    var out = WayOut(0.0, vec3(0.0));
-    // The holes were cut from the grid too, so it knows when there are none nearby. Every point in
-    // a hole is within 0.87 m, the diagonal of a cell, of nodes that know their distance to it.
-    if piece.hole_count == 0u || distance_at(p) < -1.8 * piece.cell {
-        return out;
-    }
-    let radius = piece.hole_shape.x;
-    let slope = radius / piece.hole_shape.z;
-    for (var i = 0u; i < piece.hole_count; i++) {
-        let axis = piece.holes[i].dir.xyz;
-        let from_start = p - piece.holes[i].start.xyz;
-        let along = dot(from_start, axis);
-        let to_tip = piece.hole_shape.y - along;
-        let side = from_start - axis * along;
-        let side2 = dot(side, side);
-        let width = min(radius, to_tip * slope);
-        if along < 0.0 || width <= 0.0 || side2 >= width * width {
-            continue;
-        }
-
-        // The hole is convex, so the ray leaves it through whichever surface it reaches first.
-        let dir_along = dot(dir, axis);
-        let dir_side = dir - axis * dir_along;
-        let a = max(dot(dir_side, dir_side), 1e-9);
-        let b = dot(side, dir_side);
-        let cylinder = (-b + sqrt(max(b * b - a * (side2 - radius * radius), 0.0))) / a;
-        let mouth = select(1e6, along / -dir_along, dir_along < -1e-6);
-
-        let slope2 = slope * slope;
-        var cone_a = a - slope2 * dir_along * dir_along;
-        if abs(cone_a) < 1e-6 {
-            cone_a = 1e-6;
-        }
-        let cone_b = b + slope2 * to_tip * dir_along;
-        let cone_c = side2 - slope2 * to_tip * to_tip;
-        // Every line through the inside of a cone meets its surface, so only rounding errors can
-        // make this negative.
-        let inner = sqrt(max(cone_b * cone_b - cone_a * cone_c, 0.0));
-        // Written so that nearly equal numbers are never subtracted.
-        let q = -(cone_b + select(-1.0, 1.0, cone_b >= 0.0) * inner);
-        let cone = min(positive_or_far(q / cone_a), positive_or_far(cone_c / q));
-
-        let t = min(cylinder, min(mouth, cone));
-        if t > out.t {
-            out.t = t;
-            let outwards = normalize(side + dir_side * t + 1e-6);
-            out.normal = -normalize(outwards + axis * select(0.0, slope, cone < cylinder));
-        }
-    }
-    return out;
-}
-
-fn trace(origin: vec3<f32>, dir: vec3<f32>, t_min: f32) -> Hit {
-    var hit: Hit;
-    hit.found = false;
-    hit.hole_depth = -1.0;
-
-    // Avoid dividing by zero for rays that run along a face.
-    let safe_dir = select(dir, vec3(1e-6), abs(dir) < vec3(1e-6));
-    let t0 = (-piece.half_size - origin) / safe_dir;
-    let t1 = (piece.half_size - origin) / safe_dir;
-    let near = min(t0, t1);
-    let far = max(t0, t1);
-    let enter = max(near.x, max(near.y, near.z));
-    let exit = min(far.x, min(far.y, far.z));
-    if exit <= max(enter, t_min) {
-        return hit;
-    }
-
-    // Where the grid is solid, the ray can still go on through narrow holes, and those can lead to
-    // each other or to open space.
-    hit.t = max(enter, t_min);
-    hit.normal = -sign(safe_dir) * step(vec3(enter), near);
-    for (var i = 0; i < 6; i++) {
-        let wall = march(origin, dir, hit.t, exit);
-        if !wall.found {
-            return hit;
-        }
-        if !wall.at_once {
-            // Where a node of the grid was removed there is a small bubble around a narrow hole.
-            // Only a longer way through open space leads out of the hole.
-            let gap = wall.t - hit.t;
-            hit.hole_depth = select(-1.0, hit.hole_depth + gap, hit.hole_depth >= 0.0 && gap < piece.cell);
-            hit.t = wall.t;
-            hit.carved = true;
-        }
-        let way_out = leave_holes(origin + dir * hit.t, dir);
-        if way_out.t <= 0.0 {
-            break;
-        }
-        hit.t += way_out.t + 2e-4;
-        hit.carved = true;
-        hit.normal = way_out.normal;
-        hit.hole_depth = max(hit.hole_depth, 0.0) + way_out.t;
-        if hit.t >= exit {
             return hit;
         }
     }
-    hit.found = true;
     return hit;
 }
 
@@ -410,22 +283,13 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     let pixel = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
     var color: vec3<f32>;
     if hit.carved {
-        let in_hole = hit.hole_depth >= 0.0;
-        var normal = hit.normal;
-        if !in_hole {
-            normal = carved_normal(p);
-        }
+        let normal = carved_normal(p);
         let sun = to_local_dir(m, piece.sun);
         let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
         // Narrow spaces are darker, and the rest of the piece can block the sun.
-        var open = clamp(0.35 + 0.25 * distance_at(p + normal * 2.0), 0.35, 1.0);
-        var clear = piece.cell * 0.5;
-        if in_hole {
-            open = mix(0.8, 0.12, smoothstep(0.0, 0.5, hit.hole_depth));
-            clear = 0.004;
-        }
+        let open = clamp(0.35 + 0.25 * distance_at(p + normal * 2.0), 0.35, 1.0);
         var direct = max(dot(normal, sun), 0.0);
-        if direct > 0.0 && trace(p + normal * clear, sun, 0.0).found {
+        if direct > 0.0 && trace(p + normal * piece.cell * 0.5, sun, 0.0).found {
             direct = 0.0;
         }
         let grain = 0.6 * noise(pattern * 1.0) + 0.4 * noise(pattern * 3.0 + 17.0);
@@ -433,7 +297,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let ambient = mix(0.22, 0.45, 0.5 + 0.5 * dot(normal, up)) * open;
         color = grey * (direct * 0.9 + ambient);
     } else {
-        let normal = hit.normal;
+        let normal = hit.face_normal;
         let facing = max(-dot(dir, normal), 0.02);
         let at = on_face(pattern, normal);
         let slant = on_face(dir, normal) / facing;

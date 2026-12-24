@@ -223,9 +223,11 @@ impl Particles {
             } => {
                 let velocity = |s: &mut Self| (out + s.in_ball() * 0.7) * s.range(2.0, 9.0);
                 if broken {
-                    self.add_shards(12, 0.3, glass, |s| (point + out * 0.1, velocity(s)));
+                    self.add_shards(18, 0.45, glass, |s| {
+                        (point + out * 0.1 + s.in_ball() * 0.3, velocity(s))
+                    });
                 }
-                self.add_dust(2, 0.5, |s| (point + out * 0.3, velocity(s) * 0.3));
+                self.add_dust(2, 0.8, |s| (point + out * 0.3, velocity(s) * 0.3));
             }
         }
     }
