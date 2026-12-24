@@ -21,7 +21,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **ultraCanon** launches a ball that flies 1000 m and cuts through everything on the way.
 - **autoRifle** sprays 4 rounds over 1 second. Each stops 2.2 m into what it hits and leaves a small hole.
 
-**Next**, below it, goes to the next scene. The second one comes from a GLB file. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
+**Next**, below it, goes to the next scene. The second and third come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
 The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
 
@@ -34,6 +34,8 @@ The ball cuts one cylinder, of its own radius, out of every tower it passes thro
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
 | `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next. |
 | `src/level.rs`, `src/names.rs` | Reading a scene from a GLB file, and what the names in it mean. |
+| `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
+| `src/movers.rs` | Lets joined pieces move as one. |
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/weapons.rs` | Which weapon a tap fires. |
@@ -54,6 +56,8 @@ Every tower has its own grid, with a node every 0.5 m. Rendering and collision b
 Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
+
+The third scene is a skyscraper with a hollow concrete core, 70 floors, a roof and glass walls: about 100 pieces, each with a grid of its own. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. The constants at the top of `src/structure.rs` decide how strong everything is. When a collapse is too much for a phone, it plays in slow motion.
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 

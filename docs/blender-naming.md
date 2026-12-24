@@ -12,6 +12,24 @@ An object's name says what the game does with it. Put one of these endings in th
 
 `-colvis` and `-col` objects never move and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
 
+## Buildings
+
+Carvable objects that touch are joined, and hold each other up. `tools/make_scene3.py` builds a skyscraper this way.
+
+- **Columns** are concrete objects at least as tall as they are wide. They carry everything else.
+- **Slabs** are flatter concrete objects, such as floors. They hang on the columns.
+- **Glass** is any carvable object that isn't concrete. It hangs on the other two and carries nothing.
+
+Cut through the columns and what is above them falls, as one piece until it lands. Where two objects overlap, the bigger one takes up the space.
+
+## Holes
+
+Add `sub` to the name of a cuboid, such as `shaft-cuboid-sdf-sub`, to subtract it: its space is left empty in every carvable object that it overlaps. It isn't drawn itself. This is how to make something hollow.
+
+## Where the player starts
+
+If the scene has a camera, the player starts there, looking the same way. Tick Cameras under Include when you export.
+
 ## Carvable shapes
 
 | Ending | Shape | Make it in Blender with | Works now |
@@ -40,7 +58,7 @@ Until a shape works, it is loaded as if it were `-colvis`, or `-col` if it has t
 
 ## Colours
 
-The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is mirror glass, tinted with the Base Color.
+The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is mirror glass, tinted with the Base Color. If the name of its material has `concrete` in it, it is concrete of that colour instead.
 
 ## How a carvable shape is measured
 
@@ -51,7 +69,7 @@ The game uses the Base Color, Metallic and Roughness of the object's Blender mat
 - **Origin:** can be anywhere. The shape is found from the mesh, not from the origin.
 - **Cones:** the radius at each end is read from the mesh. Either end can be the wide one.
 - **Prisms:** the outline is read from the mesh. It must be convex (no inward corners) and the same all the way along.
-- **Detail:** the carving grid has a point every 0.5 m, so cuboid sizes round to the nearest 0.5 m. Avoid parts thinner than 1 m. The longest side can be 127 m.
+- **Detail:** the carving grid has a point every 0.5 m, so cuboid sizes round to the nearest 0.5 m. Avoid parts thinner than 1 m. The longest side can be 500 m. Sides over 127 m are built from several segments, which doesn't show.
 - **Modifiers** are left out of the export unless you apply them or tick "Apply Modifiers".
 
 ## When an object doesn't fit

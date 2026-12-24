@@ -2,11 +2,13 @@
 
 use crate::{
     camera,
-    physics::World as Physics,
+    physics::{Body, World as Physics},
     render::{MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image},
     sky::{SkyImage, sun_direction},
+    structure::Part,
 };
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use std::{sync::Arc, time::Duration};
 
 pub struct CityPlugin;
 
@@ -16,6 +18,7 @@ impl Plugin for CityPlugin {
             .insert_resource(Time::<Fixed>::from_hz(60.0))
             .init_resource::<SceneLook>()
             .init_resource::<OnScreen>()
+            .add_systems(Startup, slow_down_when_busy)
             .add_systems(FixedUpdate, step)
             .add_systems(Update, draw_pieces.after(camera::fly));
     }
@@ -33,6 +36,7 @@ pub struct SceneObject;
 #[derive(Resource, Default)]
 pub struct SceneLook {
     /// Tints of the mirror glass, one for each tower. `None` makes a tower invisible.
+    /// With an alpha of 0 it is the colour of concrete instead.
     pub tints: Vec<Option<Color>>,
     /// Indestructible boxes that show up in reflections.
     pub mirrored: Vec<MirroredBox>,
@@ -53,8 +57,20 @@ pub struct OnScreen(pub HashMap<u32, Drawn>);
 pub struct Drawn {
     entity: Entity,
     version: u32,
+    /// See [`PieceMaterial`].
+    plain: bool,
+    /// Whether nothing was ever cut from it.
+    whole: bool,
     transform: Transform,
     material: Handle<PieceMaterial>,
+    /// The grid on the graphics card, and the one it was made from. Copies of a piece share both.
+    image: Handle<Image>,
+    grid: Arc<Vec<f32>>,
+}
+
+/// When a collapse is too much for a phone, it plays in slow motion instead of stuttering ever more.
+fn slow_down_when_busy(mut time: ResMut<Time<Virtual>>) {
+    time.set_max_delta(Duration::from_millis(50));
 }
 
 pub fn step(mut simulation: ResMut<Simulation>, time: Res<Time>) {
@@ -89,8 +105,11 @@ pub fn draw_pieces(
         };
         let centre = body.position + body.rotation * body.piece.box_centre();
         let transform = Transform::from_translation(centre).with_rotation(body.rotation);
+        // A floor's opening is filled for as long as it hangs on a column.
+        let filled = body.version == 0 && body.part == Some(Part::Slab) && body.cluster != body.id;
         if let Some(drawn) = drawn.get_mut(&body.id)
             && drawn.version == body.version
+            && (drawn.plain == filled || drawn.whole)
         {
             if drawn.transform != transform {
                 drawn.transform = transform;
@@ -101,12 +120,19 @@ pub fn draw_pieces(
         }
 
         changed = true;
+        let shared = drawn
+            .values()
+            .find(|drawn| Arc::ptr_eq(&drawn.grid, &body.piece.grid))
+            .map(|drawn| drawn.image.clone());
+        let whole = body.piece.is_whole();
+        let image = shared.unwrap_or_else(|| images.add(grid_image(&body.piece)));
         let material = materials.add(PieceMaterial::new(
             &body.piece,
-            images.add(grid_image(&body.piece)),
+            image.clone(),
             sky.0.clone(),
             tint,
             sun_direction(),
+            filled || whole,
         ));
         let entity = drawn
             .get(&body.id)
@@ -117,20 +143,37 @@ pub fn draw_pieces(
             transform,
             SceneObject,
         ));
+        // Undamaged floors are in the shade of the glass around them. Leaving them out of the
+        // shadow map, where they would all be drawn on top of each other, saves a lot of time.
+        if body.anchored && body.part == Some(Part::Slab) && body.version == 0 {
+            commands.entity(entity).insert(NotShadowCaster);
+        } else {
+            commands.entity(entity).remove::<NotShadowCaster>();
+        }
         drawn.insert(
             body.id,
             Drawn {
                 entity,
                 version: body.version,
+                plain: filled || whole,
+                whole,
                 transform,
                 material,
+                image,
+                grid: body.piece.grid.clone(),
             },
         );
     }
 
     // The towers mirror each other, so when one moves they all need to know.
     if changed {
-        let mut biggest: Vec<_> = bodies.iter().collect();
+        // What is inside a building doesn't show, and a building that stands can't see itself.
+        let shows = |body: &&Body| match body.part {
+            None => true,
+            Some(Part::Cladding) => !body.anchored,
+            Some(_) => !body.anchored && body.cluster == body.id,
+        };
+        let mut biggest: Vec<_> = bodies.iter().filter(shows).collect();
         biggest.sort_by(|a, b| b.piece.mass.total_cmp(&a.piece.mass));
         let pieces = biggest.into_iter().filter_map(|body| {
             Some(MirroredBox {
@@ -147,7 +190,8 @@ pub fn draw_pieces(
             .chain(pieces)
             .take(MAX_MIRRORED)
             .collect();
-        for drawn in drawn.values() {
+        let glass = bodies.iter().filter(|body| !body.concrete);
+        for drawn in glass.filter_map(|body| drawn.get(&body.id)) {
             if let Some(mut material) = materials.get_mut(&drawn.material) {
                 material.reflect(&boxes);
             }

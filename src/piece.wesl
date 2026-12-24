@@ -1,5 +1,8 @@
 // Raymarches one carved box. The box is exact, so rays start on its surface. Only rays that enter
 // through a hole have to march, using the grid of distances to the carved walls.
+//
+// PLAIN is for undamaged pieces, where no ray has to march. It draws the near side of the box and
+// leaves the depth alone, which lets the graphics card skip whatever is hidden behind other pieces.
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -9,6 +12,8 @@ import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
 import bevy_pbr::prepass::io::VertexOutput;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::forward_io::VertexOutput;
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::shadows::fetch_directional_shadow;
 
 // The last part of the colour is 1 for mirror glass and 0 for a plain colour.
 struct MirroredBox {
@@ -19,6 +24,7 @@ struct MirroredBox {
 }
 
 struct Piece {
+    // As above, except that the plain colour is that of concrete.
     color: vec4<f32>,
     half_size: vec3<f32>,
     cell: f32,
@@ -41,6 +47,9 @@ const PANEL: vec2<f32> = vec2<f32>(1.0, 2.0);
 const FRAME_WIDTH: f32 = 0.09;
 // Light coming off the ground.
 const GROUND: vec3<f32> = vec3<f32>(0.170, 0.212, 0.128);
+// Concrete is cast in panels of this size, in metres, with four small holes in each.
+const CAST: vec2<f32> = vec2<f32>(5.0, 2.5);
+const JOINT_WIDTH: f32 = 0.05;
 const FRAME_COLOR: vec3<f32> = vec3<f32>(0.035, 0.037, 0.042);
 
 struct Hit {
@@ -74,6 +83,13 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>, t_min: f32) -> Hit {
     }
 
     var t = max(enter, t_min);
+    @if(PLAIN) {
+        // The only openings are filled by other pieces, so what is behind them doesn't matter.
+        hit.found = distance_at(origin + dir * t) <= 0.0;
+        hit.t = t;
+        hit.face_normal = -sign(safe_dir) * step(vec3(enter), near);
+        return hit;
+    }
     if distance_at(origin + dir * t) <= 0.0 {
         hit.found = true;
         hit.t = t;
@@ -128,8 +144,18 @@ struct ShadowOutput {
     @builtin(frag_depth) depth: f32,
 }
 
+@if(PREPASS_PIPELINE && PLAIN)
+@fragment
+fn fragment(in: VertexOutput) {
+    let m = mesh_functions::get_world_from_local(in.instance_index);
+    let p = to_local_dir(m, in.world_position.xyz - m[3].xyz);
+    if distance_at(p) > 0.0 {
+        discard;
+    }
+}
+
 // Casts shadows with the holes in them.
-@if(PREPASS_PIPELINE)
+@if(PREPASS_PIPELINE && !PLAIN)
 @fragment
 fn fragment(in: VertexOutput) -> ShadowOutput {
     let m = mesh_functions::get_world_from_local(in.instance_index);
@@ -149,7 +175,7 @@ fn fragment(in: VertexOutput) -> ShadowOutput {
 @if(!PREPASS_PIPELINE)
 struct ColorOutput {
     @location(0) color: vec4<f32>,
-    @builtin(frag_depth) depth: f32,
+    @if(!PLAIN) @builtin(frag_depth) depth: f32,
 }
 
 // Share of a pixel covered by lines of the given width, one per unit of x. `blur` is the size of
@@ -263,6 +289,30 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
     return color;
 }
 
+// Concrete as it was cast, or broken. `blur` is the size of the pixel on the surface.
+@if(!PREPASS_PIPELINE)
+fn concrete(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
+    // Stains, and streaks where rain ran down.
+    let stains = noise(pattern * 0.13) * 0.6 + noise(pattern * 0.6 + 31.0) * 0.4;
+    let streaks = noise(pattern * vec3(1.3, 0.05, 1.3) + 7.0);
+    // Fine grain would only flicker far away.
+    let near = clamp(1.0 - blur * 2.5, 0.0, 1.0);
+    let grain = mix(0.5, noise(pattern * 5.0) * 0.6 + noise(pattern * 13.0) * 0.4, near);
+    var shade = 0.72 + 0.28 * stains + 0.12 * (streaks - 0.5);
+    if broken {
+        shade *= 0.62 + 0.7 * grain;
+    } else {
+        shade *= 0.93 + 0.14 * grain;
+        let at = on_face(pattern, normal);
+        let joint_x = line_coverage(at.x / CAST.x, JOINT_WIDTH / CAST.x, blur / CAST.x);
+        let joint_y = line_coverage(at.y / CAST.y, JOINT_WIDTH / CAST.y, blur / CAST.y);
+        shade *= 1.0 - 0.4 * max(joint_x, joint_y);
+        let from_hole = abs(fract(at / CAST) - 0.5) * CAST - CAST * 0.3;
+        shade *= 1.0 - 0.5 * near * (1.0 - smoothstep(0.05, 0.05 + blur + 0.02, length(from_hole)));
+    }
+    return piece.color.rgb * shade;
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
@@ -282,7 +332,21 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     // Size of one pixel at a distance of 1 m.
     let pixel = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
     var color: vec3<f32>;
-    if hit.carved {
+    if piece.color.a < 0.5 {
+        let normal = select(hit.face_normal, carved_normal(p), hit.carved);
+        let world_normal = (m * vec4(normal, 0.0)).xyz;
+        let world_p = vec4(eye + ray * hit.t, 1.0);
+        let blur = hit.t * pixel / max(-dot(dir, normal), 0.05);
+        var direct = max(dot(world_normal, piece.sun), 0.0);
+        if direct > 0.0 {
+            let depth = (view.view_from_world * world_p).z;
+            direct *= fetch_directional_shadow(0u, world_p, world_normal, depth, in.position.xy);
+        }
+        // Undersides and the inside of the building get less of the sky.
+        let ambient = vec3(0.75, 0.85, 1.0) * mix(0.22, 0.55, 0.5 + 0.5 * world_normal.y);
+        let light = ambient + vec3(1.0, 0.95, 0.85) * direct * 1.5;
+        color = to_screen(concrete(pattern, normal, hit.carved, blur) * light * 1.6);
+    } else if hit.carved {
         let normal = carved_normal(p);
         let sun = to_local_dir(m, piece.sun);
         let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
@@ -316,9 +380,11 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         color = mix(to_screen(glass), FRAME_COLOR, frame_coverage(at, blur));
     }
 
-    let clip = view.clip_from_world * vec4(eye + ray * hit.t, 1.0);
     var out: ColorOutput;
     out.color = vec4(min(color, vec3(1.0)), 1.0);
-    out.depth = clip.z / clip.w;
+    @if(!PLAIN) {
+        let clip = view.clip_from_world * vec4(eye + ray * hit.t, 1.0);
+        out.depth = clip.z / clip.w;
+    }
     return out;
 }

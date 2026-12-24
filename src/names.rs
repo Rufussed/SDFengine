@@ -18,6 +18,8 @@ pub enum Role {
     Collider { visible: bool },
     /// `cuboid-sdf` and so on: collides and can be carved. Drawn, unless it is also a `-col`.
     Carvable { shape: Shape, visible: bool },
+    /// `cuboid-sdf-sub` and so on: the space is left empty in every carvable shape it overlaps.
+    Subtracted(Shape),
 }
 
 /// Reads the markers in an object's name. They are whole words, so `column` isn't a `col`.
@@ -43,9 +45,13 @@ pub fn role(name: &str) -> Result<Role, String> {
             "prism" => Shape::Prism,
             _ => return Err("needs cuboid, cylinder, cone or prism right before sdf".into()),
         };
-        return Ok(Role::Carvable {
-            shape,
-            visible: has("colvis") || !has("col"),
+        return Ok(if has("sub") {
+            Role::Subtracted(shape)
+        } else {
+            Role::Carvable {
+                shape,
+                visible: has("colvis") || !has("col"),
+            }
         });
     }
     Ok(if has("colvis") {
@@ -75,6 +81,8 @@ mod tests {
         ] {
             assert_eq!(role(name), cuboid, "{name}");
         }
+        let hole = Ok(Role::Subtracted(Shape::Cuboid));
+        assert_eq!(role("shaft-cuboid-sdf-sub.002"), hole);
         assert_eq!(role("ground-colvis"), Ok(Role::Collider { visible: true }));
         assert_eq!(role("wall-col.012"), Ok(Role::Collider { visible: false }));
     }
@@ -95,7 +103,15 @@ mod tests {
 
     #[test]
     fn names_without_a_marker_are_visual_only() {
-        for name in ["", "Cube.001", "column", "collie", "tower-cuboid", "sdfish"] {
+        for name in [
+            "",
+            "Cube.001",
+            "column",
+            "collie",
+            "tower-cuboid",
+            "sdfish",
+            "a-sub",
+        ] {
             assert_eq!(role(name), Ok(Role::Visual), "{name}");
         }
     }

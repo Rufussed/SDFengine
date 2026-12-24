@@ -7,6 +7,7 @@ use crate::{
     level::{Level, Visual},
     physics::World as Physics,
     render::MirroredBox,
+    structure::Block,
 };
 use bevy::{
     asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*, render::render_resource::Face,
@@ -20,9 +21,10 @@ enum Scene {
 }
 
 /// The Next button goes through these in order, and then starts again.
-const SCENES: [Scene; 2] = [
+const SCENES: [Scene; 3] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -121,6 +123,9 @@ fn change_scene(
                 level.visuals.len(),
             );
             problems.clone_from(&level.problems);
+            if let Some((position, ahead)) = level.start {
+                **pov = Pov::looking(position, ahead);
+            }
             build_level(level)
         }
     };
@@ -144,13 +149,22 @@ fn build_level(level: Level) -> (Physics, SceneLook) {
     let mut physics = Physics::default();
     physics.ground = false;
     physics.solids = level.solids;
+    let mut blocks = Vec::new();
     for cuboid in level.cuboids {
-        let shape = cuboid.shape;
-        physics.add_cuboid(shape.centre, shape.rotation, shape.size);
+        blocks.push(Block {
+            shape: cuboid.shape,
+            concrete: cuboid.concrete,
+        });
         let [r, g, b] = cuboid.color.to_array();
-        let tint = Color::linear_rgb(r, g, b);
+        let tint = if cuboid.concrete {
+            // See `SceneLook::tints`.
+            Color::linear_rgba(r, g, b, 0.0)
+        } else {
+            Color::linear_rgb(r, g, b)
+        };
         look.tints.push(cuboid.visible.then_some(tint));
     }
+    physics.build(&blocks, &level.cuts);
     for visual in level.visuals {
         let Some(shape) = visual.mirrored else {
             continue;

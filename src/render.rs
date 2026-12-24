@@ -8,8 +8,8 @@ use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     render::render_resource::{
-        AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
-        TextureDimension, TextureFormat,
+        AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, ShaderType,
+        SpecializedMeshPipelineError, TextureDimension, TextureFormat,
     },
     shader::ShaderRef,
 };
@@ -40,6 +40,7 @@ pub struct MirroredBox {
 
 #[derive(Clone, Copy, ShaderType)]
 pub struct PieceUniform {
+    /// As for [`MirroredBox`], except that the plain colour is that of concrete.
     color: Vec4,
     half_size: Vec3,
     cell: f32,
@@ -53,7 +54,22 @@ pub struct PieceUniform {
     mirrored: [MirroredBox; MAX_MIRRORED],
 }
 
+/// Picks the variant of the shader.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PieceKey {
+    plain: bool,
+}
+
+impl From<&PieceMaterial> for PieceKey {
+    fn from(material: &PieceMaterial) -> Self {
+        Self {
+            plain: material.plain,
+        }
+    }
+}
+
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[bind_group_data(PieceKey)]
 pub struct PieceMaterial {
     #[uniform(0)]
     uniform: PieceUniform,
@@ -63,6 +79,9 @@ pub struct PieceMaterial {
     #[texture(3)]
     #[sampler(4)]
     sky: Handle<Image>,
+    /// Whether it can be drawn as an ordinary box, which is a lot faster. True if it is undamaged,
+    /// and any openings it was built with are filled by other pieces.
+    plain: bool,
 }
 
 impl PieceMaterial {
@@ -72,6 +91,7 @@ impl PieceMaterial {
         sky: Handle<Image>,
         color: Color,
         sun: Vec3,
+        plain: bool,
     ) -> Self {
         Self {
             uniform: PieceUniform {
@@ -86,6 +106,7 @@ impl PieceMaterial {
             },
             grid,
             sky,
+            plain,
         }
     }
 
@@ -120,26 +141,40 @@ impl Material for PieceMaterial {
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.plain {
+            if let Some(fragment) = &mut descriptor.fragment {
+                fragment.shader_defs.push("PLAIN".into());
+            }
+            descriptor.primitive.cull_mode = Some(Face::Back);
+            return Ok(());
+        }
         // Draw the far side of the box, so each ray runs once and still works from inside it.
-        descriptor.primitive.cull_mode = Some(bevy::render::render_resource::Face::Front);
+        descriptor.primitive.cull_mode = Some(Face::Front);
         Ok(())
     }
 }
 
 /// Packs a piece's grid into a 3D texture.
 pub fn grid_image(piece: &Piece) -> Image {
-    let data = piece
-        .grid
+    if piece.is_whole() {
+        // The shader measures in fractions of the texture, so one node does for all.
+        return image_of(UVec3::ONE, &piece.grid[..1]);
+    }
+    image_of(piece.dims, &piece.grid)
+}
+
+fn image_of(dims: UVec3, grid: &[f32]) -> Image {
+    let data = grid
         .iter()
         .flat_map(|&d| half::f16::from_f32(d).to_le_bytes())
         .collect();
     let mut image = Image::new(
         Extent3d {
-            width: piece.dims.x,
-            height: piece.dims.y,
-            depth_or_array_layers: piece.dims.z,
+            width: dims.x,
+            height: dims.y,
+            depth_or_array_layers: dims.z,
         },
         TextureDimension::D3,
         data,

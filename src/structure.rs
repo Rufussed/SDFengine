@@ -1,0 +1,917 @@
+//! Buildings: carvable boxes that touch, and so hold each other up.
+//!
+//! Where two boxes touch, points on the contact are remembered as a weld. After any damage the welds
+//! decide what still hangs together. Concrete columns carry floor slabs, and those carry the glass,
+//! never the other way round. Whatever no longer hangs on the part that stands on the ground falls,
+//! moving as one until it hits something.
+
+use crate::{
+    level::BoxShape,
+    physics::{Body, Contact, Effect, World},
+    piece::{Burden, CELL, Piece},
+};
+use bevy::{
+    math::{Mat3, Quat, UVec3, Vec2, Vec3},
+    platform::collections::HashMap,
+};
+
+/// Boxes with a side longer than this are built from several segments...
+const MAX_SIDE: f32 = 127.0;
+/// ...no longer than this, in metres. Shorter ones are quicker to carve, but there are more to draw.
+const SEGMENT: f32 = 60.0;
+/// Strength of a column, as the height in metres of a pillar of concrete that would crush its own
+/// base. The core of the sample skyscraper carries about 3900 there when it is undamaged.
+const COLUMN_STRENGTH: f32 = 14_000.0;
+/// When a column gives way, this height of it is lost on the side under the most stress, up to this
+/// far past the middle, and out to this distance.
+const BUCKLE_HEIGHT: f32 = 6.0;
+const BUCKLE_PAST: f32 = 6.0;
+const BUCKLE_REACH: f32 = 60.0;
+/// Distance between the points of a weld, and how far apart its two sides may be.
+const WELD_SPACING: f32 = 2.0;
+const WELD_GAP: f32 = 0.3;
+/// Building parts that hit something with their edge are ground to dust there, if they are faster
+/// than this. Glass goes first and barely resists.
+const COLUMN_CRUSH_SPEED: f32 = 5.0;
+const GLASS_CRUSH_SPEED: f32 = 1.0;
+/// A floor comes off when a building at least this many times heavier lands on it, or the other way
+/// round, faster than this.
+const SHEAR_SPEED: f32 = 1.5;
+const SHEAR_WEIGHT: f32 = 2.0;
+/// Glass, floors and rubble can't hold up something this many times heavier, however gently it
+/// comes down. Rubble is ground to dust, or there would soon be too much of it for a phone.
+const HOPELESS_WEIGHT: f32 = 20.0;
+/// How much of a column, or of a sheet of glass, goes at a time, in metres.
+const COLUMN_CRUSH_DEPTH: f32 = 6.0;
+const GLASS_CRUSH_DEPTH: f32 = 3.0;
+/// A falling building comes apart wherever it is brought to a stop from more than this speed.
+const SHOCK_SPEED: f32 = 22.0;
+/// A cluster of at least this many bodies is part of a building, and not just rubble.
+const TOP_HEAVY: usize = 8;
+/// They are crushed this far to either side of the hit. Less than the whole width of a column, so
+/// that a building sinks in on one side and starts to lean.
+const CRUSH_REACH: f32 = 10.0;
+/// Speed that a falling building keeps when a column is crushed.
+const CRUSH_KEEPS: f32 = 0.85;
+/// Each one costs time, and what is left out is still there in the next step.
+const MAX_CRUSHES_PER_STEP: usize = 6;
+/// Height of the strip that is lost when glass tears.
+const TEAR_GAP: f32 = 1.5;
+/// Glass that hangs on two parts of a building by at least this many points each tears between them.
+const TEAR_POINTS: usize = 4;
+
+/// What a body does in a building. Each hangs on the ones before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    Column,
+    Slab,
+    Cladding,
+}
+
+/// A carvable box to build with.
+pub struct Block {
+    pub shape: BoxShape,
+    /// Concrete can carry things. Glass only hangs on them.
+    pub concrete: bool,
+}
+
+/// Two bodies that hold on to each other.
+pub struct Weld {
+    ids: [u32; 2],
+    /// Points on the contact, relative to the centre of mass of each of the two.
+    points: Vec<[Vec3; 2]>,
+}
+
+/// A sheet of glass that hangs on two parts which are no longer joined, and where it gives way.
+struct Tear {
+    body: u32,
+    height: f32,
+}
+
+impl World {
+    /// Adds boxes, and joins those that touch. Where two overlap, the bigger one takes up the
+    /// space. `cuts` are left empty in all of them. Body number i of `blocks` becomes tower i.
+    pub fn build(&mut self, blocks: &[Block], cuts: &[BoxShape]) {
+        let volume = |i: usize| blocks[i].shape.size.element_product();
+        for (i, block) in blocks.iter().enumerate() {
+            let bigger = (0..blocks.len())
+                .filter(|&j| volume(j) > volume(i) || (volume(j) == volume(i) && j < i))
+                .map(|j| &blocks[j].shape);
+            let holes: Vec<&BoxShape> = cuts.iter().chain(bigger).collect();
+            self.add_block(i as u32, block, &holes);
+        }
+
+        let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
+        for a in 0..self.bodies.len() {
+            for b in a + 1..self.bodies.len() {
+                let apart = (bounds[a].0 - 0.1).cmpgt(bounds[b].1).any()
+                    || (bounds[b].0 - 0.1).cmpgt(bounds[a].1).any();
+                if !apart {
+                    let weld = weld(&self.bodies[a], &self.bodies[b]);
+                    self.welds.extend(weld);
+                }
+            }
+        }
+        // A box that touches no other is an ordinary body.
+        for i in 0..self.bodies.len() {
+            let id = self.bodies[i].id;
+            if self.welds.iter().any(|weld| weld.ids.contains(&id)) {
+                let grounded = self.is_grounded(&self.bodies[i]);
+                let body = &mut self.bodies[i];
+                let size = body.piece.size();
+                let part = if !body.concrete {
+                    Part::Cladding
+                } else if size.y >= size.x.min(size.z) {
+                    Part::Column
+                } else {
+                    Part::Slab
+                };
+                body.part = Some(part);
+                body.founded = grounded && part != Part::Cladding;
+            }
+        }
+        self.regroup();
+    }
+
+    fn add_block(&mut self, tower: u32, block: &Block, holes: &[&BoxShape]) {
+        let shape = block.shape;
+        let cells = (shape.size / CELL).round().as_uvec3().max(UVec3::ONE);
+        let segments = cells.map(|cells| {
+            let side = cells as f32 * CELL;
+            if side > MAX_SIDE {
+                (side / SEGMENT).ceil() as u32
+            } else {
+                1
+            }
+        });
+        let corner = cells.as_vec3() * -0.5 * CELL;
+        for z in 0..segments.z {
+            for y in 0..segments.y {
+                for x in 0..segments.x {
+                    let n = UVec3::new(x, y, z);
+                    let (lo, hi) = (cells * n / segments, cells * (n + 1) / segments);
+                    let mut piece = Piece::cuboid((hi - lo).as_vec3() * CELL);
+                    piece.tower_corner = lo.as_vec3() * CELL;
+                    let middle = corner + (lo + hi).as_vec3() * 0.5 * CELL;
+                    let mut position = shape.centre + shape.rotation * middle;
+
+                    let back = shape.rotation.inverse();
+                    let mut cut = false;
+                    for hole in holes {
+                        let centre = back * (hole.centre - position);
+                        cut |= piece.carve_box(centre, back * hole.rotation, hole.size * 0.5);
+                    }
+                    if cut {
+                        // Buildings repeat themselves, and copies share their memory.
+                        let same = self.bodies.iter().find(|b| {
+                            b.piece.tower_corner == piece.tower_corner
+                                && b.piece.dims == piece.dims
+                                && b.piece.grid == piece.grid
+                        });
+                        let before = piece.min;
+                        if let Some(same) = same {
+                            piece = same.piece.clone();
+                        } else {
+                            piece.recentre();
+                        }
+                        position += shape.rotation * (before - piece.min);
+                        if piece.mass <= 0.0 {
+                            continue;
+                        }
+                    }
+                    let i = self.place(piece, position, shape.rotation, false);
+                    self.bodies[i].tower = tower;
+                    self.bodies[i].concrete = block.concrete;
+                }
+            }
+        }
+    }
+
+    /// Hands the welds of a body that broke up to its chunks, which are already in the world. Each
+    /// comes with its position relative to the old centre of mass. Also needed when it only lost
+    /// some material and is its own single chunk.
+    pub fn pass_on_welds(&mut self, old: u32, chunks: &[(u32, Vec3)]) {
+        let mut kept = Vec::with_capacity(self.welds.len());
+        for weld in std::mem::take(&mut self.welds) {
+            let Some(side) = weld.ids.iter().position(|&id| id == old) else {
+                kept.push(weld);
+                continue;
+            };
+            for &(id, shift) in chunks {
+                let Some(chunk) = self.bodies.iter().find(|b| b.id == id) else {
+                    continue;
+                };
+                let points: Vec<_> = weld
+                    .points
+                    .iter()
+                    .filter_map(|&pair| {
+                        let mut pair = pair;
+                        pair[side] -= shift;
+                        (chunk.piece.clearance(pair[side]).0 < WELD_GAP).then_some(pair)
+                    })
+                    .collect();
+                if !points.is_empty() {
+                    let mut ids = weld.ids;
+                    ids[side] = id;
+                    kept.push(Weld { ids, points });
+                }
+            }
+        }
+        self.welds = kept;
+        self.disturbed.extend(chunks.iter().map(|&(id, _)| id));
+    }
+
+    /// Breaks a body loose from everything it was joined to.
+    pub fn knock_loose(&mut self, id: u32) {
+        self.welds.retain(|weld| !weld.ids.contains(&id));
+        self.disturbed.push(id);
+    }
+
+    /// Whether the building has changed since [`Self::regroup`] was last called.
+    pub fn needs_regrouping(&self) -> bool {
+        !self.disturbed.is_empty()
+    }
+
+    /// Works out which bodies still hang together, and lets go of the ones nothing holds up.
+    pub fn regroup(&mut self) {
+        let mut changed = std::mem::take(&mut self.disturbed);
+        // Every round breaks something, so this ends. The limit only bounds the time it can take.
+        for _ in 0..12 {
+            let (owners, tears) = self.hang();
+            for (body, owner) in self.bodies.iter_mut().zip(&owners) {
+                if body.part.is_some() {
+                    body.cluster = *owner;
+                }
+            }
+            if tears.is_empty() && !self.snap_columns(&changed) {
+                break;
+            }
+            for tear in tears {
+                self.tear(&tear);
+            }
+            changed = std::mem::take(&mut self.disturbed);
+        }
+        self.disturbed.clear();
+
+        let anchored = self.anchored_clusters();
+        for body in self.bodies.iter_mut().filter(|b| b.part.is_some()) {
+            let stands = anchored.contains(&body.cluster);
+            if body.anchored && !stands {
+                body.anchored = false;
+                body.wake();
+            } else if stands {
+                body.anchored = true;
+                body.asleep = true;
+                body.velocity = Vec3::ZERO;
+                body.spin = Vec3::ZERO;
+            } else if !body.anchored {
+                body.wake();
+            }
+        }
+        // Parts that let go of each other don't get stuck together again.
+        let clusters: HashMap<u32, u32> = self.bodies.iter().map(|b| (b.id, b.cluster)).collect();
+        self.welds.retain(|weld| {
+            let [a, b] = weld.ids.map(|id| clusters.get(&id));
+            match (a, b) {
+                (Some(a), Some(b)) => a == b || (anchored.contains(a) && anchored.contains(b)),
+                _ => false,
+            }
+        });
+    }
+
+    /// The clusters that contain something concrete standing on the ground.
+    fn anchored_clusters(&self) -> Vec<u32> {
+        let founded = self.bodies.iter().filter(|b| b.founded);
+        let mut clusters: Vec<u32> = founded.map(|b| b.cluster).collect();
+        clusters.sort_unstable();
+        clusters.dedup();
+        clusters
+    }
+
+    /// Finds what every body hangs on. Returns the cluster of each, and the glass that has to tear.
+    fn hang(&self) -> (Vec<u32>, Vec<Tear>) {
+        let bodies = &self.bodies;
+        let index: HashMap<u32, usize> =
+            bodies.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+        // For each body: its neighbours, and for each of those the weld and this body's side of it.
+        let mut links: Vec<Vec<(usize, &Weld, usize)>> = vec![Vec::new(); bodies.len()];
+        for weld in &self.welds {
+            if let [Some(&a), Some(&b)] = weld.ids.map(|id| index.get(&id)) {
+                links[a].push((b, weld, 0));
+                links[b].push((a, weld, 1));
+            }
+        }
+
+        let mut owners: Vec<Option<u32>> = vec![None; bodies.len()];
+        // Columns joined to each other are the skeletons that everything else hangs on.
+        for start in 0..bodies.len() {
+            if bodies[start].part != Some(Part::Column) || owners[start].is_some() {
+                continue;
+            }
+            owners[start] = Some(bodies[start].id);
+            let mut pending = vec![start];
+            while let Some(i) = pending.pop() {
+                for &(j, ..) in &links[i] {
+                    if bodies[j].part == Some(Part::Column) && owners[j].is_none() {
+                        owners[j] = Some(bodies[start].id);
+                        pending.push(j);
+                    }
+                }
+            }
+        }
+
+        let mut tears = Vec::new();
+        for rank in [Part::Slab, Part::Cladding] {
+            let members: Vec<usize> = (0..bodies.len())
+                .filter(|&i| bodies[i].part == Some(rank))
+                .collect();
+            // First those that hang on something stronger...
+            for &i in &members {
+                let holds = holds(&links[i], &owners, |j| bodies[j].part < Some(rank));
+                owners[i] = holds.first().map(|hold| hold.owner);
+                if rank == Part::Cladding {
+                    tears.extend(find_tear(&holds).map(|height| Tear {
+                        body: bodies[i].id,
+                        height,
+                    }));
+                }
+            }
+            // ...then those that only hang on their equals, and so on outwards.
+            loop {
+                let mut found = false;
+                for &i in &members {
+                    if owners[i].is_none() {
+                        let holds = holds(&links[i], &owners, |j| bodies[j].part == Some(rank));
+                        owners[i] = holds.first().map(|hold| hold.owner);
+                        found |= owners[i].is_some();
+                    }
+                }
+                if !found {
+                    // What is left hangs on nothing, so one of them has to lead the rest.
+                    let Some(&i) = members.iter().find(|&&i| owners[i].is_none()) else {
+                        break;
+                    };
+                    owners[i] = Some(bodies[i].id);
+                }
+            }
+        }
+        let owners = owners
+            .into_iter()
+            .zip(bodies)
+            .map(|(owner, body)| owner.unwrap_or(body.cluster))
+            .collect();
+        (owners, tears)
+    }
+
+    /// Breaks a sheet of glass across, at a height relative to its centre of mass.
+    fn tear(&mut self, tear: &Tear) {
+        let Some(i) = self.bodies.iter().position(|b| b.id == tear.body) else {
+            return;
+        };
+        let body = &self.bodies[i];
+        let size = body.piece.size();
+        let middle = body.piece.box_centre().with_y(tear.height);
+        self.effects.push(Effect::Crack {
+            tower: body.tower,
+            point: body.to_world(middle),
+            normal: body.rotation * Vec3::Y,
+            reach: size.x.max(size.z) * 0.5,
+        });
+        self.carve(i, &mut Vec::new(), |body| {
+            let strip = size.with_y(TEAR_GAP * 0.5);
+            body.piece.carve_box(middle, Quat::IDENTITY, strip)
+        });
+    }
+
+    /// Grinds away the ends of columns and the edges of glass that are being driven into something,
+    /// and shears off floors that can't take what lands on them. Returns whether it did any of it.
+    pub fn crush(&mut self, contacts: &[Contact]) -> bool {
+        // The body, the contact point, and the direction into the body in its own space.
+        let mut hits: Vec<(u32, Vec3, Vec3)> = Vec::new();
+        let mut sheared: Vec<u32> = Vec::new();
+        let mut ground_up: Vec<u32> = Vec::new();
+        let mut weights: HashMap<u32, f32> = HashMap::new();
+        let mut counts: HashMap<u32, usize> = HashMap::new();
+        if !self.welds.is_empty() {
+            // What still stands doesn't press on anything.
+            for body in self.bodies.iter().filter(|b| !b.anchored) {
+                *weights.entry(body.cluster).or_default() += body.piece.mass;
+                *counts.entry(body.cluster).or_default() += 1;
+            }
+        }
+        for contact in contacts {
+            let speed = self.closing_speed(contact);
+            let heaviest = [Some(contact.a), contact.b]
+                .into_iter()
+                .flatten()
+                .filter_map(|i| weights.get(&self.bodies[i].cluster))
+                .fold(0.0, |a: f32, b| a.max(*b));
+            let sides = [
+                (Some(contact.a), contact.normal),
+                (contact.b, -contact.normal),
+            ];
+            for (index, inwards) in sides {
+                let Some(body) = index.map(|i| &self.bodies[i]) else {
+                    continue;
+                };
+                let weight = weights.get(&body.cluster).copied().unwrap_or(0.0);
+                let hopeless = body.piece.mass * HOPELESS_WEIGHT < heaviest && speed > 0.0;
+                if body.part.is_some() && !body.anchored && weight * HOPELESS_WEIGHT < heaviest {
+                    if speed > 0.0 && !ground_up.contains(&body.id) {
+                        ground_up.push(body.id);
+                    }
+                    continue;
+                }
+                if body.part == Some(Part::Slab) {
+                    let square_on = (body.rotation * Vec3::Y).dot(contact.normal).abs() > 0.7;
+                    if (speed > SHEAR_SPEED || hopeless)
+                        && square_on
+                        && heaviest > SHEAR_WEIGHT * body.piece.mass
+                        && !sheared.contains(&body.id)
+                    {
+                        sheared.push(body.id);
+                    }
+                    continue;
+                }
+                let Some((least, edge_on)) = (match body.part {
+                    Some(Part::Column) => Some((COLUMN_CRUSH_SPEED, true)),
+                    Some(Part::Cladding) if hopeless => Some((0.0, false)),
+                    Some(Part::Cladding) => Some((GLASS_CRUSH_SPEED, false)),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let point = body.to_local(contact.point);
+                let known = hits
+                    .iter()
+                    .any(|(id, p, _)| *id == body.id && p.distance(point) < CRUSH_REACH);
+                // Small debris can wait until there is time for it.
+                let sides = [Some(contact.a), contact.b].into_iter().flatten();
+                let urgent = sides
+                    .filter_map(|i| counts.get(&self.bodies[i].cluster))
+                    .any(|count| *count >= TOP_HEAVY);
+                if !urgent && self.crack_cost > 0.0 {
+                    continue;
+                }
+                if speed < least || known || hits.len() >= MAX_CRUSHES_PER_STEP {
+                    continue;
+                }
+                let inwards = body.rotation.inverse() * inwards;
+                let size = body.piece.size();
+                let axis = inwards.abs().max_position();
+                // Columns are crushed along their length, and glass from any of its edges.
+                let fits = if edge_on {
+                    axis == 1 && inwards[axis].abs() > 0.8
+                } else {
+                    axis != size.min_position()
+                };
+                if fits {
+                    let mut along = Vec3::ZERO;
+                    along[axis] = inwards[axis].signum();
+                    hits.push((body.id, contact.point, along));
+                }
+            }
+        }
+
+        let mut crushed = !ground_up.is_empty();
+        for id in ground_up {
+            self.grind(id);
+        }
+        for id in sheared {
+            if self.welds.iter().any(|weld| weld.ids.contains(&id)) {
+                self.knock_loose(id);
+                crushed = true;
+            }
+        }
+        for (id, point, along) in hits {
+            let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
+                continue;
+            };
+            // Losing some of it moves its centre of mass, so this has to wait until now.
+            let body = &self.bodies[i];
+            let point = body.to_local(point);
+            let column = body.part == Some(Part::Column);
+            let depth = if column {
+                COLUMN_CRUSH_DEPTH
+            } else {
+                GLASS_CRUSH_DEPTH
+            };
+            let half = Vec3::splat(CRUSH_REACH).min(body.piece.size());
+            let half = Vec3::select(along.cmpeq(Vec3::ZERO), half, Vec3::splat(depth));
+            self.effects.push(Effect::Slam {
+                tower: body.tower,
+                point: body.to_world(point),
+                normal: -(body.rotation * along),
+                speed: 20.0,
+            });
+            let cluster = body.cluster;
+            self.crack_cost += body.piece.grid.len() as f32;
+            self.carve(i, &mut Vec::new(), |body| {
+                body.piece.carve_box(point, Quat::IDENTITY, half)
+            });
+            crushed |= self.needs_regrouping();
+            if column {
+                for body in self.bodies.iter_mut().filter(|b| b.cluster == cluster) {
+                    body.velocity *= CRUSH_KEEPS;
+                }
+            }
+        }
+        crushed
+    }
+
+    /// Shakes falling buildings apart when they slam into something. The part that was moving fastest
+    /// comes off, and glass that takes the blow shatters. Returns whether anything did.
+    pub fn shock(&mut self, contacts: &[Contact]) -> bool {
+        // The hardest hit on each cluster, as the speed and the direction into it.
+        let mut hits: HashMap<u32, (f32, Vec3)> = HashMap::new();
+        let mut shattered = Vec::new();
+        for contact in contacts {
+            let speed = self.closing_speed(contact);
+            if speed < SHOCK_SPEED {
+                continue;
+            }
+            let sides = [
+                (Some(contact.a), contact.normal),
+                (contact.b, -contact.normal),
+            ];
+            for (index, inwards) in sides {
+                let Some(body) = index.map(|i| &self.bodies[i]) else {
+                    continue;
+                };
+                if body.part.is_none() || body.anchored {
+                    continue;
+                }
+                let hit = hits.entry(body.cluster).or_insert((speed, inwards));
+                if speed > hit.0 {
+                    *hit = (speed, inwards);
+                }
+                if body.part == Some(Part::Cladding) && !shattered.contains(&body.id) {
+                    shattered.push(body.id);
+                }
+            }
+        }
+        if hits.is_empty() {
+            return false;
+        }
+
+        let bodies: HashMap<u32, &Body> = self.bodies.iter().map(|b| (b.id, b)).collect();
+        let mut broken = Vec::new();
+        self.welds.retain(|weld| {
+            let Some(body) = bodies.get(&weld.ids[0]) else {
+                return false;
+            };
+            let Some((_, inwards)) = hits.get(&body.cluster) else {
+                return true;
+            };
+            let stopped_from = -body
+                .velocity_at(body.to_world(weld.points[0][0]))
+                .dot(*inwards);
+            if stopped_from > SHOCK_SPEED {
+                broken.extend(weld.ids);
+            }
+            stopped_from <= SHOCK_SPEED
+        });
+        drop(bodies);
+        self.disturbed.extend(broken);
+        for id in shattered {
+            self.grind(id);
+        }
+        true
+    }
+
+    /// Keeps the cut-off top of a building from coming to rest on its stump. Crushes what props it
+    /// up on the side that it hangs over. `centre` is the centre of mass of the cluster.
+    pub fn unsettle(&mut self, cluster: u32, centre: Vec3, contacts: &[Contact]) {
+        let members = self.bodies.iter().filter(|b| b.cluster == cluster);
+        let columns = members.clone().filter(|b| b.part == Some(Part::Column));
+        let upright = columns
+            .clone()
+            .any(|b| (b.rotation * Vec3::Y).y > 0.7 && !b.anchored);
+        if members.count() < TOP_HEAVY || !upright {
+            return;
+        }
+        // Points that carry it, and the bodies on both sides of each.
+        let props: Vec<(Vec3, [Option<u32>; 2])> = contacts
+            .iter()
+            .filter_map(|c| {
+                let a = &self.bodies[c.a];
+                let b = c.b.map(|b| &self.bodies[b]);
+                let up = if a.cluster == cluster {
+                    c.normal.y
+                } else if b.is_some_and(|b| b.cluster == cluster) {
+                    -c.normal.y
+                } else {
+                    return None;
+                };
+                (up > -0.3).then_some((c.point, [Some(a.id), b.map(|b| b.id)]))
+            })
+            .collect();
+        if props.is_empty() {
+            return;
+        }
+        let middle = props.iter().map(|(point, _)| point).sum::<Vec3>() / props.len() as f32;
+        let towards = (centre - middle).with_y(0.0).normalize_or(Vec3::X);
+        let mut crushes = 0;
+        for (point, ids) in props {
+            if (point - middle).dot(towards) < -BUCKLE_PAST {
+                continue;
+            }
+            for id in ids.into_iter().flatten() {
+                let found = self.bodies.iter().position(|b| b.id == id);
+                let Some(i) = found.filter(|_| crushes < MAX_CRUSHES_PER_STEP / 2) else {
+                    continue;
+                };
+                let carved = self.carve(i, &mut Vec::new(), |body| {
+                    let half = Vec3::new(CRUSH_REACH, COLUMN_CRUSH_DEPTH, CRUSH_REACH);
+                    let point = body.to_local(point);
+                    body.piece.carve_box(point, Quat::IDENTITY, half)
+                });
+                crushes += usize::from(carved);
+            }
+        }
+        for body in self.bodies.iter_mut().filter(|b| b.cluster == cluster) {
+            body.stalled_for = 0.0;
+        }
+    }
+
+    /// Turns a whole body into dust.
+    fn grind(&mut self, id: u32) {
+        let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
+            return;
+        };
+        let body = self.bodies.swap_remove(i);
+        self.pass_on_welds(id, &[]);
+        self.disturbed.push(id);
+        self.effects.push(Effect::Slam {
+            tower: body.tower,
+            point: body.to_world(body.piece.box_centre()),
+            normal: Vec3::Y,
+            speed: 25.0,
+        });
+    }
+
+    /// Checks whether the standing columns that were just damaged can still carry what is above
+    /// them, and breaks those that can't. Returns whether any did.
+    fn snap_columns(&mut self, changed: &[u32]) -> bool {
+        let anchored = self.anchored_clusters();
+        let mut snapped = false;
+        for &id in changed {
+            let Some(i) = self.bodies.iter().position(|b| {
+                b.id == id && b.part == Some(Part::Column) && anchored.contains(&b.cluster)
+            }) else {
+                continue;
+            };
+            let column = &self.bodies[i];
+            let load: Vec<Burden> = self
+                .bodies
+                .iter()
+                .filter(|b| b.cluster == column.cluster && b.id != id)
+                .map(|b| {
+                    let (lo, hi) = b.bounds();
+                    let centre = column.to_local(b.position);
+                    Burden {
+                        bottom: lo.y - column.position.y,
+                        top: hi.y - column.position.y,
+                        mass: b.piece.mass,
+                        centre: Vec2::new(centre.x, centre.z),
+                    }
+                })
+                .collect();
+            let mut piece = column.piece.clone();
+            let Some((point, towards)) = piece.snap_weak_layer(&load, COLUMN_STRENGTH) else {
+                continue;
+            };
+            // The side under the most stress gives way, and the building leans over it.
+            let towards = Vec3::new(towards.x, 0.0, towards.y);
+            let half = Vec3::new(BUCKLE_REACH, BUCKLE_HEIGHT * 0.5, BUCKLE_REACH);
+            let turn = Quat::from_rotation_arc(Vec3::X, towards);
+            piece.carve_box(point + towards * (BUCKLE_REACH - BUCKLE_PAST), turn, half);
+            let old = self.bodies.swap_remove(i);
+            self.effects.push(Effect::Crack {
+                tower: old.tower,
+                point: old.to_world(point),
+                normal: old.rotation * Vec3::Y,
+                reach: old.piece.size().x.min(old.piece.size().z) * 0.5,
+            });
+            self.replace(old, piece.split(), &mut Vec::new());
+            snapped = true;
+        }
+        snapped
+    }
+}
+
+/// How firmly a body is held by one cluster.
+struct Hold {
+    owner: u32,
+    points: usize,
+    /// Lowest and highest weld point, relative to the body's centre of mass.
+    lowest: f32,
+    highest: f32,
+}
+
+/// The clusters that a body hangs on through neighbours that count, firmest first.
+fn holds(
+    links: &[(usize, &Weld, usize)],
+    owners: &[Option<u32>],
+    counts: impl Fn(usize) -> bool,
+) -> Vec<Hold> {
+    let mut holds: Vec<Hold> = Vec::new();
+    for &(j, weld, side) in links {
+        let Some(owner) = owners[j].filter(|_| counts(j)) else {
+            continue;
+        };
+        let at = holds
+            .iter()
+            .position(|h| h.owner == owner)
+            .unwrap_or_else(|| {
+                holds.push(Hold {
+                    owner,
+                    points: 0,
+                    lowest: f32::INFINITY,
+                    highest: f32::NEG_INFINITY,
+                });
+                holds.len() - 1
+            });
+        let hold = &mut holds[at];
+        hold.points += weld.points.len();
+        for pair in &weld.points {
+            hold.lowest = hold.lowest.min(pair[side].y);
+            hold.highest = hold.highest.max(pair[side].y);
+        }
+    }
+    holds.sort_by_key(|hold| std::cmp::Reverse((hold.points, hold.owner)));
+    holds
+}
+
+/// The height at which glass gives way between its two firmest holds, if one is above the other.
+fn find_tear(holds: &[Hold]) -> Option<f32> {
+    let [a, b, ..] = holds else {
+        return None;
+    };
+    let (low, high) = if a.lowest < b.lowest { (a, b) } else { (b, a) };
+    (b.points >= TEAR_POINTS && low.highest < high.lowest)
+        .then_some((low.highest + high.lowest) * 0.5)
+}
+
+/// Joins two bodies if they touch.
+fn weld(a: &Body, b: &Body) -> Option<Weld> {
+    // The part of a's box that b's box reaches, in a's own space.
+    let turn: Quat = a.rotation.inverse() * b.rotation;
+    let half = Mat3::from_quat(turn).abs() * (b.piece.size() * 0.5);
+    let middle = a.to_local(b.to_world(b.piece.box_centre()));
+    let lo = (middle - half).max(a.piece.min);
+    let hi = (middle + half).min(a.piece.min + a.piece.size());
+    let span = (hi - lo).max(Vec3::ZERO);
+    let steps = (span / WELD_SPACING).ceil().as_uvec3();
+    let mut points = Vec::new();
+    for z in 0..=steps.z {
+        for y in 0..=steps.y {
+            for x in 0..=steps.x {
+                let n = UVec3::new(x, y, z).as_vec3() / steps.max(UVec3::ONE).as_vec3();
+                let p = lo + span * n;
+                let q = b.to_local(a.to_world(p));
+                if a.piece.clearance(p).0 < 0.1 && b.piece.clearance(q).0 < 0.1 {
+                    points.push([p, q]);
+                }
+            }
+        }
+    }
+    (!points.is_empty()).then_some(Weld {
+        ids: [a.id, b.id],
+        points,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{level::Level, physics::Shot};
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn skyscraper() -> World {
+        let level = Level::from_glb(include_bytes!("../assets/scenes/scene3.glb")).unwrap();
+        let mut world = World::default();
+        world.ground = false;
+        world.solids = level.solids;
+        let blocks: Vec<Block> = level
+            .cuboids
+            .iter()
+            .map(|c| Block {
+                shape: c.shape,
+                concrete: c.concrete,
+            })
+            .collect();
+        world.build(&blocks, &level.cuts);
+        world
+    }
+
+    fn shoot(world: &mut World, origin: Vec3, dir: Vec3) {
+        let mut shot: Shot = world.launch(origin, dir, 3.0, 1000.0);
+        while !shot.finished() {
+            world.advance_shot(&mut shot, 5.0);
+        }
+    }
+
+    /// Cuts through the whole core at this height.
+    fn sever(world: &mut World, y: f32) {
+        for x in [-15.0, -10.0, -5.0, 0.0, 5.0, 10.0, 15.0] {
+            shoot(world, Vec3::new(x, y, 200.0), Vec3::NEG_Z);
+        }
+    }
+
+    fn run(world: &mut World, seconds: f32) {
+        for _ in 0..(seconds / DT) as usize {
+            world.step(DT);
+        }
+    }
+
+    fn standing(world: &World) -> usize {
+        world.bodies.iter().filter(|b| b.anchored).count()
+    }
+
+    fn top(world: &World) -> f32 {
+        let tops = world.bodies.iter().map(|b| b.bounds().1.y);
+        tops.fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn the_skyscraper_is_joined_up_and_stands() {
+        let mut world = skyscraper();
+        // 6 segments of core, 71 floors and 4 walls of 6 segments.
+        assert_eq!(world.bodies.len(), 6 + 71 + 24);
+        assert_eq!(standing(&world), world.bodies.len());
+        run(&mut world, 1.0);
+        assert!((top(&world) - 351.0).abs() < 1e-2);
+        // The core is hollow, and no floor crosses it.
+        assert!(world.surface_at(Vec3::new(0.0, 100.5, 0.0)).is_none());
+        assert!(world.surface_at(Vec3::new(14.0, 100.5, 0.0)).is_some());
+        assert!(world.surface_at(Vec3::new(30.0, 100.5, 0.0)).is_some());
+        assert!(world.surface_at(Vec3::new(30.0, 103.0, 0.0)).is_none());
+        assert!(world.surface_at(Vec3::new(0.0, 349.0, 0.0)).is_some());
+    }
+
+    #[test]
+    fn a_single_shot_leaves_it_standing() {
+        let mut world = skyscraper();
+        shoot(&mut world, Vec3::new(0.0, 60.0, 200.0), Vec3::NEG_Z);
+        assert_eq!(standing(&world), world.bodies.len());
+    }
+
+    /// Runs the world, checking that nothing breaks down numerically. Prints how it went, which
+    /// `cargo test -- --nocapture` shows.
+    fn collapse(world: &mut World, seconds: usize) {
+        for second in 0..seconds {
+            let mut slowest = 0.0f32;
+            let started = std::time::Instant::now();
+            for _ in 0..60 {
+                let step = std::time::Instant::now();
+                world.step(DT);
+                slowest = slowest.max(step.elapsed().as_secs_f32());
+            }
+            println!(
+                "{second:2} s: top {:3.0} m, {:3} bodies, {:2} loose, {:3} standing, steps {:.1} ms, slowest {:.1} ms",
+                top(world),
+                world.bodies.len(),
+                world.count_loose(),
+                standing(world),
+                started.elapsed().as_secs_f32() * 1000.0 / 60.0,
+                slowest * 1000.0,
+            );
+            assert!(world.bodies.iter().all(|b| b.position.is_finite()));
+        }
+    }
+
+    #[test]
+    fn glass_alone_cannot_hold_up_the_top() {
+        let mut world = skyscraper();
+        sever(&mut world, 203.0);
+        let up = |b: &&Body| b.bounds().0.y > 215.0;
+        assert!(world.bodies.iter().filter(up).all(|b| !b.anchored));
+        // The bottom hasn't gone anywhere.
+        assert!(standing(&world) > 20);
+        // What fell off moves as one.
+        let mut clusters: Vec<u32> = world.bodies.iter().filter(up).map(|b| b.cluster).collect();
+        clusters.sort_unstable();
+        clusters.dedup();
+        assert_eq!(clusters.len(), 1);
+        collapse(&mut world, 34);
+        assert!(top(&world) < 330.0);
+    }
+
+    #[test]
+    fn cutting_one_side_of_the_core_topples_it() {
+        let mut world = skyscraper();
+        for x in [-15.0, -10.0] {
+            assert_eq!(standing(&world), world.bodies.len());
+            shoot(&mut world, Vec3::new(x, 43.0, 200.0), Vec3::NEG_Z);
+        }
+        assert!(standing(&world) < 30);
+        collapse(&mut world, 34);
+        assert!(top(&world) < 160.0);
+        // It fell over the side that was cut.
+        let columns = world.bodies.iter().filter(|b| b.part == Some(Part::Column));
+        let furthest = columns.map(|b| b.position.x).fold(0.0, f32::min);
+        assert!(furthest < -100.0, "{furthest}");
+    }
+}

@@ -4,7 +4,8 @@
 //! and negative in solid. Rendering and collision both read this one grid, so they always agree.
 
 use crate::holes::{self, Hole};
-use bevy::math::{IVec3, Mat3, UVec3, Vec2, Vec3};
+use bevy::math::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
+use std::sync::Arc;
 
 /// Distance between grid nodes, in metres.
 pub const CELL: f32 = 0.5;
@@ -12,22 +13,41 @@ pub const CELL: f32 = 0.5;
 pub const BAND: f32 = 4.0;
 /// Severed bits smaller than this many cubic metres are discarded as dust.
 const MIN_VOLUME: f32 = 8.0;
-/// Strength of the material, as the height in metres of a column that would crush its own base.
-const MAX_LOAD: f32 = 350.0;
+/// Strength of a tower, as the height in metres of a column that would crush its own base.
+pub const MAX_LOAD: f32 = 350.0;
 /// Collision points are spread out at one per block of this many nodes per side.
 const SHELL_BLOCK: u32 = 4;
+/// Pieces with more grid nodes than this have them twice as far apart, to keep phones fast.
+const BIG: usize = 60_000;
 
 /// Fraction of a node's cell that lies inside the box, along an axis with `count` nodes.
 fn share(i: u32, count: u32) -> f32 {
     if i == 0 || i + 1 == count { 0.5 } else { 1.0 }
 }
 
+/// Something that rests on a piece, in the piece's own space.
+pub struct Burden {
+    /// Heights between which its weight is spread evenly.
+    pub bottom: f32,
+    pub top: f32,
+    pub mass: f32,
+    /// Where its middle is, seen from above.
+    pub centre: Vec2,
+}
+
+impl Burden {
+    fn mass_above(&self, y: f32) -> f32 {
+        let height = (self.top - self.bottom).max(CELL);
+        self.mass * ((self.top - y) / height).clamp(0.0, 1.0)
+    }
+}
+
 #[derive(Clone)]
 pub struct Piece {
     /// Number of grid nodes along each axis. The outermost nodes lie on the box faces.
     pub dims: UVec3,
-    /// Signed distances, x varying fastest, then y, then z.
-    pub grid: Vec<f32>,
+    /// Signed distances, x varying fastest, then y, then z. Identical pieces can share one grid.
+    pub grid: Arc<Vec<f32>>,
     /// Corner of the box, relative to the centre of mass.
     pub min: Vec3,
     /// The same corner, relative to the corner of the tower this was cut from. Keeps surface
@@ -47,7 +67,7 @@ impl Piece {
         let grid = vec![-BAND; dims.element_product() as usize];
         let mut piece = Self {
             dims,
-            grid,
+            grid: Arc::new(grid),
             min: Vec3::ZERO,
             tower_corner: Vec3::ZERO,
             mass: 0.0,
@@ -132,20 +152,55 @@ impl Piece {
         let hi = (to_node(a.max(b)) + reach).ceil().as_ivec3().min(last);
 
         let mut removed = false;
+        let (min, dims) = (self.min, self.dims);
+        let grid = Arc::make_mut(&mut self.grid);
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let n = IVec3::new(x, y, z).as_uvec3();
-                    let hole = shape(self.position(n));
-                    let i = self.index(n);
-                    if -hole > self.grid[i] {
-                        removed |= self.grid[i] <= 0.0 && hole < 0.0;
-                        self.grid[i] = -hole;
+                    let hole = shape(min + n.as_vec3() * CELL);
+                    let i = (n.x + dims.x * (n.y + dims.y * n.z)) as usize;
+                    if -hole > grid[i] {
+                        removed |= grid[i] <= 0.0 && hole < 0.0;
+                        grid[i] = -hole;
                     }
                 }
             }
         }
         removed
+    }
+
+    /// Subtracts a box, given relative to the centre of mass. Returns whether any solid was
+    /// removed. Leaves the piece as it was if not.
+    pub fn carve_box(&mut self, centre: Vec3, rotation: Quat, half_size: Vec3) -> bool {
+        let reach = self.size().length() * 0.5 + half_size.length();
+        if centre.distance(self.box_centre()) > reach {
+            return false;
+        }
+        let back = rotation.inverse();
+        let distance = |n: UVec3| {
+            let to_face = (back * (self.position(n) - centre)).abs() - half_size;
+            let outside = to_face.max(Vec3::ZERO).length();
+            let hole = outside + to_face.max_element().min(0.0);
+            // Rounding shouldn't decide whether a node right on the surface is solid.
+            if hole.abs() < 1e-3 { 0.0 } else { hole }
+        };
+        let holes: Vec<f32> = self.nodes().map(distance).collect();
+        let removed = holes
+            .iter()
+            .zip(&*self.grid)
+            .any(|(h, d)| *h < 0.0 && *d <= 0.0);
+        if removed {
+            for (d, hole) in Arc::make_mut(&mut self.grid).iter_mut().zip(holes) {
+                *d = d.max(-hole).min(BAND);
+            }
+        }
+        removed
+    }
+
+    /// Whether nothing was ever cut from it.
+    pub fn is_whole(&self) -> bool {
+        self.grid.iter().all(|&d| d == -BAND)
     }
 
     /// Distance held by the grid at a point inside the box.
@@ -234,9 +289,10 @@ impl Piece {
     }
 
     /// For a tower standing upright: finds the horizontal cross-section under the most stress, and
-    /// if that is more than the material can take, removes that one layer of nodes
-    /// and returns its middle.
-    pub fn snap_weak_layer(&mut self) -> Option<Vec3> {
+    /// if that is more than `strength`, removes that one layer of nodes. Returns its middle,
+    /// and the direction from there, seen from above, in which the stress was highest. `load` is what
+    /// the tower carries besides itself.
+    pub fn snap_weak_layer(&mut self, load: &[Burden], strength: f32) -> Option<(Vec3, Vec2)> {
         const DIRECTIONS: usize = 16;
         let directions: [Vec2; DIRECTIONS] = std::array::from_fn(|i| {
             Vec2::from_angle(i as f32 / DIRECTIONS as f32 * std::f32::consts::TAU)
@@ -283,8 +339,15 @@ impl Piece {
 
         let mut above = 0.0;
         let mut moment = Vec2::ZERO;
-        let mut worst: Option<(f32, usize, Vec2)> = None;
+        let mut worst: Option<(f32, usize, Vec2, Vec2)> = None;
         for (y, layer) in layers.iter().enumerate().rev() {
+            let (own, own_moment) = (above, moment);
+            let height = self.min.y + y as f32 * CELL;
+            for burden in load {
+                let mass = burden.mass_above(height);
+                above += mass;
+                moment += burden.centre * mass;
+            }
             if above > MIN_VOLUME && layer.volume > 0.0 && y > 0 {
                 // Beam theory: weight W, centred a distance e from the middle of a section with
                 // area A and second moment I, loads the point p by W * (1 / A + e * p / I).
@@ -310,24 +373,27 @@ impl Piece {
                     .unwrap_or(0);
                 let reach = layer.extent[nearest] - centre.dot(directions[nearest]);
                 let stress = above * CELL * (1.0 / layer.volume + slope.length() * reach);
-                if stress > MAX_LOAD && worst.is_none_or(|(s, ..)| stress > s) {
-                    worst = Some((stress, y, centre));
+                if stress > strength && worst.is_none_or(|(s, ..)| stress > s) {
+                    worst = Some((stress, y, centre, directions[nearest]));
                 }
             }
-            above += layer.volume;
-            moment += layer.moment;
+            above = own + layer.volume;
+            moment = own_moment + layer.moment;
         }
-        let (_, y, centre) = worst?;
+        let (_, y, centre, towards) = worst?;
         // Subtract a thin slab, keeping true distances around it.
         let (nx, ny) = (self.dims.x as usize, self.dims.y as usize);
-        for (row, distances) in self.grid.chunks_exact_mut(nx).enumerate() {
+        for (row, distances) in Arc::make_mut(&mut self.grid)
+            .chunks_exact_mut(nx)
+            .enumerate()
+        {
             let slab = CELL * 0.5 - (row % ny).abs_diff(y) as f32 * CELL;
             for d in distances {
                 *d = d.max(slab);
             }
         }
         let height = self.min.y + y as f32 * CELL;
-        Some(Vec3::new(centre.x, height, centre.y))
+        Some((Vec3::new(centre.x, height, centre.y), towards))
     }
 
     /// Breaks the piece in two along a slightly jagged plane. Results are as for [`Self::split`].
@@ -342,10 +408,15 @@ impl Piece {
         };
         let mut other = self.clone();
         let mut piece = self;
-        for (i, n) in piece.nodes().enumerate() {
-            let d = side(piece.position(n)).clamp(-BAND, BAND);
-            piece.grid[i] = piece.grid[i].max(d);
-            other.grid[i] = other.grid[i].max(-d);
+        let sides: Vec<f32> = piece.nodes().map(|n| side(piece.position(n))).collect();
+        let grids = (
+            Arc::make_mut(&mut piece.grid),
+            Arc::make_mut(&mut other.grid),
+        );
+        for ((d, one), two) in sides.into_iter().zip(grids.0).zip(grids.1) {
+            let d = d.clamp(-BAND, BAND);
+            *one = one.max(d);
+            *two = two.max(-d);
         }
         let mut chunks = piece.split();
         chunks.extend(other.split());
@@ -431,7 +502,7 @@ impl Piece {
                 let hi = (chunk.hi + 1).min(self.dims - 1);
                 let mut piece = Piece {
                     dims: hi - lo + 1,
-                    grid: Vec::new(),
+                    grid: Arc::default(),
                     min: self.position(lo),
                     tower_corner: self.tower_corner + lo.as_vec3() * CELL,
                     mass: 0.0,
@@ -439,7 +510,7 @@ impl Piece {
                     shell: Vec::new(),
                 };
                 let mut deleted = Vec::new();
-                piece.grid = piece
+                let grid = piece
                     .nodes()
                     .map(|n| {
                         let i = self.index(n + lo);
@@ -451,6 +522,7 @@ impl Piece {
                         }
                     })
                     .collect();
+                piece.grid = Arc::new(grid);
                 piece.repair_distances(deleted);
                 let com = piece.recentre();
                 (piece, com)
@@ -461,36 +533,38 @@ impl Piece {
     /// Smooths out the jump in distance left around nodes whose chunk was deleted, working outwards
     /// from them. Never changes which nodes are solid.
     fn repair_distances(&mut self, mut pending: Vec<UVec3>) {
+        let mut grid = std::mem::take(Arc::make_mut(&mut self.grid));
         while let Some(n) = pending.pop() {
-            let d = self.grid[self.index(n)];
+            let d = grid[self.index(n)];
             for m in self.neighbours(n) {
                 let i = self.index(m);
-                let other = self.grid[i];
+                let other = grid[i];
                 // True distances never differ by more than the spacing between nodes.
                 if (d - other).abs() <= CELL * 1.01 {
                     continue;
                 }
                 if (d > 0.0) != (other > 0.0) {
                     // The surface runs between these two.
-                    self.grid[i] = other.abs().min(CELL * 0.5).copysign(other);
+                    grid[i] = other.abs().min(CELL * 0.5).copysign(other);
                     let here = self.index(n);
-                    self.grid[here] = d.abs().min(CELL * 0.5).copysign(d);
+                    grid[here] = d.abs().min(CELL * 0.5).copysign(d);
                     pending.push(m);
                     pending.push(n);
                     break;
                 }
                 // Whichever is farther from a surface is the one that is out of date.
                 if other.abs() > d.abs() {
-                    self.grid[i] = d + CELL.copysign(other);
+                    grid[i] = d + CELL.copysign(other);
                     pending.push(m);
                 } else {
                     let here = self.index(n);
-                    self.grid[here] = other + CELL.copysign(d);
+                    grid[here] = other + CELL.copysign(d);
                     pending.push(n);
                     break;
                 }
             }
         }
+        self.grid = Arc::new(grid);
     }
 
     /// Recomputes mass, inertia and contact points, and moves the origin to the centre of mass.
@@ -552,10 +626,34 @@ impl Piece {
         com
     }
 
+    /// Whether a solid node is on a top or bottom end, with solid on all sides of it.
+    fn is_mid_cap(&self, n: UVec3) -> bool {
+        let solid = |offset: IVec3| {
+            let m = n.as_ivec3() + offset;
+            m.cmpge(IVec3::ZERO).all()
+                && m.cmplt(self.dims.as_ivec3()).all()
+                && self.grid[self.index(m.as_uvec3())] <= 0.0
+        };
+        !(solid(IVec3::Y) && solid(IVec3::NEG_Y))
+            && solid(IVec3::X)
+            && solid(IVec3::NEG_X)
+            && solid(IVec3::Z)
+            && solid(IVec3::NEG_Z)
+    }
+
     fn rebuild_shell(&mut self) {
-        let blocks = self.dims.map(|d| d.div_ceil(SHELL_BLOCK));
+        let block = if self.grid.len() > BIG {
+            SHELL_BLOCK * 2
+        } else {
+            SHELL_BLOCK
+        };
+        let blocks = self.dims.map(|d| d.div_ceil(block));
         let mut best: Vec<Option<(f32, UVec3)>> = vec![None; blocks.element_product() as usize];
-        for (n, &d) in self.nodes().zip(&self.grid) {
+        // Thin walls standing on end need points in the middle of their ends as well. Those at the
+        // corners would slide past an identical wall below.
+        let mut caps = best.clone();
+        let caps_matter = self.dims.y > self.dims.x.min(self.dims.z);
+        for (n, &d) in self.nodes().zip(self.grid.iter()) {
             if d > 0.0 {
                 continue;
             }
@@ -568,8 +666,12 @@ impl Piece {
             if !exposed {
                 continue;
             }
-            let b = n / SHELL_BLOCK;
-            let slot = &mut best[(b.x + blocks.x * (b.y + blocks.y * b.z)) as usize];
+            let b = n / block;
+            let slot = (b.x + blocks.x * (b.y + blocks.y * b.z)) as usize;
+            if caps_matter && caps[slot].is_none() && self.is_mid_cap(n) {
+                caps[slot] = Some((0.0, n));
+            }
+            let slot = &mut best[slot];
             // The farthest node out is the one that touches first, and always catches corners.
             let reach = self.position(n).length_squared();
             if slot.is_none_or(|(r, _)| reach > r) {
@@ -579,6 +681,7 @@ impl Piece {
         let (lo, hi) = (self.min, self.min + self.size());
         self.shell = best
             .into_iter()
+            .chain(caps)
             .flatten()
             .map(|(_, n)| {
                 let p = self.position(n);
@@ -655,7 +758,7 @@ mod tests {
     fn one_central_hole_leaves_the_tower_standing() {
         let mut piece = tower();
         shoot(&mut piece, 0.0, 0.0);
-        assert!(piece.snap_weak_layer().is_none());
+        assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_none());
         assert_eq!(piece.split().len(), 1);
     }
 
@@ -663,7 +766,7 @@ mod tests {
     fn losing_almost_half_is_survivable() {
         let mut piece = Piece::cuboid(Vec3::new(14.0, 70.0, 14.0));
         shoot(&mut piece, -4.6, -6.0);
-        assert!(piece.snap_weak_layer().is_none());
+        assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_none());
     }
 
     #[test]
@@ -671,7 +774,7 @@ mod tests {
         let mut piece = tower();
         shoot(&mut piece, -4.0, 0.0);
         shoot(&mut piece, 0.5, 0.0);
-        assert!(piece.snap_weak_layer().is_some());
+        assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_some());
         let chunks = piece.split();
         assert_eq!(chunks.len(), 2);
         let mut heights: Vec<f32> = chunks.iter().map(|c| c.1.y).collect();
@@ -694,7 +797,7 @@ mod tests {
         shoot(&mut piece, 6.3, 0.0);
         shoot(&mut piece, -0.4, 0.0);
         assert!(piece.penetration(Vec3::new(2.95, 0.0, 0.0)).is_some());
-        assert!(piece.snap_weak_layer().is_some());
+        assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_some());
     }
 
     #[test]

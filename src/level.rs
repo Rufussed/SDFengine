@@ -7,8 +7,8 @@ use crate::{
 };
 use bevy::math::{Mat3, Mat4, Quat, Vec3};
 
-/// Longest side of a carvable cuboid, in metres. Phones can't be relied on to hold a bigger grid.
-const MAX_CUBOID: f32 = 127.0;
+/// Longest side of a carvable cuboid, in metres. Longer ones would take too much memory.
+const MAX_CUBOID: f32 = 500.0;
 /// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
 const VOLUME_TOLERANCE: f32 = 0.1;
 
@@ -16,10 +16,14 @@ const VOLUME_TOLERANCE: f32 = 0.1;
 #[derive(Default)]
 pub struct Level {
     pub cuboids: Vec<Cuboid>,
+    /// Boxes that are cut out of every cuboid they overlap.
+    pub cuts: Vec<BoxShape>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
     /// Objects that couldn't be used as their names ask, and why.
     pub problems: Vec<String>,
+    /// Where the player starts, and the direction they look in, if the level has a camera.
+    pub start: Option<(Vec3, Vec3)>,
 }
 
 /// A carvable box.
@@ -28,6 +32,8 @@ pub struct Cuboid {
     pub visible: bool,
     /// Linear red, green and blue.
     pub color: Vec3,
+    /// Concrete, or else mirror glass.
+    pub concrete: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +60,8 @@ pub struct Surface {
     pub metallic: f32,
     pub roughness: f32,
     pub double_sided: bool,
+    /// Whether the material's name has "concrete" in it.
+    pub concrete: bool,
 }
 
 /// The triangles of one mesh that share a material. Every three corners make a triangle.
@@ -98,6 +106,13 @@ impl Level {
             }
             self.add_object(name, matrix, read_parts(&mesh, blob));
         }
+        if node.camera().is_some() && self.start.is_none() {
+            // Cameras look along their own -z.
+            let ahead = matrix
+                .transform_vector3(Vec3::NEG_Z)
+                .normalize_or(Vec3::NEG_Z);
+            self.start = Some((matrix.w_axis.truncate(), ahead));
+        }
         for child in node.children() {
             self.add_node(&child, matrix, blob);
         }
@@ -124,7 +139,7 @@ impl Level {
                 ..
             }) => match &shape {
                 Ok(shape) if shape.size.max_element() > MAX_CUBOID => {
-                    self.report(name, "can't be carved, because it is longer than 127 m");
+                    self.report(name, "can't be carved, because it is longer than 500 m");
                     instead
                 }
                 Ok(shape) => {
@@ -132,6 +147,7 @@ impl Level {
                         shape: *shape,
                         visible,
                         color: surface.color,
+                        concrete: surface.concrete,
                     });
                 }
                 Err(problem) => {
@@ -139,6 +155,19 @@ impl Level {
                     instead
                 }
             },
+            Ok(Role::Subtracted(Shape::Cuboid)) => {
+                // Nothing to show if it fails, because this is a hole.
+                match shape {
+                    Ok(shape) => self.cuts.push(shape),
+                    Err(problem) => {
+                        self.report(name, &format!("can't be subtracted, because it {problem}"));
+                    }
+                }
+                return;
+            }
+            Ok(Role::Subtracted(_)) => {
+                return self.report(name, "can't be subtracted yet: only cuboids can so far");
+            }
             Ok(Role::Carvable { shape: other, .. }) => {
                 let shape = format!("{other:?}").to_lowercase();
                 self.report(
@@ -201,6 +230,9 @@ fn read_parts(mesh: &gltf::Mesh, blob: &[u8]) -> Vec<Part> {
                     metallic: look.metallic_factor(),
                     roughness: look.roughness_factor(),
                     double_sided: material.double_sided(),
+                    concrete: material
+                        .name()
+                        .is_some_and(|name| name.to_lowercase().contains("concrete")),
                 },
             })
         })
@@ -307,6 +339,7 @@ mod tests {
                 metallic: 0.0,
                 roughness: 0.5,
                 double_sided: false,
+                concrete: false,
             },
         }
     }
@@ -330,6 +363,8 @@ mod tests {
         assert_eq!(made("tree-col"), [0, 1, 0, 0]);
         assert_eq!(made("tree-colvis"), [0, 1, 1, 0]);
         assert_eq!(made("tower-cuboid-sdf"), [1, 0, 0, 0]);
+        assert_eq!(made("shaft-cuboid-sdf-sub"), [0, 0, 0, 0]);
+        assert_eq!(made("shaft-cone-sdf-sub"), [0, 0, 0, 1]);
         // These can't be carved, but they are still there, and they are reported.
         assert_eq!(made("hill-cone-sdf"), [0, 1, 1, 1]);
         assert_eq!(made("hill-coone-sdf"), [0, 1, 1, 1]);
@@ -374,7 +409,7 @@ mod tests {
         assert_eq!(counts("cuboid-sdf", Mat4::IDENTITY, turned), [0, 1, 1, 1]);
         let skewed = Mat4::from_scale(Vec3::new(1.0, 5.0, 1.0)) * Mat4::from_rotation_x(0.5);
         assert!(measure_box(&unit_box(), skewed).is_err());
-        let long = Mat4::from_scale(Vec3::new(1.0, 200.0, 1.0));
+        let long = Mat4::from_scale(Vec3::new(1.0, 600.0, 1.0));
         assert_eq!(counts("cuboid-sdf", long, unit_box()), [0, 1, 1, 1]);
     }
 
@@ -399,6 +434,19 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn the_skyscraper_has_a_hollow_core_floors_and_glass() {
+        let level = Level::from_glb(include_bytes!("../assets/scenes/scene3.glb")).unwrap();
+        assert_eq!(level.problems, Vec::<String>::new());
+        let concrete = level.cuboids.iter().filter(|c| c.concrete).count();
+        assert_eq!((concrete, level.cuboids.len()), (72, 76));
+        assert_eq!((level.cuts.len(), level.solids.len()), (1, 1));
+        assert!(level.cuts[0].size.distance(Vec3::new(26.0, 346.0, 26.0)) < 1e-2);
+        let (from, ahead) = level.start.unwrap();
+        assert!(from.distance(Vec3::new(-190.0, 70.0, 300.0)) < 1e-2);
+        assert!(ahead.z < 0.0 && ahead.x > 0.0 && ahead.y > 0.0);
     }
 
     #[test]

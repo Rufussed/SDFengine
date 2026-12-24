@@ -89,9 +89,10 @@ impl Particles {
         &mut self,
         count: usize,
         size: f32,
-        color: Vec3,
+        color: Option<Vec3>,
         mut place: impl FnMut(&mut Self) -> (Vec3, Vec3),
     ) {
+        let Some(color) = color else { return };
         for _ in 0..count.min(MAX_SHARDS.saturating_sub(self.count(false))) {
             let (position, velocity) = place(self);
             let size = size * self.range(0.25, 0.8);
@@ -148,8 +149,9 @@ impl Particles {
         }
     }
 
-    /// Starts the particles for something that happened. `glass` is the tower's tint.
-    pub fn burst(&mut self, effect: &Effect, glass: Vec3) {
+    /// Starts the particles for something that happened. `glass` is the tower's tint, or `None` if
+    /// it is concrete, which only raises dust.
+    pub fn burst(&mut self, effect: &Effect, glass: Option<Vec3>) {
         match *effect {
             Effect::Glass {
                 point,
@@ -347,7 +349,7 @@ mod tests {
     fn shards_land_on_the_ground_and_disappear() {
         let mut particles = Particles::default();
         let world = World::default();
-        particles.burst(&glass(Vec3::new(0.0, 20.0, 0.0), Vec3::Z), Vec3::ONE);
+        particles.burst(&glass(Vec3::new(0.0, 20.0, 0.0), Vec3::Z), Some(Vec3::ONE));
         assert!(particles.count(false) > 0 && particles.count(true) > 0);
         for _ in 0..7 * 60 {
             particles.step(1.0 / 60.0, &world);
@@ -364,7 +366,10 @@ mod tests {
         let mut world = World::default();
         world.add_tower(0.0, 0.0, Vec3::new(40.0, 60.0, 10.0), 0.0);
         // Thrown straight at the wall.
-        particles.burst(&glass(Vec3::new(0.0, 40.0, 15.0), Vec3::NEG_Z), Vec3::ONE);
+        particles.burst(
+            &glass(Vec3::new(0.0, 40.0, 15.0), Vec3::NEG_Z),
+            Some(Vec3::ONE),
+        );
         for _ in 0..120 {
             particles.step(1.0 / 60.0, &world);
         }
@@ -380,7 +385,7 @@ mod tests {
     fn the_number_of_particles_is_limited() {
         let mut particles = Particles::default();
         for _ in 0..200 {
-            particles.burst(&glass(Vec3::Y * 50.0, Vec3::Z), Vec3::ONE);
+            particles.burst(&glass(Vec3::Y * 50.0, Vec3::Z), Some(Vec3::ONE));
         }
         assert_eq!(particles.count(false), MAX_SHARDS);
         assert_eq!(particles.count(true), MAX_DUST);

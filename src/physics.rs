@@ -3,7 +3,12 @@
 //! Contacts come from testing each piece's surface points against the ground plane, the indestructible
 //! solids and the other pieces' distance grids. A sequential impulse solver then resolves them.
 
-use crate::{piece::Piece, solid::Solid};
+use crate::{
+    movers::{self, Mover},
+    piece::{MAX_LOAD, Piece},
+    solid::Solid,
+    structure::{Part, Weld},
+};
 use bevy::math::{Mat3, Quat, Vec3};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
@@ -29,10 +34,12 @@ const MIN_STUB: f32 = 4.0;
 const CRACK_KEEPS: f32 = 0.95;
 /// Seconds before a freshly broken piece can crack again.
 const CRACK_PAUSE: f32 = 0.3;
-/// Cracking stops at this many bodies, to keep phones fast. Each crack also costs some time, so
+/// Cracking stops at this many moving things, to keep phones fast. Each crack also costs some time, so
 /// only the hardest hits in a step count.
-const MAX_BODIES: usize = 40;
+const MAX_LOOSE: usize = 40;
 const MAX_CRACKS_PER_STEP: usize = 2;
+/// Grid nodes that may be cracked per step, on average.
+const CRACK_BUDGET: f32 = 20_000.0;
 /// Bodies that fall off the edge of the level are removed below this height.
 const ABYSS: f32 = -300.0;
 /// Hits faster than this raise dust.
@@ -40,6 +47,10 @@ const DUST_SPEED: f32 = 4.0;
 const SLEEP_SPEED: f32 = 0.12;
 const SLEEP_SPIN: f32 = 0.01;
 const SLEEP_DELAY: f32 = 1.0;
+/// The top of a building that was cut off, but moves no faster than this for this long, gets a push.
+/// Has to come before it can fall asleep.
+const STALL_SPEED: f32 = 0.6;
+const STALL_DELAY: f32 = 0.9;
 
 pub struct Body {
     pub id: u32,
@@ -54,7 +65,19 @@ pub struct Body {
     pub velocity: Vec3,
     pub spin: Vec3,
     pub asleep: bool,
+    /// Concrete, or else glass.
+    pub concrete: bool,
+    /// What it does in the building it belongs to, if any. See `structure.rs`.
+    pub part: Option<Part>,
+    /// Bodies with the same number move as one.
+    pub cluster: u32,
+    /// Stands on the ground and can hold up a building.
+    pub founded: bool,
+    /// Belongs to what is still standing of a building, which can't be moved, only broken.
+    pub anchored: bool,
     still_for: f32,
+    /// Seconds for which it has hardly moved. Matters for the tops of buildings.
+    pub stalled_for: f32,
     last_spin: f32,
     crack_pause: f32,
 }
@@ -64,21 +87,23 @@ impl Body {
         self.rotation.inverse() * (p - self.position)
     }
 
-    fn to_world(&self, p: Vec3) -> Vec3 {
+    pub fn to_world(&self, p: Vec3) -> Vec3 {
         self.position + self.rotation * p
     }
 
-    fn velocity_at(&self, p: Vec3) -> Vec3 {
+    pub fn velocity_at(&self, p: Vec3) -> Vec3 {
         self.velocity + self.spin.cross(p - self.position)
     }
 
-    fn wake(&mut self) {
-        self.asleep = false;
-        self.still_for = 0.0;
+    pub fn wake(&mut self) {
+        if !self.anchored {
+            self.asleep = false;
+            self.still_for = 0.0;
+        }
     }
 
     /// World-space bounds.
-    fn bounds(&self) -> (Vec3, Vec3) {
+    pub fn bounds(&self) -> (Vec3, Vec3) {
         let centre = self.to_world(self.piece.box_centre());
         let axes = Mat3::from_quat(self.rotation).abs();
         let half = axes * (self.piece.size() * 0.5);
@@ -282,18 +307,19 @@ struct Crack {
     normal: Vec3,
 }
 
-struct Contact {
-    a: usize,
+pub struct Contact {
+    pub a: usize,
     /// `None` is something that can't move: the ground, or the solid in `solid`.
-    b: Option<usize>,
+    pub b: Option<usize>,
     solid: Option<usize>,
-    point: Vec3,
+    pub point: Vec3,
     /// Points from b towards a.
-    normal: Vec3,
-    depth: f32,
+    pub normal: Vec3,
+    pub depth: f32,
 }
 
 /// A contact with everything the solver needs precomputed, along the normal and two tangents.
+/// `a` and `b` are movers here, not bodies.
 struct Row {
     a: usize,
     b: Option<usize>,
@@ -305,6 +331,64 @@ struct Row {
     target_speed: f32,
 }
 
+impl Row {
+    fn new(c: &Contact, movers: &[Mover], mover_of: &[usize], dt: f32) -> Self {
+        let (a, b) = (mover_of[c.a], c.b.map(|b| mover_of[b]));
+        let arm_a = c.point - movers[a].position;
+        let arm_b = b.map_or(Vec3::ZERO, |b| c.point - movers[b].position);
+        let (t1, t2) = c.normal.any_orthonormal_pair();
+        let axes = [c.normal, t1, t2];
+        let effective_mass = axes.map(|axis| {
+            let term = |i: usize, arm: Vec3| {
+                let lever = arm.cross(axis);
+                movers[i].inv_mass + lever.dot(movers[i].inv_inertia * lever)
+            };
+            let total = term(a, arm_a) + b.map_or(0.0, |b| term(b, arm_b));
+            if total > 0.0 { 1.0 / total } else { 0.0 }
+        });
+        let target_speed = if c.depth < 0.0 {
+            // Not touching yet: allow just enough speed to close the gap.
+            c.depth / dt
+        } else {
+            ((c.depth - SLOP).max(0.0) * PUSH_OUT / dt).min(MAX_PUSH_SPEED)
+        };
+        Self {
+            a,
+            b,
+            arm_a,
+            arm_b,
+            axes,
+            effective_mass,
+            impulse: [0.0; 3],
+            target_speed,
+        }
+    }
+
+    /// Corrects the speeds of the two sides, as far as this contact is concerned.
+    fn solve(&mut self, movers: &mut [Mover]) {
+        for k in 0..3 {
+            let axis = self.axes[k];
+            let speed = (movers[self.a].velocity_at(self.arm_a)
+                - self
+                    .b
+                    .map_or(Vec3::ZERO, |b| movers[b].velocity_at(self.arm_b)))
+            .dot(axis);
+            let old = self.impulse[k];
+            self.impulse[k] = if k == 0 {
+                (old + (self.target_speed - speed) * self.effective_mass[0]).max(0.0)
+            } else {
+                let limit = FRICTION * self.impulse[0];
+                (old - speed * self.effective_mass[k]).clamp(-limit, limit)
+            };
+            let push = axis * (self.impulse[k] - old);
+            movers[self.a].push(self.arm_a, push);
+            if let Some(b) = self.b {
+                movers[b].push(self.arm_b, -push);
+            }
+        }
+    }
+}
+
 pub struct World {
     pub bodies: Vec<Body>,
     /// Indestructible things that never move.
@@ -313,6 +397,13 @@ pub struct World {
     pub ground: bool,
     /// What happened since this list was last emptied.
     pub effects: Vec<Effect>,
+    /// What joins the bodies of buildings, and which of those bodies were damaged since the last
+    /// time that was worked out. See `structure.rs`.
+    pub welds: Vec<Weld>,
+    pub disturbed: Vec<u32>,
+    /// Grid nodes that recent cracks had to go through. More cracks have to wait until they are
+    /// paid off, so that a phone isn't asked to break a whole building at once.
+    pub crack_cost: f32,
     next_id: u32,
 }
 
@@ -323,6 +414,9 @@ impl Default for World {
             solids: Vec::new(),
             ground: true,
             effects: Vec::new(),
+            welds: Vec::new(),
+            disturbed: Vec::new(),
+            crack_cost: 0.0,
             next_id: 0,
         }
     }
@@ -337,11 +431,13 @@ impl World {
     }
 
     /// Adds a solid box with its middle at `centre`. It falls if nothing holds it up.
+    #[cfg(test)]
     pub fn add_cuboid(&mut self, centre: Vec3, rotation: Quat, size: Vec3) {
         self.place(Piece::cuboid(size), centre, rotation, false);
     }
 
-    fn place(&mut self, piece: Piece, position: Vec3, rotation: Quat, asleep: bool) {
+    /// Adds a new body, and returns its index.
+    pub fn place(&mut self, piece: Piece, position: Vec3, rotation: Quat, asleep: bool) -> usize {
         self.add(Body {
             id: 0,
             version: 0,
@@ -352,10 +448,17 @@ impl World {
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             asleep,
+            concrete: false,
+            part: None,
+            cluster: self.next_id,
+            founded: false,
+            anchored: false,
             still_for: 0.0,
+            stalled_for: 0.0,
             last_spin: 0.0,
             crack_pause: 0.0,
         });
+        self.bodies.len() - 1
     }
 
     fn add(&mut self, mut body: Body) -> u32 {
@@ -442,6 +545,9 @@ impl World {
                 _ => i += 1,
             }
         }
+        if self.needs_regrouping() {
+            self.regroup();
+        }
         shot.travelled += distance;
         if let Some(normal) = shot.stopped_by
             && shot.finished()
@@ -454,7 +560,7 @@ impl World {
     }
 
     /// Whether the bottom of a body is on the ground or on top of a solid.
-    fn is_grounded(&self, body: &Body) -> bool {
+    pub fn is_grounded(&self, body: &Body) -> bool {
         const NEAR: f32 = 0.5;
         (self.ground && body.bounds().0.y < NEAR)
             || body.piece.shell.iter().any(|&p| {
@@ -482,9 +588,11 @@ impl World {
         let mut old = self.bodies.swap_remove(index);
         let upright = (old.rotation * Vec3::Y).y > 0.98 && old.spin.length() < 0.05;
         let grounded = self.is_grounded(&old);
-        if upright
+        // What a building can carry depends on all of it, so that is checked in `structure.rs`.
+        if old.part.is_none()
+            && upright
             && grounded
-            && let Some(point) = old.piece.snap_weak_layer()
+            && let Some((point, _)) = old.piece.snap_weak_layer(&[], MAX_LOAD)
         {
             self.effects.push(Effect::Crack {
                 tower: old.tower,
@@ -499,7 +607,7 @@ impl World {
     }
 
     /// Puts the chunks of a broken body in its place, moving as they did when they were part of it.
-    fn replace(&mut self, old: Body, mut chunks: Vec<(Piece, Vec3)>, ids: &mut Vec<u32>) {
+    pub fn replace(&mut self, old: Body, mut chunks: Vec<(Piece, Vec3)>, ids: &mut Vec<u32>) {
         // Anything leaning on this body may have just lost its support.
         let (lo, hi) = old.bounds();
         for other in &mut self.bodies {
@@ -510,9 +618,10 @@ impl World {
         }
 
         chunks.sort_by(|a, b| b.0.mass.total_cmp(&a.0.mass));
+        let mut placed = Vec::with_capacity(chunks.len());
         for (n, (piece, com)) in chunks.into_iter().enumerate() {
             let offset = old.rotation * com;
-            let body = Body {
+            let mut body = Body {
                 id: old.id,
                 version: old.version + 1,
                 tower: old.tower,
@@ -521,22 +630,38 @@ impl World {
                 rotation: old.rotation,
                 velocity: old.velocity + old.spin.cross(offset),
                 spin: old.spin,
-                asleep: false,
+                asleep: old.anchored,
+                concrete: old.concrete,
+                part: old.part,
+                cluster: old.cluster,
+                founded: old.founded,
+                anchored: old.anchored,
                 still_for: 0.0,
+                stalled_for: old.stalled_for,
                 last_spin: 0.0,
                 crack_pause: old.crack_pause,
             };
+            body.founded = body.founded && self.is_grounded(&body);
             if n == 0 {
                 // The biggest chunk carries on as the original body.
                 self.bodies.push(body);
+                placed.push((old.id, com));
             } else {
-                ids.push(self.add(body));
+                let id = self.add(body);
+                if old.part.is_none() {
+                    self.bodies.last_mut().unwrap().cluster = id;
+                }
+                ids.push(id);
+                placed.push((id, com));
             }
+        }
+        if old.part.is_some() {
+            self.pass_on_welds(old.id, &placed);
         }
     }
 
     /// How fast the two sides of a contact are moving into each other.
-    fn closing_speed(&self, c: &Contact) -> f32 {
+    pub fn closing_speed(&self, c: &Contact) -> f32 {
         let other =
             c.b.map_or(Vec3::ZERO, |b| self.bodies[b].velocity_at(c.point));
         (other - self.bodies[c.a].velocity_at(c.point)).dot(c.normal)
@@ -590,12 +715,15 @@ impl World {
             }
         }
         cracks.sort_by(|x, y| y.speed.total_cmp(&x.speed));
-        cracks.truncate(MAX_CRACKS_PER_STEP);
         cracks
     }
 
     pub fn step(&mut self, dt: f32) {
         self.bodies.retain(|body| body.position.y > ABYSS);
+        self.crack_cost = (self.crack_cost - CRACK_BUDGET).max(0.0);
+        if self.needs_regrouping() {
+            self.regroup();
+        }
         for body in self.bodies.iter_mut().filter(|b| !b.asleep) {
             body.velocity += GRAVITY * dt;
             body.crack_pause = (body.crack_pause - dt).max(0.0);
@@ -614,10 +742,23 @@ impl World {
             }
         }
 
+        // What gets crushed doesn't push back, so this comes before the contacts are resolved.
+        if self.shock(&contacts) || self.crush(&contacts) {
+            self.regroup();
+            contacts = self.find_contacts();
+        }
+
         let mut cracked = false;
-        for crack in self.find_cracks(&contacts) {
-            if self.bodies.len() >= MAX_BODIES {
-                break;
+        for (n, crack) in self.find_cracks(&contacts).into_iter().enumerate() {
+            let busy = self.crack_cost > 0.0;
+            if busy || n >= MAX_CRACKS_PER_STEP || self.count_loose() >= MAX_LOOSE {
+                // Too much to break it all, but the parts of a building still come off.
+                let loosened = self.bodies.iter().find(|b| b.id == crack.body);
+                if loosened.is_some_and(|b| b.part > Some(Part::Column) && !b.anchored) {
+                    self.knock_loose(crack.body);
+                    cracked = true;
+                }
+                continue;
             }
             let Some(index) = self.bodies.iter().position(|b| b.id == crack.body) else {
                 continue;
@@ -628,6 +769,7 @@ impl World {
             old.crack_pause = CRACK_PAUSE;
             let point = old.to_local(crack.point);
             let normal = old.rotation.inverse() * crack.normal;
+            self.crack_cost += old.piece.grid.len() as f32;
             let chunks = old.piece.clone().crack(point, normal);
             // The hit was on the surface. The middle of the crack is level with the piece's own.
             let to_crack = (crack.point - old.position).dot(crack.normal);
@@ -643,44 +785,38 @@ impl World {
             cracked = true;
         }
         if cracked {
+            if self.needs_regrouping() {
+                self.regroup();
+            }
             contacts = self.find_contacts();
         }
         for c in &contacts {
             let Some(b) = c.b else { continue };
-            let approach =
-                self.bodies[b].velocity_at(c.point) - self.bodies[c.a].velocity_at(c.point);
-            if approach.dot(c.normal) > WAKE_SPEED {
-                for i in [c.a, b] {
-                    if self.bodies[i].asleep {
-                        self.bodies[i].wake();
-                    }
+            if self.closing_speed(c) > WAKE_SPEED {
+                for cluster in [self.bodies[c.a].cluster, self.bodies[b].cluster] {
+                    self.wake_cluster(cluster);
                 }
             }
         }
         self.solve(&contacts, dt);
+    }
 
-        for body in self.bodies.iter_mut().filter(|b| !b.asleep) {
-            body.position += body.velocity * dt;
-            body.rotation = (Quat::from_scaled_axis(body.spin * dt) * body.rotation).normalize();
-
-            // A tower balanced at the start of its fall is slow, but its spin keeps growing.
-            let spin = body.spin.length();
-            let settling = spin <= body.last_spin + 1e-5 || spin < 3e-3;
-            body.last_spin = spin;
-            if body.velocity.length() < SLEEP_SPEED && spin < SLEEP_SPIN && settling {
-                body.still_for += dt;
-                if body.still_for > SLEEP_DELAY {
-                    body.asleep = true;
-                    body.velocity = Vec3::ZERO;
-                    body.spin = Vec3::ZERO;
-                }
-            } else {
-                body.still_for = 0.0;
+    fn wake_cluster(&mut self, cluster: u32) {
+        for body in &mut self.bodies {
+            if body.cluster == cluster && body.asleep {
+                body.wake();
             }
         }
     }
 
-    fn find_contacts(&self) -> Vec<Contact> {
+    /// How many things can move separately, not counting buildings that still stand.
+    pub fn count_loose(&self) -> usize {
+        let loose = self.bodies.iter().filter(|b| !b.anchored);
+        // Each cluster is named after one of its members.
+        loose.filter(|b| b.id == b.cluster).count()
+    }
+
+    pub fn find_contacts(&self) -> Vec<Contact> {
         let mut contacts = Vec::new();
         let mut found = Vec::new();
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
@@ -710,7 +846,7 @@ impl World {
             for (b, other) in self.bodies.iter().enumerate().skip(a + 1) {
                 let apart =
                     bounds[a].0.cmpgt(bounds[b].1).any() || bounds[b].0.cmpgt(bounds[a].1).any();
-                if apart || (body.asleep && other.asleep) {
+                if apart || body.cluster == other.cluster || (body.asleep && other.asleep) {
                     continue;
                 }
                 self.shell_against(a, b, &mut found);
@@ -747,7 +883,8 @@ impl World {
     /// Tests the surface points of `a` against the solid of `b`.
     fn shell_against(&self, a: usize, b: usize, found: &mut Vec<Contact>) {
         let (body, other) = (&self.bodies[a], &self.bodies[b]);
-        let turn = other.rotation.inverse() * body.rotation;
+        // Tested for thousands of points, for which a matrix is faster than a quaternion.
+        let turn = Mat3::from_quat(other.rotation.inverse() * body.rotation);
         let shift = other.to_local(body.position);
         found.extend(body.piece.shell.iter().filter_map(|&p| {
             let (depth, normal) = other.piece.penetration(shift + turn * p)?;
@@ -762,88 +899,56 @@ impl World {
         }));
     }
 
+    /// Works out how everything moves this step, and moves it.
     fn solve(&mut self, contacts: &[Contact], dt: f32) {
-        // Sleeping bodies act as immovable until something wakes them.
-        let inverse: Vec<(f32, Mat3)> = self
-            .bodies
-            .iter()
-            .map(|b| {
-                if b.asleep {
-                    return (0.0, Mat3::ZERO);
-                }
-                let turn = Mat3::from_quat(b.rotation);
-                (
-                    1.0 / b.piece.mass,
-                    turn * b.piece.inv_inertia * turn.transpose(),
-                )
-            })
-            .collect();
-
+        let (mut movers, mover_of) = movers::gather(&self.bodies);
         let mut rows: Vec<Row> = contacts
             .iter()
-            .map(|c| {
-                let arm_a = c.point - self.bodies[c.a].position;
-                let arm_b =
-                    c.b.map_or(Vec3::ZERO, |b| c.point - self.bodies[b].position);
-                let (t1, t2) = c.normal.any_orthonormal_pair();
-                let axes = [c.normal, t1, t2];
-                let effective_mass = axes.map(|axis| {
-                    let term = |i: usize, arm: Vec3| {
-                        let (inv_mass, inv_inertia) = inverse[i];
-                        let lever = arm.cross(axis);
-                        inv_mass + lever.dot(inv_inertia * lever)
-                    };
-                    let total = term(c.a, arm_a) + c.b.map_or(0.0, |b| term(b, arm_b));
-                    if total > 0.0 { 1.0 / total } else { 0.0 }
-                });
-                let target_speed = if c.depth < 0.0 {
-                    // Not touching yet: allow just enough speed to close the gap.
-                    c.depth / dt
-                } else {
-                    ((c.depth - SLOP).max(0.0) * PUSH_OUT / dt).min(MAX_PUSH_SPEED)
-                };
-                Row {
-                    a: c.a,
-                    b: c.b,
-                    arm_a,
-                    arm_b,
-                    axes,
-                    effective_mass,
-                    impulse: [0.0; 3],
-                    target_speed,
-                }
-            })
+            .map(|c| Row::new(c, &movers, &mover_of, dt))
             .collect();
-
         for _ in 0..ITERATIONS {
             for row in &mut rows {
-                for k in 0..3 {
-                    let axis = row.axes[k];
-                    let speed_at = |i: usize, arm: Vec3| {
-                        let b = &self.bodies[i];
-                        (b.velocity + b.spin.cross(arm)).dot(axis)
-                    };
-                    let speed =
-                        speed_at(row.a, row.arm_a) - row.b.map_or(0.0, |b| speed_at(b, row.arm_b));
-                    let old = row.impulse[k];
-                    row.impulse[k] = if k == 0 {
-                        (old + (row.target_speed - speed) * row.effective_mass[0]).max(0.0)
-                    } else {
-                        let limit = FRICTION * row.impulse[0];
-                        (old - speed * row.effective_mass[k]).clamp(-limit, limit)
-                    };
-                    let push = axis * (row.impulse[k] - old);
-                    let mut apply = |i: usize, arm: Vec3, push: Vec3| {
-                        let (inv_mass, inv_inertia) = inverse[i];
-                        let b = &mut self.bodies[i];
-                        b.velocity += push * inv_mass;
-                        b.spin += inv_inertia * arm.cross(push);
-                    };
-                    apply(row.a, row.arm_a, push);
-                    if let Some(b) = row.b {
-                        apply(b, row.arm_b, -push);
-                    }
-                }
+                row.solve(&mut movers);
+            }
+        }
+        for mover in &movers {
+            self.settle(mover, dt);
+        }
+        let stalled: Vec<(u32, Vec3)> = movers
+            .iter()
+            .map(|mover| (&self.bodies[mover.members[0]], mover.position))
+            .filter(|(body, _)| body.stalled_for > STALL_DELAY)
+            .map(|(body, position)| (body.cluster, position))
+            .collect();
+        for (cluster, centre) in stalled {
+            self.unsettle(cluster, centre, contacts);
+        }
+    }
+
+    /// Moves a mover's bodies, and puts them to sleep once they have been still for long enough.
+    fn settle(&mut self, mover: &Mover, dt: f32) {
+        let first = &self.bodies[mover.members[0]];
+        if mover.members.iter().any(|&i| self.bodies[i].asleep) {
+            return;
+        }
+        // A tower balanced at the start of its fall is slow, but its spin keeps growing.
+        let spin = mover.spin.length();
+        let settling = spin <= first.last_spin + 1e-5 || spin < 3e-3;
+        let still = mover.velocity.length() < SLEEP_SPEED && spin < SLEEP_SPIN && settling;
+        let stalled = mover.velocity.length() < STALL_SPEED;
+        let stalled_for = if stalled { first.stalled_for + dt } else { 0.0 };
+        let still_for = if still { first.still_for + dt } else { 0.0 };
+
+        mover.carry(&mut self.bodies, dt);
+        for &i in &mover.members {
+            let body = &mut self.bodies[i];
+            body.last_spin = spin;
+            body.still_for = still_for;
+            body.stalled_for = stalled_for;
+            if still_for > SLEEP_DELAY {
+                body.asleep = true;
+                body.velocity = Vec3::ZERO;
+                body.spin = Vec3::ZERO;
             }
         }
     }

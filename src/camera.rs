@@ -63,6 +63,15 @@ impl Default for Pov {
 }
 
 impl Pov {
+    /// A camera at this position, looking in this direction.
+    pub fn looking(position: Vec3, ahead: Vec3) -> Self {
+        Self {
+            pivot: position + ahead * PIVOT_DISTANCE,
+            yaw: (-ahead.x).atan2(-ahead.z),
+            pitch: ahead.y.clamp(-1.0, 1.0).asin(),
+        }
+    }
+
     /// Turns by these angles, in radians: sideways, then up.
     fn turn(&mut self, by: Vec2) {
         self.yaw += by.x;

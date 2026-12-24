@@ -7,6 +7,7 @@ mod controls;
 mod effects;
 mod holes;
 mod level;
+mod movers;
 mod names;
 mod particles;
 mod physics;
@@ -17,6 +18,7 @@ mod scenes;
 mod shots;
 mod sky;
 mod solid;
+mod structure;
 mod weapons;
 
 use bevy::{
