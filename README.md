@@ -19,7 +19,7 @@ On a laptop or desktop, click the game to take control:
 The button at the bottom right with a weapon's name on it swaps weapons:
 
 - **ultraCanon** launches a ball that flies 1000 m and cuts through everything on the way.
-- **autoRifle** sprays 4 rounds over 1 second. Each stops 2.2 m into what it hits and leaves a small hole.
+- **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
 
 **Next**, below it, goes to the next scene. The second and third come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -41,8 +41,7 @@ The ball cuts one cylinder, of its own radius, out of every tower it passes thro
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/weapons.rs` | Which weapon a tap fires. |
 | `src/shots.rs` | The ultraCanon and its balls. |
-| `src/rifle.rs`, `src/bullets.rs` | The autoRifle: firing and drawing its rounds, and how they bore into things. |
-| `src/holes.rs` | The shape of the holes those rounds leave. |
+| `src/rifle.rs`, `src/bullets.rs` | The autoRifle: firing and drawing its rounds, and the holes they bore. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
 | `src/particles.rs` | How glass shards and dust move. |
@@ -66,7 +65,7 @@ Hard impacts crack pieces too. When something hits at more than 10 m/s in one sp
 
 The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU because WebGL2 has no compute shaders. Particles bounce off the same grids as everything else.
 
-Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `SPREAD` in `src/rifle.rs`, `RADIUS` in `src/holes.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
+Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `HOLE_RADIUS` in `src/bullets.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 
 ## Building
 
