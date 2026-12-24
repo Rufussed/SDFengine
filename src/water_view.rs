@@ -4,7 +4,8 @@ use crate::{
     city::{self, SceneObject, Simulation},
     sky::{SkyImage, sun_direction},
     water::{RATE, Water},
-    water_surface,
+    water_jets,
+    water_surface::{self, Surface},
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -42,6 +43,8 @@ pub struct Flood {
     pub water: Option<Water>,
     /// The entity that shows each chunk. They are removed with the rest of the scene.
     drawn: HashMap<usize, Entity>,
+    /// The entity that shows the water in the air.
+    jets: Option<Entity>,
     /// Time that passed since the water last moved, in seconds.
     waited: f32,
     /// Where something was cut in that time.
@@ -146,23 +149,45 @@ fn draw(
             }
             continue;
         }
-        let entity = *flood.drawn.entry(chunk).or_insert_with(|| {
-            commands
-                .spawn((
-                    MeshMaterial3d(look.0.clone()),
-                    Transform::default(),
-                    NotShadowCaster,
-                    SceneObject,
-                ))
-                .id()
-        });
-        let mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::default(),
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, surface.positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, surface.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, surface.uvs);
-        commands.entity(entity).insert(Mesh3d(meshes.add(mesh)));
+        let entity = *flood
+            .drawn
+            .entry(chunk)
+            .or_insert_with(|| show(&mut commands, &look));
+        commands
+            .entity(entity)
+            .insert(Mesh3d(meshes.add(to_mesh(surface))));
     }
+
+    // Drops move every frame. The physics runs more often than the water, so this is smooth.
+    if !water.drops.is_empty() {
+        let surface = water_jets::build(&water.drops, flood.waited);
+        let entity = *flood.jets.get_or_insert_with(|| show(&mut commands, &look));
+        commands
+            .entity(entity)
+            .insert(Mesh3d(meshes.add(to_mesh(surface))));
+    } else if let Some(entity) = flood.jets.take() {
+        commands.entity(entity).despawn();
+    }
+}
+
+/// Adds something that looks like water. It still needs a mesh.
+fn show(commands: &mut Commands, look: &WaterLook) -> Entity {
+    commands
+        .spawn((
+            MeshMaterial3d(look.0.clone()),
+            Transform::default(),
+            NotShadowCaster,
+            SceneObject,
+        ))
+        .id()
+}
+
+fn to_mesh(surface: Surface) -> Mesh {
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, surface.positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, surface.normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, surface.uvs)
 }

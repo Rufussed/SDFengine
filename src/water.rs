@@ -5,7 +5,7 @@
 //! still water costs nothing. It wakes when the water beside it moves, or something near it breaks.
 //!
 //! The one thing that does push water up is the pressure of higher water it is connected to. That is
-//! in `water/pressure.rs`.
+//! in `water/pressure.rs`. It also makes jets where water bursts out of a hole: `water/jets.rs`.
 //!
 //! `water_surface.rs` turns the cells into a mesh, and `water_view.rs` puts that on screen.
 
@@ -24,7 +24,7 @@ pub const RATE: f32 = 30.0;
 const GRAVITY: f32 = 9.81;
 /// How far the water can spread past the buildings before it is gone, in metres.
 const MARGIN: f32 = 45.0;
-/// Every cell takes 8 bytes, wet or dry.
+/// Every cell takes 9 bytes, wet or dry.
 const MAX_CELLS: u32 = 12_000_000;
 /// Cells that are worked on at a time. When there are more, they take turns, so that a flood slows
 /// down instead of the game.
@@ -59,7 +59,10 @@ const UNKNOWN: u8 = u8::MAX;
 /// A cell is tested for solid material at this many points.
 const SAMPLES: u8 = 8;
 
+mod jets;
 mod pressure;
+
+pub use jets::Drop;
 
 pub struct Water {
     /// World position of the lowest corner of the grid.
@@ -81,6 +84,11 @@ pub struct Water {
     walls: HashMap<u32, (Vec3, Vec3)>,
     /// How far each falling thing that holds water has come since that last fell by a cell.
     fallen: HashMap<u32, f32>,
+    /// Pressure passed on to cells that have a ceiling and not water above them. See
+    /// `water/jets.rs`.
+    push: Vec<u8>,
+    /// Water in the air.
+    pub drops: Vec<Drop>,
     /// Which cells the search for connected water has been to. See `water/pressure.rs`.
     visited: pressure::Visited,
     ticks: u32,
@@ -112,20 +120,33 @@ impl<'a> Surroundings<'a> {
 
     /// How many of the samples in the cell with this lowest corner are in the open.
     fn openness(&self, corner: Vec3) -> u8 {
+        self.open_samples(corner).len() as u8
+    }
+
+    /// The samples in the cell with this lowest corner that are in the open.
+    fn open_samples(&self, corner: Vec3) -> Vec<Vec3> {
         let near = |lo: Vec3, hi: Vec3| lo.cmplt(corner + 1.0).all() && hi.cmpgt(corner).all();
         let walls = self.walls.iter().filter(|(_, (lo, hi))| near(*lo, *hi));
         let walls: Vec<&Body> = walls.map(|(body, _)| *body).collect();
         let solids = self.world.solids.iter().filter(|s| near(s.min, s.max));
         let solids: Vec<&Solid> = solids.collect();
         (0..SAMPLES)
-            .filter(|i| {
+            .map(|i| {
                 let side = |bit: u8| if i >> bit & 1 == 0 { 0.25 } else { 0.75 };
-                let p = corner + Vec3::new(side(0), side(1), side(2));
+                corner + Vec3::new(side(0), side(1), side(2))
+            })
+            .filter(|&p| {
                 !(self.world.ground && p.y < 0.0
                     || solids.iter().any(|solid| solid.surface(p).0 < 0.0)
                     || walls.iter().any(|b| b.piece.holds_water(b.to_local(p))))
             })
-            .count() as u8
+            .collect()
+    }
+
+    /// The middle of the open part of a cell, relative to its lowest corner.
+    fn middle_of_opening(&self, corner: Vec3) -> Vec3 {
+        let open: Vec<Vec3> = self.open_samples(corner);
+        open.iter().sum::<Vec3>() / f32::max(open.len() as f32, 1.0) - corner
     }
 
     /// If something that falls holds the water at this point: whether that falls by a cell now.
@@ -164,6 +185,8 @@ impl Water {
             dirty: vec![false; chunks.element_product() as usize],
             walls: HashMap::default(),
             fallen: HashMap::default(),
+            push: vec![0; cells],
+            drops: Vec::new(),
             visited: pressure::Visited::new(cells),
             ticks: 0,
             random: 0x2545_F491,
@@ -310,6 +333,7 @@ impl Water {
             }
         }
         let mut spray = Vec::new();
+        self.fly(&around, &mut spray);
         for &i in &awake {
             let i = i as usize;
             self.is_awake[i] = false;
@@ -393,6 +417,23 @@ impl Water {
         self.wake(i);
     }
 
+    /// Puts water into a cell, and into the ones above that once it is full. Returns what found no
+    /// room.
+    fn fill_up(&mut self, mut i: usize, mut amount: f32, around: &Surroundings) -> f32 {
+        loop {
+            let capacity = self.capacity(i, around);
+            let some = amount.min((capacity - self.amount[i]).max(0.0));
+            if some > 0.0 {
+                self.put(i, some);
+                amount -= some;
+            }
+            match self.above(i) {
+                Some(above) if amount > 1e-4 && capacity > 0.0 => i = above,
+                _ => return amount,
+            }
+        }
+    }
+
     /// Depth of the water from the top of this cell up, as far as it matters.
     fn head(&self, i: usize) -> f32 {
         let layer = self.layer();
@@ -407,14 +448,16 @@ impl Water {
         let capacity = self.capacity(i, around);
         self.look_around(i, around);
         let mut left = start;
+        let pressed = self.push[i] > 0;
 
         if left > capacity + 1e-3 {
-            // Something came down on it. What doesn't fit goes up, or is gone.
-            if let Some(above) = self.above(i) {
-                let room = self.capacity(above, around) - self.amount[above];
-                self.put(above, (left - capacity).clamp(0.0, room.max(0.0)));
-            }
-            left = capacity;
+            // Something came down on it, or into it. What finds no room above has to squeeze out to
+            // the sides, unless something solid took all of the space.
+            let extra = match self.above(i) {
+                Some(above) => self.fill_up(above, left - capacity, around),
+                None => 0.0,
+            };
+            left = capacity + if capacity > 0.0 { extra } else { 0.0 };
         }
 
         let corner = self.corner(i);
@@ -459,13 +502,15 @@ impl Water {
             left += self.draw_from_above(i, flowed);
         }
 
+        self.relax(i);
+
         let moved = start - left;
         if left < 1e-3 {
             left = 0.0;
         }
         self.amount[i] = left;
         let stir = (moved.max(flowed) * 500.0) as u8;
-        if moved.abs() > 1e-5 || flowed > 0.0 || carried || self.stir[i] != stir {
+        if moved.abs() > 1e-5 || flowed > 0.0 || carried || pressed || self.stir[i] != stir {
             self.stir[i] = stir;
             self.touch(i);
             self.wake(i);
@@ -530,7 +575,7 @@ impl Water {
         spray: &mut Vec<Effect>,
     ) -> f32 {
         let level = left / capacity;
-        let head = self.head(i);
+        let head = self.pressure(i);
         let mut sides = self.sides(i);
         if head == 0.0 && self.is_over_water(i) {
             let stride = STRIDES[self.ticks as usize % STRIDES.len()];
@@ -558,6 +603,21 @@ impl Water {
             // Water under pressure is replaced from above at once, so more of it can go.
             let keeps = if head > 0.0 { 0.1 } else { 1.0 };
             let share = drop / (count as f32 + keeps);
+            let out = [Vec3::NEG_X, Vec3::X, Vec3::NEG_Z, Vec3::Z][k];
+            if let Some(side) = side
+                && head > jets::LEAST_HEAD
+                && self.amount[side] < jets::EXPOSED * open
+                && self.has_room_in_the_air()
+            {
+                // It bursts out. The cell saves up for a drop, so it has to stay awake.
+                self.wake(i);
+                if let Some(moves) = self.next_drop(i) {
+                    let volume = opening * share.min(speed / RATE * moves);
+                    left -= volume;
+                    self.launch(side, out, head + drop * 0.5, volume, around);
+                }
+                continue;
+            }
             let flows = opening * share.min(speed / RATE);
             if drop <= 0.0 || flows < LEAST_FLOW {
                 continue;
@@ -565,11 +625,11 @@ impl Water {
             left -= flows;
             let Some(side) = side else { continue };
             self.put(side, flows);
+            self.pass_on(side, head, around);
             let over_edge = side
                 .checked_sub(self.layer())
                 .is_some_and(|b| self.capacity(b, around) > 0.0 && self.amount[b] < 0.3);
             if over_edge && flows > 0.03 && spray.len() < MAX_SPRAY && self.chance(8) {
-                let out = [Vec3::NEG_X, Vec3::X, Vec3::NEG_Z, Vec3::Z][k];
                 spray.push(Effect::Spray {
                     point: middle + out * 0.8,
                     velocity: out * speed,
@@ -619,7 +679,12 @@ impl Water {
 
     #[cfg(test)]
     pub fn volume(&self) -> f32 {
-        self.amount.iter().map(|&a| f64::from(a)).sum::<f64>() as f32
+        let flying = self.drops.iter().map(|d| &d.volume);
+        self.amount
+            .iter()
+            .chain(flying)
+            .map(|&a| f64::from(a))
+            .sum::<f64>() as f32
     }
 }
 

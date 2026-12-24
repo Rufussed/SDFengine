@@ -15,6 +15,11 @@ pub const EVERY: u32 = 4;
 const MAX_CELLS: usize = 40_000;
 /// Only cells at least this full pass on pressure.
 const FULL: f32 = 0.9;
+/// A surface that rises or drops by more than this from one cell to the next counts as two, in
+/// metres. That happens in a hole through a wall, with higher water on one side.
+const SLOPE: f32 = 0.35;
+/// A smaller surface than this is only water on its way through a hole, in square metres.
+const LEAST_POOL: f32 = 16.0;
 /// Surfaces whose heights differ by less than this are level, in metres.
 const LEVEL: f32 = 0.03;
 /// A surface sinks or rises by this much at a time at most, in metres.
@@ -155,15 +160,19 @@ impl Water {
                     // The surface can be a cell higher or lower there.
                     for near in [Some(side), side.checked_sub(layer), self.above(side)] {
                         let Some(near) = near else { continue };
-                        if let Some(height) = heights.get_mut(&near).and_then(Option::take) {
+                        let close = |h: &mut f32| (*h - found[next - 1]).abs() < SLOPE;
+                        let height = heights.get_mut(&near);
+                        if let Some(height) = height.and_then(|h| h.take_if(close)) {
                             pool.cells.push(near);
                             found.push(height);
                         }
                     }
                 }
             }
-            pool.height /= pool.area;
-            pools.push(pool);
+            if pool.area > LEAST_POOL {
+                pool.height /= pool.area;
+                pools.push(pool);
+            }
         }
         pools
     }
@@ -307,6 +316,15 @@ mod tests {
         shoot(&mut world, Vec3::new(-15.0, 14.0, 0.0), down);
         for second in (0..40).step_by(4) {
             let (average, longest) = flow(&mut world, &mut water, 4.0);
+            let hole: Vec<f32> = (0..10)
+                .map(|y| {
+                    water.amount[{
+                        let c = (Vec3::new(-4.5, y as f32 + 0.5, 0.5) - water.origin).as_uvec3();
+                        water.index(c)
+                    }]
+                })
+                .collect();
+            println!("{hole:.2?} {}", water.drops.len());
             println!(
                 "{second:2} s: {:?} m deep, {:.0} m3, {:5} awake, {average:.1} ms, longest {longest:.1} ms",
                 depths(&mut water),
