@@ -132,6 +132,14 @@ impl Body {
         (at - start > MIN_STUB && end - at > MIN_STUB).then_some((point, normal))
     }
 
+    /// How far along a line this body's material starts, if that is within `reach`.
+    pub fn first_material(&self, origin: Vec3, dir: Vec3, reach: f32) -> Option<f32> {
+        let (enter, exit) = self.path_overlap(origin, dir, 0.0)?;
+        let (origin, dir) = (self.to_local(origin), self.rotation.inverse() * dir);
+        self.piece
+            .first_material(origin, dir, enter, exit.min(reach))
+    }
+
     /// The glass broken by a shot: where it goes in and out, unless there already is a hole.
     fn broken_glass(&self, shot: &Shot, start: Vec3, remaining: f32) -> Vec<Effect> {
         let Some((near, far)) = self.path_overlap(start, shot.dir, 0.0) else {
@@ -241,6 +249,16 @@ pub enum Effect {
     },
     /// The ball shattered against something indestructible.
     Thud { point: Vec3, normal: Vec3 },
+    /// A rifle round hit something.
+    Chip {
+        /// `None` if it is indestructible.
+        tower: Option<u32>,
+        point: Vec3,
+        /// Direction the splinters fly.
+        out: Vec3,
+        /// Whether it went through glass, and not into a cut surface.
+        glass: bool,
+    },
 }
 
 impl Effect {
@@ -250,6 +268,7 @@ impl Effect {
             Self::Glass { tower, .. } | Self::Crack { tower, .. } | Self::Slam { tower, .. } => {
                 Some(tower)
             }
+            Self::Chip { tower, .. } => tower,
             Self::Thud { .. } => None,
         }
     }
@@ -371,15 +390,26 @@ impl World {
     /// Prepares a shot. Solids never move, so where one stops the shot is known from the start.
     pub fn launch(&self, origin: Vec3, dir: Vec3, radius: f32, range: f32) -> Shot {
         let mut shot = Shot::new(origin, dir, radius, range);
-        for solid in &self.solids {
-            if let Some((distance, normal)) = solid.stops_ball(origin, dir, radius)
-                && distance < shot.range
-            {
-                shot.range = distance;
-                shot.stopped_by = Some(normal);
-            }
+        if let Some((distance, normal)) = self.first_solid(origin, dir, radius, range) {
+            shot.range = distance;
+            shot.stopped_by = Some(normal);
         }
         shot
+    }
+
+    /// The first indestructible thing in the way of a ball: how far off, and which way it faces.
+    pub fn first_solid(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        radius: f32,
+        range: f32,
+    ) -> Option<(f32, Vec3)> {
+        self.solids
+            .iter()
+            .filter_map(|solid| solid.stops_ball(origin, dir, radius))
+            .filter(|(distance, _)| *distance < range)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// Moves a shot forward, cutting one cylinder out of each body it reaches.
@@ -400,7 +430,11 @@ impl World {
                     shot.cut.push(body.id);
                     self.effects
                         .extend(body.broken_glass(shot, start, remaining));
-                    let replaced = self.carve(i, from, to, shot.radius, &mut shot.cut);
+                    let radius = shot.radius;
+                    let replaced = self.carve(i, &mut shot.cut, |body| {
+                        let (from, to) = (body.to_local(from), body.to_local(to));
+                        body.piece.carve_cylinder(from, to, radius)
+                    });
                     if !replaced {
                         i += 1;
                     }
@@ -432,19 +466,16 @@ impl World {
             })
     }
 
-    /// Cuts a cylinder out of one body and breaks it up if that severed it. The ids of the
-    /// resulting bodies are added to `ids`. Returns whether the body at `index` was replaced.
-    fn carve(
+    /// Cuts something out of one body and breaks it up if that severed it. `cut` does the cutting
+    /// and returns whether it removed anything. The ids of the resulting bodies are added to `ids`.
+    /// Returns whether the body at `index` was replaced.
+    pub fn carve(
         &mut self,
         index: usize,
-        from: Vec3,
-        to: Vec3,
-        radius: f32,
         ids: &mut Vec<u32>,
+        cut: impl FnOnce(&mut Body) -> bool,
     ) -> bool {
-        let body = &mut self.bodies[index];
-        let (from, to) = (body.to_local(from), body.to_local(to));
-        if !body.piece.carve_cylinder(from, to, radius) {
+        if !cut(&mut self.bodies[index]) {
             return false;
         }
 

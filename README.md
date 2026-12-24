@@ -7,7 +7,7 @@ Play it at https://rufussed.github.io/SDFengine/ (phones, laptops and desktops).
 On a phone:
 
 - **Drag** to look around.
-- **Tap** to launch a ball from the camera towards the point you tapped. It flies 1000 m and vanishes.
+- **Tap** to fire towards the point you tapped.
 - **Hold the arrow buttons** to fly. Forward goes wherever you look, up to 400 m high. Towers and the ground block you, but you fit through the holes.
 
 On a laptop or desktop, click the game to take control:
@@ -16,7 +16,12 @@ On a laptop or desktop, click the game to take control:
 - **WASD** or the **arrow keys** fly.
 - **Esc** lets go of the mouse.
 
-**Next**, at the bottom right, goes to the next scene. The second one comes from a GLB file. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
+The button at the bottom right with a weapon's name on it swaps weapons:
+
+- **ultraCanon** launches a ball that flies 1000 m and cuts through everything on the way.
+- **autoRifle** sprays 4 rounds over 1 second. Each stops 2.2 m into what it hits and leaves a narrow hole.
+
+**Next**, below it, goes to the next scene. The second one comes from a GLB file. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
 The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
 
@@ -31,7 +36,10 @@ The ball cuts one cylinder, of its own radius, out of every tower it passes thro
 | `src/level.rs`, `src/names.rs` | Reading a scene from a GLB file, and what the names in it mean. |
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
-| `src/shots.rs` | The balls you fire. |
+| `src/weapons.rs` | Which weapon a tap fires. |
+| `src/shots.rs` | The ultraCanon and its balls. |
+| `src/rifle.rs`, `src/bullets.rs` | The autoRifle: firing and drawing its rounds, and how they bore into things. |
+| `src/holes.rs` | The shape of the holes those rounds leave. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
 | `src/particles.rs` | How glass shards and dust move. |
@@ -43,6 +51,8 @@ The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky
 
 Every tower has its own grid, with a node every 0.5 m. Rendering and collision both read it, so what you see is what things bump into.
 
+Holes from the autoRifle are 0.2 m wide, too narrow for that grid. Each piece keeps a list of its last 128, which the shader and the rounds go by, so they look exact. They are cut from the grid too, where one in every few removes a node. That way they weaken a tower as much as their volume should, though it takes well over a thousand to bring one down.
+
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
@@ -51,7 +61,7 @@ Hard impacts crack pieces too. When something hits at more than 10 m/s in one sp
 
 The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU because WebGL2 has no compute shaders. Particles bounce off the same grids as everything else.
 
-Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
+Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `SPREAD` in `src/rifle.rs`, `RADIUS` in `src/holes.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 
 ## Building
 

@@ -8,8 +8,9 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-colvis` | `ground-colvis` | yes | yes | no |
 | `-col` | `edge-col` | no | yes | no |
 | `<shape>-sdf` | `tower-cuboid-sdf` | yes | yes | yes |
+| `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
-`-colvis` and `-col` objects never move and can't be destroyed. Balls shatter on them. An `-sdf` object is always both seen and solid, so it needs no other ending. It falls if nothing holds it up.
+`-colvis` and `-col` objects never move and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
 
 ## Carvable shapes
 
@@ -20,7 +21,7 @@ An object's name says what the game does with it. Put one of these endings in th
 | `cone-sdf` | Cone, pointed or with a flat top | Add > Mesh > Cone, 12 or more vertices | not yet |
 | `prism-sdf` | Straight-sided block with 3 to 8 sides, such as a wedge or a hexagon | Add > Mesh > Cylinder, with Vertices set to the number of sides | not yet |
 
-Until a shape works, it is loaded as if it were `-colvis`, and the game says so.
+Until a shape works, it is loaded as if it were `-colvis`, or `-col` if it has that ending too, and the game says so.
 
 ## Rules for names
 
@@ -55,7 +56,7 @@ The game uses the Base Color, Metallic and Roughness of the object's Blender mat
 
 ## When an object doesn't fit
 
-Nothing is dropped silently. The game lists the object's name and the reason at the top of the screen. A carvable object that can't be carved is loaded as if it were `-colvis`, and a collider that can't be solid is only drawn. The usual causes:
+Nothing is dropped silently. The game lists the object's name and the reason at the top of the screen. A carvable object that can't be carved is loaded as a plain `-colvis` or `-col`, and a collider that can't be solid is only drawn. The usual causes:
 
 - the shape word before `sdf` is missing or misspelt, such as `cilinder-sdf`
 - the mesh isn't the shape it claims to be, which the game checks by comparing volumes. Applied rotations end up here

@@ -1,6 +1,9 @@
 //! Draws pieces by raymarching their distance grid inside an ordinary box mesh.
 
-use crate::piece::{CELL, Piece};
+use crate::{
+    holes::{self, MAX_HOLES},
+    piece::{CELL, Piece},
+};
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -38,6 +41,13 @@ pub struct MirroredBox {
     pub color: Vec4,
 }
 
+/// A hole from a rifle round, relative to the middle of the box.
+#[derive(Clone, Copy, Default, ShaderType)]
+pub struct NarrowHole {
+    start: Vec4,
+    dir: Vec4,
+}
+
 #[derive(Clone, Copy, ShaderType)]
 pub struct PieceUniform {
     color: Vec4,
@@ -48,9 +58,14 @@ pub struct PieceUniform {
     mirrored_count: u32,
     /// Number of grid nodes along each axis.
     dims: Vec3,
+    hole_count: u32,
     /// Direction from the scene towards the sun.
     sun: Vec3,
+    /// What every narrow hole looks like: its radius, its length, and the length of the cone at
+    /// its end.
+    hole_shape: Vec3,
     mirrored: [MirroredBox; MAX_MIRRORED],
+    holes: [NarrowHole; MAX_HOLES],
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -73,6 +88,13 @@ impl PieceMaterial {
         color: Color,
         sun: Vec3,
     ) -> Self {
+        let mut narrow = [NarrowHole::default(); MAX_HOLES];
+        for (slot, hole) in narrow.iter_mut().zip(piece.holes()) {
+            *slot = NarrowHole {
+                start: (hole.start - piece.box_centre()).extend(0.0),
+                dir: hole.dir.extend(0.0),
+            };
+        }
         Self {
             uniform: PieceUniform {
                 color: color.to_linear().to_vec4(),
@@ -81,8 +103,11 @@ impl PieceMaterial {
                 tower_corner: piece.tower_corner,
                 mirrored_count: 0,
                 dims: piece.dims.as_vec3(),
+                hole_count: piece.holes().count() as u32,
                 sun,
+                hole_shape: Vec3::new(holes::RADIUS, holes::LENGTH, holes::CONE_LENGTH),
                 mirrored: [default(); MAX_MIRRORED],
+                holes: narrow,
             },
             grid,
             sky,

@@ -1,19 +1,23 @@
 //! Glass towers you can shoot holes in, on the web. See the README for how it fits together.
 
+mod bullets;
 mod camera;
 mod city;
 mod controls;
 mod effects;
+mod holes;
 mod level;
 mod names;
 mod particles;
 mod physics;
 mod piece;
 mod render;
+mod rifle;
 mod scenes;
 mod shots;
 mod sky;
 mod solid;
+mod weapons;
 
 use bevy::{
     asset::AssetMetaCheck,
@@ -59,7 +63,9 @@ fn main() {
             camera::CameraPlugin,
             city::CityPlugin,
             scenes::ScenesPlugin,
+            weapons::WeaponsPlugin,
             shots::ShotsPlugin,
+            rifle::RiflePlugin,
             effects::EffectsPlugin,
         ))
         .run();

@@ -1,5 +1,5 @@
 //! What the web page tells the game: which on-screen move buttons are held, whether it has captured
-//! the mouse, and when to go to the next scene. Also what the game tells the page. The page's side of
+//! the mouse, and when to go to the next scene or swap weapons. Also what the game tells the page. The page's side of
 //! this is in `index.html`.
 
 use bevy::math::Vec2;
@@ -12,6 +12,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 static HELD: Mutex<Vec2> = Mutex::new(Vec2::ZERO);
 static MOUSE_CAPTURED: AtomicBool = AtomicBool::new(false);
 static NEXT_SCENE: AtomicBool = AtomicBool::new(false);
+static SWAP_WEAPON: AtomicBool = AtomicBool::new(false);
 
 /// Called by the page whenever a button is pressed or released. Each axis is -1, 0 or 1.
 #[wasm_bindgen]
@@ -44,6 +45,32 @@ pub fn next_scene() {
 /// Whether Next was pressed since this was last asked.
 pub fn take_next_scene() -> bool {
     NEXT_SCENE.swap(false, Ordering::Relaxed)
+}
+
+/// Called by the page when the weapon button is pressed.
+#[wasm_bindgen]
+pub fn swap_weapon() {
+    SWAP_WEAPON.store(true, Ordering::Relaxed);
+}
+
+/// Whether the weapon button was pressed since this was last asked.
+pub fn take_swap_weapon() -> bool {
+    SWAP_WEAPON.swap(false, Ordering::Relaxed)
+}
+
+/// Puts the name of the current weapon on its button.
+pub fn show_weapon(name: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_name = showWeapon)]
+            fn show_weapon(name: &str);
+        }
+        show_weapon(name);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("Weapon: {name}");
 }
 
 /// Lists what is wrong with a scene on the page. An empty text clears the list.

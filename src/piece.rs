@@ -3,6 +3,7 @@
 //! The box itself is exact. The holes live in a grid of signed distances, positive in empty space
 //! and negative in solid. Rendering and collision both read this one grid, so they always agree.
 
+use crate::holes::{self, Hole, MAX_HOLES};
 use bevy::math::{IVec3, Mat3, UVec3, Vec2, Vec3};
 
 /// Distance between grid nodes, in metres.
@@ -37,6 +38,9 @@ pub struct Piece {
     pub inv_inertia: Mat3,
     /// Points on the surface used to detect contacts, relative to the centre of mass.
     pub shell: Vec<Vec3>,
+    /// Holes too narrow for the grid to show, oldest first. They are relative to the corner of the
+    /// original tower, so they stay in place when it breaks up.
+    holes: Vec<Hole>,
 }
 
 impl Piece {
@@ -52,6 +56,7 @@ impl Piece {
             mass: 0.0,
             inv_inertia: Mat3::ZERO,
             shell: Vec::new(),
+            holes: Vec::new(),
         };
         piece.recentre();
         piece
@@ -107,6 +112,39 @@ impl Piece {
     pub fn carve_cylinder(&mut self, a: Vec3, b: Vec3, radius: f32) -> bool {
         let axis = (b - a).normalize_or(Vec3::Y);
         let length = (b - a).length();
+        self.carve(a, b, radius, |p| {
+            let p = p - a;
+            let along = p.dot(axis);
+            let radial = (p - axis * along).length() - radius;
+            radial.max(-along).max(along - length)
+        })
+    }
+
+    /// Subtracts the hole of a round, given relative to the centre of mass, and remembers it.
+    /// Returns whether any node of the grid was removed. That is rare for something so narrow, but
+    /// a node stands for more material than one hole, so on average the right amount goes.
+    pub fn carve_hole(&mut self, hole: Hole) -> bool {
+        if self.holes.len() == MAX_HOLES {
+            self.holes.remove(0);
+        }
+        self.holes.push(Hole {
+            start: hole.start - self.min + self.tower_corner,
+            ..hole
+        });
+        self.carve(hole.start, hole.tip(), holes::RADIUS, |p| hole.distance(p))
+    }
+
+    /// The narrow holes, relative to the centre of mass.
+    pub fn holes(&self) -> impl Iterator<Item = Hole> {
+        self.holes.iter().map(|hole| Hole {
+            start: hole.start - self.tower_corner + self.min,
+            ..*hole
+        })
+    }
+
+    /// Subtracts a shape that lies within `radius` of the line from `a` to `b`. `shape` gives the
+    /// distance to it, negative inside: exact there, and a safe underestimate outside.
+    fn carve(&mut self, a: Vec3, b: Vec3, radius: f32, shape: impl Fn(Vec3) -> f32) -> bool {
         let to_node = |p: Vec3| (p - self.min) / CELL;
         let reach = Vec3::splat((radius + BAND) / CELL);
         let last = (self.dims - 1).as_ivec3();
@@ -118,12 +156,7 @@ impl Piece {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let n = IVec3::new(x, y, z).as_uvec3();
-                    let p = self.position(n) - a;
-                    let along = p.dot(axis);
-                    let radial = (p - axis * along).length() - radius;
-                    let ends = (-along).max(along - length);
-                    // Exact inside, and a safe underestimate outside.
-                    let hole = radial.max(ends);
+                    let hole = shape(self.position(n));
                     let i = self.index(n);
                     if -hole > self.grid[i] {
                         removed |= self.grid[i] <= 0.0 && hole < 0.0;
@@ -197,6 +230,28 @@ impl Piece {
         } else {
             (gap.length(), gap.normalize_or(Vec3::Y))
         }
+    }
+
+    /// Whether a point on the surface is on the original outside, and not on a cut.
+    pub fn on_outside(&self, p: Vec3) -> bool {
+        let to_face = (p - self.box_centre()).abs() - self.size() * 0.5;
+        to_face.max_element() > -0.05
+    }
+
+    /// The first material on a line, as a distance from `origin` between `from` and `to`. Unlike
+    /// the other queries, this one goes by the narrow holes too.
+    pub fn first_material(&self, origin: Vec3, dir: Vec3, from: f32, to: f32) -> Option<f32> {
+        const STEP: f32 = 0.02;
+        let mut t = from;
+        while t <= to {
+            let p = origin + dir * t;
+            let (distance, _) = self.clearance(p);
+            if distance <= 0.0 && !self.holes().any(|hole| hole.distance(p) < 0.0) {
+                return Some(t);
+            }
+            t += distance.max(STEP);
+        }
+        None
     }
 
     /// For a tower standing upright: finds the horizontal cross-section under the most stress, and
@@ -403,7 +458,11 @@ impl Piece {
                     mass: 0.0,
                     inv_inertia: Mat3::ZERO,
                     shell: Vec::new(),
+                    holes: Vec::new(),
                 };
+                let corner = piece.tower_corner;
+                let inside = |hole: &&Hole| hole.touches(corner, corner + piece.size());
+                piece.holes = self.holes.iter().filter(inside).copied().collect();
                 let mut deleted = Vec::new();
                 piece.grid = piece
                     .nodes()

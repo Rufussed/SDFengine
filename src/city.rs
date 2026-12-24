@@ -32,16 +32,16 @@ pub struct SceneObject;
 /// How the current scene looks, as far as the pieces need to know.
 #[derive(Resource, Default)]
 pub struct SceneLook {
-    /// Tints of the mirror glass, one for each tower.
-    pub tints: Vec<Color>,
+    /// Tints of the mirror glass, one for each tower. `None` makes a tower invisible.
+    pub tints: Vec<Option<Color>>,
     /// Indestructible boxes that show up in reflections.
     pub mirrored: Vec<MirroredBox>,
 }
 
 impl SceneLook {
-    /// The glass tint of a tower, by its number.
-    pub fn glass_tint(&self, tower: u32) -> Color {
-        self.tints.get(tower as usize).copied().unwrap_or_default()
+    /// The glass tint of a tower, by its number, or `None` if it is invisible.
+    pub fn glass_tint(&self, tower: u32) -> Option<Color> {
+        self.tints.get(tower as usize).copied().flatten()
     }
 }
 
@@ -84,6 +84,9 @@ pub fn draw_pieces(
         alive
     });
     for body in bodies {
+        let Some(tint) = look.glass_tint(body.tower) else {
+            continue;
+        };
         let centre = body.position + body.rotation * body.piece.box_centre();
         let transform = Transform::from_translation(centre).with_rotation(body.rotation);
         if let Some(drawn) = drawn.get_mut(&body.id)
@@ -102,7 +105,7 @@ pub fn draw_pieces(
             &body.piece,
             images.add(grid_image(&body.piece)),
             sky.0.clone(),
-            look.glass_tint(body.tower),
+            tint,
             sun_direction(),
         ));
         let entity = drawn
@@ -129,11 +132,13 @@ pub fn draw_pieces(
     if changed {
         let mut biggest: Vec<_> = bodies.iter().collect();
         biggest.sort_by(|a, b| b.piece.mass.total_cmp(&a.piece.mass));
-        let pieces = biggest.into_iter().map(|body| MirroredBox {
-            centre: drawn[&body.id].transform.translation.extend(0.0),
-            half_size: (body.piece.size() * 0.5).extend(0.0),
-            rotation: Vec4::from(body.rotation),
-            color: look.glass_tint(body.tower).to_linear().to_vec4(),
+        let pieces = biggest.into_iter().filter_map(|body| {
+            Some(MirroredBox {
+                centre: drawn.get(&body.id)?.transform.translation.extend(0.0),
+                half_size: (body.piece.size() * 0.5).extend(0.0),
+                rotation: Vec4::from(body.rotation),
+                color: look.glass_tint(body.tower)?.to_linear().to_vec4(),
+            })
         });
         let boxes: Vec<_> = look
             .mirrored

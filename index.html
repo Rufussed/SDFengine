@@ -16,9 +16,10 @@
     #pad svg { width: 30px; fill: #fff; pointer-events: none; }
     #aim { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; fill: none; stroke: #fff; stroke-width: 2; filter: drop-shadow(0 0 1px #000); pointer-events: none; display: none; }
     .captured #aim { display: block; }
-    #next { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); height: 56px; padding: 0 22px; border: 2px solid #fffc; border-radius: 18px; background: #1b2a3a66; color: #fff; font: 600 18px system-ui, sans-serif; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
-    #next[hidden] { display: none; }
-    #next:active { background: #fff9; }
+    #actions { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); display: grid; gap: 10px; justify-items: end; pointer-events: none; }
+    #actions[hidden] { display: none; }
+    #actions button { pointer-events: auto; height: 56px; padding: 0 22px; border: 2px solid #fffc; border-radius: 18px; background: #1b2a3a66; color: #fff; font: 600 18px system-ui, sans-serif; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    #actions button:active { background: #fff9; }
     /* Laptops and desktops use the keyboard instead. */
     @media (hover: hover) and (pointer: fine) { #pad { display: none; } }
     #problems { position: fixed; left: 14px; right: 14px; top: max(52px, calc(env(safe-area-inset-top) + 32px)); white-space: pre-line; font: 13px system-ui, sans-serif; color: #ffd9a0; text-shadow: 0 1px 3px #000; pointer-events: none; }
@@ -34,7 +35,10 @@
     <button data-forward="-1" style="grid-area: 3 / 2" aria-label="Move back"><svg viewBox="0 0 10 10"><path d="M5 9 9.5 1h-9z"/></svg></button>
   </div>
   <svg id="aim" viewBox="0 0 22 22"><path d="M11 0v7M11 15v7M0 11h7M15 11h7"/></svg>
-  <button id="next" type="button" hidden>Next ›</button>
+  <div id="actions" hidden>
+    <button id="weapon" type="button" aria-live="polite"></button>
+    <button id="next" type="button">Next ›</button>
+  </div>
   <div id="problems"></div>
   <div id="note">Loading, this can take a minute the first time…</div>
   <script>
@@ -53,7 +57,7 @@
     addEventListener("TrunkApplicationStarted", () => {
       rust = window.wasmBindings;
       document.getElementById("pad").hidden = false;
-      next.hidden = false;
+      document.getElementById("actions").hidden = false;
       if (!note.dataset.error) note.textContent = help;
     });
 
@@ -72,9 +76,12 @@
     addEventListener("blur", () => { buttons.forEach((b) => b.classList.remove("held")); steer(); });
     addEventListener("pointerup", (e) => { if (rust && e.pointerType !== "mouse" && !note.dataset.error) note.textContent = ""; });
 
-    // Goes to the next scene. The game keeps the keyboard, which the button would otherwise take.
-    const next = document.getElementById("next");
-    next.addEventListener("click", () => { rust?.next_scene(); game.focus(); });
+    // The game keeps the keyboard, which the buttons would otherwise take.
+    const weapon = document.getElementById("weapon");
+    weapon.addEventListener("click", () => { rust?.swap_weapon(); game.focus(); });
+    document.getElementById("next").addEventListener("click", () => { rust?.next_scene(); game.focus(); });
+    // Called from Rust with the name of the weapon that taps now fire.
+    window.showWeapon = (name) => { weapon.textContent = name; };
     // Called from Rust with one line for each object in the scene that couldn't be used as named.
     window.showProblems = (text) => { document.getElementById("problems").textContent = text; };
 

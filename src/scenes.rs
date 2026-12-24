@@ -133,7 +133,7 @@ fn build_towers() -> (Physics, SceneLook) {
         physics.add_tower(x, z, Vec3::new(width, height, depth), turn);
     }
     let look = SceneLook {
-        tints: TOWER_COLORS.to_vec(),
+        tints: TOWER_COLORS.map(Some).to_vec(),
         mirrored: Vec::new(),
     };
     (physics, look)
@@ -148,7 +148,8 @@ fn build_level(level: Level) -> (Physics, SceneLook) {
         let shape = cuboid.shape;
         physics.add_cuboid(shape.centre, shape.rotation, shape.size);
         let [r, g, b] = cuboid.color.to_array();
-        look.tints.push(Color::linear_rgb(r, g, b));
+        let tint = Color::linear_rgb(r, g, b);
+        look.tints.push(cuboid.visible.then_some(tint));
     }
     for visual in level.visuals {
         let Some(shape) = visual.mirrored else {

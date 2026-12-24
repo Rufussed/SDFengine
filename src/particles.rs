@@ -88,12 +88,13 @@ impl Particles {
     fn add_shards(
         &mut self,
         count: usize,
+        size: f32,
         color: Vec3,
         mut place: impl FnMut(&mut Self) -> (Vec3, Vec3),
     ) {
         for _ in 0..count.min(MAX_SHARDS.saturating_sub(self.count(false))) {
             let (position, velocity) = place(self);
-            let size = self.range(0.25, 0.8);
+            let size = size * self.range(0.25, 0.8);
             let start = self.range(0.0, TAU);
             let shape = [0.0, 1.0, 2.0].map(|corner| {
                 let angle = start + (corner + self.range(-0.25, 0.25)) * TAU / 3.0;
@@ -158,7 +159,7 @@ impl Particles {
                 ..
             } => {
                 let (t1, t2) = out.any_orthonormal_pair();
-                self.add_shards(70, glass, |s| {
+                self.add_shards(70, 1.0, glass, |s| {
                     let spread = s.in_ball();
                     let side = (t1 * spread.x + t2 * spread.z) * radius;
                     let burst = out * s.range(0.15, 1.0) * speed + side * speed * 0.12;
@@ -180,7 +181,7 @@ impl Particles {
                     let angle = s.range(0.0, TAU);
                     (t1 * angle.cos() + t2 * angle.sin()) * reach
                 };
-                self.add_shards(60, glass, |s| {
+                self.add_shards(60, 1.0, glass, |s| {
                     let away = along(s);
                     (point + away, away * s.range(0.3, 1.2) + s.in_ball() * 6.0)
                 });
@@ -205,7 +206,7 @@ impl Particles {
                         away * s.range(4.0, 14.0) * strength + normal * s.range(0.5, 3.0);
                     (point + away * s.range(0.0, 3.0) + normal, velocity)
                 });
-                self.add_shards((14.0 * strength) as usize, glass, |s| {
+                self.add_shards((14.0 * strength) as usize, 1.0, glass, |s| {
                     let velocity = (s.in_ball() + normal) * speed * 0.4;
                     (point + normal * 0.5 + s.in_ball(), velocity)
                 });
@@ -214,6 +215,18 @@ impl Particles {
                 let spread = s.in_ball();
                 (point + normal + spread, (spread + normal * 0.6) * 12.0)
             }),
+            Effect::Chip {
+                point,
+                out,
+                glass: broken,
+                ..
+            } => {
+                let velocity = |s: &mut Self| (out + s.in_ball() * 0.7) * s.range(2.0, 9.0);
+                if broken {
+                    self.add_shards(12, 0.3, glass, |s| (point + out * 0.1, velocity(s)));
+                }
+                self.add_dust(2, 0.5, |s| (point + out * 0.3, velocity(s) * 0.3));
+            }
         }
     }
 

@@ -25,6 +25,7 @@ pub struct Level {
 /// A carvable box.
 pub struct Cuboid {
     pub shape: BoxShape,
+    pub visible: bool,
     /// Linear red, green and blue.
     pub color: Vec3,
 }
@@ -113,10 +114,15 @@ impl Level {
         let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
         let shape = measure_box(&local, matrix);
 
-        // Anything that can't be carved as asked becomes a visible collider, so it's still there.
-        let instead = Role::Collider { visible: true };
-        let role = match role(name) {
-            Ok(Role::Carvable(Shape::Cuboid)) => match &shape {
+        let role = role(name);
+        // Anything that can't be carved as asked becomes a plain collider, so it's still there.
+        let visible = !matches!(role, Ok(Role::Carvable { visible: false, .. }));
+        let instead = Role::Collider { visible };
+        let role = match role {
+            Ok(Role::Carvable {
+                shape: Shape::Cuboid,
+                ..
+            }) => match &shape {
                 Ok(shape) if shape.size.max_element() > MAX_CUBOID => {
                     self.report(name, "can't be carved, because it is longer than 127 m");
                     instead
@@ -124,6 +130,7 @@ impl Level {
                 Ok(shape) => {
                     return self.cuboids.push(Cuboid {
                         shape: *shape,
+                        visible,
                         color: surface.color,
                     });
                 }
@@ -132,7 +139,7 @@ impl Level {
                     instead
                 }
             },
-            Ok(Role::Carvable(other)) => {
+            Ok(Role::Carvable { shape: other, .. }) => {
                 let shape = format!("{other:?}").to_lowercase();
                 self.report(
                     name,
@@ -326,6 +333,16 @@ mod tests {
         // These can't be carved, but they are still there, and they are reported.
         assert_eq!(made("hill-cone-sdf"), [0, 1, 1, 1]);
         assert_eq!(made("hill-coone-sdf"), [0, 1, 1, 1]);
+        assert_eq!(made("tip-cone-sdf-col"), [0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn a_carvable_cuboid_can_be_invisible() {
+        for (name, visible) in [("cuboid-sdf", true), ("cuboid-sdf-col", false)] {
+            let mut level = Level::default();
+            level.add_object(name, Mat4::IDENTITY, vec![part(unit_box())]);
+            assert_eq!(level.cuboids[0].visible, visible, "{name}");
+        }
     }
 
     #[test]

@@ -16,8 +16,8 @@ pub enum Role {
     Visual,
     /// `-col` is an invisible collider and `-colvis` a visible one. Neither can be destroyed.
     Collider { visible: bool },
-    /// `cuboid-sdf` and so on: drawn, collides, and can be carved.
-    Carvable(Shape),
+    /// `cuboid-sdf` and so on: collides and can be carved. Drawn, unless it is also a `-col`.
+    Carvable { shape: Shape, visible: bool },
 }
 
 /// Reads the markers in an object's name. They are whole words, so `column` isn't a `col`.
@@ -36,13 +36,17 @@ pub fn role(name: &str) -> Result<Role, String> {
             return Err("has more than one sdf marker".into());
         }
         let before = at.checked_sub(1).map_or("", |i| &words[i]);
-        return match before {
-            "cuboid" => Ok(Role::Carvable(Shape::Cuboid)),
-            "cylinder" => Ok(Role::Carvable(Shape::Cylinder)),
-            "cone" => Ok(Role::Carvable(Shape::Cone)),
-            "prism" => Ok(Role::Carvable(Shape::Prism)),
-            _ => Err("needs cuboid, cylinder, cone or prism right before sdf".into()),
+        let shape = match before {
+            "cuboid" => Shape::Cuboid,
+            "cylinder" => Shape::Cylinder,
+            "cone" => Shape::Cone,
+            "prism" => Shape::Prism,
+            _ => return Err("needs cuboid, cylinder, cone or prism right before sdf".into()),
         };
+        return Ok(Role::Carvable {
+            shape,
+            visible: has("colvis") || !has("col"),
+        });
     }
     Ok(if has("colvis") {
         Role::Collider { visible: true }
@@ -59,7 +63,10 @@ mod tests {
 
     #[test]
     fn markers_can_sit_anywhere_in_a_name() {
-        let cuboid = Ok(Role::Carvable(Shape::Cuboid));
+        let cuboid = Ok(Role::Carvable {
+            shape: Shape::Cuboid,
+            visible: true,
+        });
         for name in [
             "cuboid-sdf",
             "tower-cuboid-sdf.001",
@@ -70,6 +77,20 @@ mod tests {
         }
         assert_eq!(role("ground-colvis"), Ok(Role::Collider { visible: true }));
         assert_eq!(role("wall-col.012"), Ok(Role::Collider { visible: false }));
+    }
+
+    #[test]
+    fn col_makes_a_carvable_shape_invisible() {
+        let cone = |visible| {
+            Ok(Role::Carvable {
+                shape: Shape::Cone,
+                visible,
+            })
+        };
+        assert_eq!(role("cone-sdf-col"), cone(false));
+        assert_eq!(role("tip-col-cone-sdf.002"), cone(false));
+        assert_eq!(role("cone-sdf-colvis"), cone(true));
+        assert_eq!(role("column-cone-sdf"), cone(true));
     }
 
     #[test]

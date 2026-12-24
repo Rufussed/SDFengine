@@ -105,7 +105,12 @@ fn update_cloud(
     time: Res<Time>,
 ) {
     for effect in std::mem::take(&mut simulation.0.effects) {
-        let glass = look.glass_tint(effect.tower().unwrap_or(0));
+        let glass = match effect.tower() {
+            Some(tower) => look.glass_tint(tower),
+            None => Some(Color::WHITE),
+        };
+        // Nothing flies off an invisible tower.
+        let Some(glass) = glass else { continue };
         particles.burst(&effect, glass.to_linear().to_vec3());
     }
     // Capped so that particles don't jump after a slow frame.

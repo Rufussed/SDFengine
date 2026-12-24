@@ -1,9 +1,10 @@
-//! The balls you fire. What they do to towers, and what stops them, is in `physics.rs`.
+//! The ultraCanon and its balls. What they do to towers, and what stops them, is in `physics.rs`.
 
 use crate::{
     camera::{self, Pov, Tap},
     city::{self, SceneObject, Simulation},
     physics::Shot,
+    weapons::{self, Weapon},
 };
 use bevy::prelude::*;
 
@@ -18,7 +19,13 @@ impl Plugin for ShotsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, prepare_look)
             .add_systems(FixedUpdate, advance.before(city::step))
-            .add_systems(Update, (fire, draw_balls).chain().after(camera::fly));
+            .add_systems(
+                Update,
+                (fire, draw_balls)
+                    .chain()
+                    .after(camera::fly)
+                    .after(weapons::swap),
+            );
     }
 }
 
@@ -49,9 +56,14 @@ fn fire(
     mut taps: MessageReader<Tap>,
     mut commands: Commands,
     look: Res<BallLook>,
+    weapon: Res<Weapon>,
     simulation: Res<Simulation>,
     camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
+    if *weapon != Weapon::UltraCanon {
+        taps.clear();
+        return;
+    }
     let (camera, transform) = *camera;
     for Tap(tapped) in taps.read() {
         let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
