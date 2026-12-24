@@ -6,18 +6,21 @@ use crate::{
     solid::Solid,
 };
 use bevy::math::{Mat3, Mat4, Quat, Vec3};
+use std::f32::consts::FRAC_PI_4;
 
-/// Longest side of a carvable cuboid, in metres. Longer ones would take too much memory.
-const MAX_CUBOID: f32 = 500.0;
+/// Longest side of a carvable shape, in metres. Longer ones would take too much memory.
+const MAX_SIDE: f32 = 500.0;
 /// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
 const VOLUME_TOLERANCE: f32 = 0.1;
 
 /// Everything in a level, in world space and in metres.
 #[derive(Default)]
 pub struct Level {
-    pub cuboids: Vec<Cuboid>,
-    /// Boxes that are cut out of every cuboid they overlap.
+    pub carvables: Vec<Carvable>,
+    /// Shapes that are cut out of every carvable one they overlap.
     pub cuts: Vec<BoxShape>,
+    /// Spaces that are full of water when the level starts. Only where nothing else is, though.
+    pub water: Vec<Solid>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
     /// Objects that couldn't be used as their names ask, and why.
@@ -26,8 +29,8 @@ pub struct Level {
     pub start: Option<(Vec3, Vec3)>,
 }
 
-/// A carvable box.
-pub struct Cuboid {
+/// A carvable box or cylinder.
+pub struct Carvable {
     pub shape: BoxShape,
     pub visible: bool,
     /// Linear red, green and blue.
@@ -36,11 +39,14 @@ pub struct Cuboid {
     pub concrete: bool,
 }
 
+/// A box, or the upright cylinder that fits in it.
 #[derive(Clone, Copy, Debug)]
 pub struct BoxShape {
     pub centre: Vec3,
     pub size: Vec3,
     pub rotation: Quat,
+    /// Whether it is a cylinder along its own y axis.
+    pub round: bool,
 }
 
 /// A mesh that is drawn as it was modelled.
@@ -127,23 +133,34 @@ impl Level {
             return self.report(name, "has no faces");
         };
         let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
-        let shape = measure_box(&local, matrix);
-
         let role = role(name);
+        let round = matches!(
+            role,
+            Ok(Role::Carvable {
+                shape: Shape::Cylinder,
+                ..
+            } | Role::Subtracted(Shape::Cylinder))
+        );
+        let shape = if round {
+            measure_cylinder(&local, matrix)
+        } else {
+            measure_box(&local, matrix)
+        };
+
         // Anything that can't be carved as asked becomes a plain collider, so it's still there.
         let visible = !matches!(role, Ok(Role::Carvable { visible: false, .. }));
         let instead = Role::Collider { visible };
         let role = match role {
             Ok(Role::Carvable {
-                shape: Shape::Cuboid,
+                shape: Shape::Cuboid | Shape::Cylinder,
                 ..
             }) => match &shape {
-                Ok(shape) if shape.size.max_element() > MAX_CUBOID => {
+                Ok(shape) if shape.size.max_element() > MAX_SIDE => {
                     self.report(name, "can't be carved, because it is longer than 500 m");
                     instead
                 }
                 Ok(shape) => {
-                    return self.cuboids.push(Cuboid {
+                    return self.carvables.push(Carvable {
                         shape: *shape,
                         visible,
                         color: surface.color,
@@ -155,7 +172,7 @@ impl Level {
                     instead
                 }
             },
-            Ok(Role::Subtracted(Shape::Cuboid)) => {
+            Ok(Role::Subtracted(Shape::Cuboid | Shape::Cylinder)) => {
                 // Nothing to show if it fails, because this is a hole.
                 match shape {
                     Ok(shape) => self.cuts.push(shape),
@@ -166,7 +183,10 @@ impl Level {
                 return;
             }
             Ok(Role::Subtracted(_)) => {
-                return self.report(name, "can't be subtracted yet: only cuboids can so far");
+                return self.report(
+                    name,
+                    "can't be subtracted yet: only cuboids and cylinders can so far",
+                );
             }
             Ok(Role::Carvable { shape: other, .. }) => {
                 let shape = format!("{other:?}").to_lowercase();
@@ -175,6 +195,13 @@ impl Level {
                     &format!("can't be carved yet: no {shape} support so far"),
                 );
                 instead
+            }
+            Ok(Role::Water) => {
+                match Solid::from_triangles(&triangles(&local, matrix)) {
+                    Ok(space) => self.water.push(space),
+                    Err(problem) => self.report(name, &format!("can't hold water: it {problem}")),
+                }
+                return;
             }
             Ok(role) => role,
             Err(problem) => {
@@ -282,6 +309,31 @@ fn place(part: Part, matrix: Mat4, mirrored: Option<BoxShape>) -> Visual {
 
 /// Works out the box that a mesh fills, or why it isn't one.
 fn measure_box(local: &[Vec3], matrix: Mat4) -> Result<BoxShape, &'static str> {
+    let (shape, share) = measure_bounds(local, matrix)?;
+    if (share - 1.0).abs() > VOLUME_TOLERANCE {
+        return Err("isn't a plain box, or its rotation was applied");
+    }
+    Ok(shape)
+}
+
+/// The same for a cylinder, which has to run along the object's own y axis (z in Blender).
+fn measure_cylinder(local: &[Vec3], matrix: Mat4) -> Result<BoxShape, &'static str> {
+    let (shape, share) = measure_bounds(local, matrix)?;
+    // The mesh only approaches a circle, so it is a little smaller.
+    if (share / FRAC_PI_4 - 1.0).abs() > VOLUME_TOLERANCE {
+        return Err("isn't a plain cylinder, or its rotation was applied");
+    }
+    if (shape.size.x / shape.size.z - 1.0).abs() > 0.03 {
+        return Err("is oval instead of round");
+    }
+    Ok(BoxShape {
+        round: true,
+        ..shape
+    })
+}
+
+/// The box around a mesh, along the object's own axes, and how much of it the mesh fills.
+fn measure_bounds(local: &[Vec3], matrix: Mat4) -> Result<(BoxShape, f32), &'static str> {
     let Some(&first) = local.first() else {
         return Err("has no faces");
     };
@@ -307,18 +359,18 @@ fn measure_box(local: &[Vec3], matrix: Mat4) -> Result<BoxShape, &'static str> {
         .chunks_exact(3)
         .map(|t| (t[0] - min).dot((t[1] - min).cross(t[2] - min)) / 6.0)
         .sum();
-    if whole * scale.element_product() < 1e-6
-        || (filled.abs() / whole - 1.0).abs() > VOLUME_TOLERANCE
-    {
-        return Err("isn't a plain box, or its rotation was applied");
+    if whole * scale.element_product() < 1e-6 {
+        return Err("is flat");
     }
     // A box looks the same mirrored, but a rotation can't mirror.
     let x = if x.cross(y).dot(z) < 0.0 { -x } else { x };
-    Ok(BoxShape {
+    let shape = BoxShape {
         centre: matrix.transform_point3((min + max) * 0.5),
         size: (max - min) * scale,
         rotation: Quat::from_mat3(&Mat3::from_cols(x, y, z)).normalize(),
-    })
+        round: false,
+    };
+    Ok((shape, filled.abs() / whole))
 }
 
 #[cfg(test)]
@@ -349,7 +401,7 @@ mod tests {
         let mut level = Level::default();
         level.add_object(name, matrix, vec![part(positions)]);
         [
-            level.cuboids.len(),
+            level.carvables.len(),
             level.solids.len(),
             level.visuals.len(),
             level.problems.len(),
@@ -365,6 +417,9 @@ mod tests {
         assert_eq!(made("tower-cuboid-sdf"), [1, 0, 0, 0]);
         assert_eq!(made("shaft-cuboid-sdf-sub"), [0, 0, 0, 0]);
         assert_eq!(made("shaft-cone-sdf-sub"), [0, 0, 0, 1]);
+        assert_eq!(made("tank-water"), [0, 0, 0, 0]);
+        // A box isn't a cylinder.
+        assert_eq!(made("hill-cylinder-sdf"), [0, 1, 1, 1]);
         // These can't be carved, but they are still there, and they are reported.
         assert_eq!(made("hill-cone-sdf"), [0, 1, 1, 1]);
         assert_eq!(made("hill-coone-sdf"), [0, 1, 1, 1]);
@@ -376,7 +431,7 @@ mod tests {
         for (name, visible) in [("cuboid-sdf", true), ("cuboid-sdf-col", false)] {
             let mut level = Level::default();
             level.add_object(name, Mat4::IDENTITY, vec![part(unit_box())]);
-            assert_eq!(level.cuboids[0].visible, visible, "{name}");
+            assert_eq!(level.carvables[0].visible, visible, "{name}");
         }
     }
 
@@ -419,8 +474,8 @@ mod tests {
         let level = Level::from_glb(glb).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
         assert_eq!((level.solids.len(), level.visuals.len()), (2, 2));
-        let [tower] = &level.cuboids[..] else {
-            panic!("{} cuboids", level.cuboids.len());
+        let [tower] = &level.carvables[..] else {
+            panic!("{} cuboids", level.carvables.len());
         };
         assert!(tower.shape.size.distance(Vec3::new(14.0, 56.0, 14.0)) < 1e-3);
         assert!(tower.shape.centre.distance(Vec3::new(14.0, 28.0, 0.0)) < 1e-3);
@@ -440,13 +495,29 @@ mod tests {
     fn the_skyscraper_has_a_hollow_core_floors_and_glass() {
         let level = Level::from_glb(include_bytes!("../tests/data/tower.glb")).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
-        let concrete = level.cuboids.iter().filter(|c| c.concrete).count();
-        assert_eq!((concrete, level.cuboids.len()), (72, 76));
+        let concrete = level.carvables.iter().filter(|c| c.concrete).count();
+        assert_eq!((concrete, level.carvables.len()), (72, 76));
         assert_eq!((level.cuts.len(), level.solids.len()), (1, 1));
         assert!(level.cuts[0].size.distance(Vec3::new(26.0, 346.0, 26.0)) < 1e-2);
         let (from, ahead) = level.start.unwrap();
         assert!(from.distance(Vec3::new(-190.0, 70.0, 300.0)) < 1e-2);
         assert!(ahead.z < 0.0 && ahead.x > 0.0 && ahead.y > 0.0);
+    }
+
+    #[test]
+    fn the_tanks_are_round_and_full() {
+        let glb = include_bytes!("../assets/scenes/scene4.glb");
+        let level = Level::from_glb(glb).unwrap();
+        assert_eq!(level.problems, Vec::<String>::new());
+        assert_eq!(level.water.len(), 3);
+        let tanks: Vec<_> = level.carvables.iter().filter(|c| c.shape.round).collect();
+        assert_eq!(tanks.len(), 3);
+        for tank in tanks {
+            assert!(tank.concrete);
+            let width = tank.shape.size.x;
+            assert!((width - 30.0).abs() < 1e-3 || (width - 18.0).abs() < 1e-3);
+        }
+        assert_eq!(level.cuts.iter().filter(|c| c.round).count(), 3);
     }
 
     #[test]

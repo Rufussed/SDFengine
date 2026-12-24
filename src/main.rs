@@ -19,6 +19,9 @@ mod shots;
 mod sky;
 mod solid;
 mod structure;
+mod water;
+mod water_surface;
+mod water_view;
 mod weapons;
 
 use bevy::{
@@ -69,6 +72,7 @@ fn main() {
             shots::ShotsPlugin,
             rifle::RiflePlugin,
             effects::EffectsPlugin,
+            water_view::WaterPlugin,
         ))
         .run();
 }

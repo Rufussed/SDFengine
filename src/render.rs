@@ -49,6 +49,8 @@ pub struct PieceUniform {
     mirrored_count: u32,
     /// Number of grid nodes along each axis.
     dims: Vec3,
+    /// See [`PieceMaterial::new`].
+    tube: Vec3,
     /// Direction from the scene towards the sun.
     sun: Vec3,
     mirrored: [MirroredBox; MAX_MIRRORED],
@@ -85,12 +87,15 @@ pub struct PieceMaterial {
 }
 
 impl PieceMaterial {
+    /// `tube` is for round towers, and zero for others: the outer radius, the radius of the space
+    /// inside, and the height at which that space starts.
     pub fn new(
         piece: &Piece,
         grid: Handle<Image>,
         sky: Handle<Image>,
         color: Color,
         sun: Vec3,
+        tube: Vec3,
         plain: bool,
     ) -> Self {
         Self {
@@ -101,6 +106,7 @@ impl PieceMaterial {
                 tower_corner: piece.tower_corner,
                 mirrored_count: 0,
                 dims: piece.dims.as_vec3(),
+                tube,
                 sun,
                 mirrored: [default(); MAX_MIRRORED],
             },

@@ -38,6 +38,8 @@ pub struct SceneLook {
     /// Tints of the mirror glass, one for each tower. `None` makes a tower invisible.
     /// With an alpha of 0 it is the colour of concrete instead.
     pub tints: Vec<Option<Color>>,
+    /// The shape of each round tower, as for [`PieceMaterial::new`].
+    pub tubes: Vec<Vec3>,
     /// Indestructible boxes that show up in reflections.
     pub mirrored: Vec<MirroredBox>,
 }
@@ -46,6 +48,14 @@ impl SceneLook {
     /// The glass tint of a tower, by its number, or `None` if it is invisible.
     pub fn glass_tint(&self, tower: u32) -> Option<Color> {
         self.tints.get(tower as usize).copied().flatten()
+    }
+
+    /// The shape of a round tower, or zero if it isn't round.
+    fn tube(&self, tower: u32) -> Vec3 {
+        self.tubes
+            .get(tower as usize)
+            .copied()
+            .unwrap_or(Vec3::ZERO)
     }
 }
 
@@ -105,8 +115,10 @@ pub fn draw_pieces(
         };
         let centre = body.position + body.rotation * body.piece.box_centre();
         let transform = Transform::from_translation(centre).with_rotation(body.rotation);
+        let tube = look.tube(body.tower);
+        let floor = body.part == Some(Part::Slab) && tube == Vec3::ZERO;
         // A floor's opening is filled for as long as it hangs on a column.
-        let filled = body.version == 0 && body.part == Some(Part::Slab) && body.cluster != body.id;
+        let filled = body.version == 0 && floor && body.cluster != body.id;
         if let Some(drawn) = drawn.get_mut(&body.id)
             && drawn.version == body.version
             && (drawn.plain == filled || drawn.whole)
@@ -132,6 +144,7 @@ pub fn draw_pieces(
             sky.0.clone(),
             tint,
             sun_direction(),
+            tube,
             filled || whole,
         ));
         let entity = drawn
@@ -145,7 +158,7 @@ pub fn draw_pieces(
         ));
         // Undamaged floors are in the shade of the glass around them. Leaving them out of the
         // shadow map, where they would all be drawn on top of each other, saves a lot of time.
-        if body.anchored && body.part == Some(Part::Slab) && body.version == 0 {
+        if body.anchored && floor && body.version == 0 {
             commands.entity(entity).insert(NotShadowCaster);
         } else {
             commands.entity(entity).remove::<NotShadowCaster>();
@@ -167,10 +180,15 @@ pub fn draw_pieces(
 
     // The towers mirror each other, so when one moves they all need to know.
     if changed {
-        // What is inside a building doesn't show, and a building that stands can't see itself.
+        // What is inside a building doesn't show, and a building that stands can't see itself. So
+        // its glass only matters if there are others.
+        let standing = || bodies.iter().filter(|body| body.anchored);
+        let first = standing().next().map(|body| body.cluster);
+        let several = standing().any(|body| Some(body.cluster) != first);
         let shows = |body: &&Body| match body.part {
             None => true,
-            Some(Part::Cladding) => !body.anchored,
+            Some(Part::Cladding) => several || !body.anchored,
+            Some(Part::Column) if !body.concrete => true,
             Some(_) => !body.anchored && body.cluster == body.id,
         };
         let mut biggest: Vec<_> = bodies.iter().filter(shows).collect();

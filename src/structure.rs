@@ -9,7 +9,7 @@ use crate::{
     glazing,
     level::BoxShape,
     physics::{Body, Contact, Effect, World},
-    piece::{Burden, CELL, MIN_VOLUME, Piece},
+    piece::{Burden, CELL, MAX_LOAD, MIN_VOLUME, Piece},
 };
 use bevy::{
     math::{Mat3, Quat, UVec3, Vec2, Vec3},
@@ -23,11 +23,23 @@ const SEGMENT: f32 = 60.0;
 /// Strength of a column, as the height in metres of a pillar of concrete that would crush its own
 /// base. The core of the sample skyscraper carries about 3900 there when it is undamaged.
 const COLUMN_STRENGTH: f32 = 14_000.0;
+/// The same for columns of solid glass, which topple as easily as the towers of the first scene.
+const GLASS_STRENGTH: f32 = MAX_LOAD;
+/// Glass at least this thick is a solid tower, and carries things as concrete does. In metres.
+const SOLID_GLASS: f32 = 4.0;
+/// Columns with more grid nodes than this are stacked from several segments, so that a hole in one
+/// doesn't mean going through all of them.
+const MAX_COLUMN_NODES: f32 = 600_000.0;
 /// When a column gives way, this height of it is lost on the side under the most stress, up to this
 /// far past the middle, and out to this distance.
 const BUCKLE_HEIGHT: f32 = 6.0;
+/// Solid glass is so wide that it would only sit down in a gap that low. There the height is this
+/// share of the width.
+const GLASS_BUCKLE: f32 = 0.5;
 const BUCKLE_PAST: f32 = 6.0;
 const BUCKLE_REACH: f32 = 60.0;
+/// When solid glass comes to rest on its stump, this much breaks away under the side it leans to.
+const UNDERMINE_DEPTH: f32 = 8.0;
 /// Distance between the points of a weld.
 const WELD_SPACING: f32 = 2.0;
 /// Building parts that hit something with their edge are ground to dust there, if they are faster
@@ -48,6 +60,8 @@ const GLASS_CRUSH_DEPTH: f32 = 3.0;
 const SHOCK_SPEED: f32 = 22.0;
 /// A cluster of at least this many bodies is part of a building, and not just rubble.
 const TOP_HEAVY: usize = 8;
+/// So is one with fewer bodies if it has at least this mass, such as a tower of solid glass.
+const MASSIVE: f32 = 5_000.0;
 /// They are crushed this far to either side of the hit. Less than the whole width of a column, so
 /// that a building sinks in on one side and starts to lean.
 const CRUSH_REACH: f32 = 10.0;
@@ -68,10 +82,10 @@ pub enum Part {
     Cladding,
 }
 
-/// A carvable box to build with.
+/// A carvable box or cylinder to build with.
 pub struct Block {
     pub shape: BoxShape,
-    /// Concrete can carry things. Glass only hangs on them.
+    /// Concrete can carry things. Glass only hangs on them, unless it is very thick.
     pub concrete: bool,
 }
 
@@ -118,8 +132,9 @@ impl World {
             if self.welds.iter().any(|weld| weld.ids.contains(&id)) {
                 let grounded = self.is_grounded(&self.bodies[i]);
                 let body = &mut self.bodies[i];
-                let size = body.piece.size();
-                let part = if !body.concrete {
+                // A segment does what the whole box does, whatever its own proportions.
+                let size = blocks[body.tower as usize].shape.size;
+                let part = if !body.concrete && size.min_element() < SOLID_GLASS {
                     Part::Cladding
                 } else if size.y >= size.x.min(size.z) {
                     Part::Column
@@ -136,7 +151,7 @@ impl World {
     fn add_block(&mut self, tower: u32, block: &Block, holes: &[&BoxShape]) {
         let shape = block.shape;
         let cells = (shape.size / CELL).round().as_uvec3().max(UVec3::ONE);
-        let segments = cells.map(|cells| {
+        let mut segments = cells.map(|cells| {
             let side = cells as f32 * CELL;
             if side > MAX_SIDE {
                 (side / SEGMENT).ceil() as u32
@@ -144,6 +159,10 @@ impl World {
                 1
             }
         });
+        if cells.y >= cells.x.min(cells.z) {
+            let nodes = cells.as_vec3().element_product() / (segments.x * segments.z) as f32;
+            segments.y = segments.y.max((nodes / MAX_COLUMN_NODES).ceil() as u32);
+        }
         let corner = cells.as_vec3() * -0.5 * CELL;
         for z in 0..segments.z {
             for y in 0..segments.y {
@@ -157,9 +176,18 @@ impl World {
 
                     let back = shape.rotation.inverse();
                     let mut cut = false;
+                    if shape.round {
+                        let radius = shape.size.x * 0.5;
+                        cut = piece.make_round(back * (shape.centre - position), radius);
+                    }
                     for hole in holes {
                         let centre = back * (hole.centre - position);
-                        cut |= piece.carve_box(centre, back * hole.rotation, hole.size * 0.5);
+                        let (turn, half) = (back * hole.rotation, hole.size * 0.5);
+                        cut |= if hole.round {
+                            piece.carve_round(centre, turn, half)
+                        } else {
+                            piece.carve_box(centre, turn, half)
+                        };
                     }
                     if cut {
                         // Buildings repeat themselves, and copies share their memory.
@@ -379,7 +407,8 @@ impl World {
             normal: body.rotation * Vec3::Y,
             reach: size.x.max(size.z) * 0.5,
         });
-        self.carve(i, &mut Vec::new(), |body| {
+        let area = self.bodies[i].bounds();
+        self.carve(i, area, &mut Vec::new(), |body| {
             let strip = size.with_y(TEAR_GAP * 0.5);
             body.piece.carve_box(middle, Quat::IDENTITY, strip)
         });
@@ -436,6 +465,8 @@ impl World {
                     continue;
                 }
                 let Some((least, edge_on)) = (match body.part {
+                    // Solid all through, so it tips over its broken edge instead of sinking in.
+                    Some(Part::Column) if !body.concrete => None,
                     Some(Part::Column) => Some((COLUMN_CRUSH_SPEED, true)),
                     Some(Part::Cladding) if glazing::withstands(heaviest) => None,
                     Some(Part::Cladding) if hopeless => Some((0.0, false)),
@@ -509,7 +540,8 @@ impl World {
             });
             let cluster = body.cluster;
             self.crack_cost += body.piece.grid.len() as f32;
-            self.carve(i, &mut Vec::new(), |body| {
+            let area = self.bodies[i].bounds();
+            self.carve(i, area, &mut Vec::new(), |body| {
                 body.piece.carve_box(point, Quat::IDENTITY, half)
             });
             crushed |= self.needs_regrouping();
@@ -591,7 +623,8 @@ impl World {
         let upright = columns
             .clone()
             .any(|b| (b.rotation * Vec3::Y).y > 0.7 && !b.anchored);
-        if members.count() < TOP_HEAVY || !upright {
+        let mass: f32 = members.clone().map(|b| b.piece.mass).sum();
+        if (members.count() < TOP_HEAVY && mass < MASSIVE) || !upright {
             return false;
         }
         // Points that carry it, and the bodies on both sides of each.
@@ -615,6 +648,21 @@ impl World {
         }
         let middle = props.iter().map(|(point, _)| point).sum::<Vec3>() / props.len() as f32;
         let towards = (centre - middle).with_y(0.0).normalize_or(Vec3::X);
+        let glass = columns.clone().all(|b| !b.concrete);
+        let lean = columns.clone().map(|b| b.rotation * Vec3::Y).sum::<Vec3>();
+        let lean = (lean / columns.count().max(1) as f32).with_y(0.0);
+        for body in self.bodies.iter_mut().filter(|b| b.cluster == cluster) {
+            body.stalled_for = 0.0;
+        }
+        if glass {
+            let props = props.iter().flat_map(|(_, ids)| ids.iter().flatten());
+            let towards = if lean.length() > 0.03 {
+                lean.normalize()
+            } else {
+                towards
+            };
+            return self.undermine(cluster, props.copied().collect(), middle, towards);
+        }
         let mut crushes = 0;
         for (point, ids) in props {
             if (point - middle).dot(towards) < -BUCKLE_PAST {
@@ -625,7 +673,8 @@ impl World {
                 let Some(i) = found.filter(|_| crushes < MAX_CRUSHES_PER_STEP / 2) else {
                     continue;
                 };
-                let carved = self.carve(i, &mut Vec::new(), |body| {
+                let area = self.bodies[i].bounds();
+                let carved = self.carve(i, area, &mut Vec::new(), |body| {
                     let half = Vec3::new(CRUSH_REACH, COLUMN_CRUSH_DEPTH, CRUSH_REACH);
                     let point = body.to_local(point);
                     body.piece.carve_box(point, Quat::IDENTITY, half)
@@ -633,10 +682,36 @@ impl World {
                 crushes += usize::from(carved);
             }
         }
-        for body in self.bodies.iter_mut().filter(|b| b.cluster == cluster) {
-            body.stalled_for = 0.0;
-        }
         crushes > 0
+    }
+
+    /// Breaks a wedge out from under a tower of solid glass, on the side that it leans to. It is too
+    /// wide to fall over otherwise. `middle` is the middle of what carries it.
+    fn undermine(&mut self, cluster: u32, props: Vec<u32>, middle: Vec3, towards: Vec3) -> bool {
+        let half = Vec3::new(BUCKLE_REACH, UNDERMINE_DEPTH, BUCKLE_REACH);
+        let centre = middle + towards * BUCKLE_REACH;
+        let turn = Quat::from_rotation_arc(Vec3::X, towards);
+        let mut broke = false;
+        for id in props {
+            let found = self.bodies.iter().position(|b| b.id == id);
+            let Some(i) = found.filter(|&i| self.bodies[i].cluster != cluster) else {
+                continue;
+            };
+            let area = self.bodies[i].bounds();
+            broke |= self.carve(i, area, &mut Vec::new(), |body| {
+                let turn = body.rotation.inverse() * turn;
+                body.piece.carve_box(body.to_local(centre), turn, half)
+            });
+        }
+        if broke {
+            self.effects.push(Effect::Slam {
+                tower: self.bodies[0].tower,
+                point: middle + towards * BUCKLE_PAST,
+                normal: Vec3::Y,
+                speed: 25.0,
+            });
+        }
+        broke
     }
 
     /// Turns a whole body into dust.
@@ -684,12 +759,23 @@ impl World {
                 })
                 .collect();
             let mut piece = column.piece.clone();
-            let Some((point, towards)) = piece.snap_weak_layer(&load, COLUMN_STRENGTH) else {
+            let strength = if column.concrete {
+                COLUMN_STRENGTH
+            } else {
+                GLASS_STRENGTH
+            };
+            let Some((point, towards)) = piece.snap_weak_layer(&load, strength) else {
                 continue;
             };
             // The side under the most stress gives way, and the building leans over it.
             let towards = Vec3::new(towards.x, 0.0, towards.y);
-            let half = Vec3::new(BUCKLE_REACH, BUCKLE_HEIGHT * 0.5, BUCKLE_REACH);
+            let size = piece.size();
+            let height = if column.concrete {
+                BUCKLE_HEIGHT
+            } else {
+                size.x.min(size.z) * GLASS_BUCKLE
+            };
+            let half = Vec3::new(BUCKLE_REACH, height * 0.5, BUCKLE_REACH);
             let turn = Quat::from_rotation_arc(Vec3::X, towards);
             piece.carve_box(point + towards * (BUCKLE_REACH - BUCKLE_PAST), turn, half);
             let old = self.bodies.swap_remove(i);
@@ -799,17 +885,18 @@ pub mod tests {
 
     /// A tower of 100 x 100 x 351 m. Not the one in the game, whose sizes are free to change.
     pub fn skyscraper() -> World {
-        from_glb(include_bytes!("../tests/data/tower.glb"))
+        from_glb(include_bytes!("../tests/data/tower.glb")).0
     }
 
-    fn from_glb(file: &[u8]) -> World {
-        let level = Level::from_glb(file).unwrap();
+    /// Reads a scene and builds what is in it.
+    pub fn from_glb(file: &[u8]) -> (World, Level) {
+        let mut level = Level::from_glb(file).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
         let mut world = World::default();
         world.ground = false;
-        world.solids = level.solids;
+        world.solids = std::mem::take(&mut level.solids);
         let blocks: Vec<Block> = level
-            .cuboids
+            .carvables
             .iter()
             .map(|c| Block {
                 shape: c.shape,
@@ -817,10 +904,10 @@ pub mod tests {
             })
             .collect();
         world.build(&blocks, &level.cuts);
-        world
+        (world, level)
     }
 
-    fn shoot(world: &mut World, origin: Vec3, dir: Vec3) {
+    pub fn shoot(world: &mut World, origin: Vec3, dir: Vec3) {
         let mut shot: Shot = world.launch(origin, dir, 3.0, 1000.0);
         while !shot.finished() {
             world.advance_shot(&mut shot, 5.0);
@@ -868,7 +955,7 @@ pub mod tests {
     /// Has to hold for any sizes that `tools/make_scene3.py` accepts.
     #[test]
     fn the_scene_in_the_game_stands() {
-        let mut world = from_glb(include_bytes!("../assets/scenes/scene3.glb"));
+        let mut world = from_glb(include_bytes!("../assets/scenes/scene3.glb")).0;
         let height = top(&world);
         assert_eq!(standing(&world), world.bodies.len());
         run(&mut world, 1.0);
@@ -941,5 +1028,25 @@ pub mod tests {
             .map(|b| b.position.xz().length())
             .fold(0.0, f32::max);
         assert!(furthest > 60.0, "{furthest}");
+    }
+
+    #[test]
+    fn a_solid_glass_tower_stands_until_one_side_is_cut_and_then_falls_over() {
+        let (mut world, _) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
+        assert_eq!(standing(&world), world.bodies.len());
+        // The only building between the other two. Debris can end up anywhere.
+        let height = |world: &World| {
+            let there = |b: &&Body| b.position.xz().distance(Vec2::new(0.0, -30.0)) < 12.0;
+            let tops = world.bodies.iter().filter(there).map(|b| b.bounds().1.y);
+            tops.fold(0.0, f32::max)
+        };
+        let before = height(&world);
+        for x in [-7.0] {
+            shoot(&mut world, Vec3::new(x, 40.0, 100.0), Vec3::NEG_Z);
+        }
+        assert_eq!(height(&world), before);
+        shoot(&mut world, Vec3::new(-1.0, 40.0, 100.0), Vec3::NEG_Z);
+        run(&mut world, 20.0);
+        assert!(height(&world) < 50.0, "{}", height(&world));
     }
 }

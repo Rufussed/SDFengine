@@ -4,10 +4,12 @@ use crate::{
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
     controls,
-    level::{Level, Visual},
+    level::{BoxShape, Level, Visual},
     physics::World as Physics,
     render::MirroredBox,
     structure::Block,
+    water::Water,
+    water_view::Flood,
 };
 use bevy::{
     asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*, render::render_resource::Face,
@@ -21,10 +23,11 @@ enum Scene {
 }
 
 /// The Next button goes through these in order, and then starts again.
-const SCENES: [Scene; 3] = [
+const SCENES: [Scene; 4] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -73,6 +76,7 @@ fn change_scene(
     mut simulation: ResMut<Simulation>,
     mut look: ResMut<SceneLook>,
     mut on_screen: ResMut<OnScreen>,
+    mut flood: ResMut<Flood>,
     mut pov: Single<&mut Pov>,
 ) {
     let next = match *current {
@@ -89,6 +93,7 @@ fn change_scene(
     **pov = Pov::default();
 
     let mut problems = Vec::new();
+    *flood = Flood::default();
     (simulation.0, *look) = match SCENES[next] {
         Scene::Towers => {
             commands.spawn((
@@ -104,7 +109,7 @@ fn change_scene(
             build_towers()
         }
         Scene::Glb(bytes) => {
-            let level = Level::from_glb(bytes).unwrap_or_else(|problem| Level {
+            let mut level = Level::from_glb(bytes).unwrap_or_else(|problem| Level {
                 problems: vec![format!("This scene can't be read: {problem}")],
                 ..default()
             });
@@ -118,7 +123,7 @@ fn change_scene(
             info!(
                 "Scene {}: {} carvable, {} solid, {} drawn as modelled",
                 next + 1,
-                level.cuboids.len(),
+                level.carvables.len(),
                 level.solids.len(),
                 level.visuals.len(),
             );
@@ -126,7 +131,15 @@ fn change_scene(
             if let Some((position, ahead)) = level.start {
                 **pov = Pov::looking(position, ahead);
             }
-            build_level(level)
+            let spaces = std::mem::take(&mut level.water);
+            let (physics, look) = build_level(level);
+            if !spaces.is_empty() {
+                match Water::new(&spaces, &physics) {
+                    Ok(water) => flood.water = Some(water),
+                    Err(problem) => problems.push(problem.into()),
+                }
+            }
+            (physics, look)
         }
     };
     controls::show_problems(&problems.join("\n"));
@@ -139,7 +152,7 @@ fn build_towers() -> (Physics, SceneLook) {
     }
     let look = SceneLook {
         tints: TOWER_COLORS.map(Some).to_vec(),
-        mirrored: Vec::new(),
+        ..default()
     };
     (physics, look)
 }
@@ -150,19 +163,20 @@ fn build_level(level: Level) -> (Physics, SceneLook) {
     physics.ground = false;
     physics.solids = level.solids;
     let mut blocks = Vec::new();
-    for cuboid in level.cuboids {
+    for carvable in level.carvables {
         blocks.push(Block {
-            shape: cuboid.shape,
-            concrete: cuboid.concrete,
+            shape: carvable.shape,
+            concrete: carvable.concrete,
         });
-        let [r, g, b] = cuboid.color.to_array();
-        let tint = if cuboid.concrete {
+        look.tubes.push(tube(&carvable.shape, &level.cuts));
+        let [r, g, b] = carvable.color.to_array();
+        let tint = if carvable.concrete {
             // See `SceneLook::tints`.
             Color::linear_rgba(r, g, b, 0.0)
         } else {
             Color::linear_rgb(r, g, b)
         };
-        look.tints.push(cuboid.visible.then_some(tint));
+        look.tints.push(carvable.visible.then_some(tint));
     }
     physics.build(&blocks, &level.cuts);
     for visual in level.visuals {
@@ -177,6 +191,24 @@ fn build_level(level: Level) -> (Physics, SceneLook) {
         });
     }
     (physics, look)
+}
+
+/// Describes a round tower to the shader, with the hole down its middle if it has one.
+fn tube(shape: &BoxShape, cuts: &[BoxShape]) -> Vec3 {
+    if !shape.round {
+        return Vec3::ZERO;
+    }
+    let radius = shape.size.x * 0.5;
+    let inside = cuts.iter().find(|cut| {
+        let apart = shape.rotation.inverse() * (cut.centre - shape.centre);
+        cut.round && Vec2::new(apart.x, apart.z).length() < 0.1 && cut.size.x < shape.size.x
+    });
+    // Without a hole, nothing is as far down as this.
+    inside.map_or(Vec3::new(radius, radius, -1e3), |cut| {
+        let apart = shape.rotation.inverse() * (cut.centre - shape.centre);
+        let floor = apart.y - cut.size.y * 0.5 + shape.size.y * 0.5;
+        Vec3::new(radius, cut.size.x * 0.5, floor)
+    })
 }
 
 fn visual_mesh(visual: &Visual) -> Mesh {

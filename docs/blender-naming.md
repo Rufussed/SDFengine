@@ -8,6 +8,7 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-colvis` | `ground-colvis` | yes | yes | no |
 | `-col` | `edge-col` | no | yes | no |
 | `<shape>-sdf` | `tower-cuboid-sdf` | yes | yes | yes |
+| `-water` | `tank-water` | as water | no | no |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
 `-colvis` and `-col` objects never move and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
@@ -18,13 +19,17 @@ Carvable objects that touch are joined, and hold each other up. `tools/make_scen
 
 - **Columns** are concrete objects at least as tall as they are wide. They carry everything else.
 - **Slabs** are flatter concrete objects, such as floors. They hang on the columns.
-- **Glass** is any carvable object that isn't concrete. It hangs on the other two and carries nothing.
+- **Glass** is any carvable object that isn't concrete. It hangs on the other two and carries nothing. If it is at least 4 m thick every way, it is a solid tower instead, and carries things like a column.
 
 Cut through the columns and what is above them falls, as one piece until it lands. Where two objects overlap, the bigger one takes up the space.
 
 ## Holes
 
-Add `sub` to the name of a cuboid, such as `shaft-cuboid-sdf-sub`, to subtract it: its space is left empty in every carvable object that it overlaps. It isn't drawn itself. This is how to make something hollow.
+Add `sub` to the name of a cuboid or cylinder, such as `shaft-cuboid-sdf-sub`, to subtract it: its space is left empty in every carvable object that it overlaps. It isn't drawn itself. This is how to make something hollow.
+
+## Water
+
+An object with `water` in its name is a space that is full of water when the scene starts. The mesh can be any convex shape. Water only fills what is left open, so let it reach a little into the walls around it. Put it in something, or it runs off at once. It moves in cells of 1 m, so walls on whole metres that are at least 1 m thick hold it best. `tools/make_scene4.py` makes tanks this way.
 
 ## Where the player starts
 
@@ -35,7 +40,7 @@ If the scene has a camera, the player starts there, looking the same way. Tick C
 | Ending | Shape | Make it in Blender with | Works now |
 | --- | --- | --- | --- |
 | `cuboid-sdf` | Box, any proportions | Add > Mesh > Cube | yes |
-| `cylinder-sdf` | Round column | Add > Mesh > Cylinder, 12 or more vertices | not yet |
+| `cylinder-sdf` | Round column | Add > Mesh > Cylinder, 12 or more vertices | yes, if round and not oval |
 | `cone-sdf` | Cone, pointed or with a flat top | Add > Mesh > Cone, 12 or more vertices | not yet |
 | `prism-sdf` | Straight-sided block with 3 to 8 sides, such as a wedge or a hexagon | Add > Mesh > Cylinder, with Vertices set to the number of sides | not yet |
 

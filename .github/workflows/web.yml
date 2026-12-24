@@ -26,6 +26,7 @@ jobs:
             | tar -xz -C "$HOME/.cargo/bin"
       # So that changing the numbers in the script is enough, even on github.com.
       - run: python3 tools/make_scene3.py
+      - run: python3 tools/make_scene4.py
       - run: trunk build --release --public-url /SDFengine/
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -38,6 +39,7 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: python3 tools/make_scene3.py
+      - run: python3 tools/make_scene4.py
       - run: cargo test --locked
 
   deploy:

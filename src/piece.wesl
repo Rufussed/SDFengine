@@ -31,6 +31,8 @@ struct Piece {
     tower_corner: vec3<f32>,
     mirrored_count: u32,
     dims: vec3<f32>,
+    // Radii of a round tower, outside and inside, and the height of its floor. Zero if it isn't round.
+    tube: vec3<f32>,
     sun: vec3<f32>,
     mirrored: array<MirroredBox, 24>,
 }
@@ -289,6 +291,23 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
     return color;
 }
 
+// Where a point on the original surface of a round tower lies when that is rolled out flat, with 1
+// as the last part, or 0 there if the surface was cut later.
+@if(!PREPASS_PIPELINE)
+fn on_tube(pattern: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let from_axis = pattern.xz - piece.tube.x;
+    let radius = length(from_axis);
+    let near = vec3(abs(radius - piece.tube.x), abs(radius - piece.tube.y), abs(pattern.y - piece.tube.z));
+    let upright = abs(normal.y) < 0.3;
+    if piece.tube.x > 0.0 && upright && min(near.x, near.y) < 0.12 {
+        return vec3(atan2(from_axis.y, from_axis.x) * piece.tube.x, pattern.y, 1.0);
+    }
+    if piece.tube.x > 0.0 && normal.y > 0.7 && near.z < 0.12 {
+        return vec3(pattern.xz, 1.0);
+    }
+    return vec3(0.0);
+}
+
 // Concrete as it was cast, or broken. `blur` is the size of the pixel on the surface.
 @if(!PREPASS_PIPELINE)
 fn concrete(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
@@ -299,11 +318,12 @@ fn concrete(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> v
     let near = clamp(1.0 - blur * 2.5, 0.0, 1.0);
     let grain = mix(0.5, noise(pattern * 5.0) * 0.6 + noise(pattern * 13.0) * 0.4, near);
     var shade = 0.72 + 0.28 * stains + 0.12 * (streaks - 0.5);
-    if broken {
+    let rolled = on_tube(pattern, normal);
+    if broken && rolled.z == 0.0 {
         shade *= 0.62 + 0.7 * grain;
     } else {
         shade *= 0.93 + 0.14 * grain;
-        let at = on_face(pattern, normal);
+        let at = select(on_face(pattern, normal), rolled.xy, rolled.z > 0.0);
         let joint_x = line_coverage(at.x / CAST.x, JOINT_WIDTH / CAST.x, blur / CAST.x);
         let joint_y = line_coverage(at.y / CAST.y, JOINT_WIDTH / CAST.y, blur / CAST.y);
         shade *= 1.0 - 0.4 * max(joint_x, joint_y);

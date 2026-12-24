@@ -274,6 +274,8 @@ pub enum Effect {
     },
     /// The ball shattered against something indestructible.
     Thud { point: Vec3, normal: Vec3 },
+    /// Water shoots out of a hole, or splashes up.
+    Spray { point: Vec3, velocity: Vec3 },
     /// A rifle round hit something.
     Chip {
         /// `None` if it is indestructible.
@@ -294,7 +296,7 @@ impl Effect {
                 Some(tower)
             }
             Self::Chip { tower, .. } => tower,
-            Self::Thud { .. } => None,
+            Self::Thud { .. } | Self::Spray { .. } => None,
         }
     }
 }
@@ -397,6 +399,8 @@ pub struct World {
     pub ground: bool,
     /// What happened since this list was last emptied.
     pub effects: Vec<Effect>,
+    /// Boxes in which something was cut since this was last emptied, so that water can get through.
+    pub changed: Vec<(Vec3, Vec3)>,
     /// What joins the bodies of buildings, and which of those bodies were damaged since the last
     /// time that was worked out. See `structure.rs`.
     pub welds: Vec<Weld>,
@@ -414,6 +418,7 @@ impl Default for World {
             solids: Vec::new(),
             ground: true,
             effects: Vec::new(),
+            changed: Vec::new(),
             welds: Vec::new(),
             disturbed: Vec::new(),
             crack_cost: 0.0,
@@ -534,7 +539,8 @@ impl World {
                     self.effects
                         .extend(body.broken_glass(shot, start, remaining));
                     let radius = shot.radius;
-                    let replaced = self.carve(i, &mut shot.cut, |body| {
+                    let area = (from.min(to) - radius, from.max(to) + radius);
+                    let replaced = self.carve(i, area, &mut shot.cut, |body| {
                         let (from, to) = (body.to_local(from), body.to_local(to));
                         body.piece.carve_cylinder(from, to, radius)
                     });
@@ -573,17 +579,19 @@ impl World {
     }
 
     /// Cuts something out of one body and breaks it up if that severed it. `cut` does the cutting
-    /// and returns whether it removed anything. The ids of the resulting bodies are added to `ids`.
+    /// and returns whether it removed anything, all of which has to lie in `area`. The ids of the resulting bodies are added to `ids`.
     /// Returns whether the body at `index` was replaced.
     pub fn carve(
         &mut self,
         index: usize,
+        area: (Vec3, Vec3),
         ids: &mut Vec<u32>,
         cut: impl FnOnce(&mut Body) -> bool,
     ) -> bool {
         if !cut(&mut self.bodies[index]) {
             return false;
         }
+        self.changed.push(area);
 
         let mut old = self.bodies.swap_remove(index);
         let upright = (old.rotation * Vec3::Y).y > 0.98 && old.spin.length() < 0.05;
@@ -611,6 +619,9 @@ impl World {
         // Anything leaning on this body may have just lost its support.
         let (lo, hi) = old.bounds();
         self.wake_near(lo, hi);
+        if chunks.len() != 1 {
+            self.changed.push((lo, hi));
+        }
 
         chunks.sort_by(|a, b| b.0.mass.total_cmp(&a.0.mass));
         let mut placed = Vec::with_capacity(chunks.len());

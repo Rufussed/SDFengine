@@ -4,11 +4,12 @@ Change the numbers below, then run: python3 tools/make_scene3.py
 It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
 runs this script every time it is published.
 
-Every part is a carvable cuboid, named as in docs/blender-naming.md. Parts that touch are joined.
+How the parts fit together is in building.py.
 """
 
 from pathlib import Path
 
+from building import add_ground, add_materials, add_skyscraper
 from glb import Scene
 
 # ---------------------------------------------------------------------------------------------
@@ -58,39 +59,14 @@ def check():
 
 def build():
     scene = Scene()
-    ground = scene.material("ground", (0.214, 0.274, 0.196), 1.0)
-    # The game draws any carvable shape with "concrete" in its material's name as concrete.
-    concrete = scene.material("concrete", (0.42, 0.41, 0.39), 0.9)
-    glass = scene.material("glass", (0.42, 0.66, 0.80), 0.1)
-
-    def cuboid(name, size, bottom, look, x=0, z=0):
-        """A box whose underside is at the given height."""
-        scene.box(name, size, (x, bottom + size[1] / 2, z), look)
-
-    cuboid("ground-colvis", (4000, 2, 4000), -2, ground)
-
-    # The core, hollowed out by a second cuboid.
-    cuboid("core-cuboid-sdf", (CORE_WIDTH, HEIGHT, CORE_DEPTH), 0, concrete)
-    inside = [side - 2 * CORE_WALL for side in (CORE_WIDTH, HEIGHT, CORE_DEPTH)]
-    cuboid("core-inside-cuboid-sdf-sub", inside, CORE_WALL, concrete)
-
-    # The floors. The roof is one more, resting on top of the core.
-    floor = (BUILDING_WIDTH, FLOOR_THICKNESS, BUILDING_DEPTH)
-    for storey in range(STOREYS):
-        cuboid(f"floor-{storey}-cuboid-sdf", floor, storey * STOREY_HEIGHT, concrete)
-    cuboid("roof-cuboid-sdf", floor, HEIGHT, concrete)
-
-    # Glass against the edges of the floors, from the ground to the top of the roof. The front and
-    # back cover the edges of the sides.
-    height = HEIGHT + FLOOR_THICKNESS
-    front = (BUILDING_WIDTH + 2 * GLASS_THICKNESS, height, GLASS_THICKNESS)
-    side = (GLASS_THICKNESS, height, BUILDING_DEPTH)
-    x = (BUILDING_WIDTH + GLASS_THICKNESS) / 2
-    z = (BUILDING_DEPTH + GLASS_THICKNESS) / 2
-    cuboid("glass-front-cuboid-sdf", front, 0, glass, z=z)
-    cuboid("glass-back-cuboid-sdf", front, 0, glass, z=-z)
-    cuboid("glass-left-cuboid-sdf", side, 0, glass, x=-x)
-    cuboid("glass-right-cuboid-sdf", side, 0, glass, x=x)
+    looks = add_materials(scene)
+    add_ground(scene, looks)
+    add_skyscraper(
+        scene, looks, storeys=STOREYS, storey_height=STOREY_HEIGHT,
+        width=BUILDING_WIDTH, depth=BUILDING_DEPTH,
+        floor_thickness=FLOOR_THICKNESS, glass_thickness=GLASS_THICKNESS,
+        core_width=CORE_WIDTH, core_depth=CORE_DEPTH, core_wall=CORE_WALL,
+    )
 
     # Where the player starts: off one corner, far enough away to see most of the building.
     away = max(HEIGHT, 3 * BUILDING_WIDTH, 3 * BUILDING_DEPTH)

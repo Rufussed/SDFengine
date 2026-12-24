@@ -184,10 +184,42 @@ impl Piece {
             return false;
         }
         let back = rotation.inverse();
+        self.carve_shape(|p| {
+            let to_face = (back * (p - centre)).abs() - half_size;
+            to_face.max(Vec3::ZERO).length() + to_face.max_element().min(0.0)
+        })
+    }
+
+    /// Subtracts an upright cylinder, as wide as `half_size.x` is long. Otherwise as for
+    /// [`Self::carve_box`].
+    pub fn carve_round(&mut self, centre: Vec3, rotation: Quat, half_size: Vec3) -> bool {
+        let reach = self.size().length() * 0.5 + half_size.length();
+        if centre.distance(self.box_centre()) > reach {
+            return false;
+        }
+        let back = rotation.inverse();
+        self.carve_shape(|p| {
+            let p = back * (p - centre);
+            let to_side = Vec2::new(p.x, p.z).length() - half_size.x;
+            let to_side = Vec2::new(to_side, p.y.abs() - half_size.y);
+            to_side.max(Vec2::ZERO).length() + to_side.max_element().min(0.0)
+        })
+    }
+
+    /// Subtracts everything outside an endless cylinder of this radius along the y axis through
+    /// `centre`. This is how a box becomes a cylinder.
+    pub fn make_round(&mut self, centre: Vec3, radius: f32) -> bool {
+        self.carve_shape(|p| {
+            let p = p - centre;
+            radius - Vec2::new(p.x, p.z).length()
+        })
+    }
+
+    /// Subtracts any shape, given by the distance to it from a point relative to the centre of mass,
+    /// negative inside. Goes through the whole grid. Leaves the piece as it was if that removes nothing.
+    fn carve_shape(&mut self, shape: impl Fn(Vec3) -> f32) -> bool {
         let distance = |n: UVec3| {
-            let to_face = (back * (self.position(n) - centre)).abs() - half_size;
-            let outside = to_face.max(Vec3::ZERO).length();
-            let hole = outside + to_face.max_element().min(0.0);
+            let hole = shape(self.position(n));
             // Rounding shouldn't decide whether a node right on the surface is solid.
             if hole.abs() < 1e-3 { 0.0 } else { hole }
         };
@@ -202,6 +234,13 @@ impl Piece {
             }
         }
         removed
+    }
+
+    /// Whether a point is inside solid material that water can't get through. Leaves out what is too
+    /// thin to see.
+    pub fn holds_water(&self, p: Vec3) -> bool {
+        let inside = p.cmpgt(self.min).all() && p.cmplt(self.min + self.size()).all();
+        inside && self.sample_grid(p) < -VISIBLE_DEPTH
     }
 
     /// Whether nothing was ever cut from it.

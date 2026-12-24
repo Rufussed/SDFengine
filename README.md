@@ -21,7 +21,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **ultraCanon** launches a ball that flies 1000 m and cuts through everything on the way.
 - **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
 
-**Next**, below it, goes to the next scene. The second and third come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
+**Next**, below it, goes to the next scene. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
 The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
 
@@ -36,6 +36,8 @@ The ball cuts one cylinder, of its own radius, out of every tower it passes thro
 | `src/level.rs`, `src/names.rs` | Reading a scene from a GLB file, and what the names in it mean. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
+| `src/water.rs` | How water flows, falls and comes to rest. |
+| `src/water_surface.rs`, `src/water_view.rs`, `src/water.wesl` | Turning the water into a mesh, and drawing it. |
 | `src/movers.rs` | Lets joined pieces move as one. |
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
@@ -58,6 +60,10 @@ Holes from the autoRifle are 0.7 m wide, not much more than the gap between node
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 
 The third scene is a skyscraper with a hollow concrete core, 42 floors, a roof and glass walls: about 60 pieces, each with a grid of its own. Its sizes and number of floors are at the top of `tools/make_scene3.py`. Change them there and run `python3 tools/make_scene3.py`, or just push: every publish runs the script. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. The constants at the top of `src/structure.rs` decide how strong everything is. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. When a collapse is too much for a phone, it plays in slow motion.
+
+The fourth scene has three buildings, each with a round tank of water on its roof: two skyscrapers of 50 x 50 x 100 m like that of the third scene, and a smaller tower of solid mirror glass like those of the first. Its sizes are at the top of `tools/make_scene4.py`, which works in the same way.
+
+Water is made of cells of 1 m, each more or less full. Only cells that can change are worked on, 30 times a second: water falls if there is room below, or else spreads into emptier cells beside it, and never flows up. Cells with nowhere to go sleep until the water next to them moves or something near them breaks, so a full tank costs nothing. Deeper water pours out faster. When there is too much moving water to handle, it slows down instead of the game. Falling tanks carry their water along, but otherwise moving pieces don't push it, and its weight doesn't count. Thin puddles dry up, and floods drain away about 45 m past the buildings.
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 

@@ -118,7 +118,8 @@ impl World {
             let Some(index) = self.bodies.iter().position(|b| b.id == id) else {
                 continue;
             };
-            self.carve(index, &mut Vec::new(), |body| {
+            let area = (start.min(end) - HOLE_RADIUS, start.max(end) + HOLE_RADIUS);
+            self.carve(index, area, &mut Vec::new(), |body| {
                 let (from, to) = (body.to_local(start), body.to_local(end));
                 // Even if no node goes, the distances change, and those are drawn.
                 body.version += 1;

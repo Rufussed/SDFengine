@@ -1,4 +1,4 @@
-"""Writes scenes made of boxes as GLB files, with nothing but Python itself.
+"""Writes scenes made of boxes and cylinders as GLB files, with nothing but Python itself.
 
 The files open in Blender too (File > Import > glTF). As in all GLB files, y is up, and everything is
 in metres.
@@ -8,6 +8,9 @@ import json
 import math
 import struct
 
+# Sides of a cylinder.
+SIDES = 48
+
 
 class Scene:
     def __init__(self):
@@ -15,6 +18,7 @@ class Scene:
         self.meshes = []
         self.nodes = []
         self.cameras = []
+        self.cylinders = {}  # The mesh of a cylinder of each material that has one.
 
     def material(self, name, color, roughness):
         """A plain colour, in linear numbers as in Blender's own colour fields. Returns a number
@@ -32,6 +36,7 @@ class Scene:
                 "attributes": {"POSITION": 0, "NORMAL": 1}, "material": len(self.materials) - 1,
             }],
         })
+        # Cylinders add meshes of their own.
         return len(self.meshes) - 1
 
     def box(self, name, size, centre, material):
@@ -39,6 +44,19 @@ class Scene:
         self.nodes.append({
             "name": name, "mesh": material, "scale": list(size), "translation": list(centre),
         })
+
+    def cylinder(self, name, size, centre, material):
+        """An upright cylinder that fits in a box of this size."""
+        if material not in self.cylinders:
+            self.meshes.append({
+                "name": self.meshes[material]["name"] + "-round",
+                "primitives": [{
+                    "attributes": {"POSITION": 2, "NORMAL": 3},
+                    "material": self.meshes[material]["primitives"][0]["material"],
+                }],
+            })
+            self.cylinders[material] = len(self.meshes) - 1
+        self.box(name, size, centre, self.cylinders[material])
 
     def camera(self, name, position, target):
         """A camera at `position` that looks at `target`."""
@@ -59,10 +77,17 @@ class Scene:
         })
 
     def save(self, path):
-        positions, normals = unit_cube()
-        data = b"".join(struct.pack("<3f", *v) for v in positions + normals)
-        half = len(data) // 2
-        vectors = {"componentType": 5126, "type": "VEC3", "count": len(positions)}
+        shapes = [unit_cube(), unit_cylinder()] if self.cylinders else [unit_cube()]
+        data, accessors, views = b"", [], []
+        for shape in shapes:
+            for vectors, bounds in zip(shape, ({"min": [-0.5] * 3, "max": [0.5] * 3}, {})):
+                packed = b"".join(struct.pack("<3f", *v) for v in vectors)
+                accessors.append({
+                    "bufferView": len(views), **bounds,
+                    "componentType": 5126, "type": "VEC3", "count": len(vectors),
+                })
+                views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(packed)})
+                data += packed
         document = {
             "asset": {"version": "2.0", "generator": "SDFengine tools/glb.py"},
             "scene": 0,
@@ -70,13 +95,8 @@ class Scene:
             "nodes": self.nodes,
             "meshes": self.meshes,
             "materials": self.materials,
-            "accessors": [
-                {"bufferView": 0, "min": [-0.5] * 3, "max": [0.5] * 3, **vectors},
-                {"bufferView": 1, **vectors},
-            ],
-            "bufferViews": [
-                {"buffer": 0, "byteOffset": start, "byteLength": half} for start in (0, half)
-            ],
+            "accessors": accessors,
+            "bufferViews": views,
             "buffers": [{"byteLength": len(data)}],
         }
         if self.cameras:
@@ -105,4 +125,23 @@ def unit_cube():
             normal[axis] = float(side)
             positions += corners
             normals += [normal] * 6
+    return positions, normals
+
+
+def unit_cylinder():
+    """The same for an upright cylinder of diameter 1 and height 1."""
+    positions, normals = [], []
+    rim = [
+        (0.5 * math.cos(math.tau * i / SIDES), 0.5 * math.sin(math.tau * i / SIDES))
+        for i in range(SIDES + 1)
+    ]
+    for (x0, z0), (x1, z1) in zip(rim, rim[1:]):
+        side = [(x0, -0.5, z0), (x1, 0.5, z1), (x1, -0.5, z1),
+                (x0, -0.5, z0), (x0, 0.5, z0), (x1, 0.5, z1)]
+        positions += side
+        normals += [(x * 2, 0.0, z * 2) for x, _, z in side]
+        positions += [(0.0, 0.5, 0.0), (x1, 0.5, z1), (x0, 0.5, z0)]
+        normals += [(0.0, 1.0, 0.0)] * 3
+        positions += [(0.0, -0.5, 0.0), (x0, -0.5, z0), (x1, -0.5, z1)]
+        normals += [(0.0, -1.0, 0.0)] * 3
     return positions, normals
