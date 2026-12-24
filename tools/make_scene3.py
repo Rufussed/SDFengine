@@ -1,84 +1,103 @@
 """Makes assets/scenes/scene3.glb, a simplified skyscraper with a concrete core.
 
+Change the numbers below, then run: python3 tools/make_scene3.py
+It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
+runs this script every time it is published.
+
 Every part is a carvable cuboid, named as in docs/blender-naming.md. Parts that touch are joined.
-Needs Blender's Python module: pip install bpy, then python tools/make_scene3.py
 """
 
 from pathlib import Path
 
-import bpy
-from mathutils import Vector
+from glb import Scene
 
+# ---------------------------------------------------------------------------------------------
+# The building. Sizes are in metres, in steps of 0.5, and no side can be longer than 500.
+# ---------------------------------------------------------------------------------------------
+
+STOREYS = 42            # How many floors, not counting the roof.
+STOREY_HEIGHT = 5       # From the bottom of one floor to the bottom of the next.
+                        # Height of the building = STOREYS x STOREY_HEIGHT, here 210 m.
+
+BUILDING_WIDTH = 70     # Left to right.
+BUILDING_DEPTH = 70     # Front to back.
+FLOOR_THICKNESS = 1
+GLASS_THICKNESS = 1     # Added outside the width and depth.
+
+CORE_WIDTH = 20         # The concrete core, measured on the outside.
+CORE_DEPTH = 20
+CORE_WALL = 2           # Also the thickness of the core's top and bottom.
+
+# ---------------------------------------------------------------------------------------------
+
+HEIGHT = STOREYS * STOREY_HEIGHT
 OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene3.glb"
 
-# All in metres.
-CORE_WIDTH = 30
-CORE_HEIGHT = 350
-CORE_WALL = 2
-FLOOR_WIDTH = 100
-FLOOR_THICKNESS = 1
-FLOOR_SPACING = 5
-GLASS_THICKNESS = 1
+
+def check():
+    """Stops with an explanation if the numbers can't make a building."""
+    sizes = {
+        name: value for name, value in globals().items()
+        if name.isupper() and isinstance(value, (int, float))
+    }
+    for name, value in sizes.items():
+        if value <= 0 or value * 2 != int(value * 2):
+            raise SystemExit(f"{name} is {value}, but it must be above 0, in steps of 0.5")
+    if STOREYS != int(STOREYS):
+        raise SystemExit("STOREYS must be a whole number")
+    longest = max(HEIGHT + FLOOR_THICKNESS, max(BUILDING_WIDTH, BUILDING_DEPTH) + 2 * GLASS_THICKNESS)
+    if longest > 500:
+        raise SystemExit(f"The building is {longest} m long or high, but the limit is 500")
+    if 2 * CORE_WALL >= min(CORE_WIDTH, CORE_DEPTH, HEIGHT):
+        raise SystemExit("CORE_WALL is so thick that the core has no space inside")
+    if CORE_WIDTH >= BUILDING_WIDTH or CORE_DEPTH >= BUILDING_DEPTH:
+        raise SystemExit("The core must be narrower than the building")
+    if FLOOR_THICKNESS >= STOREY_HEIGHT:
+        raise SystemExit("FLOOR_THICKNESS must be less than STOREY_HEIGHT")
 
 
-def material(name, color, roughness):
-    """A plain colour. The numbers are linear, as in Blender's own colour fields."""
-    made = bpy.data.materials.new(name)
-    made.use_nodes = True
-    shader = made.node_tree.nodes["Principled BSDF"]
-    shader.inputs["Base Color"].default_value = (*color, 1.0)
-    shader.inputs["Roughness"].default_value = roughness
-    return made
+def build():
+    scene = Scene()
+    ground = scene.material("ground", (0.214, 0.274, 0.196), 1.0)
+    # The game draws any carvable shape with "concrete" in its material's name as concrete.
+    concrete = scene.material("concrete", (0.42, 0.41, 0.39), 0.9)
+    glass = scene.material("glass", (0.42, 0.66, 0.80), 0.1)
+
+    def cuboid(name, size, bottom, look, x=0, z=0):
+        """A box whose underside is at the given height."""
+        scene.box(name, size, (x, bottom + size[1] / 2, z), look)
+
+    cuboid("ground-colvis", (4000, 2, 4000), -2, ground)
+
+    # The core, hollowed out by a second cuboid.
+    cuboid("core-cuboid-sdf", (CORE_WIDTH, HEIGHT, CORE_DEPTH), 0, concrete)
+    inside = [side - 2 * CORE_WALL for side in (CORE_WIDTH, HEIGHT, CORE_DEPTH)]
+    cuboid("core-inside-cuboid-sdf-sub", inside, CORE_WALL, concrete)
+
+    # The floors. The roof is one more, resting on top of the core.
+    floor = (BUILDING_WIDTH, FLOOR_THICKNESS, BUILDING_DEPTH)
+    for storey in range(STOREYS):
+        cuboid(f"floor-{storey}-cuboid-sdf", floor, storey * STOREY_HEIGHT, concrete)
+    cuboid("roof-cuboid-sdf", floor, HEIGHT, concrete)
+
+    # Glass against the edges of the floors, from the ground to the top of the roof. The front and
+    # back cover the edges of the sides.
+    height = HEIGHT + FLOOR_THICKNESS
+    front = (BUILDING_WIDTH + 2 * GLASS_THICKNESS, height, GLASS_THICKNESS)
+    side = (GLASS_THICKNESS, height, BUILDING_DEPTH)
+    x = (BUILDING_WIDTH + GLASS_THICKNESS) / 2
+    z = (BUILDING_DEPTH + GLASS_THICKNESS) / 2
+    cuboid("glass-front-cuboid-sdf", front, 0, glass, z=z)
+    cuboid("glass-back-cuboid-sdf", front, 0, glass, z=-z)
+    cuboid("glass-left-cuboid-sdf", side, 0, glass, x=-x)
+    cuboid("glass-right-cuboid-sdf", side, 0, glass, x=x)
+
+    # Where the player starts: off one corner, far enough away to see most of the building.
+    away = max(HEIGHT, 3 * BUILDING_WIDTH, 3 * BUILDING_DEPTH)
+    scene.camera("start", (-0.54 * away, 0.2 * away, 0.86 * away), (0, 0.43 * HEIGHT, 0))
+    scene.save(OUTPUT)
 
 
-def cuboid(name, x, y, bottom, size, look):
-    """A box whose underside is at the given height."""
-    bpy.ops.mesh.primitive_cube_add(size=1, location=(x, y, bottom + size[2] / 2))
-    made = bpy.context.object
-    made.name = name
-    made.scale = size
-    made.data.materials.append(look)
-
-
-bpy.ops.wm.read_factory_settings(use_empty=True)
-
-# In Blender z is up, and y points away from where the game's camera starts.
-bpy.ops.mesh.primitive_plane_add(size=4000)
-ground = bpy.context.object
-ground.name = "ground-colvis"
-ground.data.materials.append(material("ground", (0.214, 0.274, 0.196), 1.0))
-
-# The game draws any carvable shape with "concrete" in its material's name as concrete.
-concrete = material("concrete", (0.42, 0.41, 0.39), 0.9)
-glass = material("glass", (0.42, 0.66, 0.80), 0.1)
-
-# The core, hollowed out by a second cuboid that leaves 2 m on every side.
-cuboid("core-cuboid-sdf", 0, 0, 0, (CORE_WIDTH, CORE_WIDTH, CORE_HEIGHT), concrete)
-inside = CORE_WIDTH - 2 * CORE_WALL
-cuboid(
-    "core-inside-cuboid-sdf-sub", 0, 0, CORE_WALL,
-    (inside, inside, CORE_HEIGHT - 2 * CORE_WALL), concrete,
-)
-
-# One floor every 5 m. The last one rests on top of the core, and is the roof.
-for level in range(0, CORE_HEIGHT, FLOOR_SPACING):
-    cuboid(f"floor-{level // FLOOR_SPACING}-cuboid-sdf", 0, 0, level,
-           (FLOOR_WIDTH, FLOOR_WIDTH, FLOOR_THICKNESS), concrete)
-cuboid("roof-cuboid-sdf", 0, 0, CORE_HEIGHT, (FLOOR_WIDTH, FLOOR_WIDTH, FLOOR_THICKNESS), concrete)
-
-# Glass against the edges of the floors, from the ground to the top of the roof.
-height = CORE_HEIGHT + FLOOR_THICKNESS
-middle = (FLOOR_WIDTH + GLASS_THICKNESS) / 2
-long = FLOOR_WIDTH + 2 * GLASS_THICKNESS
-for side, name in ((-1, "front"), (1, "back")):
-    cuboid(f"glass-{name}-cuboid-sdf", 0, side * middle, 0, (long, GLASS_THICKNESS, height), glass)
-for side, name in ((-1, "left"), (1, "right")):
-    cuboid(f"glass-{name}-cuboid-sdf", side * middle, 0, 0, (GLASS_THICKNESS, FLOOR_WIDTH, height), glass)
-
-# Where the player starts: off one corner, looking at the middle of the tower.
-bpy.ops.object.camera_add(location=(-190, -300, 70))
-camera = bpy.context.object
-camera.name = "start"
-camera.rotation_euler = (Vector((0, 0, 150)) - camera.location).to_track_quat("-Z", "Y").to_euler()
-
-bpy.ops.export_scene.gltf(filepath=str(OUTPUT), export_format="GLB", export_cameras=True)
+check()
+build()
+print(f"{OUTPUT.name}: {STOREYS} storeys, {BUILDING_WIDTH} x {BUILDING_DEPTH} m, {HEIGHT} m high")

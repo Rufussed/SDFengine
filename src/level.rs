@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn the_skyscraper_has_a_hollow_core_floors_and_glass() {
-        let level = Level::from_glb(include_bytes!("../assets/scenes/scene3.glb")).unwrap();
+        let level = Level::from_glb(include_bytes!("../tests/data/tower.glb")).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
         let concrete = level.cuboids.iter().filter(|c| c.concrete).count();
         assert_eq!((concrete, level.cuboids.len()), (72, 76));
