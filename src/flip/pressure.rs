@@ -1,0 +1,122 @@
+//! The pressure that keeps as much water flowing out of every cell as into it.
+
+use super::{Cell, Flip};
+
+/// Rounds of evening out the pressure per step. It starts from the last step's, which is close.
+const ROUNDS: usize = 40;
+/// Goes past each cell's own answer by this factor, because its neighbours will follow.
+const OVERSHOOT: f32 = 1.85;
+/// How hard cells with too many particles push them out, and those with too few draw some in, as a
+/// share of the difference per step. Without this, water would slowly lose or gain volume.
+const SPREAD_OUT: f32 = 0.1;
+/// Differences from a full cell up to this share are left alone, or water would never come to rest.
+const EVEN: f32 = 0.1;
+
+/// What there is to know about a wet cell.
+struct Wet {
+    cell: usize,
+    /// How open its faces are: low x, high x, low z, high z, low y, high y.
+    open: [f32; 6],
+    /// Water that flows out in all, if nothing is done, in cells per step.
+    outflow: f32,
+    /// One over the sum of `open`.
+    share: f32,
+}
+
+impl Flip {
+    /// Works out the pressure and lets it change the speeds on the grid. Pressure is kept in units
+    /// that make its difference between two cells the change in speed.
+    pub(super) fn press(&mut self) {
+        let row = self.dims.x as usize;
+        let layer = row * self.dims.z as usize;
+        // Along x, y and z.
+        let steps = [1, layer, row];
+        self.stop_at_walls();
+
+        let mut wet: [Vec<Wet>; 2] = [Vec::new(), Vec::new()];
+        for i in 0..self.cells.len() {
+            if self.cells[i] != Cell::Water {
+                self.pressure[i] = 0.0;
+                continue;
+            }
+            let mut open = [0.0; 6];
+            let mut outflow = 0.0;
+            for (axis, step) in steps.into_iter().enumerate() {
+                // In the same order as the neighbours below.
+                let slot = [0, 4, 2][axis];
+                let (low, high) = (
+                    self.walls.opening(axis, i),
+                    self.walls.opening(axis, i + step),
+                );
+                (open[slot], open[slot + 1]) = (low, high);
+                outflow +=
+                    high * self.faces[axis][i + step].speed - low * self.faces[axis][i].speed;
+            }
+            let sum: f32 = open.iter().sum();
+            if sum < 0.01 {
+                continue;
+            }
+            // Only under the surface can cells with too few draw some in.
+            let submerged = [1, row, layer]
+                .iter()
+                .all(|step| self.cells[i - step] != Cell::Air && self.cells[i + step] != Cell::Air);
+            let excess = match self.density[i] - 1.0 {
+                more if more > EVEN => (more - EVEN).min(1.0),
+                less if less < -EVEN && submerged => less + EVEN,
+                _ => 0.0,
+            };
+            outflow -= SPREAD_OUT * excess * super::RATE;
+            let (x, z, y) = (i % row, i / row % self.dims.z as usize, i / layer);
+            wet[(x + y + z) % 2].push(Wet {
+                cell: i,
+                open,
+                outflow,
+                share: 1.0 / sum,
+            });
+        }
+
+        // Like the squares of a chessboard: the neighbours of each are all of the other colour.
+        for _ in 0..ROUNDS {
+            for colour in &wet {
+                for w in colour {
+                    let i = w.cell;
+                    let p = &self.pressure;
+                    let around = w.open[0] * p[i - 1]
+                        + w.open[1] * p[i + 1]
+                        + w.open[2] * p[i - row]
+                        + w.open[3] * p[i + row]
+                        + w.open[4] * p[i - layer]
+                        + w.open[5] * p[i + layer];
+                    let wanted = (around - w.outflow) * w.share;
+                    let new = p[i] + OVERSHOOT * (wanted - p[i]);
+                    // Water can push but not pull, so that it comes off walls and ceilings.
+                    self.pressure[i] = new.max(0.0);
+                }
+            }
+        }
+
+        for (axis, step) in steps.into_iter().enumerate() {
+            for w in wet.iter().flatten() {
+                for i in [w.cell, w.cell + step] {
+                    let other = i - step;
+                    // A face between two wet cells comes up twice.
+                    let twice = i == w.cell && self.cells[other] == Cell::Water;
+                    if !twice && self.walls.opening(axis, i) > 0.0 {
+                        self.faces[axis][i].speed += self.pressure[other] - self.pressure[i];
+                    }
+                }
+            }
+        }
+    }
+
+    /// Nothing flows through walls.
+    fn stop_at_walls(&mut self) {
+        for (axis, faces) in self.faces.iter_mut().enumerate() {
+            for (i, face) in faces.iter_mut().enumerate() {
+                if self.walls.opening(axis, i) == 0.0 {
+                    face.speed = 0.0;
+                }
+            }
+        }
+    }
+}

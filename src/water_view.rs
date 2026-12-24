@@ -2,8 +2,10 @@
 
 use crate::{
     city::{self, SceneObject, Simulation},
+    controls,
+    flip::{self, Flip},
     sky::{SkyImage, sun_direction},
-    water::{RATE, Water},
+    water::{CHUNK, Drop, RATE, Water},
     water_jets,
     water_surface::{self, Surface},
 };
@@ -12,7 +14,7 @@ use bevy::{
     light::NotShadowCaster,
     mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
     pbr::{MaterialPipeline, MaterialPipelineKey},
-    platform::collections::HashMap,
+    platform::{collections::HashMap, time::Instant},
     prelude::*,
     render::render_resource::{
         AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
@@ -32,8 +34,8 @@ impl Plugin for WaterPlugin {
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .init_resource::<Flood>()
             .add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, flow.after(city::step))
-            .add_systems(Update, draw.after(city::draw_pieces));
+            .add_systems(FixedUpdate, (flow, simulate).after(city::step))
+            .add_systems(Update, (draw, draw_simulated).after(city::draw_pieces));
     }
 }
 
@@ -41,6 +43,11 @@ impl Plugin for WaterPlugin {
 #[derive(Resource, Default)]
 pub struct Flood {
     pub water: Option<Water>,
+    /// Or the same as a real simulation. A scene has one or the other.
+    pub sim: Option<Flip>,
+    /// Whether the simulation moved since it was drawn.
+    moved: bool,
+    clock: Clock,
     /// The entity that shows each chunk. They are removed with the rest of the scene.
     drawn: HashMap<usize, Entity>,
     /// The entity that shows the water in the air.
@@ -50,6 +57,17 @@ pub struct Flood {
     /// Where something was cut in that time.
     changed: Vec<(Vec3, Vec3)>,
 }
+
+/// How long the simulation takes. This is shown on screen, to find out how phones cope.
+#[derive(Default)]
+struct Clock {
+    steps: u32,
+    spent: f32,
+    text: String,
+}
+
+/// Loose particles that are drawn, at most.
+const MAX_LOOSE: usize = 1500;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 struct WaterMaterial {
@@ -108,6 +126,9 @@ fn prepare_look(
 
 /// Moves the water, less often than the physics runs.
 fn flow(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+    if flood.sim.is_some() {
+        return;
+    }
     let changed = std::mem::take(&mut simulation.0.changed);
     let flood = &mut *flood;
     let Some(water) = &mut flood.water else {
@@ -190,4 +211,98 @@ fn to_mesh(surface: Surface) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, surface.positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, surface.normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, surface.uvs)
+}
+
+/// Moves simulated water.
+fn simulate(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+    let flood = &mut *flood;
+    let Some(sim) = &mut flood.sim else {
+        return;
+    };
+    flood.changed.append(&mut simulation.0.changed);
+    flood.waited += time.delta_secs();
+    if flood.waited < 1.0 / flip::RATE - 1e-3 {
+        return;
+    }
+    flood.waited = 0.0;
+    let start = Instant::now();
+    if !sim.step(&simulation.0, &std::mem::take(&mut flood.changed)) {
+        return;
+    }
+    flood.moved = true;
+    let clock = &mut flood.clock;
+    clock.spent += start.elapsed().as_secs_f32() * 1000.0;
+    clock.steps += 1;
+    if clock.steps == flip::RATE as u32 {
+        clock.text = format!(
+            "Simulated water: {} particles, {:.1} ms per step",
+            sim.positions.len(),
+            clock.spent / clock.steps as f32,
+        );
+        controls::show_problems(&clock.text);
+        (clock.steps, clock.spent) = (0, 0.0);
+    }
+}
+
+/// Rebuilds the meshes of simulated water: one surface for each chunk, and streaks for what flies.
+fn draw_simulated(
+    mut flood: ResMut<Flood>,
+    look: Res<WaterLook>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let flood = &mut *flood;
+    let Some(sim) = &flood.sim else {
+        return;
+    };
+    let mut set = |commands: &mut Commands, entity: Entity, surface: Surface| {
+        let mesh = Mesh3d(meshes.add(to_mesh(surface)));
+        commands.entity(entity).insert(mesh);
+    };
+
+    if flood.moved || flood.drawn.is_empty() {
+        flood.moved = false;
+        let chunks = sim.dims.map(|d| d.div_ceil(CHUNK));
+        for n in 0..chunks.element_product() {
+            let chunk = UVec3::new(
+                n % chunks.x,
+                n / (chunks.x * chunks.z),
+                n / chunks.x % chunks.z,
+            );
+            let start = (chunk * CHUNK).as_ivec3() - water_surface::RIM;
+            let first = sim.origin + start.as_vec3() + 0.5;
+            let surface = sim
+                .samples(start)
+                .map(|samples| water_surface::build_from(samples, first))
+                .filter(|surface| !surface.positions.is_empty());
+            let n = n as usize;
+            if let Some(surface) = surface {
+                let entity = flood.drawn.entry(n);
+                let entity = *entity.or_insert_with(|| show(&mut commands, &look));
+                set(&mut commands, entity, surface);
+            } else if let Some(entity) = flood.drawn.remove(&n) {
+                commands.entity(entity).despawn();
+            }
+        }
+    }
+
+    let count = sim.loose().count();
+    if count > 0 {
+        let every = count.div_ceil(MAX_LOOSE);
+        let drops: Vec<Drop> = sim
+            .loose()
+            .step_by(every)
+            .map(|(position, velocity)| Drop {
+                position,
+                velocity,
+                volume: every as f32 / flip::PER_CELL,
+                age: 0.3,
+            })
+            .collect();
+        let ahead = if sim.is_asleep() { 0.0 } else { flood.waited };
+        let entity = *flood.jets.get_or_insert_with(|| show(&mut commands, &look));
+        set(&mut commands, entity, water_jets::build(&drops, ahead));
+    } else if let Some(entity) = flood.jets.take() {
+        commands.entity(entity).despawn();
+    }
 }

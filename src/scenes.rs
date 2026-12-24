@@ -4,6 +4,7 @@ use crate::{
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
     controls,
+    flip::Flip,
     level::{BoxShape, Level, Visual},
     physics::World as Physics,
     render::MirroredBox,
@@ -20,15 +21,19 @@ enum Scene {
     Towers,
     /// The contents of a GLB file. `docs/blender-naming.md` says how to make one.
     Glb(&'static [u8]),
+    /// The same, with real simulated water. See `flip.rs`.
+    Simulated(&'static [u8]),
 }
 
 /// The Next button goes through these in order, and then starts again.
-const SCENES: [Scene; 5] = [
+const SCENES: [Scene; 6] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
+    // The same basin again, to compare the two kinds of water.
+    Scene::Simulated(include_bytes!("../assets/scenes/scene5.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -109,7 +114,7 @@ fn change_scene(
             ));
             build_towers()
         }
-        Scene::Glb(bytes) => {
+        Scene::Glb(bytes) | Scene::Simulated(bytes) => {
             let mut level = Level::from_glb(bytes).unwrap_or_else(|problem| Level {
                 problems: vec![format!("This scene can't be read: {problem}")],
                 ..default()
@@ -135,9 +140,13 @@ fn change_scene(
             let spaces = std::mem::take(&mut level.water);
             let (physics, look) = build_level(level);
             if !spaces.is_empty() {
-                match Water::new(&spaces, &physics) {
-                    Ok(water) => flood.water = Some(water),
-                    Err(problem) => problems.push(problem.into()),
+                let made = if matches!(SCENES[next], Scene::Simulated(_)) {
+                    Flip::new(&spaces, &physics).map(|sim| flood.sim = Some(sim))
+                } else {
+                    Water::new(&spaces, &physics).map(|water| flood.water = Some(water))
+                };
+                if let Err(problem) = made {
+                    problems.push(problem.into());
                 }
             }
             (physics, look)

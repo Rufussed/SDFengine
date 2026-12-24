@@ -14,8 +14,8 @@ const OVERLAP: f32 = 0.3;
 /// Water that isn't falling is drawn at least this deep, in metres.
 const SHALLOWEST: f32 = 0.04;
 /// Cells on each side of a chunk that its surface depends on.
-const RIM: i32 = 1;
-const SIDE: usize = CHUNK as usize + 2 * RIM as usize;
+pub const RIM: i32 = 1;
+pub const SIDE: usize = CHUNK as usize + 2 * RIM as usize;
 
 /// Vertices for the renderer. Every three make a triangle.
 #[derive(Default)]
@@ -28,13 +28,13 @@ pub struct Surface {
 
 /// What the surface needs to know about a cell.
 #[derive(Clone, Copy, Default)]
-struct Sample {
+pub struct Sample {
     /// Over 0.5 inside the water.
-    density: f32,
-    wall: bool,
-    wet: bool,
-    foam: f32,
-    depth: f32,
+    pub density: f32,
+    pub wall: bool,
+    pub wet: bool,
+    pub foam: f32,
+    pub depth: f32,
 }
 
 impl Sample {
@@ -218,46 +218,56 @@ fn shows(inside: &Sample, outside: &Sample, upwards: bool) -> bool {
 
 /// Builds the surface of the water in one chunk, in world space.
 pub fn build(water: &Water, chunk: usize) -> Surface {
-    let mut surface = Surface::default();
-    let Some(block) = Block::new(water, chunk) else {
-        return surface;
-    };
-    let axes = [UVec3::X, UVec3::Y, UVec3::Z];
-    let cells = 1..=CHUNK;
-    for y in cells.clone() {
-        for z in cells.clone() {
-            for x in cells.clone() {
-                let n = UVec3::new(x, y, z);
-                let cell = block.at(n);
-                for axis in 0..3 {
-                    let next = block.at(n + axes[axis]);
-                    let inside = cell.density > 0.5;
-                    if inside == (next.density > 0.5) {
-                        continue;
-                    }
-                    let (wet, dry) = if inside { (cell, next) } else { (next, cell) };
-                    if !shows(wet, dry, inside && axis == 1) {
-                        continue;
-                    }
-                    // The four vertices around the line between the two cells, anticlockwise as seen
-                    // from the far end of the axis.
-                    let (u, v) = (axes[(axis + 1) % 3], axes[(axis + 2) % 3]);
-                    let around = [n - u - v, n - v, n, n - u].map(|n| block.vertex(n));
-                    let order = if inside {
-                        [0, 1, 2, 0, 2, 3]
-                    } else {
-                        [0, 2, 1, 0, 3, 2]
-                    };
-                    for vertex in order.map(|k| around[k]) {
-                        surface.positions.push(vertex.at.to_array());
-                        surface.normals.push(vertex.normal.to_array());
-                        surface.uvs.push(vertex.uv);
+    Block::new(water, chunk).map_or_else(Surface::default, |block| block.surface())
+}
+
+/// The same for any other water. `samples` are for the cells of the chunk and `RIM` more on each side,
+/// x varying fastest, then z, then y, and `first` is the middle of the first of them.
+pub fn build_from(samples: Vec<Sample>, first: Vec3) -> Surface {
+    Block { samples, first }.surface()
+}
+
+impl Block {
+    fn surface(&self) -> Surface {
+        let block = self;
+        let mut surface = Surface::default();
+        let axes = [UVec3::X, UVec3::Y, UVec3::Z];
+        let cells = 1..=CHUNK;
+        for y in cells.clone() {
+            for z in cells.clone() {
+                for x in cells.clone() {
+                    let n = UVec3::new(x, y, z);
+                    let cell = block.at(n);
+                    for axis in 0..3 {
+                        let next = block.at(n + axes[axis]);
+                        let inside = cell.density > 0.5;
+                        if inside == (next.density > 0.5) {
+                            continue;
+                        }
+                        let (wet, dry) = if inside { (cell, next) } else { (next, cell) };
+                        if !shows(wet, dry, inside && axis == 1) {
+                            continue;
+                        }
+                        // The four vertices around the line between the two cells, anticlockwise as seen
+                        // from the far end of the axis.
+                        let (u, v) = (axes[(axis + 1) % 3], axes[(axis + 2) % 3]);
+                        let around = [n - u - v, n - v, n, n - u].map(|n| block.vertex(n));
+                        let order = if inside {
+                            [0, 1, 2, 0, 2, 3]
+                        } else {
+                            [0, 2, 1, 0, 3, 2]
+                        };
+                        for vertex in order.map(|k| around[k]) {
+                            surface.positions.push(vertex.at.to_array());
+                            surface.normals.push(vertex.normal.to_array());
+                            surface.uvs.push(vertex.uv);
+                        }
                     }
                 }
             }
         }
+        surface
     }
-    surface
 }
 
 #[cfg(test)]
