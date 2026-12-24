@@ -23,10 +23,11 @@ use crate::{
     water_surface::{SIDE, Sample},
 };
 use bevy::{
-    math::{IVec3, UVec3, Vec3},
+    math::{IVec3, UVec3, Vec2, Vec3},
     platform::collections::HashMap,
 };
 use grid::{Face, corners};
+use std::ops::Range;
 use walls::Walls;
 
 /// Steps per second.
@@ -42,8 +43,12 @@ const LOAD_CHANGE: f32 = 0.2;
 const PER_SIDE: u32 = 2;
 /// Particles in a full cell.
 pub const PER_CELL: f32 = (PER_SIDE * PER_SIDE * PER_SIDE) as f32;
-/// How far the grid goes on past the things in the scene.
-const MARGIN: f32 = 10.0;
+/// How far the grid goes on past the things in the scene, to the sides and upwards. In big scenes there
+/// is less room at the sides, but at least as much as upwards.
+const MARGIN: f32 = 24.0;
+const HEADROOM: f32 = 8.0;
+/// Water runs off along an uneven line, which is up to this far inside the edge of the grid.
+const SHORE: f32 = 6.0;
 /// More than this wouldn't run on a phone.
 const MAX_CELLS: f32 = 400_000.0;
 /// How much of their own momentum particles keep, from 0 to 1. The rest they take from the average
@@ -61,6 +66,31 @@ const SLEEP_STEPS: u32 = 30;
 const GAP: f32 = 0.12;
 /// No particle gets faster than this, in metres per second.
 const MAX_SPEED: f32 = 40.0;
+
+/// A box of cells, as the rows along x that it is made of.
+#[derive(Clone, Copy)]
+struct Rows {
+    lo: UVec3,
+    hi: UVec3,
+    dims: UVec3,
+}
+
+impl Rows {
+    fn new(lo: UVec3, hi: UVec3, dims: UVec3) -> Self {
+        Self { lo, hi, dims }
+    }
+
+    /// The indices of the cells in each row.
+    fn iter(self) -> impl Iterator<Item = Range<usize>> {
+        let Self { lo, hi, dims } = self;
+        (lo.y..hi.y).flat_map(move |y| {
+            (lo.z..hi.z).map(move |z| {
+                let row = dims.x * (z + dims.z * y);
+                (row + lo.x) as usize..(row + hi.x) as usize
+            })
+        })
+    }
+}
 
 /// A cell of the grid.
 #[derive(Clone, Copy, PartialEq)]
@@ -86,6 +116,10 @@ pub struct Flip {
     /// Average speed of the water in each cell.
     speed: Vec<f32>,
     pressure: Vec<f32>,
+    /// The cells that any water is in, now or a step ago, and some around. All the others are empty.
+    busy: Rows,
+    /// The same for this step alone: the lowest and highest cell.
+    extent: (UVec3, UVec3),
     /// Speed across the faces of the cells on their low x, y and z sides.
     faces: [Vec<Face>; 3],
     /// What the water did to each body in the last step: an impulse, and its moment about the origin
@@ -104,11 +138,16 @@ impl Flip {
             .chain(spaces.iter().map(|space| (space.min, space.max)))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
             .ok_or("There is nowhere to put the water")?;
-        let lowest = (lo / cell - Vec3::new(MARGIN, 2.0, MARGIN)).floor();
-        let size = (hi / cell + MARGIN).ceil() - lowest;
-        if size.element_product() > MAX_CELLS {
-            return Err("The scene is too big to simulate its water");
-        }
+        let area = |margin: f32| {
+            let lowest = (lo / cell - Vec3::new(margin, 2.0, margin)).floor();
+            let size = (hi / cell + Vec3::new(margin, HEADROOM, margin)).ceil() - lowest;
+            (lowest, size)
+        };
+        let (lowest, size) = (HEADROOM as u32..=MARGIN as u32)
+            .rev()
+            .map(|margin| area(margin as f32))
+            .find(|(_, size)| size.element_product() <= MAX_CELLS)
+            .ok_or("The scene is too big to simulate its water")?;
         let (origin, dims) = (lowest * cell, size.as_uvec3());
         let count = dims.element_product() as usize;
         let mut flip = Self {
@@ -122,6 +161,8 @@ impl Flip {
             density: vec![0.0; count],
             speed: vec![0.0; count],
             pressure: vec![0.0; count],
+            busy: Rows::new(UVec3::ZERO, dims, dims),
+            extent: (UVec3::ZERO, dims),
             faces: std::array::from_fn(|_| vec![Face::default(); count]),
             pushes: HashMap::default(),
             average: 0.0,
@@ -225,29 +266,61 @@ impl Flip {
                 }
             }
             // Beyond the grid, it is gone.
-            if gone {
+            if gone || self.is_past_shore(p) {
                 self.positions.swap_remove(n);
                 self.velocities.swap_remove(n);
                 continue;
             }
             // Only now, so that the pressure gets to stop it before it moves anything.
-            velocity.y -= GRAVITY / self.cell * DT;
+            self.velocities[n].y -= GRAVITY / self.cell * DT;
             self.positions[n] = p;
             n += 1;
         }
     }
 
+    /// Whether a point is past the line where water runs off. It winds, and rounds the corners.
+    fn is_past_shore(&self, p: Vec3) -> bool {
+        const CORNER: f32 = 12.0;
+        let half = Vec2::new(self.dims.x as f32, self.dims.z as f32) * 0.5;
+        let p = Vec2::new(p.x, p.z);
+        let out = (p - half).abs() - (half - CORNER);
+        if out.max_element() < CORNER - SHORE {
+            return false;
+        }
+        let edge = out.max(Vec2::ZERO).length() + out.max_element().min(0.0) - CORNER;
+        let wave = (p.x * 0.31).sin() + (p.y * 0.37 + 1.0).sin() + (p.x * 0.83 - p.y * 0.71).sin();
+        edge > -1.0 - (SHORE - 1.0) * (0.5 + wave / 6.0)
+    }
+
+    /// Finds the part of the grid that there is anything to do in, which saves time.
+    fn find_busy(&mut self) {
+        let start = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        let (lo, hi) = self
+            .positions
+            .iter()
+            .fold(start, |(lo, hi), &p| (lo.min(p), hi.max(p)));
+        // Far enough for the faces next to the cells next to each particle.
+        let lo = (lo.max(Vec3::ZERO).as_uvec3()).saturating_sub(UVec3::splat(2));
+        let hi = (hi.max(Vec3::ZERO).as_uvec3() + 3).min(self.dims);
+        let old = std::mem::replace(&mut self.extent, (lo.min(hi), hi));
+        // What was there a step ago has to be cleared.
+        self.busy = Rows::new(lo.min(old.0), hi.max(old.1), self.dims);
+    }
+
     /// Finds out which cells have water in them, how much, and how fast it is.
     fn sort_into_cells(&mut self) {
-        for i in 0..self.cells.len() {
-            self.cells[i] = if self.walls.fills(i) {
-                Cell::Wall
-            } else {
-                Cell::Air
-            };
+        self.find_busy();
+        for row in self.busy.iter() {
+            for i in row.clone() {
+                self.cells[i] = if self.walls.fills(i) {
+                    Cell::Wall
+                } else {
+                    Cell::Air
+                };
+            }
+            self.density[row.clone()].fill(0.0);
+            self.speed[row].fill(0.0);
         }
-        self.density.fill(0.0);
-        self.speed.fill(0.0);
         for (&p, velocity) in self.positions.iter().zip(&self.velocities) {
             let i = self.index(p.as_uvec3());
             if self.cells[i] == Cell::Air {
@@ -259,7 +332,7 @@ impl Flip {
                 self.speed[i] += weight * speed;
             }
         }
-        for i in 0..self.density.len() {
+        for i in self.busy.iter().flatten() {
             if self.density[i] > 0.0 {
                 self.speed[i] /= self.density[i];
                 // Next to a wall, there is less room for particles.
