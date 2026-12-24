@@ -31,6 +31,25 @@ Add `sub` to the name of a cuboid or cylinder, such as `shaft-cuboid-sdf-sub`, t
 
 An object with `water` in its name is a space that is full of water when the scene starts. The mesh can be any convex shape. Water only fills what is left open, so let it reach a little into the walls around it. Put it in something, or it runs off at once. It moves in cells of 1 m, so walls on whole metres that are at least 1 m thick hold it best. `tools/make_scene4.py` makes tanks this way.
 
+To have it really simulated, give it the custom property `simulated` (see below). This suits small scenes: the water and everything carvable around it have to fit into 400,000 cells.
+
+## Custom properties
+
+Names say what an object is. Custom properties say how it behaves. Add them in Blender under Object Properties (orange square) > Custom Properties > New, then click the cog to set the type and name. Tick Custom Properties under Include when you export.
+
+| Property | On | Type | Means |
+| --- | --- | --- | --- |
+| `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. 0.5 if left out. |
+| `cell_size` | simulated water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
+| `simulated` | water | Boolean | The water of the scene is a real simulation. |
+
+- **Smaller cells** show finer edges, make smaller holes come out rounder, and let smaller bits break off. Half the size takes 8 times the memory. An object that asks for too much gets the smallest cells that fit, and the game says so.
+- **Rough estimate:** a cell size of about 1/20 of the object's shortest side looks good.
+- **Water** needs walls at least one of its cells thick, on whole cells. All the water of a scene gets the same cells, those of the last object that names a size.
+- **On the object:** add properties to the object itself, not to its mesh or material.
+
+`tools/make_scene7.py` uses all of these.
+
 ## Where the player starts
 
 If the scene has a camera, the player starts there, looking the same way. Tick Cameras under Include when you export.
@@ -74,7 +93,7 @@ The game uses the Base Color, Metallic and Roughness of the object's Blender mat
 - **Origin:** can be anywhere. The shape is found from the mesh, not from the origin.
 - **Cones:** the radius at each end is read from the mesh. Either end can be the wide one.
 - **Prisms:** the outline is read from the mesh. It must be convex (no inward corners) and the same all the way along.
-- **Detail:** the carving grid has a point every 0.5 m, so cuboid sizes round to the nearest 0.5 m. Avoid parts thinner than 1 m. The longest side can be 500 m. Sides over 127 m are built from several segments, which doesn't show.
+- **Detail:** the carving grid has a point every 0.5 m, or as `cell_size` says, and sizes round to whole cells. Avoid parts thinner than two cells. The longest side can be 500 m. Sides over 254 cells are built from several segments, which doesn't show.
 - **Modifiers** are left out of the export unless you apply them or tick "Apply Modifiers".
 
 ## When an object doesn't fit

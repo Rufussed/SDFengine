@@ -3,6 +3,8 @@
 
 use crate::{
     names::{Role, Shape, role},
+    piece::CELL,
+    properties::Properties,
     solid::Solid,
 };
 use bevy::math::{Mat3, Mat4, Quat, Vec3};
@@ -10,6 +12,8 @@ use std::f32::consts::FRAC_PI_4;
 
 /// Longest side of a carvable shape, in metres. Longer ones would take too much memory.
 const MAX_SIDE: f32 = 500.0;
+/// No carvable shape gets more grid nodes than this for asking for small cells.
+const MAX_NODES: f32 = 4_000_000.0;
 /// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
 const VOLUME_TOLERANCE: f32 = 0.1;
 
@@ -21,6 +25,8 @@ pub struct Level {
     pub cuts: Vec<BoxShape>,
     /// Spaces that are full of water when the level starts. Only where nothing else is, though.
     pub water: Vec<Solid>,
+    /// Set if the water is to be really simulated, to the size of its cells in metres.
+    pub simulated: Option<f32>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
     /// Objects that couldn't be used as their names ask, and why.
@@ -37,6 +43,8 @@ pub struct Carvable {
     pub color: Vec3,
     /// Concrete, or else mirror glass.
     pub concrete: bool,
+    /// Distance between the nodes of its carving grid, in metres.
+    pub cell: f32,
 }
 
 /// A box, or the upright cylinder that fits in it.
@@ -110,7 +118,11 @@ impl Level {
                     "uses an image texture, but only plain colours work so far",
                 );
             }
-            self.add_object(name, matrix, read_parts(&mesh, blob));
+            let properties = Properties::read(node.extras()).unwrap_or_else(|problem| {
+                self.report(name, &problem);
+                Properties::default()
+            });
+            self.add_object(name, matrix, read_parts(&mesh, blob), properties);
         }
         if node.camera().is_some() && self.start.is_none() {
             // Cameras look along their own -z.
@@ -128,7 +140,7 @@ impl Level {
         self.problems.push(format!("{name} {problem}"));
     }
 
-    fn add_object(&mut self, name: &str, matrix: Mat4, parts: Vec<Part>) {
+    fn add_object(&mut self, name: &str, matrix: Mat4, parts: Vec<Part>, properties: Properties) {
         let Some(surface) = parts.first().map(|part| part.surface) else {
             return self.report(name, "has no faces");
         };
@@ -160,7 +172,14 @@ impl Level {
                     instead
                 }
                 Ok(shape) => {
+                    let mut cell = properties.cell_size.unwrap_or(CELL);
+                    let finest = (shape.size.element_product() / MAX_NODES).cbrt();
+                    if cell < finest.min(CELL) {
+                        self.report(name, &format!("would need too much memory with cells that small, so it gets {finest:.2} m"));
+                        cell = finest;
+                    }
                     return self.carvables.push(Carvable {
+                        cell,
                         shape: *shape,
                         visible,
                         color: surface.color,
@@ -198,7 +217,12 @@ impl Level {
             }
             Ok(Role::Water) => {
                 match Solid::from_triangles(&triangles(&local, matrix)) {
-                    Ok(space) => self.water.push(space),
+                    Ok(space) => {
+                        self.water.push(space);
+                        if properties.simulated {
+                            self.simulated = Some(properties.cell_size.unwrap_or(1.0));
+                        }
+                    }
                     Err(problem) => self.report(name, &format!("can't hold water: it {problem}")),
                 }
                 return;
@@ -399,7 +423,7 @@ mod tests {
     /// Adds one object and returns how many cuboids, solids, visuals and problems that made.
     fn counts(name: &str, matrix: Mat4, positions: Vec<Vec3>) -> [usize; 4] {
         let mut level = Level::default();
-        level.add_object(name, matrix, vec![part(positions)]);
+        level.add_object(name, matrix, vec![part(positions)], Properties::default());
         [
             level.carvables.len(),
             level.solids.len(),
@@ -430,7 +454,12 @@ mod tests {
     fn a_carvable_cuboid_can_be_invisible() {
         for (name, visible) in [("cuboid-sdf", true), ("cuboid-sdf-col", false)] {
             let mut level = Level::default();
-            level.add_object(name, Mat4::IDENTITY, vec![part(unit_box())]);
+            level.add_object(
+                name,
+                Mat4::IDENTITY,
+                vec![part(unit_box())],
+                Properties::default(),
+            );
             assert_eq!(level.carvables[0].visible, visible, "{name}");
         }
     }

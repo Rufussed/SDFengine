@@ -27,29 +27,47 @@ const TEETH: f32 = 1.4;
 
 impl Substance {
     /// How far past its radius a hole can break out, in metres. Small holes stay round: there is
-    /// less to break off, and the grid is too coarse to show it.
-    pub fn roughness(self, radius: f32) -> f32 {
+    /// less to break off, and a grid with cells of the usual size is too coarse to show it.
+    pub fn roughness(self, radius: f32, cell: f32) -> f32 {
         let most = match self {
             Self::Glass => MAX_ROUGHNESS,
             Self::Concrete => 0.9,
         };
-        most * (radius / 3.0).powi(2).min(1.0)
+        most * scale_of(radius) * (radius / (6.0 * cell)).min(1.0)
     }
 
     /// Bends the distance to a cylindrical hole. `p` is where that was measured and `centre` a point
     /// on the hole's `axis`.
-    pub fn roughen_hole(self, hole: f32, p: Vec3, centre: Vec3, axis: Vec3, radius: f32) -> f32 {
+    pub fn roughen_hole(
+        self,
+        hole: f32,
+        p: Vec3,
+        centre: Vec3,
+        axis: Vec3,
+        radius: f32,
+        cell: f32,
+    ) -> f32 {
+        let scale = scale_of(radius);
         let bump = match self {
-            Self::Concrete => lumps(p),
+            Self::Concrete => lumps(p / scale),
             Self::Glass => teeth(p, centre, axis, radius),
         };
-        let roughness = self.roughness(radius);
-        let safety = 1.0 - (1.0 - SAFETY) * roughness / MAX_ROUGHNESS;
+        let roughness = self.roughness(radius, cell);
+        let safety = 1.0 - (1.0 - SAFETY) * roughness / (MAX_ROUGHNESS * scale);
         (hole - roughness * (0.5 - 0.5 * bump)) * safety
     }
 
     /// Bends the distance to a flat crack through `centre`. `across` and `along` span its plane.
-    pub fn roughen_crack(self, distance: f32, p: Vec3, across: Vec3, along: Vec3) -> f32 {
+    /// `scale` is 1 for a piece with cells of the usual size, and less for a finer one.
+    pub fn roughen_crack(
+        self,
+        distance: f32,
+        p: Vec3,
+        across: Vec3,
+        along: Vec3,
+        scale: f32,
+    ) -> f32 {
+        let p = p / scale;
         let bump = match self {
             Self::Concrete => 0.6 * lumps(p),
             Self::Glass => {
@@ -57,8 +75,13 @@ impl Substance {
                 0.45 * zigzag((1.1 * u + 0.6 * v) / TAU) + 0.3 * zigzag((1.9 * v - 0.8 * u) / TAU)
             }
         };
-        (distance + bump) * SAFETY
+        (distance + bump * scale) * SAFETY
     }
+}
+
+/// The size of everything around a hole, compared to one that a ball makes.
+fn scale_of(radius: f32) -> f32 {
+    (radius / 3.0).min(1.0)
 }
 
 /// Two sizes of smooth lumps, from -1 to 1.
@@ -74,10 +97,12 @@ fn teeth(p: Vec3, centre: Vec3, axis: Vec3, radius: f32) -> f32 {
     let depth = p.dot(axis);
     let p = p - centre;
     let angle = p.dot(along).atan2(p.dot(across)) / TAU + 0.5;
-    let count = (TAU * radius / TEETH).round().max(3.0);
+    let count = (TAU * radius / (TEETH * scale_of(radius))).round().max(3.0);
     // Each hole gets its own teeth. They lean this way and that on the way through thick glass.
-    let place = (centre - axis * centre.dot(axis)).round().as_ivec3();
-    let turn = (angle * count + 0.5 * zigzag(depth / 9.0)).rem_euclid(count);
+    let place = ((centre - axis * centre.dot(axis)) / scale_of(radius))
+        .round()
+        .as_ivec3();
+    let turn = (angle * count + 0.5 * zigzag(depth / (9.0 * scale_of(radius)))).rem_euclid(count);
     let size = 0.4 + 0.6 * random(place + IVec3::new(0, 0, turn as i32 * 31));
     // Near the axis the teeth would be infinitely thin.
     let fade = ((p - axis * p.dot(axis)).length() / radius).min(1.0);
@@ -127,7 +152,10 @@ mod tests {
             let hole = |p: Vec3| {
                 let from = p - centre;
                 let radial = (from - axis * from.dot(axis)).length() - 3.0;
-                (substance.roughen_hole(radial, p, centre, axis, 3.0), radial)
+                (
+                    substance.roughen_hole(radial, p, centre, axis, 3.0, 0.5),
+                    radial,
+                )
             };
             let (mut steepest, mut widest) = (0.0f32, 0.0f32);
             for i in 0..200_000 {

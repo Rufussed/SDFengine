@@ -270,10 +270,10 @@ fn draw_simulated(
                 n / chunks.x % chunks.z,
             );
             let start = (chunk * CHUNK).as_ivec3() - water_surface::RIM;
-            let first = sim.origin + start.as_vec3() + 0.5;
+            let first = sim.origin + (start.as_vec3() + 0.5) * sim.cell;
             let surface = sim
                 .samples(start)
-                .map(|samples| water_surface::build_from(samples, first))
+                .map(|samples| water_surface::build_from(samples, first, sim.cell))
                 .filter(|surface| !surface.positions.is_empty());
             let n = n as usize;
             if let Some(surface) = surface {
@@ -295,7 +295,7 @@ fn draw_simulated(
             .map(|(position, velocity)| Drop {
                 position,
                 velocity,
-                volume: every as f32 / flip::PER_CELL,
+                volume: every as f32 / flip::PER_CELL * sim.cell.powi(3),
                 age: 0.3,
             })
             .collect();

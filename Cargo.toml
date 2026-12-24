@@ -19,8 +19,9 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "touch",
     "webgl2",
 ] }
-gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
+gltf = { version = "1.4", default-features = false, features = ["extras", "names", "utils"] }
 half = "2"
+serde_json = { version = "1", features = ["raw_value"] }
 wasm-bindgen = "0.2"
 zune-jpeg = "0.5"
 

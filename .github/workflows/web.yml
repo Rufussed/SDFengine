@@ -28,6 +28,7 @@ jobs:
       - run: python3 tools/make_scene3.py
       - run: python3 tools/make_scene4.py
       - run: python3 tools/make_scene5.py
+      - run: python3 tools/make_scene7.py
       - run: trunk build --release --public-url /SDFengine/
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -42,6 +43,7 @@ jobs:
       - run: python3 tools/make_scene3.py
       - run: python3 tools/make_scene4.py
       - run: python3 tools/make_scene5.py
+      - run: python3 tools/make_scene7.py
       - run: cargo test --locked
 
   deploy:

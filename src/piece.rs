@@ -7,15 +7,15 @@ use crate::substance::Substance;
 use bevy::math::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
 
-/// Distance between grid nodes, in metres.
+/// Distance between grid nodes, in metres, for objects that don't ask for another.
 pub const CELL: f32 = 0.5;
 /// Distances are only tracked this close to a hole. Uncut material holds `-BAND`.
 pub const BAND: f32 = 4.0;
-/// Severed bits smaller than this many cubic metres are discarded as dust.
-pub const MIN_VOLUME: f32 = 8.0;
-/// Material has to be this deep, in metres, to join what is on either side of it. Grid nodes on the
+/// Severed bits smaller than this many grid cells are discarded as dust.
+const LEAST_CELLS: f32 = 64.0;
+/// Material has to be this deep, in grid cells, to join what is on either side of it. Grid nodes on the
 /// very surface are solid too, but a string of them is drawn so thin that it can't be seen.
-const VISIBLE_DEPTH: f32 = 0.1;
+const VISIBLE_DEPTH: f32 = 0.2;
 /// Strength of a tower, as the height in metres of a column that would crush its own base.
 pub const MAX_LOAD: f32 = 350.0;
 /// Collision points are spread out at one per block of this many nodes per side.
@@ -47,6 +47,9 @@ impl Burden {
 
 #[derive(Clone)]
 pub struct Piece {
+    /// Distance between grid nodes, in metres. Everything about the piece that depends on how fine it
+    /// is follows from this.
+    pub cell: f32,
     /// Number of grid nodes along each axis. The outermost nodes lie on the box faces.
     pub dims: UVec3,
     /// Signed distances, x varying fastest, then y, then z. Identical pieces can share one grid.
@@ -74,11 +77,17 @@ pub struct Split {
 }
 
 impl Piece {
-    /// A solid box of at least `size`, rounded to whole cells.
+    /// A solid box of at least `size`, rounded to whole cells of the usual size.
     pub fn cuboid(size: Vec3) -> Self {
-        let dims = (size / CELL).round().as_uvec3().max(UVec3::ONE) + 1;
+        Self::with_cell(size, CELL)
+    }
+
+    /// The same with grid nodes this far apart.
+    pub fn with_cell(size: Vec3, cell: f32) -> Self {
+        let dims = (size / cell).round().as_uvec3().max(UVec3::ONE) + 1;
         let grid = vec![-BAND; dims.element_product() as usize];
         let mut piece = Self {
+            cell,
             dims,
             grid: Arc::new(grid),
             min: Vec3::ZERO,
@@ -92,8 +101,18 @@ impl Piece {
         piece
     }
 
+    /// How deep material has to be to hold anything, in metres.
+    fn visible_depth(&self) -> f32 {
+        VISIBLE_DEPTH * self.cell
+    }
+
+    /// Severed bits smaller than this are discarded as dust, in cubic metres.
+    pub fn least_volume(&self) -> f32 {
+        LEAST_CELLS * self.cell.powi(3)
+    }
+
     pub fn size(&self) -> Vec3 {
-        (self.dims - 1).as_vec3() * CELL
+        (self.dims - 1).as_vec3() * self.cell
     }
 
     pub fn box_centre(&self) -> Vec3 {
@@ -112,13 +131,13 @@ impl Piece {
     }
 
     fn position(&self, n: UVec3) -> Vec3 {
-        self.min + n.as_vec3() * CELL
+        self.min + n.as_vec3() * self.cell
     }
 
     /// Volume a node stands for: nodes on the box faces own only the half of their cell inside it.
     fn node_volume(&self, n: UVec3) -> f32 {
         let d = self.dims;
-        CELL.powi(3) * share(n.x, d.x) * share(n.y, d.y) * share(n.z, d.z)
+        self.cell.powi(3) * share(n.x, d.x) * share(n.y, d.y) * share(n.z, d.z)
     }
 
     fn neighbours(&self, n: UVec3) -> impl Iterator<Item = UVec3> + use<> {
@@ -143,13 +162,14 @@ impl Piece {
         let axis = (b - a).normalize_or(Vec3::Y);
         let length = (b - a).length();
         let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
-        let reach = radius + substance.roughness(radius);
+        let cell = self.cell;
+        let reach = radius + substance.roughness(radius, self.cell);
         self.carve(a, b, reach, |p| {
             let from_a = p - a;
             let along = from_a.dot(axis);
             let radial = (from_a - axis * along).length() - radius;
             let (p, centre) = (p + to_pattern, a + to_pattern);
-            let rough = substance.roughen_hole(radial, p, centre, axis, radius);
+            let rough = substance.roughen_hole(radial, p, centre, axis, radius, cell);
             rough.max(-along).max(along - length)
         })
     }
@@ -157,25 +177,25 @@ impl Piece {
     /// Subtracts a shape that lies within `radius` of the line from `a` to `b`. `shape` gives the
     /// distance to it, negative inside: exact there, and a safe underestimate outside.
     fn carve(&mut self, a: Vec3, b: Vec3, radius: f32, shape: impl Fn(Vec3) -> f32) -> bool {
-        let to_node = |p: Vec3| (p - self.min) / CELL;
-        let reach = Vec3::splat((radius + BAND) / CELL);
+        let to_node = |p: Vec3| (p - self.min) / self.cell;
+        let reach = Vec3::splat((radius + BAND) / self.cell);
         let last = (self.dims - 1).as_ivec3();
         let lo = (to_node(a.min(b)) - reach).as_ivec3().max(IVec3::ZERO);
         let hi = (to_node(a.max(b)) + reach).ceil().as_ivec3().min(last);
 
         let mut removed = false;
-        let (min, dims) = (self.min, self.dims);
+        let (min, dims, cell, visible) = (self.min, self.dims, self.cell, self.visible_depth());
         let grid = Arc::make_mut(&mut self.grid);
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let n = IVec3::new(x, y, z).as_uvec3();
-                    let hole = shape(min + n.as_vec3() * CELL);
+                    let hole = shape(min + n.as_vec3() * cell);
                     let i = (n.x + dims.x * (n.y + dims.y * n.z)) as usize;
                     if -hole > grid[i] {
                         // Thinning a link until it can't be seen breaks it too.
                         let crosses = |level: f32| grid[i] <= level && -hole > level;
-                        removed |= crosses(0.0) || crosses(-VISIBLE_DEPTH);
+                        removed |= crosses(0.0) || crosses(-visible);
                         grid[i] = -hole;
                     }
                 }
@@ -248,7 +268,7 @@ impl Piece {
     /// thin to see.
     pub fn holds_water(&self, p: Vec3) -> bool {
         let inside = p.cmpgt(self.min).all() && p.cmplt(self.min + self.size()).all();
-        inside && self.sample_grid(p) < -VISIBLE_DEPTH
+        inside && self.sample_grid(p) < -self.visible_depth()
     }
 
     /// Whether nothing was ever cut from it.
@@ -258,7 +278,7 @@ impl Piece {
 
     /// Distance held by the grid at a point inside the box.
     fn sample_grid(&self, p: Vec3) -> f32 {
-        let g = ((p - self.min) / CELL).clamp(Vec3::ZERO, (self.dims - 1).as_vec3());
+        let g = ((p - self.min) / self.cell).clamp(Vec3::ZERO, (self.dims - 1).as_vec3());
         let base = g.as_uvec3().min(self.dims - 2);
         let f = g - base.as_vec3();
         let at = |x, y, z| self.grid[self.index(base + UVec3::new(x, y, z))];
@@ -272,7 +292,7 @@ impl Piece {
     }
 
     fn grid_gradient(&self, p: Vec3) -> Vec3 {
-        let d = |o: Vec3| self.sample_grid(p + o * CELL) - self.sample_grid(p - o * CELL);
+        let d = |o: Vec3| self.sample_grid(p + o * self.cell) - self.sample_grid(p - o * self.cell);
         Vec3::new(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)).normalize_or_zero()
     }
 
@@ -408,13 +428,13 @@ impl Piece {
         let mut worst: Option<(f32, usize, Vec2, Vec2)> = None;
         for (y, layer) in layers.iter().enumerate().rev() {
             let (own, own_moment) = (above, moment);
-            let height = self.min.y + y as f32 * CELL;
+            let height = self.min.y + y as f32 * self.cell;
             for burden in load {
                 let mass = burden.mass_above(height);
                 above += mass;
                 moment += burden.centre * mass;
             }
-            if above > MIN_VOLUME && layer.volume > 0.0 && y > 0 {
+            if above > self.least_volume() && layer.volume > 0.0 && y > 0 {
                 // Beam theory: weight W, centred a distance e from the middle of a section with
                 // area A and second moment I, loads the point p by W * (1 / A + e * p / I).
                 let centre = layer.moment / layer.volume;
@@ -438,7 +458,7 @@ impl Piece {
                     })
                     .unwrap_or(0);
                 let reach = layer.extent[nearest] - centre.dot(directions[nearest]);
-                let stress = above * CELL * (1.0 / layer.volume + slope.length() * reach);
+                let stress = above * self.cell * (1.0 / layer.volume + slope.length() * reach);
                 if stress > strength && worst.is_none_or(|(s, ..)| stress > s) {
                     worst = Some((stress, y, centre, directions[nearest]));
                 }
@@ -453,12 +473,12 @@ impl Piece {
             .chunks_exact_mut(nx)
             .enumerate()
         {
-            let slab = CELL * 0.5 - (row % ny).abs_diff(y) as f32 * CELL;
+            let slab = self.cell * 0.5 - (row % ny).abs_diff(y) as f32 * self.cell;
             for d in distances {
                 *d = d.max(slab);
             }
         }
-        let height = self.min.y + y as f32 * CELL;
+        let height = self.min.y + y as f32 * self.cell;
         Some((Vec3::new(centre.x, height, centre.y), towards))
     }
 
@@ -466,9 +486,10 @@ impl Piece {
     pub fn crack(self, point: Vec3, normal: Vec3) -> Vec<(Piece, Vec3)> {
         let (across, along) = normal.any_orthonormal_pair();
         let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let scale = (self.cell / CELL).min(1.0);
         let side = |p: Vec3| {
             let distance = (p - point).dot(normal);
-            substance.roughen_crack(distance, p + to_pattern, across, along)
+            substance.roughen_crack(distance, p + to_pattern, across, along, scale)
         };
         let mut other = self.clone();
         let mut piece = self;
@@ -482,8 +503,9 @@ impl Piece {
             *one = one.max(d);
             *two = two.max(-d);
         }
-        let mut chunks = piece.split(MIN_VOLUME).chunks;
-        chunks.extend(other.split(MIN_VOLUME).chunks);
+        let least = piece.least_volume();
+        let mut chunks = piece.split(least).chunks;
+        chunks.extend(other.split(least).chunks);
         chunks
     }
 
@@ -515,7 +537,7 @@ impl Piece {
         let mut parent: Vec<u32> = Vec::new();
         let mut shallow: Vec<UVec3> = Vec::new();
         for (i, n) in self.nodes().enumerate() {
-            if self.grid[i] > -VISIBLE_DEPTH {
+            if self.grid[i] > -self.visible_depth() {
                 if self.grid[i] <= 0.0 {
                     shallow.push(n);
                 }
@@ -604,10 +626,11 @@ impl Piece {
                 let lo = chunk.lo.saturating_sub(UVec3::ONE);
                 let hi = (chunk.hi + 1).min(self.dims - 1);
                 let mut piece = Piece {
+                    cell: self.cell,
                     dims: hi - lo + 1,
                     grid: Arc::default(),
                     min: self.position(lo),
-                    tower_corner: self.tower_corner + lo.as_vec3() * CELL,
+                    tower_corner: self.tower_corner + lo.as_vec3() * self.cell,
                     mass: 0.0,
                     inv_inertia: Mat3::ZERO,
                     shell: Vec::new(),
@@ -645,25 +668,25 @@ impl Piece {
                 let i = self.index(m);
                 let other = grid[i];
                 // True distances never differ by more than the spacing between nodes.
-                if (d - other).abs() <= CELL * 1.01 {
+                if (d - other).abs() <= self.cell * 1.01 {
                     continue;
                 }
                 if (d > 0.0) != (other > 0.0) {
                     // The surface runs between these two.
-                    grid[i] = other.abs().min(CELL * 0.5).copysign(other);
+                    grid[i] = other.abs().min(self.cell * 0.5).copysign(other);
                     let here = self.index(n);
-                    grid[here] = d.abs().min(CELL * 0.5).copysign(d);
+                    grid[here] = d.abs().min(self.cell * 0.5).copysign(d);
                     pending.push(m);
                     pending.push(n);
                     break;
                 }
                 // Whichever is farther from a surface is the one that is out of date.
                 if other.abs() > d.abs() {
-                    grid[i] = d + CELL.copysign(other);
+                    grid[i] = d + self.cell.copysign(other);
                     pending.push(m);
                 } else {
                     let here = self.index(n);
-                    grid[here] = other + CELL.copysign(d);
+                    grid[here] = other + self.cell.copysign(d);
                     pending.push(n);
                     break;
                 }
@@ -688,7 +711,7 @@ impl Piece {
             for (x, &d) in distances.iter().enumerate() {
                 if d <= 0.0 {
                     let weight = share(x as u32, nx);
-                    let px = x as f32 * CELL;
+                    let px = x as f32 * self.cell;
                     count += weight;
                     sum_x += weight * px;
                     sum_xx += weight * px * px;
@@ -697,7 +720,7 @@ impl Piece {
             if count == 0.0 {
                 continue;
             }
-            let volume = CELL.powi(3) * share(y, self.dims.y) * share(z, self.dims.z);
+            let volume = self.cell.powi(3) * share(y, self.dims.y) * share(z, self.dims.z);
             let start = self.position(UVec3::new(0, y, z)) - middle;
             let (m, mx) = (volume * count, volume * (sum_x + start.x * count));
             let mxx = volume * (sum_xx + 2.0 * start.x * sum_x + start.x * start.x * count);
@@ -725,7 +748,7 @@ impl Piece {
         );
         // Each node stands for a cube, not a point. Otherwise a splinter that is a single row of nodes
         // would not resist being spun at all.
-        let cube = Mat3::from_diagonal(Vec3::splat(CELL * CELL / 12.0));
+        let cube = Mat3::from_diagonal(Vec3::splat(self.cell * self.cell / 12.0));
         let spread = spread - shift * mass + cube * mass;
         let trace = spread.x_axis.x + spread.y_axis.y + spread.z_axis.z;
         let inertia = Mat3::from_diagonal(Vec3::splat(trace)) - spread;
@@ -766,7 +789,7 @@ impl Piece {
                 continue;
             }
             let on_box = n.cmpeq(UVec3::ZERO).any() || n.cmpeq(self.dims - 1).any();
-            if !on_box && d < -CELL * 1.01 {
+            if !on_box && d < -self.cell * 1.01 {
                 // Too far from any hole to have an empty neighbour.
                 continue;
             }
@@ -794,7 +817,7 @@ impl Piece {
             .map(|(_, n)| {
                 let p = self.position(n);
                 let d = self.grid[self.index(n)];
-                if d < -CELL {
+                if d < -self.cell {
                     return p;
                 }
                 // Slide from the node to the actual surface of the hole beside it.
@@ -807,6 +830,11 @@ impl Piece {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn split(piece: Piece) -> Split {
+        let least = piece.least_volume();
+        piece.split(least)
+    }
 
     fn tower() -> Piece {
         Piece::cuboid(Vec3::new(12.0, 40.0, 12.0))
@@ -887,7 +915,7 @@ mod tests {
         let mut piece = tower();
         shoot(&mut piece, 0.0, 0.0);
         assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_none());
-        assert_eq!(piece.split(MIN_VOLUME).chunks.len(), 1);
+        assert_eq!(split(piece).chunks.len(), 1);
     }
 
     #[test]
@@ -903,7 +931,7 @@ mod tests {
         shoot(&mut piece, -4.0, 0.0);
         shoot(&mut piece, 0.5, 0.0);
         assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_some());
-        let chunks = piece.split(MIN_VOLUME).chunks;
+        let chunks = split(piece).chunks;
         assert_eq!(chunks.len(), 2);
         let mut heights: Vec<f32> = chunks.iter().map(|c| c.1.y).collect();
         heights.sort_by(f32::total_cmp);
@@ -949,7 +977,7 @@ mod tests {
         piece.carve_box(Vec3::new(0.0, 5.1, 0.0), Quat::IDENTITY, half);
         // The bridge now reaches up to 0.1.
         piece.carve_box(Vec3::new(0.0, bottom - 5.0, 0.0), Quat::IDENTITY, half);
-        piece.split(MIN_VOLUME).chunks.len()
+        split(piece).chunks.len()
     }
 
     #[test]
@@ -970,7 +998,7 @@ mod tests {
             whole.recentre();
             whole.mass
         };
-        let chunks = piece.split(MIN_VOLUME).chunks;
+        let chunks = split(piece).chunks;
         assert_eq!(chunks.len(), 2);
         // The cusps between neighbouring holes may shed a little dust.
         let total: f32 = chunks.iter().map(|c| c.0.mass).sum();

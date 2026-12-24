@@ -39,13 +39,16 @@ class Scene:
         # Cylinders add meshes of their own.
         return len(self.meshes) - 1
 
-    def box(self, name, size, centre, material):
-        """`size` and `centre` are (x, y, z), with y up."""
-        self.nodes.append({
-            "name": name, "mesh": material, "scale": list(size), "translation": list(centre),
-        })
+    def box(self, name, size, centre, material, **properties):
+        """`size` and `centre` are (x, y, z), with y up. Anything else is a custom property, such as
+        cell_size=0.25. Returns the object, as it is written to the file."""
+        node = {"name": name, "mesh": material, "scale": list(size), "translation": list(centre)}
+        if properties:
+            node["extras"] = properties
+        self.nodes.append(node)
+        return node
 
-    def cylinder(self, name, size, centre, material):
+    def cylinder(self, name, size, centre, material, **properties):
         """An upright cylinder that fits in a box of this size."""
         if material not in self.cylinders:
             self.meshes.append({
@@ -56,7 +59,7 @@ class Scene:
                 }],
             })
             self.cylinders[material] = len(self.meshes) - 1
-        self.box(name, size, centre, self.cylinders[material])
+        return self.box(name, size, centre, self.cylinders[material], **properties)
 
     def camera(self, name, position, target):
         """A camera at `position` that looks at `target`."""

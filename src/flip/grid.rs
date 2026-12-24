@@ -13,7 +13,7 @@ pub struct Face {
     weight: f32,
 }
 
-/// The 8 points around `p` on a grid with one point per metre, and how much each counts.
+/// The 8 points around `p` on a grid with one point per cell, and how much each counts.
 pub fn corners(p: Vec3, dims: UVec3) -> [(usize, f32); 8] {
     let base = p.floor();
     let f = p - base;

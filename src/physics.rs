@@ -94,6 +94,11 @@ impl Body {
         self.velocity + self.spin.cross(p - self.position)
     }
 
+    /// Whether it moves enough to push water around.
+    pub fn velocity_matters(&self) -> bool {
+        self.velocity.length() + self.spin.length() > 0.02
+    }
+
     pub fn wake(&mut self) {
         if !self.anchored {
             self.asleep = false;

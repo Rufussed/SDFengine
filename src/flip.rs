@@ -2,9 +2,13 @@
 //! for fluid-implicit-particle.
 //!
 //! Particles carry the water and its momentum. For each step, their speeds are averaged on a grid of
-//! 1 m cells, where the pressure is worked out that keeps water from being squeezed. The particles
+//! cells, where the pressure is worked out that keeps water from being squeezed. The particles
 //! then get what the pressure changed. Jets, waves and connected chambers that level out all follow
 //! from that, without any rules of their own.
+//!
+//! The cells can have any size, which the scene chooses: smaller ones show more, but take more time.
+//! In here, all lengths are in cells and all speeds in cells per second, unless something says
+//! otherwise.
 //!
 //! `flip/walls.rs` knows where the solid things are, and `flip/pressure.rs` works on the grid.
 
@@ -24,12 +28,13 @@ use walls::Walls;
 /// Steps per second.
 pub const RATE: f32 = 30.0;
 const DT: f32 = 1.0 / RATE;
+/// In metres per second squared.
 const GRAVITY: f32 = 9.81;
 /// Particles along each side of a full cell.
 const PER_SIDE: u32 = 2;
 /// Particles in a full cell.
 pub const PER_CELL: f32 = (PER_SIDE * PER_SIDE * PER_SIDE) as f32;
-/// How far the grid goes on past the things in the scene, in metres.
+/// How far the grid goes on past the things in the scene.
 const MARGIN: f32 = 10.0;
 /// More than this wouldn't run on a phone.
 const MAX_CELLS: f32 = 400_000.0;
@@ -42,7 +47,7 @@ const BUSY_SPEED: f32 = 0.6;
 /// Water that is slower than this on average for this many steps goes to sleep.
 const SLEEP_SPEED: f32 = 0.06;
 const SLEEP_STEPS: u32 = 30;
-/// Particles stay this far away from walls, in metres.
+/// Particles stay this far away from walls.
 const GAP: f32 = 0.12;
 /// No particle gets faster than this, in metres per second.
 const MAX_SPEED: f32 = 40.0;
@@ -55,10 +60,13 @@ enum Cell {
     Wall,
 }
 
-/// Everything is in metres from the lowest corner of the grid, which is also in cells.
 pub struct Flip {
+    /// Size of a cell in metres.
+    pub cell: f32,
+    /// Lowest corner of the grid in the world.
     pub origin: Vec3,
     pub dims: UVec3,
+    /// Counted from the lowest corner.
     pub positions: Vec<Vec3>,
     pub velocities: Vec<Vec3>,
     walls: Walls,
@@ -70,32 +78,33 @@ pub struct Flip {
     pressure: Vec<f32>,
     /// Speed across the faces of the cells on their low x, y and z sides.
     faces: [Vec<Face>; 3],
-    /// Average speed of all the water.
+    /// Average speed of all the water, in metres per second.
     average: f32,
     still_for: u32,
 }
 
 impl Flip {
-    /// Fills the open parts of these spaces with water.
-    pub fn new(spaces: &[Solid], world: &World) -> Result<Self, &'static str> {
+    /// Fills the open parts of these spaces with water. `cell` is the size of its cells in metres.
+    pub fn new(spaces: &[Solid], world: &World, cell: f32) -> Result<Self, &'static str> {
         let bodies = world.bodies.iter().map(|b| b.bounds());
         let (lo, hi) = bodies
             .chain(spaces.iter().map(|space| (space.min, space.max)))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
             .ok_or("There is nowhere to put the water")?;
-        let origin = (lo - Vec3::new(MARGIN, 2.0, MARGIN)).floor();
-        let size = (hi + MARGIN).ceil() - origin;
+        let lowest = (lo / cell - Vec3::new(MARGIN, 2.0, MARGIN)).floor();
+        let size = (hi / cell + MARGIN).ceil() - lowest;
         if size.element_product() > MAX_CELLS {
             return Err("The scene is too big to simulate its water");
         }
-        let dims = size.as_uvec3();
+        let (origin, dims) = (lowest * cell, size.as_uvec3());
         let count = dims.element_product() as usize;
         let mut flip = Self {
+            cell,
             origin,
             dims,
             positions: Vec::new(),
             velocities: Vec::new(),
-            walls: Walls::new(origin, dims, world),
+            walls: Walls::new(origin, dims, cell, world),
             cells: vec![Cell::Air; count],
             density: vec![0.0; count],
             speed: vec![0.0; count],
@@ -113,13 +122,14 @@ impl Flip {
 
     fn fill(&mut self, space: &Solid) {
         let step = 1.0 / PER_SIDE as f32;
-        let lo = ((space.min - self.origin) / step).floor().as_ivec3();
-        let hi = ((space.max - self.origin) / step).ceil().as_ivec3();
+        let to_steps = |p: Vec3| (p - self.origin) / (self.cell * step);
+        let lo = to_steps(space.min).floor().as_ivec3();
+        let hi = to_steps(space.max).ceil().as_ivec3();
         for y in lo.y..hi.y {
             for z in lo.z..hi.z {
                 for x in lo.x..hi.x {
                     let p = (IVec3::new(x, y, z).as_vec3() + 0.5) * step;
-                    let inside = space.surface(p + self.origin).0 < 0.0;
+                    let inside = space.surface(self.to_world(p)).0 < 0.0;
                     if inside && self.walls.distance(p) > GAP {
                         self.positions.push(p);
                         self.velocities.push(Vec3::ZERO);
@@ -127,6 +137,10 @@ impl Flip {
                 }
             }
         }
+    }
+
+    fn to_world(&self, p: Vec3) -> Vec3 {
+        self.origin + p * self.cell
     }
 
     fn index(&self, cell: UVec3) -> usize {
@@ -159,25 +173,36 @@ impl Flip {
         let mut n = 0;
         while n < self.positions.len() {
             let velocity = &mut self.velocities[n];
-            *velocity = velocity.clamp_length_max(MAX_SPEED);
-            let mut p = self.positions[n] + *velocity * DT;
+            *velocity = velocity.clamp_length_max(MAX_SPEED / self.cell);
+            let mut p = self.positions[n];
+            // Fast ones go a cell at a time, or they would jump through walls.
+            let hops = (velocity.length() * DT).ceil().max(1.0);
+            let mut gone = false;
+            for _ in 0..hops as u32 {
+                p += *velocity * DT / hops;
+                gone = p.cmplt(Vec3::ONE).any() || p.cmpgt(hi).any();
+                if gone {
+                    break;
+                }
+                if self.walls.near(p) {
+                    let distance = self.walls.distance(p);
+                    if distance < GAP {
+                        let normal = self.walls.away(p);
+                        let towards = (*velocity - self.walls.motion(p)).dot(normal);
+                        *velocity -= normal * towards.min(0.0);
+                        p += normal * (GAP - distance);
+                        p = p.clamp(Vec3::ONE, hi);
+                    }
+                }
+            }
             // Beyond the grid, it is gone.
-            if p.cmplt(Vec3::splat(1.0)).any() || p.cmpgt(hi).any() {
+            if gone {
                 self.positions.swap_remove(n);
                 self.velocities.swap_remove(n);
                 continue;
             }
-            if self.walls.near(p) {
-                let distance = self.walls.distance(p);
-                if distance < GAP {
-                    let normal = self.walls.away(p);
-                    p += normal * (GAP - distance);
-                    p = p.clamp(Vec3::ONE, hi);
-                    *velocity -= normal * velocity.dot(normal).min(0.0);
-                }
-            }
             // Only now, so that the pressure gets to stop it before it moves anything.
-            velocity.y -= GRAVITY * DT;
+            velocity.y -= GRAVITY / self.cell * DT;
             self.positions[n] = p;
             n += 1;
         }
@@ -226,7 +251,7 @@ impl Flip {
             }
         }
         let sum: f32 = self.velocities.iter().map(|v| v.length()).sum();
-        self.average = sum / self.velocities.len().max(1) as f32;
+        self.average = self.cell * sum / self.velocities.len().max(1) as f32;
         self.still_for = if self.average < SLEEP_SPEED {
             self.still_for + 1
         } else {
@@ -247,7 +272,7 @@ impl Flip {
             .iter()
             .zip(&self.velocities)
             .filter(|(p, _)| self.is_loose(**p))
-            .map(|(&p, &v)| (p + self.origin, v))
+            .map(|(&p, &v)| (self.to_world(p), v * self.cell))
     }
 
     /// What the cells of a chunk and those around it look like, or `None` if there is no water in
@@ -293,7 +318,7 @@ impl Flip {
                 density,
                 wall: false,
                 wet: true,
-                foam: ((self.speed[i] - 2.5) / 9.0).clamp(0.0, 0.9),
+                foam: ((self.speed[i] * self.cell - 2.5) / 9.0).clamp(0.0, 0.9),
                 depth: if deep { 1.0 } else { density.min(1.0) },
             };
         }
@@ -320,8 +345,8 @@ mod tests {
     use crate::structure::tests::{from_glb, run, shoot};
 
     fn scene() -> (World, Flip) {
-        let (world, level) = from_glb(include_bytes!("../assets/scenes/scene5.glb"));
-        let flip = Flip::new(&level.water, &world).unwrap();
+        let (world, level) = from_glb(include_bytes!("../assets/scenes/scene6.glb"));
+        let flip = Flip::new(&level.water, &world, 1.0).unwrap();
         (world, flip)
     }
 
@@ -395,5 +420,62 @@ mod tests {
         let (left, right) = (chamber(&flip, -22.0, -6.0).1, chamber(&flip, -4.0, 8.0).1);
         assert!((left - right).abs() < 0.5, "{left} {right}");
         assert!(flip.positions.len() as f32 > count as f32 * 0.97);
+    }
+
+    /// Five small tanks on blocks, with cells of half a metre.
+    fn small_tanks() -> (World, Flip) {
+        let (world, level) = from_glb(include_bytes!("../assets/scenes/scene7.glb"));
+        let flip = Flip::new(&level.water, &world, level.simulated.unwrap()).unwrap();
+        (world, flip)
+    }
+
+    /// Particles higher up than this, in metres.
+    fn above(flip: &Flip, height: f32) -> usize {
+        let heights = flip.positions.iter().map(|&p| flip.to_world(p).y);
+        heights.filter(|y| *y > height).count()
+    }
+
+    #[test]
+    fn small_tanks_hold_their_water() {
+        let (mut world, mut flip) = small_tanks();
+        assert_eq!(flip.cell, 0.5);
+        // 5 x 4 x 5 m each, with 64 particles in every cubic metre.
+        assert!(flip.positions.len().abs_diff(5 * 100 * 64) < 50);
+        let all = flip.positions.len();
+        let (average, longest) = flow(&mut world, &mut flip, 4.0);
+        println!(
+            "{average:.1} ms, longest {longest:.1} ms, {} cells",
+            flip.cells.len()
+        );
+        assert_eq!(world.bodies.iter().filter(|b| b.anchored).count(), 10);
+        assert_eq!(above(&flip, 4.4), all);
+        assert_eq!(flip.positions.len(), all);
+        assert!(flip.is_asleep(), "{}", flip.average);
+    }
+
+    #[test]
+    fn a_small_tank_that_falls_takes_its_water_along() {
+        let (mut world, mut flip) = small_tanks();
+        // The highest tank. Its stand is shot away right under it.
+        let high = above(&flip, 10.6);
+        shoot(&mut world, Vec3::new(0.0, 5.0, 60.0), Vec3::NEG_Z);
+        for tenth in 1..=30 {
+            let (average, longest) = flow(&mut world, &mut flip, 0.1);
+            if tenth % 5 == 0 {
+                let tank = world
+                    .bodies
+                    .iter()
+                    .max_by(|a, b| a.position.y.total_cmp(&b.position.y));
+                println!(
+                    "{:.1} s: {} of {high} up there, {} left, highest body at {:.1}, {average:.1} ms, longest {longest:.1} ms",
+                    tenth as f32 / 10.0,
+                    above(&flip, 10.6),
+                    flip.positions.len(),
+                    tank.map_or(0.0, |b| b.position.y),
+                );
+            }
+        }
+        assert!(above(&flip, 10.6) < high / 4);
+        assert!(flip.positions.iter().all(|p| p.is_finite()));
     }
 }

@@ -13,6 +13,7 @@ mod names;
 mod particles;
 mod physics;
 mod piece;
+mod properties;
 mod render;
 mod rifle;
 mod scenes;

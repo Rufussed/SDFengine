@@ -9,7 +9,7 @@ use crate::{
     glazing,
     level::BoxShape,
     physics::{Body, Contact, Effect, World},
-    piece::{Burden, CELL, MAX_LOAD, MIN_VOLUME, Piece},
+    piece::{Burden, MAX_LOAD, Piece},
     substance::Substance,
 };
 use bevy::{
@@ -17,10 +17,11 @@ use bevy::{
     platform::collections::HashMap,
 };
 
-/// Boxes with a side longer than this are built from several segments...
-const MAX_SIDE: f32 = 127.0;
-/// ...no longer than this, in metres. Shorter ones are quicker to carve, but there are more to draw.
-const SEGMENT: f32 = 60.0;
+/// Boxes with more grid cells than this along a side are built from several segments, because a
+/// browser can only draw grids of up to 256 nodes...
+const MAX_SIDE: u32 = 254;
+/// ...no longer than this, in cells. Shorter ones are quicker to carve, but there are more to draw.
+const SEGMENT: u32 = 120;
 /// Strength of a column, as the height in metres of a pillar of concrete that would crush its own
 /// base. The core of the sample skyscraper carries about 3900 there when it is undamaged.
 const COLUMN_STRENGTH: f32 = 14_000.0;
@@ -88,6 +89,8 @@ pub struct Block {
     pub shape: BoxShape,
     /// Concrete can carry things. Glass only hangs on them, unless it is very thick.
     pub concrete: bool,
+    /// Distance between the nodes of its carving grid, in metres.
+    pub cell: f32,
 }
 
 /// Two bodies that hold on to each other.
@@ -151,11 +154,11 @@ impl World {
 
     fn add_block(&mut self, tower: u32, block: &Block, holes: &[&BoxShape]) {
         let shape = block.shape;
-        let cells = (shape.size / CELL).round().as_uvec3().max(UVec3::ONE);
+        let cell = block.cell;
+        let cells = (shape.size / cell).round().as_uvec3().max(UVec3::ONE);
         let mut segments = cells.map(|cells| {
-            let side = cells as f32 * CELL;
-            if side > MAX_SIDE {
-                (side / SEGMENT).ceil() as u32
+            if cells > MAX_SIDE {
+                cells.div_ceil(SEGMENT)
             } else {
                 1
             }
@@ -164,20 +167,20 @@ impl World {
             let nodes = cells.as_vec3().element_product() / (segments.x * segments.z) as f32;
             segments.y = segments.y.max((nodes / MAX_COLUMN_NODES).ceil() as u32);
         }
-        let corner = cells.as_vec3() * -0.5 * CELL;
+        let corner = cells.as_vec3() * -0.5 * cell;
         for z in 0..segments.z {
             for y in 0..segments.y {
                 for x in 0..segments.x {
                     let n = UVec3::new(x, y, z);
                     let (lo, hi) = (cells * n / segments, cells * (n + 1) / segments);
-                    let mut piece = Piece::cuboid((hi - lo).as_vec3() * CELL);
-                    piece.tower_corner = lo.as_vec3() * CELL;
+                    let mut piece = Piece::with_cell((hi - lo).as_vec3() * cell, cell);
+                    piece.tower_corner = lo.as_vec3() * cell;
                     piece.substance = if block.concrete {
                         Substance::Concrete
                     } else {
                         Substance::Glass
                     };
-                    let middle = corner + (lo + hi).as_vec3() * 0.5 * CELL;
+                    let middle = corner + (lo + hi).as_vec3() * 0.5 * cell;
                     let mut position = shape.centre + shape.rotation * middle;
 
                     let back = shape.rotation.inverse();
@@ -199,6 +202,7 @@ impl World {
                         // Buildings repeat themselves, and copies share their memory.
                         let same = self.bodies.iter().find(|b| {
                             b.piece.tower_corner == piece.tower_corner
+                                && b.piece.cell == piece.cell
                                 && b.piece.substance == piece.substance
                                 && b.piece.dims == piece.dims
                                 && b.piece.grid == piece.grid
@@ -797,7 +801,8 @@ impl World {
                 normal: old.rotation * Vec3::Y,
                 reach: old.piece.size().x.min(old.piece.size().z) * 0.5,
             });
-            self.replace(old, piece.split(MIN_VOLUME).chunks, &mut Vec::new());
+            let least = piece.least_volume();
+            self.replace(old, piece.split(least).chunks, &mut Vec::new());
             snapped = true;
         }
         snapped
@@ -913,6 +918,7 @@ pub mod tests {
             .map(|c| Block {
                 shape: c.shape,
                 concrete: c.concrete,
+                cell: c.cell,
             })
             .collect();
         world.build(&blocks, &level.cuts);

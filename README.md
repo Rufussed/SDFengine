@@ -34,7 +34,7 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
 | `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next. |
-| `src/level.rs`, `src/names.rs` | Reading a scene from a GLB file, and what the names in it mean. |
+| `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/water.rs` | How water flows, falls and comes to rest. |
@@ -57,7 +57,7 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 
 The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Cut surfaces show coarse grey noise.
 
-Every tower has its own grid, with a node every 0.5 m. Rendering and collision both read it, so what you see is what things bump into.
+Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`. Rendering and collision both read it, so what you see is what things bump into.
 
 Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
 
@@ -70,6 +70,8 @@ The fourth scene has three buildings, each with a round tank of water on its roo
 The fifth scene is a basin with three chambers. The first is full of water and the others are empty. Shoot through the concrete between them, below the water, and the levels even out. Its sizes are at the top of `tools/make_scene5.py`.
 
 The sixth scene is the same basin with water that is really simulated, to compare the two. The method is FLIP: about 35,000 particles carry the water and its momentum, and a grid works out the pressure that keeps it from being squeezed. Jets, waves and levelling follow from that without any rules. It comes to rest and then costs nothing. The line at the top of the screen tells how long each step takes. There are 33 ms for it.
+
+The seventh scene has five small concrete tanks of simulated water on small blocks. Everything in it is about ten times smaller than the skyscrapers, so the grids are finer: 0.25 m for what can be carved and 0.5 m for the water. Tanks that fall take their water along. Its sizes are at the top of `tools/make_scene7.py`.
 
 Water is made of cells of 1 m, each more or less full. Only cells that can change are worked on, 30 times a second: water falls if there is room below, or else spreads into emptier cells beside it. Only pressure pushes it up: a few times a second, moving water is followed to all the full cells it is connected to, and where that has several surfaces, water goes from the higher ones to the lower ones, as fast as the narrowest part on the way lets it through. The surface is drawn as a smooth mesh around the cells. Water that bursts out of a hole under pressure leaves the grid as drops with a speed of their own, so it makes a jet, longer the deeper the hole is. Where drops land, their water goes back into the grid. Cells with nowhere to go sleep until the water next to them moves or something near them breaks, so a full tank costs nothing. Deeper water pours out faster. When there is too much moving water to handle, it slows down instead of the game. Falling tanks carry their water along, but otherwise moving pieces don't push it, and its weight doesn't count. Thin puddles dry up, and floods drain away about 45 m past the buildings.
 

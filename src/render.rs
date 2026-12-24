@@ -1,6 +1,6 @@
 //! Draws pieces by raymarching their distance grid inside an ordinary box mesh.
 
-use crate::piece::{CELL, Piece};
+use crate::piece::Piece;
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -102,7 +102,7 @@ impl PieceMaterial {
             uniform: PieceUniform {
                 color: color.to_linear().to_vec4(),
                 half_size: piece.size() * 0.5,
-                cell: CELL,
+                cell: piece.cell,
                 tower_corner: piece.tower_corner,
                 mirrored_count: 0,
                 dims: piece.dims.as_vec3(),

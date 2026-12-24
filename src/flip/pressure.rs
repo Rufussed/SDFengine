@@ -31,7 +31,7 @@ impl Flip {
         let layer = row * self.dims.z as usize;
         // Along x, y and z.
         let steps = [1, layer, row];
-        self.stop_at_walls();
+        self.stop_at_walls(steps);
 
         let mut wet: [Vec<Wet>; 2] = [Vec::new(), Vec::new()];
         for i in 0..self.cells.len() {
@@ -49,8 +49,12 @@ impl Flip {
                     self.walls.opening(axis, i + step),
                 );
                 (open[slot], open[slot + 1]) = (low, high);
-                outflow +=
-                    high * self.faces[axis][i + step].speed - low * self.faces[axis][i].speed;
+                // Walls that move in from the side push water out as well.
+                let across = |face: usize, open: f32| {
+                    let wall = self.walls.push(axis, face, face - step);
+                    open * self.faces[axis][face].speed + (1.0 - open) * wall
+                };
+                outflow += across(i + step, high) - across(i, low);
             }
             let sum: f32 = open.iter().sum();
             if sum < 0.01 {
@@ -109,12 +113,12 @@ impl Flip {
         }
     }
 
-    /// Nothing flows through walls.
-    fn stop_at_walls(&mut self) {
+    /// Nothing flows through walls. Water next to one that moves goes along.
+    fn stop_at_walls(&mut self, steps: [usize; 3]) {
         for (axis, faces) in self.faces.iter_mut().enumerate() {
             for (i, face) in faces.iter_mut().enumerate() {
                 if self.walls.opening(axis, i) == 0.0 {
-                    face.speed = 0.0;
+                    face.speed = self.walls.push(axis, i, i.saturating_sub(steps[axis]));
                 }
             }
         }

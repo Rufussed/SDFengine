@@ -1,5 +1,5 @@
 //! Where the solid things are, as the simulated water sees them: a grid of distances to the nearest
-//! solid, with points every half metre. Holes that are shot in something show up in it at once.
+//! solid, with points every half cell. Holes that are shot in something show up in it at once.
 
 use crate::physics::World;
 use bevy::{
@@ -7,20 +7,22 @@ use bevy::{
     platform::collections::HashMap,
 };
 
-/// Points per metre.
+/// Points per cell.
 const FINE: u32 = 2;
-/// Distances past this don't matter.
+/// Distances past this many cells don't matter.
 const FAR: f32 = 1.5;
-/// A body has to move this far before the water takes notice, in metres.
+/// A body has to move this far before the water takes notice, in cells.
 const NOTICEABLE: f32 = 0.2;
 
 pub struct Walls {
+    /// Size of a cell in metres.
+    size: f32,
     origin: Vec3,
     /// Points along each axis.
     points: UVec3,
     /// Cells along each axis.
     cells: UVec3,
-    /// Distance to the nearest solid at each point, negative inside.
+    /// Distance to the nearest solid at each point, in cells and negative inside.
     distance: Vec<f32>,
     /// How much of the face on the low x, y and z side of each cell is open, from 0 to 1.
     openings: [Vec<f32>; 3],
@@ -30,15 +32,19 @@ pub struct Walls {
     room: Vec<f32>,
     /// Whether anything solid is in or close to a cell.
     near: Vec<bool>,
+    /// How fast the solid in or next to a cell moves, and the cells where it does.
+    motion: Vec<Vec3>,
+    moving: Vec<usize>,
     /// The bounds of each body when that was last looked at.
     bodies: HashMap<u32, (Vec3, Vec3)>,
 }
 
 impl Walls {
-    pub fn new(origin: Vec3, cells: UVec3, world: &World) -> Self {
+    pub fn new(origin: Vec3, cells: UVec3, size: f32, world: &World) -> Self {
         let points = cells * FINE + 1;
         let count = cells.element_product() as usize;
         let mut walls = Self {
+            size,
             origin,
             points,
             cells,
@@ -47,9 +53,14 @@ impl Walls {
             share: vec![1.0; count],
             room: vec![1.0; count],
             near: vec![false; count],
+            motion: vec![Vec3::ZERO; count],
+            moving: Vec::new(),
             bodies: world.bodies.iter().map(|b| (b.id, b.bounds())).collect(),
         };
-        walls.measure(world, origin, origin + cells.as_vec3());
+        walls.measure(
+            world,
+            [(origin, origin + cells.as_vec3() * size)].into_iter(),
+        );
         walls
     }
 
@@ -63,9 +74,9 @@ impl Walls {
             let moved =
                 |b: (Vec3, Vec3)| (now.0 - b.0).abs().max((now.1 - b.1).abs()).max_element();
             let kept = match before {
-                Some(before) if moved(before) < NOTICEABLE => before,
+                Some(before) if moved(before) < NOTICEABLE * self.size => before,
                 Some(before) => {
-                    areas.extend([before, now]);
+                    areas.push((before.0.min(now.0), before.1.max(now.1)));
                     now
                 }
                 None => {
@@ -78,10 +89,37 @@ impl Walls {
         // Those that are left are gone.
         areas.extend(self.bodies.values());
         self.bodies = bodies;
-        for &(lo, hi) in &areas {
-            self.measure(world, lo - FAR, hi + FAR);
-        }
+        let far = FAR * self.size;
+        self.measure(world, areas.iter().map(|&(lo, hi)| (lo - far, hi + far)));
+        self.follow(world);
         !areas.is_empty()
+    }
+
+    /// Finds out where walls move and how fast, so that they push the water along.
+    fn follow(&mut self, world: &World) {
+        for i in self.moving.drain(..) {
+            self.motion[i] = Vec3::ZERO;
+        }
+        for body in world.bodies.iter().filter(|b| b.velocity_matters()) {
+            let (lo, hi) = body.bounds();
+            let (from, to) = self.around(lo - self.size, hi + self.size, self.cells, 1);
+            for n in all(from, to) {
+                let p = self.origin + (n.as_vec3() + 0.5) * self.size;
+                if body.piece.clearance(body.to_local(p)).0 < self.size {
+                    let i = self.cell(n);
+                    self.motion[i] = body.velocity_at(p) / self.size;
+                    self.moving.push(i);
+                }
+            }
+        }
+    }
+
+    /// The points or cells between two places in the world, of which there are `per_cell` along each
+    /// side of a cell and `last` in all.
+    fn around(&self, lo: Vec3, hi: Vec3, last: UVec3, per_cell: u32) -> (UVec3, UVec3) {
+        let at = |p: Vec3| ((p - self.origin) / self.size * per_cell as f32).max(Vec3::ZERO);
+        let lo = at(lo).floor().as_uvec3().min(last);
+        (lo, at(hi).ceil().as_uvec3().min(last))
     }
 
     fn point(&self, n: UVec3) -> usize {
@@ -92,80 +130,118 @@ impl Walls {
         (n.x + self.cells.x * (n.z + self.cells.z * n.y)) as usize
     }
 
-    /// Works out everything again in part of the world.
-    fn measure(&mut self, world: &World, lo: Vec3, hi: Vec3) {
-        let bounds = |last: UVec3, scale: f32| {
-            let at = |p: Vec3| ((p - self.origin) * scale).max(Vec3::ZERO);
-            let lo = at(lo).floor().as_uvec3().min(last);
-            (lo, at(hi).ceil().as_uvec3().min(last))
-        };
-        let (from, to) = bounds(self.points, FINE as f32);
-        let bodies: Vec<_> = world.bodies.iter().map(|b| (b, b.bounds())).collect();
-        for n in all(from, to) {
-            let p = self.origin + n.as_vec3() / FINE as f32;
-            let within = |lo: Vec3, hi: Vec3| p.cmpgt(lo - FAR).all() && p.cmplt(hi + FAR).all();
-            let mut nearest = if world.ground { p.y.min(FAR) } else { FAR };
-            for solid in world.solids.iter().filter(|s| within(s.min, s.max)) {
-                nearest = nearest.min(solid.surface(p).0);
+    /// Works out everything again in parts of the world.
+    fn measure(&mut self, world: &World, areas: impl Iterator<Item = (Vec3, Vec3)>) {
+        // Bodies that break up are close together, so most areas overlap.
+        let mut merged: Vec<(Vec3, Vec3)> = Vec::new();
+        for mut area in areas {
+            while let Some(k) = merged.iter().position(|other| overlap(*other, area)) {
+                let other = merged.swap_remove(k);
+                area = (area.0.min(other.0), area.1.max(other.1));
             }
-            for (body, _) in bodies.iter().filter(|(_, (lo, hi))| within(*lo, *hi)) {
-                nearest = nearest.min(body.piece.clearance(body.to_local(p)).0);
-            }
-            let i = self.point(n);
-            self.distance[i] = nearest;
+            merged.push(area);
         }
+        for (lo, hi) in merged {
+            self.measure_distances(world, lo, hi);
+            let (from, to) = self.around(lo, hi, self.cells, 1);
+            let from = from.saturating_sub(UVec3::ONE);
+            let to = (to + 1).min(self.cells);
+            self.measure_cells(from, to);
+        }
+    }
 
-        let (from, to) = bounds(self.cells, 1.0);
-        let from = from.saturating_sub(UVec3::ONE);
-        let to = (to + 1).min(self.cells);
+    fn measure_distances(&mut self, world: &World, lo: Vec3, hi: Vec3) {
+        let far = FAR * self.size;
+        let (from, to) = self.around(lo, hi, self.points, FINE);
+        for n in all(from, to) {
+            let y = self.origin.y + n.y as f32 / FINE as f32 * self.size;
+            let i = self.point(n);
+            self.distance[i] = if world.ground { y.min(far) } else { far };
+        }
+        for solid in &world.solids {
+            let near = (solid.min - far, solid.max + far);
+            self.add_solid((from, to), near, |p| solid.surface(p).0);
+        }
+        for body in &world.bodies {
+            let (lo, hi) = body.bounds();
+            self.add_solid((from, to), (lo - far, hi + far), |p| {
+                body.piece.clearance(body.to_local(p)).0
+            });
+        }
+        for n in all(from, to) {
+            let i = self.point(n);
+            self.distance[i] /= self.size;
+        }
+    }
+
+    /// Takes in the distance to one solid, at the points from `from` up to `to` that are also
+    /// between two places in the world.
+    fn add_solid(
+        &mut self,
+        (from, to): (UVec3, UVec3),
+        near: (Vec3, Vec3),
+        distance: impl Fn(Vec3) -> f32,
+    ) {
+        let (lo, hi) = self.around(near.0, near.1, self.points, FINE);
+        for n in all(from.max(lo), to.min(hi)) {
+            let p = self.origin + n.as_vec3() / FINE as f32 * self.size;
+            let i = self.point(n);
+            self.distance[i] = self.distance[i].min(distance(p));
+        }
+    }
+
+    /// Works out what follows from the distances, for some of the cells.
+    fn measure_cells(&mut self, from: UVec3, to: UVec3) {
         for n in all(from, to) {
             let i = self.cell(n);
             for axis in 0..3 {
                 self.openings[axis][i] = self.face(n, axis);
             }
-            let middle = n.as_vec3() + 0.5;
-            self.near[i] = self.distance(middle) < FAR - 0.1;
-            self.share[i] =
-                (lattice(n).filter(|&p| self.distance(p) > 0.0).count() as f32) / super::PER_CELL;
+            self.near[i] = self.distance(n.as_vec3() + 0.5) < FAR - 0.1;
+            self.share[i] = if self.near[i] {
+                lattice(n).filter(|&p| self.distance(p) > 0.0).count() as f32 / super::PER_CELL
+            } else {
+                1.0
+            };
         }
-        self.close_and_count();
-    }
 
-    /// Closes the faces of cells that count as walls, and works out `room` for the others.
-    fn close_and_count(&mut self) {
-        // Both depend on the cells further on, so it's simplest to go through all of them.
+        // Closes the faces of cells that count as walls. Those just past the end have one, too.
         let steps = [
             1,
             (self.cells.x * self.cells.z) as usize,
             self.cells.x as usize,
         ];
-        for i in 0..self.share.len() {
+        for n in all(from, (to + 1).min(self.cells)) {
+            let i = self.cell(n);
             for (axis, step) in steps.into_iter().enumerate() {
-                if self.fills(i) || i >= step && self.fills(i - step) {
+                if self.fills(i) || n[axis] > 0 && self.fills(i - step) {
                     self.openings[axis][i] = 0.0;
                 }
             }
         }
-        self.room.fill(0.0);
-        for n in all(UVec3::ONE, self.cells - 1) {
+
+        // Works out `room`, which depends on the cells around.
+        let from = from.max(UVec3::splat(2)) - 1;
+        let to = (to + 1).min(self.cells - 1);
+        for n in all(from, to) {
             let i = self.cell(n);
-            if !self.near[i] {
-                self.room[i] = 1.0;
-            }
+            self.room[i] = if self.near[i] { 0.0 } else { 1.0 };
         }
-        let mut room = vec![0.0; self.room.len()];
-        for n in all(UVec3::splat(2), self.cells - 2).filter(|&n| self.touches_near(n)) {
+        let mut room = std::mem::take(&mut self.room);
+        let around = (from.max(UVec3::splat(3)) - 1, (to + 1).min(self.cells - 2));
+        for n in all(around.0, around.1).filter(|&n| self.touches_near(n)) {
             for p in lattice(n).filter(|&p| self.distance(p) > 0.0) {
                 for (i, weight) in self.spread(p) {
-                    room[i] += weight / super::PER_CELL;
+                    let (n, row) = (i as u32, self.cells.x);
+                    let at = UVec3::new(n % row, n / (row * self.cells.z), n / row % self.cells.z);
+                    // Those further out are as they were.
+                    if self.near[i] && at.cmpge(from).all() && at.cmplt(to).all() {
+                        room[i] += weight / super::PER_CELL;
+                    }
                 }
             }
         }
-        for (i, room) in room.into_iter().enumerate() {
-            if self.near[i] {
-                self.room[i] = room;
-            }
-        }
+        self.room = room;
     }
 
     /// Whether a cell or one next to it is close to something solid.
@@ -226,6 +302,17 @@ impl Walls {
         self.openings[axis][cell]
     }
 
+    /// How fast the solid close to a point moves.
+    pub fn motion(&self, p: Vec3) -> Vec3 {
+        self.motion[self.cell(p.as_uvec3())]
+    }
+
+    /// How fast the wall in the face between two cells moves along an axis.
+    pub fn push(&self, axis: usize, cell: usize, other: usize) -> f32 {
+        let (a, b) = (self.motion[cell][axis], self.motion[other][axis]);
+        if a.abs() > b.abs() { a } else { b }
+    }
+
     pub fn room(&self, cell: usize) -> f32 {
         self.room[cell]
     }
@@ -253,4 +340,8 @@ fn all(lo: UVec3, hi: UVec3) -> impl Iterator<Item = UVec3> {
     (lo.y..hi.y).flat_map(move |y| {
         (lo.z..hi.z).flat_map(move |z| (lo.x..hi.x).map(move |x| UVec3::new(x, y, z)))
     })
+}
+
+fn overlap(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
+    a.0.cmplt(b.1).all() && b.0.cmplt(a.1).all()
 }

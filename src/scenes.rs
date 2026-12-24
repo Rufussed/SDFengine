@@ -21,19 +21,17 @@ enum Scene {
     Towers,
     /// The contents of a GLB file. `docs/blender-naming.md` says how to make one.
     Glb(&'static [u8]),
-    /// The same, with real simulated water. See `flip.rs`.
-    Simulated(&'static [u8]),
 }
 
 /// The Next button goes through these in order, and then starts again.
-const SCENES: [Scene; 6] = [
+const SCENES: [Scene; 7] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
-    // The same basin again, to compare the two kinds of water.
-    Scene::Simulated(include_bytes!("../assets/scenes/scene5.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene6.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -114,7 +112,7 @@ fn change_scene(
             ));
             build_towers()
         }
-        Scene::Glb(bytes) | Scene::Simulated(bytes) => {
+        Scene::Glb(bytes) => {
             let mut level = Level::from_glb(bytes).unwrap_or_else(|problem| Level {
                 problems: vec![format!("This scene can't be read: {problem}")],
                 ..default()
@@ -138,10 +136,11 @@ fn change_scene(
                 **pov = Pov::looking(position, ahead);
             }
             let spaces = std::mem::take(&mut level.water);
+            let simulated = level.simulated;
             let (physics, look) = build_level(level);
             if !spaces.is_empty() {
-                let made = if matches!(SCENES[next], Scene::Simulated(_)) {
-                    Flip::new(&spaces, &physics).map(|sim| flood.sim = Some(sim))
+                let made = if let Some(cell) = simulated {
+                    Flip::new(&spaces, &physics, cell).map(|sim| flood.sim = Some(sim))
                 } else {
                     Water::new(&spaces, &physics).map(|water| flood.water = Some(water))
                 };
@@ -177,6 +176,7 @@ fn build_level(level: Level) -> (Physics, SceneLook) {
         blocks.push(Block {
             shape: carvable.shape,
             concrete: carvable.concrete,
+            cell: carvable.cell,
         });
         look.tubes.push(tube(&carvable.shape, &level.cuts));
         let [r, g, b] = carvable.color.to_array();

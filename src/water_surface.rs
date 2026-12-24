@@ -140,6 +140,8 @@ struct Block {
     samples: Vec<Sample>,
     /// World position of the middle of the first of them.
     first: Vec3,
+    /// Size of a cell in metres.
+    size: f32,
 }
 
 impl Block {
@@ -161,6 +163,7 @@ impl Block {
         Some(Self {
             samples: cells().map(|cell| sample(water, cell)).collect(),
             first: water.origin + start.as_vec3() + 0.5,
+            size: 1.0,
         })
     }
 
@@ -202,7 +205,7 @@ impl Block {
         });
         let wet = f32::max(wet, 1.0);
         Vertex {
-            at: self.first + n.as_vec3() + sum / f32::max(count, 1.0) + reach,
+            at: self.first + (n.as_vec3() + sum / f32::max(count, 1.0) + reach) * self.size,
             normal: (-slope).normalize_or(Vec3::Y),
             uv: [foam / wet, depth / wet],
         }
@@ -222,9 +225,14 @@ pub fn build(water: &Water, chunk: usize) -> Surface {
 }
 
 /// The same for any other water. `samples` are for the cells of the chunk and `RIM` more on each side,
-/// x varying fastest, then z, then y, and `first` is the middle of the first of them.
-pub fn build_from(samples: Vec<Sample>, first: Vec3) -> Surface {
-    Block { samples, first }.surface()
+/// x varying fastest, then z, then y, `first` is the middle of the first of them, and `size` that of a cell in metres.
+pub fn build_from(samples: Vec<Sample>, first: Vec3, size: f32) -> Surface {
+    let block = Block {
+        samples,
+        first,
+        size,
+    };
+    block.surface()
 }
 
 impl Block {

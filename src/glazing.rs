@@ -6,7 +6,7 @@
 
 use crate::{
     physics::{Body, Effect, World},
-    piece::{MIN_VOLUME, Piece},
+    piece::Piece,
     structure::Part,
 };
 use bevy::math::Vec3;
@@ -36,9 +36,12 @@ impl World {
     /// small to be bodies burst into shards.
     pub fn split_up(&mut self, body: &Body) -> Vec<(Piece, Vec3)> {
         if body.part != Some(Part::Cladding) {
-            return body.piece.clone().split(MIN_VOLUME).chunks;
+            return body.piece.clone().split(body.piece.least_volume()).chunks;
         }
-        let split = body.piece.clone().split(MIN_GLASS);
+        let split = body
+            .piece
+            .clone()
+            .split(MIN_GLASS.min(body.piece.least_volume()));
         for (centre, volume) in split.crumbs {
             if volume >= MIN_SHARDS {
                 self.effects.push(Effect::Glass {
