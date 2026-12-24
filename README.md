@@ -16,6 +16,8 @@ On a laptop or desktop, click the game to take control:
 - **WASD** or the **arrow keys** fly.
 - **Esc** lets go of the mouse.
 
+**Next**, at the bottom right, goes to the next scene. The second one comes from a GLB file. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
+
 The ball cuts one cylinder, of its own radius, out of every tower it passes through. Undercut a tower and it topples.
 
 ## How it works
@@ -25,14 +27,17 @@ The ball cuts one cylinder, of its own radius, out of every tower it passes thro
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
-| `src/city.rs` | Where the towers stand, and keeping what is on screen in step with the physics. |
+| `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next. |
+| `src/level.rs`, `src/names.rs` | Reading a scene from a GLB file, and what the names in it mean. |
+| `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
+| `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/shots.rs` | The balls you fire. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
 | `src/particles.rs` | How glass shards and dust move. |
 | `src/effects.rs`, `src/particle.wesl` | Draws those particles as one mesh. |
 | `src/main.rs` | Puts the parts together. |
-| `src/controls.rs`, `index.html` | The on-screen move buttons and capturing the mouse, which are up to the web page. |
+| `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
 The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Cut surfaces show coarse grey noise.
 
@@ -46,7 +51,7 @@ Hard impacts crack pieces too. When something hits at more than 10 m/s in one sp
 
 The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU because WebGL2 has no compute shaders. Particles bounce off the same grids as everything else.
 
-Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `TOWERS` in `src/city.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
+Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 
 ## Building
 

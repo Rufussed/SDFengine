@@ -51,6 +51,17 @@ pub struct Pov {
     pitch: f32,
 }
 
+impl Default for Pov {
+    /// Where every scene starts.
+    fn default() -> Self {
+        Self {
+            pivot: Vec3::new(0.0, 32.0, 95.0),
+            yaw: 0.0,
+            pitch: -0.05,
+        }
+    }
+}
+
 impl Pov {
     /// Turns by these angles, in radians: sideways, then up.
     fn turn(&mut self, by: Vec2) {
@@ -79,11 +90,7 @@ fn spawn_camera(
     mut sky_materials: ResMut<Assets<SkyMaterial>>,
     sky: Res<SkyImage>,
 ) {
-    let pov = Pov {
-        pivot: Vec3::new(0.0, 32.0, 95.0),
-        yaw: 0.0,
-        pitch: -0.05,
-    };
+    let pov = Pov::default();
     commands.spawn((
         Camera3d::default(),
         Projection::from(PerspectiveProjection {

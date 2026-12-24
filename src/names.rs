@@ -1,0 +1,88 @@
+//! What the names of objects in a GLB mean. `docs/blender-naming.md` explains this for modellers.
+
+/// The shapes that can be marked as carvable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Cuboid,
+    Cylinder,
+    Cone,
+    Prism,
+}
+
+/// What an object is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Role {
+    /// No marker: drawn, but nothing collides with it.
+    Visual,
+    /// `-col` is an invisible collider and `-colvis` a visible one. Neither can be destroyed.
+    Collider { visible: bool },
+    /// `cuboid-sdf` and so on: drawn, collides, and can be carved.
+    Carvable(Shape),
+}
+
+/// Reads the markers in an object's name. They are whole words, so `column` isn't a `col`.
+pub fn role(name: &str) -> Result<Role, String> {
+    // Splitting at the dot also sets the `.001` of Blender's copies apart.
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let has = |marker: &str| words.iter().any(|word| word == marker);
+
+    let mut sdf = (0..words.len()).filter(|&i| words[i] == "sdf");
+    if let Some(at) = sdf.next() {
+        if sdf.next().is_some() {
+            return Err("has more than one sdf marker".into());
+        }
+        let before = at.checked_sub(1).map_or("", |i| &words[i]);
+        return match before {
+            "cuboid" => Ok(Role::Carvable(Shape::Cuboid)),
+            "cylinder" => Ok(Role::Carvable(Shape::Cylinder)),
+            "cone" => Ok(Role::Carvable(Shape::Cone)),
+            "prism" => Ok(Role::Carvable(Shape::Prism)),
+            _ => Err("needs cuboid, cylinder, cone or prism right before sdf".into()),
+        };
+    }
+    Ok(if has("colvis") {
+        Role::Collider { visible: true }
+    } else if has("col") {
+        Role::Collider { visible: false }
+    } else {
+        Role::Visual
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markers_can_sit_anywhere_in_a_name() {
+        let cuboid = Ok(Role::Carvable(Shape::Cuboid));
+        for name in [
+            "cuboid-sdf",
+            "tower-cuboid-sdf.001",
+            "Cuboid_SDF north",
+            "cone-hill-cuboid-sdf",
+        ] {
+            assert_eq!(role(name), cuboid, "{name}");
+        }
+        assert_eq!(role("ground-colvis"), Ok(Role::Collider { visible: true }));
+        assert_eq!(role("wall-col.012"), Ok(Role::Collider { visible: false }));
+    }
+
+    #[test]
+    fn names_without_a_marker_are_visual_only() {
+        for name in ["", "Cube.001", "column", "collie", "tower-cuboid", "sdfish"] {
+            assert_eq!(role(name), Ok(Role::Visual), "{name}");
+        }
+    }
+
+    #[test]
+    fn unclear_sdf_markers_are_errors() {
+        for name in ["sdf", "cilinder-sdf", "sdf-cuboid", "cuboid-sdf-cone-sdf"] {
+            assert!(role(name).is_err(), "{name}");
+        }
+    }
+}

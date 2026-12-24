@@ -1,0 +1,189 @@
+//! The scenes, and going from one to the next.
+
+use crate::{
+    camera::{self, Pov},
+    city::{self, OnScreen, SceneLook, SceneObject, Simulation},
+    controls,
+    level::{Level, Visual},
+    physics::World as Physics,
+    render::MirroredBox,
+};
+use bevy::{
+    asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*, render::render_resource::Face,
+};
+
+enum Scene {
+    /// The city built from `TOWERS`.
+    Towers,
+    /// The contents of a GLB file. `docs/blender-naming.md` says how to make one.
+    Glb(&'static [u8]),
+}
+
+/// The Next button goes through these in order, and then starts again.
+const SCENES: [Scene; 2] = [
+    Scene::Towers,
+    Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
+];
+
+/// x, z, width, height, depth and turn of each tower.
+const TOWERS: [[f32; 6]; 8] = [
+    [0.0, 0.0, 14.0, 70.0, 14.0, 0.1],
+    [-30.0, -8.0, 12.0, 52.0, 16.0, -0.2],
+    [28.0, -6.0, 16.0, 58.0, 12.0, 0.25],
+    [-14.0, -42.0, 16.0, 84.0, 16.0, 0.0],
+    [18.0, -46.0, 12.0, 74.0, 14.0, 0.5],
+    [-52.0, -40.0, 14.0, 64.0, 14.0, 0.3],
+    [54.0, -38.0, 14.0, 78.0, 14.0, -0.15],
+    [2.0, -84.0, 18.0, 96.0, 16.0, 0.2],
+];
+/// Tints of the mirror glass.
+const TOWER_COLORS: [Color; 8] = [
+    Color::srgb(0.84, 0.87, 0.90), // silver
+    Color::srgb(0.50, 0.68, 0.92), // blue
+    Color::srgb(0.93, 0.76, 0.48), // gold
+    Color::srgb(0.44, 0.80, 0.78), // teal
+    Color::srgb(0.92, 0.62, 0.66), // rose
+    Color::srgb(0.58, 0.82, 0.58), // green
+    Color::srgb(0.72, 0.62, 0.92), // violet
+    Color::srgb(0.90, 0.62, 0.46), // copper
+];
+
+const GROUND_COLOR: Color = Color::srgb(0.50, 0.56, 0.48);
+
+pub struct ScenesPlugin;
+
+impl Plugin for ScenesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            change_scene.before(camera::fly).before(city::draw_pieces),
+        );
+    }
+}
+
+/// Loads the first scene when the game starts, and the next one when the page asks for it.
+fn change_scene(
+    mut current: Local<Option<usize>>,
+    old: Query<Entity, With<SceneObject>>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut simulation: ResMut<Simulation>,
+    mut look: ResMut<SceneLook>,
+    mut on_screen: ResMut<OnScreen>,
+    mut pov: Single<&mut Pov>,
+) {
+    let next = match *current {
+        None => 0,
+        Some(shown) if controls::take_next_scene() => (shown + 1) % SCENES.len(),
+        Some(_) => return,
+    };
+    *current = Some(next);
+
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    on_screen.0.clear();
+    **pov = Pov::default();
+
+    let mut problems = Vec::new();
+    (simulation.0, *look) = match SCENES[next] {
+        Scene::Towers => {
+            commands.spawn((
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(20000.0, 20000.0))),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    base_color: GROUND_COLOR,
+                    perceptual_roughness: 1.0,
+                    reflectance: 0.0,
+                    ..default()
+                })),
+                SceneObject,
+            ));
+            build_towers()
+        }
+        Scene::Glb(bytes) => {
+            let level = Level::from_glb(bytes).unwrap_or_else(|problem| Level {
+                problems: vec![format!("This scene can't be read: {problem}")],
+                ..default()
+            });
+            for visual in &level.visuals {
+                commands.spawn((
+                    Mesh3d(meshes.add(visual_mesh(visual))),
+                    MeshMaterial3d(materials.add(visual_material(visual))),
+                    SceneObject,
+                ));
+            }
+            info!(
+                "Scene {}: {} carvable, {} solid, {} drawn as modelled",
+                next + 1,
+                level.cuboids.len(),
+                level.solids.len(),
+                level.visuals.len(),
+            );
+            problems.clone_from(&level.problems);
+            build_level(level)
+        }
+    };
+    controls::show_problems(&problems.join("\n"));
+}
+
+fn build_towers() -> (Physics, SceneLook) {
+    let mut physics = Physics::default();
+    for [x, z, width, height, depth, turn] in TOWERS {
+        physics.add_tower(x, z, Vec3::new(width, height, depth), turn);
+    }
+    let look = SceneLook {
+        tints: TOWER_COLORS.to_vec(),
+        mirrored: Vec::new(),
+    };
+    (physics, look)
+}
+
+fn build_level(level: Level) -> (Physics, SceneLook) {
+    let mut look = SceneLook::default();
+    let mut physics = Physics::default();
+    physics.ground = false;
+    physics.solids = level.solids;
+    for cuboid in level.cuboids {
+        let shape = cuboid.shape;
+        physics.add_cuboid(shape.centre, shape.rotation, shape.size);
+        let [r, g, b] = cuboid.color.to_array();
+        look.tints.push(Color::linear_rgb(r, g, b));
+    }
+    for visual in level.visuals {
+        let Some(shape) = visual.mirrored else {
+            continue;
+        };
+        look.mirrored.push(MirroredBox {
+            centre: shape.centre.extend(0.0),
+            half_size: (shape.size * 0.5).extend(0.0),
+            rotation: Vec4::from(shape.rotation),
+            color: visual.surface.color.extend(0.0),
+        });
+    }
+    (physics, look)
+}
+
+fn visual_mesh(visual: &Visual) -> Mesh {
+    let normals: Vec<[f32; 3]> = visual.normals.iter().map(Vec3::to_array).collect();
+    let positions: Vec<[f32; 3]> = visual.positions.iter().map(Vec3::to_array).collect();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
+fn visual_material(visual: &Visual) -> StandardMaterial {
+    let surface = visual.surface;
+    let [r, g, b] = surface.color.to_array();
+    StandardMaterial {
+        base_color: Color::linear_rgb(r, g, b),
+        metallic: surface.metallic,
+        perceptual_roughness: surface.roughness,
+        double_sided: surface.double_sided,
+        cull_mode: (!surface.double_sided).then_some(Face::Back),
+        ..default()
+    }
+}

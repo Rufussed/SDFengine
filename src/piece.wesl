@@ -10,6 +10,7 @@ import bevy_pbr::prepass::io::VertexOutput;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::forward_io::VertexOutput;
 
+// The last part of the colour is 1 for mirror glass and 0 for a plain colour.
 struct MirroredBox {
     centre: vec4<f32>,
     half_size: vec4<f32>,
@@ -246,6 +247,11 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
         if enter > 0.01 && enter < min(nearest, min(far.x, min(far.y, far.z))) {
             nearest = enter;
             let normal = -sign(safe_d) * step(vec3(enter), near);
+            if other.color.a < 0.5 {
+                let direct = max(dot(rotate(other.rotation, normal), piece.sun), 0.0);
+                color = other.color.rgb * (0.45 + direct);
+                continue;
+            }
             let bounced = rotate(other.rotation, reflect(d, normal));
             let at = on_face(o + d * enter + other.half_size.xyz, normal);
             let frame = frame_coverage(at, vec2(enter * pixel));

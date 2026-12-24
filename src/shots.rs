@@ -1,8 +1,8 @@
-//! The balls you fire. What they do to towers is in `physics.rs`.
+//! The balls you fire. What they do to towers, and what stops them, is in `physics.rs`.
 
 use crate::{
     camera::{self, Pov, Tap},
-    city::{self, Simulation},
+    city::{self, SceneObject, Simulation},
     physics::Shot,
 };
 use bevy::prelude::*;
@@ -49,6 +49,7 @@ fn fire(
     mut taps: MessageReader<Tap>,
     mut commands: Commands,
     look: Res<BallLook>,
+    simulation: Res<Simulation>,
     camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
     let (camera, transform) = *camera;
@@ -56,7 +57,7 @@ fn fire(
         let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
             continue;
         };
-        let shot = Shot::new(
+        let shot = simulation.0.launch(
             transform.translation,
             *ray.direction,
             BALL_RADIUS,
@@ -67,6 +68,7 @@ fn fire(
             MeshMaterial3d(look.1.clone()),
             Transform::from_translation(shot.position()),
             Ball(shot),
+            SceneObject,
         ));
     }
 }

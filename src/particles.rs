@@ -210,6 +210,10 @@ impl Particles {
                     (point + normal * 0.5 + s.in_ball(), velocity)
                 });
             }
+            Effect::Thud { point, normal } => self.add_dust(14, 2.0, |s| {
+                let spread = s.in_ball();
+                (point + normal + spread, (spread + normal * 0.6) * 12.0)
+            }),
         }
     }
 
@@ -248,7 +252,12 @@ impl Particles {
                     p.velocity *= (1.0 - 1.6 * dt).max(0.0);
                     p.velocity.y += 0.25 * dt;
                     p.position += p.velocity * dt;
-                    p.position.y = p.position.y.max(p.size * 0.3);
+                    let bottom = p.position - Vec3::Y * p.size * 0.3;
+                    if world.ground {
+                        p.position.y = p.position.y.max(p.size * 0.3);
+                    } else if let Some((depth, normal)) = world.surface_at(bottom) {
+                        p.position += normal * depth;
+                    }
                     p.size += *growth * dt;
                 }
             }

@@ -28,7 +28,8 @@ impl Plugin for PieceRenderPlugin {
 /// How many towers and fragments can show up in reflections, biggest first.
 pub const MAX_MIRRORED: usize = 24;
 
-/// A plain box, as seen in the mirrors of other pieces. Holes are left out.
+/// A plain box, as seen in the mirrors of other pieces. Holes are left out. The last part of the
+/// colour is 1 for mirror glass and 0 for a plain colour.
 #[derive(Clone, Copy, Default, ShaderType)]
 pub struct MirroredBox {
     pub centre: Vec4,

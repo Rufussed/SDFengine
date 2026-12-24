@@ -4,12 +4,16 @@ mod camera;
 mod city;
 mod controls;
 mod effects;
+mod level;
+mod names;
 mod particles;
 mod physics;
 mod piece;
 mod render;
+mod scenes;
 mod shots;
 mod sky;
+mod solid;
 
 use bevy::{
     asset::AssetMetaCheck,
@@ -54,6 +58,7 @@ fn main() {
             render::PieceRenderPlugin,
             camera::CameraPlugin,
             city::CityPlugin,
+            scenes::ScenesPlugin,
             shots::ShotsPlugin,
             effects::EffectsPlugin,
         ))

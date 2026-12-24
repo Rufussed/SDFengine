@@ -2,9 +2,8 @@
 
 use crate::{
     camera::Pov,
-    city::{self, Simulation, tower_color},
+    city::{self, SceneLook, Simulation},
     particles::{Particles, Vertices},
-    physics::Effect,
     sky::{SkyImage, sun_direction},
 };
 use bevy::{
@@ -98,6 +97,7 @@ fn spawn_cloud(
 fn update_cloud(
     mut particles: Local<Particles>,
     mut simulation: ResMut<Simulation>,
+    look: Res<SceneLook>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     cloud: Single<(Entity, &mut Visibility), With<ParticleCloud>>,
@@ -105,10 +105,8 @@ fn update_cloud(
     time: Res<Time>,
 ) {
     for effect in std::mem::take(&mut simulation.0.effects) {
-        let (Effect::Glass { tower, .. }
-        | Effect::Crack { tower, .. }
-        | Effect::Slam { tower, .. }) = effect;
-        particles.burst(&effect, tower_color(tower).to_linear().to_vec3());
+        let glass = look.glass_tint(effect.tower().unwrap_or(0));
+        particles.burst(&effect, glass.to_linear().to_vec3());
     }
     // Capped so that particles don't jump after a slow frame.
     particles.step(time.delta_secs().min(0.05), &simulation.0);

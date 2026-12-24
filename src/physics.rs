@@ -1,9 +1,9 @@
 //! Rigid bodies whose colliders are the carved grids themselves.
 //!
-//! Contacts come from testing each piece's surface points against the ground plane and against the
-//! other pieces' distance grids. A sequential impulse solver then resolves them.
+//! Contacts come from testing each piece's surface points against the ground plane, the indestructible
+//! solids and the other pieces' distance grids. A sequential impulse solver then resolves them.
 
-use crate::piece::Piece;
+use crate::{piece::Piece, solid::Solid};
 use bevy::math::{Mat3, Quat, Vec3};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
@@ -14,7 +14,7 @@ const SLOP: f32 = 0.02;
 /// Fraction of the remaining overlap pushed out each step, and the fastest it may push.
 const PUSH_OUT: f32 = 0.15;
 const MAX_PUSH_SPEED: f32 = 3.0;
-/// Ground contacts are created this far ahead of touching.
+/// Contacts with the ground and with solids are created this far ahead of touching.
 const GROUND_MARGIN: f32 = 0.1;
 /// Approach speed that knocks a sleeping body awake.
 const WAKE_SPEED: f32 = 1.0;
@@ -33,6 +33,8 @@ const CRACK_PAUSE: f32 = 0.3;
 /// only the hardest hits in a step count.
 const MAX_BODIES: usize = 40;
 const MAX_CRACKS_PER_STEP: usize = 2;
+/// Bodies that fall off the edge of the level are removed below this height.
+const ABYSS: f32 = -300.0;
 /// Hits faster than this raise dust.
 const DUST_SPEED: f32 = 4.0;
 const SLEEP_SPEED: f32 = 0.12;
@@ -184,6 +186,8 @@ pub struct Shot {
     pub travelled: f32,
     /// Bodies this shot has already cut, so each gets a single cylinder.
     cut: Vec<u32>,
+    /// Which way the solid faces that ends this shot's flight, if one is in the way.
+    stopped_by: Option<Vec3>,
 }
 
 impl Shot {
@@ -195,6 +199,7 @@ impl Shot {
             range,
             travelled: 0.0,
             cut: Vec::new(),
+            stopped_by: None,
         }
     }
 
@@ -234,6 +239,20 @@ pub enum Effect {
         normal: Vec3,
         speed: f32,
     },
+    /// The ball shattered against something indestructible.
+    Thud { point: Vec3, normal: Vec3 },
+}
+
+impl Effect {
+    /// The tower whose glass is flying about, if any is.
+    pub fn tower(&self) -> Option<u32> {
+        match *self {
+            Self::Glass { tower, .. } | Self::Crack { tower, .. } | Self::Slam { tower, .. } => {
+                Some(tower)
+            }
+            Self::Thud { .. } => None,
+        }
+    }
 }
 
 /// Where and how a body is about to crack.
@@ -246,8 +265,9 @@ struct Crack {
 
 struct Contact {
     a: usize,
-    /// `None` is the ground.
+    /// `None` is something that can't move: the ground, or the solid in `solid`.
     b: Option<usize>,
+    solid: Option<usize>,
     point: Vec3,
     /// Points from b towards a.
     normal: Vec3,
@@ -266,12 +286,27 @@ struct Row {
     target_speed: f32,
 }
 
-#[derive(Default)]
 pub struct World {
     pub bodies: Vec<Body>,
+    /// Indestructible things that never move.
+    pub solids: Vec<Solid>,
+    /// Whether there is endless ground at height zero.
+    pub ground: bool,
     /// What happened since this list was last emptied.
     pub effects: Vec<Effect>,
     next_id: u32,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self {
+            bodies: Vec::new(),
+            solids: Vec::new(),
+            ground: true,
+            effects: Vec::new(),
+            next_id: 0,
+        }
+    }
 }
 
 impl World {
@@ -279,16 +314,25 @@ impl World {
     pub fn add_tower(&mut self, x: f32, z: f32, size: Vec3, turn: f32) {
         let piece = Piece::cuboid(size);
         let position = Vec3::new(x, piece.size().y * 0.5, z);
+        self.place(piece, position, Quat::from_rotation_y(turn), true);
+    }
+
+    /// Adds a solid box with its middle at `centre`. It falls if nothing holds it up.
+    pub fn add_cuboid(&mut self, centre: Vec3, rotation: Quat, size: Vec3) {
+        self.place(Piece::cuboid(size), centre, rotation, false);
+    }
+
+    fn place(&mut self, piece: Piece, position: Vec3, rotation: Quat, asleep: bool) {
         self.add(Body {
             id: 0,
             version: 0,
             tower: self.next_id,
             piece,
             position,
-            rotation: Quat::from_rotation_y(turn),
+            rotation,
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
-            asleep: true,
+            asleep,
             still_for: 0.0,
             last_spin: 0.0,
             crack_pause: 0.0,
@@ -311,16 +355,40 @@ impl World {
                     centre += body.rotation * away * (radius - distance);
                 }
             }
-            centre.y = centre.y.max(radius);
+            for solid in &self.solids {
+                let (distance, away) = solid.surface(centre);
+                if distance < radius {
+                    centre += away * (radius - distance);
+                }
+            }
+            if self.ground {
+                centre.y = centre.y.max(radius);
+            }
         }
         centre
+    }
+
+    /// Prepares a shot. Solids never move, so where one stops the shot is known from the start.
+    pub fn launch(&self, origin: Vec3, dir: Vec3, radius: f32, range: f32) -> Shot {
+        let mut shot = Shot::new(origin, dir, radius, range);
+        for solid in &self.solids {
+            if let Some((distance, normal)) = solid.stops_ball(origin, dir, radius)
+                && distance < shot.range
+            {
+                shot.range = distance;
+                shot.stopped_by = Some(normal);
+            }
+        }
+        shot
     }
 
     /// Moves a shot forward, cutting one cylinder out of each body it reaches.
     pub fn advance_shot(&mut self, shot: &mut Shot, distance: f32) {
         let start = shot.position();
         let distance = distance.min(shot.range - shot.travelled);
-        let remaining = shot.range - shot.travelled;
+        // A ball that is stopped still clears what is between it and the solid.
+        let reach = shot.stopped_by.map_or(0.0, |_| shot.radius);
+        let remaining = shot.range - shot.travelled + reach;
         let mut i = 0;
         while i < self.bodies.len() {
             let body = &self.bodies[i];
@@ -341,6 +409,27 @@ impl World {
             }
         }
         shot.travelled += distance;
+        if let Some(normal) = shot.stopped_by
+            && shot.finished()
+        {
+            self.effects.push(Effect::Thud {
+                point: shot.position() - normal * shot.radius,
+                normal,
+            });
+        }
+    }
+
+    /// Whether the bottom of a body is on the ground or on top of a solid.
+    fn is_grounded(&self, body: &Body) -> bool {
+        const NEAR: f32 = 0.5;
+        (self.ground && body.bounds().0.y < NEAR)
+            || body.piece.shell.iter().any(|&p| {
+                let p = body.to_world(p);
+                self.solids.iter().any(|solid| {
+                    let (distance, normal) = solid.surface(p);
+                    distance < NEAR && normal.y > 0.7
+                })
+            })
     }
 
     /// Cuts a cylinder out of one body and breaks it up if that severed it. The ids of the
@@ -361,7 +450,7 @@ impl World {
 
         let mut old = self.bodies.swap_remove(index);
         let upright = (old.rotation * Vec3::Y).y > 0.98 && old.spin.length() < 0.05;
-        let grounded = old.bounds().0.y < 0.5;
+        let grounded = self.is_grounded(&old);
         if upright
             && grounded
             && let Some(point) = old.piece.snap_weak_layer()
@@ -424,8 +513,14 @@ impl World {
 
     /// If a point is inside something solid: how deep, and the way out. Includes the ground.
     pub fn surface_at(&self, point: Vec3) -> Option<(f32, Vec3)> {
-        if point.y < 0.0 {
+        if self.ground && point.y < 0.0 {
             return Some((-point.y, Vec3::Y));
+        }
+        for solid in &self.solids {
+            let (distance, normal) = solid.surface(point);
+            if distance < 0.0 {
+                return Some((-distance, normal));
+            }
         }
         self.bodies.iter().find_map(|body| {
             let (depth, normal) = body.piece.penetration(body.to_local(point))?;
@@ -436,8 +531,8 @@ impl World {
     /// Finds the bodies that are being hit hard enough to crack, hardest hits first.
     fn find_cracks(&self, contacts: &[Contact]) -> Vec<Crack> {
         let mut cracks: Vec<Crack> = Vec::new();
-        // Contacts between the same two bodies are next to each other in the list.
-        for hits in contacts.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b)) {
+        // Contacts between the same two things are next to each other in the list.
+        for hits in contacts.chunk_by(|x, y| (x.a, x.b, x.solid) == (y.a, y.b, y.solid)) {
             let hits: Vec<(&Contact, f32)> = hits
                 .iter()
                 .map(|c| (c, self.closing_speed(c)))
@@ -469,6 +564,7 @@ impl World {
     }
 
     pub fn step(&mut self, dt: f32) {
+        self.bodies.retain(|body| body.position.y > ABYSS);
         for body in self.bodies.iter_mut().filter(|b| !b.asleep) {
             body.velocity += GRAVITY * dt;
             body.crack_pause = (body.crack_pause - dt).max(0.0);
@@ -558,18 +654,27 @@ impl World {
         let mut found = Vec::new();
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
         for (a, body) in self.bodies.iter().enumerate() {
-            if !body.asleep && bounds[a].0.y < GROUND_MARGIN {
+            if self.ground && !body.asleep && bounds[a].0.y < GROUND_MARGIN {
                 found.extend(body.piece.shell.iter().filter_map(|&p| {
                     let point = body.to_world(p);
                     (point.y < GROUND_MARGIN).then_some(Contact {
                         a,
                         b: None,
+                        solid: None,
                         point,
                         normal: Vec3::Y,
                         depth: -point.y,
                     })
                 }));
                 keep_representative(&mut found, &mut contacts);
+            }
+            for (s, solid) in self.solids.iter().enumerate() {
+                let apart = (bounds[a].0 - GROUND_MARGIN).cmpgt(solid.max).any()
+                    || (bounds[a].1 + GROUND_MARGIN).cmplt(solid.min).any();
+                if !body.asleep && !apart {
+                    self.against_solid(a, s, &mut found);
+                    keep_representative(&mut found, &mut contacts);
+                }
             }
             for (b, other) in self.bodies.iter().enumerate().skip(a + 1) {
                 let apart =
@@ -585,6 +690,29 @@ impl World {
         contacts
     }
 
+    /// Tests body `a` and solid `s` against each other's surface points.
+    fn against_solid(&self, a: usize, s: usize, found: &mut Vec<Contact>) {
+        let (body, solid) = (&self.bodies[a], &self.solids[s]);
+        let contact = |point, normal, depth| Contact {
+            a,
+            b: None,
+            solid: Some(s),
+            point,
+            normal,
+            depth,
+        };
+        found.extend(body.piece.shell.iter().filter_map(|&p| {
+            let point = body.to_world(p);
+            let (distance, normal) = solid.surface(point);
+            (distance < GROUND_MARGIN).then(|| contact(point, normal, -distance))
+        }));
+        found.extend(solid.points.iter().filter_map(|&point| {
+            let (depth, out) = body.piece.penetration(body.to_local(point))?;
+            // The way out of the body, so the body has to go the other way.
+            Some(contact(point, body.rotation * -out, depth))
+        }));
+    }
+
     /// Tests the surface points of `a` against the solid of `b`.
     fn shell_against(&self, a: usize, b: usize, found: &mut Vec<Contact>) {
         let (body, other) = (&self.bodies[a], &self.bodies[b]);
@@ -595,6 +723,7 @@ impl World {
             Some(Contact {
                 a,
                 b: Some(b),
+                solid: None,
                 point: body.to_world(p),
                 normal: other.rotation * normal,
                 depth,
@@ -720,6 +849,7 @@ fn keep_representative(found: &mut Vec<Contact>, kept: &mut Vec<Contact>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::solid::tests::box_triangles;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -730,7 +860,7 @@ mod tests {
     }
 
     fn shoot(world: &mut World, origin: Vec3, dir: Vec3) {
-        let mut shot = Shot::new(origin, dir, 3.0, 1000.0);
+        let mut shot = world.launch(origin, dir, 3.0, 1000.0);
         while !shot.finished() {
             world.advance_shot(&mut shot, 5.0);
         }
@@ -883,5 +1013,102 @@ mod tests {
         let neighbour = world.bodies.iter().find(|b| b.id == 1).unwrap();
         let lean = (neighbour.rotation * Vec3::Y).y;
         assert!(lean < 0.9, "still upright: {lean}");
+    }
+
+    /// A level without endless ground, but with a 100 m square floor and a solid block on it.
+    fn solid_world() -> World {
+        let block = |lo, hi| Solid::from_triangles(&box_triangles(lo, hi)).unwrap();
+        World {
+            ground: false,
+            solids: vec![
+                block(Vec3::new(-50.0, -4.0, -50.0), Vec3::new(50.0, 0.0, 50.0)),
+                block(Vec3::new(-30.0, 0.0, -8.0), Vec3::new(-14.0, 20.0, 8.0)),
+            ],
+            ..World::default()
+        }
+    }
+
+    #[test]
+    fn cuboids_fall_onto_solids_and_come_to_rest() {
+        let mut world = solid_world();
+        world.add_cuboid(
+            Vec3::new(20.0, 31.0, 0.0),
+            Quat::IDENTITY,
+            Vec3::new(12.0, 60.0, 12.0),
+        );
+        world.add_cuboid(
+            Vec3::new(-22.0, 27.0, 0.0),
+            Quat::IDENTITY,
+            Vec3::splat(12.0),
+        );
+        world.add_cuboid(Vec3::new(80.0, 5.0, 0.0), Quat::IDENTITY, Vec3::splat(8.0));
+        run(&mut world, 12.0);
+        assert_eq!(
+            world.bodies.len(),
+            2,
+            "the one beside the floor should be gone"
+        );
+        let mut bottoms: Vec<f32> = world.bodies.iter().map(|b| b.bounds().0.y).collect();
+        bottoms.sort_by(f32::total_cmp);
+        assert!(
+            bottoms[0].abs() < 0.1 && (bottoms[1] - 20.0).abs() < 0.1,
+            "{bottoms:?}"
+        );
+        assert!(world.bodies.iter().all(|b| b.asleep));
+    }
+
+    #[test]
+    fn a_tower_cut_on_a_solid_floor_topples_against_the_block() {
+        let mut world = solid_world();
+        world.add_cuboid(
+            Vec3::new(0.0, 30.0, 0.0),
+            Quat::IDENTITY,
+            Vec3::new(12.0, 60.0, 12.0),
+        );
+        run(&mut world, 2.0);
+        for x in [-6.0, -1.5, 2.5] {
+            shoot(&mut world, Vec3::new(x, 15.0, 40.0), Vec3::NEG_Z);
+        }
+        run(&mut world, 25.0);
+        assert!(top(&world) < 45.0, "top {}", top(&world));
+        for body in &world.bodies {
+            let depth = body.piece.shell.iter().map(|&p| {
+                let p = body.to_world(p);
+                world
+                    .solids
+                    .iter()
+                    .map(|s| -s.surface(p).0)
+                    .fold(f32::MIN, f32::max)
+            });
+            let depth = depth.fold(f32::MIN, f32::max);
+            assert!(depth < 0.5, "sank {depth} m into a solid");
+        }
+    }
+
+    #[test]
+    fn solids_stop_balls_and_the_camera() {
+        let mut world = solid_world();
+        world.add_cuboid(
+            Vec3::new(-40.0, 10.0, 0.0),
+            Quat::IDENTITY,
+            Vec3::new(8.0, 20.0, 8.0),
+        );
+        let before = world.bodies[0].piece.mass;
+        let mut shot = world.launch(Vec3::new(10.0, 10.0, 0.0), Vec3::NEG_X, 3.0, 1000.0);
+        while !shot.finished() {
+            world.advance_shot(&mut shot, 5.0);
+        }
+        assert_eq!(shot.position(), Vec3::new(-11.0, 10.0, 0.0));
+        assert_eq!(world.bodies[0].piece.mass, before, "it is behind the block");
+        let thuds = world
+            .effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Thud { .. }));
+        assert_eq!(thuds.count(), 1);
+        let camera = world.push_out(Vec3::new(-13.5, 0.5, 0.0), 1.5);
+        assert!(
+            camera.distance(Vec3::new(-12.5, 1.5, 0.0)) < 1e-4,
+            "{camera}"
+        );
     }
 }

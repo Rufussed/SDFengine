@@ -1,0 +1,391 @@
+//! Reads a level out of a GLB file: which objects are carvable, which are colliders, and what they
+//! look like. The names decide, as described in `names.rs`. Nothing here depends on the renderer.
+
+use crate::{
+    names::{Role, Shape, role},
+    solid::Solid,
+};
+use bevy::math::{Mat3, Mat4, Quat, Vec3};
+
+/// Longest side of a carvable cuboid, in metres. Phones can't be relied on to hold a bigger grid.
+const MAX_CUBOID: f32 = 127.0;
+/// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
+const VOLUME_TOLERANCE: f32 = 0.1;
+
+/// Everything in a level, in world space and in metres.
+#[derive(Default)]
+pub struct Level {
+    pub cuboids: Vec<Cuboid>,
+    pub solids: Vec<Solid>,
+    pub visuals: Vec<Visual>,
+    /// Objects that couldn't be used as their names ask, and why.
+    pub problems: Vec<String>,
+}
+
+/// A carvable box.
+pub struct Cuboid {
+    pub shape: BoxShape,
+    /// Linear red, green and blue.
+    pub color: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BoxShape {
+    pub centre: Vec3,
+    pub size: Vec3,
+    pub rotation: Quat,
+}
+
+/// A mesh that is drawn as it was modelled.
+pub struct Visual {
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub surface: Surface,
+    /// Set if the mesh is a plain box that belongs in the reflections on the glass.
+    pub mirrored: Option<BoxShape>,
+}
+
+/// The parts of a Blender material that are used.
+#[derive(Clone, Copy)]
+pub struct Surface {
+    /// Linear red, green and blue.
+    pub color: Vec3,
+    pub metallic: f32,
+    pub roughness: f32,
+    pub double_sided: bool,
+}
+
+/// The triangles of one mesh that share a material. Every three corners make a triangle.
+struct Part {
+    positions: Vec<Vec3>,
+    normals: Vec<Vec3>,
+    surface: Surface,
+}
+
+impl Level {
+    /// Reads the contents of a GLB file. Fails only if the file itself is unusable.
+    pub fn from_glb(bytes: &[u8]) -> Result<Self, String> {
+        let gltf::Gltf { document, blob } =
+            gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
+        let blob = blob.ok_or("the file has no data in it. Export it as GLB")?;
+        let scene = document
+            .default_scene()
+            .or_else(|| document.scenes().next())
+            .ok_or("the file has no scene")?;
+        let mut level = Self::default();
+        for node in scene.nodes() {
+            level.add_node(&node, Mat4::IDENTITY, &blob);
+        }
+        Ok(level)
+    }
+
+    /// Adds an object and everything parented to it.
+    fn add_node(&mut self, node: &gltf::Node, parent: Mat4, blob: &[u8]) {
+        let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        if let Some(mesh) = node.mesh() {
+            let name = node.name().unwrap_or("an object without a name");
+            if mesh.primitives().any(|p| {
+                p.material()
+                    .pbr_metallic_roughness()
+                    .base_color_texture()
+                    .is_some()
+            }) {
+                self.report(
+                    name,
+                    "uses an image texture, but only plain colours work so far",
+                );
+            }
+            self.add_object(name, matrix, read_parts(&mesh, blob));
+        }
+        for child in node.children() {
+            self.add_node(&child, matrix, blob);
+        }
+    }
+
+    fn report(&mut self, name: &str, problem: &str) {
+        self.problems.push(format!("{name} {problem}"));
+    }
+
+    fn add_object(&mut self, name: &str, matrix: Mat4, parts: Vec<Part>) {
+        let Some(surface) = parts.first().map(|part| part.surface) else {
+            return self.report(name, "has no faces");
+        };
+        let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
+        let shape = measure_box(&local, matrix);
+
+        // Anything that can't be carved as asked becomes a visible collider, so it's still there.
+        let instead = Role::Collider { visible: true };
+        let role = match role(name) {
+            Ok(Role::Carvable(Shape::Cuboid)) => match &shape {
+                Ok(shape) if shape.size.max_element() > MAX_CUBOID => {
+                    self.report(name, "can't be carved, because it is longer than 127 m");
+                    instead
+                }
+                Ok(shape) => {
+                    return self.cuboids.push(Cuboid {
+                        shape: *shape,
+                        color: surface.color,
+                    });
+                }
+                Err(problem) => {
+                    self.report(name, &format!("can't be carved, because it {problem}"));
+                    instead
+                }
+            },
+            Ok(Role::Carvable(other)) => {
+                let shape = format!("{other:?}").to_lowercase();
+                self.report(
+                    name,
+                    &format!("can't be carved yet: no {shape} support so far"),
+                );
+                instead
+            }
+            Ok(role) => role,
+            Err(problem) => {
+                self.report(name, &problem);
+                instead
+            }
+        };
+
+        if let Role::Collider { .. } = role {
+            match Solid::from_triangles(&triangles(&local, matrix)) {
+                Ok(solid) => self.solids.push(solid),
+                Err(problem) => self.report(name, &format!("can't be solid: it {problem}")),
+            }
+        }
+        if role != (Role::Collider { visible: false }) {
+            let mirrored = shape.ok().filter(|_| parts.len() == 1);
+            for part in parts {
+                self.visuals.push(place(part, matrix, mirrored));
+            }
+        }
+    }
+}
+
+/// Unpacks the triangles of a mesh.
+fn read_parts(mesh: &gltf::Mesh, blob: &[u8]) -> Vec<Part> {
+    mesh.primitives()
+        .filter(|p| p.mode() == gltf::mesh::Mode::Triangles)
+        .filter_map(|primitive| {
+            // A GLB keeps all its data in one buffer.
+            let reader = primitive.reader(|buffer| (buffer.index() == 0).then_some(blob));
+            let corners: Vec<Vec3> = reader.read_positions()?.map(Vec3::from).collect();
+            let order: Vec<usize> = match reader.read_indices() {
+                Some(indices) => indices.into_u32().map(|i| i as usize).collect(),
+                None => (0..corners.len()).collect(),
+            };
+            let pick = |from: &[Vec3]| -> Option<Vec<Vec3>> {
+                order.iter().map(|&i| from.get(i).copied()).collect()
+            };
+            let mut positions = pick(&corners)?;
+            positions.truncate(positions.len() / 3 * 3);
+            let normals = reader
+                .read_normals()
+                .and_then(|normals| pick(&normals.map(Vec3::from).collect::<Vec<_>>()))
+                .unwrap_or_else(|| flat_normals(&positions));
+            let material = primitive.material();
+            let look = material.pbr_metallic_roughness();
+            let [r, g, b, _] = look.base_color_factor();
+            (!positions.is_empty()).then(|| Part {
+                normals: normals[..positions.len()].to_vec(),
+                positions,
+                surface: Surface {
+                    color: Vec3::new(r, g, b),
+                    metallic: look.metallic_factor(),
+                    roughness: look.roughness_factor(),
+                    double_sided: material.double_sided(),
+                },
+            })
+        })
+        .collect()
+}
+
+fn flat_normals(positions: &[Vec3]) -> Vec<Vec3> {
+    positions
+        .chunks_exact(3)
+        .flat_map(|t| [(t[1] - t[0]).cross(t[2] - t[0]).normalize_or(Vec3::Y); 3])
+        .collect()
+}
+
+/// The triangles in world space. Mirroring an object turns them inside out, so that is undone.
+fn triangles(local: &[Vec3], matrix: Mat4) -> Vec<[Vec3; 3]> {
+    let mirrored = matrix.determinant() < 0.0;
+    local
+        .chunks_exact(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|p| matrix.transform_point3(p));
+            if mirrored { [a, c, b] } else { [a, b, c] }
+        })
+        .collect()
+}
+
+/// Moves a part to where its object stands.
+fn place(part: Part, matrix: Mat4, mirrored: Option<BoxShape>) -> Visual {
+    let turn = Mat3::from_mat4(matrix).inverse().transpose();
+    let mut normals: Vec<Vec3> = part
+        .normals
+        .iter()
+        .map(|&n| (turn * n).normalize_or(Vec3::Y))
+        .collect();
+    if matrix.determinant() < 0.0 {
+        // The corners swap places in `triangles`, and their normals have to follow.
+        for corners in normals.chunks_exact_mut(3) {
+            corners.swap(1, 2);
+        }
+    }
+    Visual {
+        positions: triangles(&part.positions, matrix).concat(),
+        normals,
+        surface: part.surface,
+        mirrored,
+    }
+}
+
+/// Works out the box that a mesh fills, or why it isn't one.
+fn measure_box(local: &[Vec3], matrix: Mat4) -> Result<BoxShape, &'static str> {
+    let Some(&first) = local.first() else {
+        return Err("has no faces");
+    };
+    let (min, max) = local
+        .iter()
+        .fold((first, first), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+    let axes = Mat3::from_mat4(matrix);
+    let [x, y, z] = [axes.x_axis, axes.y_axis, axes.z_axis].map(|a| a.normalize_or_zero());
+    if [x.dot(y), y.dot(z), z.dot(x)]
+        .iter()
+        .any(|d| d.abs() > 1e-3)
+    {
+        return Err("is skewed by the uneven scale of its parent");
+    }
+    let scale = Vec3::new(
+        axes.x_axis.length(),
+        axes.y_axis.length(),
+        axes.z_axis.length(),
+    );
+
+    let whole = (max - min).element_product();
+    let filled: f32 = local
+        .chunks_exact(3)
+        .map(|t| (t[0] - min).dot((t[1] - min).cross(t[2] - min)) / 6.0)
+        .sum();
+    if whole * scale.element_product() < 1e-6
+        || (filled.abs() / whole - 1.0).abs() > VOLUME_TOLERANCE
+    {
+        return Err("isn't a plain box, or its rotation was applied");
+    }
+    // A box looks the same mirrored, but a rotation can't mirror.
+    let x = if x.cross(y).dot(z) < 0.0 { -x } else { x };
+    Ok(BoxShape {
+        centre: matrix.transform_point3((min + max) * 0.5),
+        size: (max - min) * scale,
+        rotation: Quat::from_mat3(&Mat3::from_cols(x, y, z)).normalize(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::solid::tests::box_triangles;
+
+    fn unit_box() -> Vec<Vec3> {
+        box_triangles(Vec3::ZERO, Vec3::ONE).concat()
+    }
+
+    fn part(positions: Vec<Vec3>) -> Part {
+        Part {
+            normals: flat_normals(&positions),
+            positions,
+            surface: Surface {
+                color: Vec3::ONE,
+                metallic: 0.0,
+                roughness: 0.5,
+                double_sided: false,
+            },
+        }
+    }
+
+    /// Adds one object and returns how many cuboids, solids, visuals and problems that made.
+    fn counts(name: &str, matrix: Mat4, positions: Vec<Vec3>) -> [usize; 4] {
+        let mut level = Level::default();
+        level.add_object(name, matrix, vec![part(positions)]);
+        [
+            level.cuboids.len(),
+            level.solids.len(),
+            level.visuals.len(),
+            level.problems.len(),
+        ]
+    }
+
+    #[test]
+    fn the_name_decides_what_an_object_becomes() {
+        let made = |name| counts(name, Mat4::IDENTITY, unit_box());
+        assert_eq!(made("tree"), [0, 0, 1, 0]);
+        assert_eq!(made("tree-col"), [0, 1, 0, 0]);
+        assert_eq!(made("tree-colvis"), [0, 1, 1, 0]);
+        assert_eq!(made("tower-cuboid-sdf"), [1, 0, 0, 0]);
+        // These can't be carved, but they are still there, and they are reported.
+        assert_eq!(made("hill-cone-sdf"), [0, 1, 1, 1]);
+        assert_eq!(made("hill-coone-sdf"), [0, 1, 1, 1]);
+    }
+
+    #[test]
+    fn boxes_are_measured_whatever_moves_turns_mirrors_or_scales_them() {
+        let turn = Quat::from_rotation_y(0.4);
+        for mirror in [1.0, -1.0] {
+            let scale = Vec3::new(4.0 * mirror, 30.0, 6.0);
+            let matrix = Mat4::from_scale_rotation_translation(scale, turn, Vec3::X * 9.0);
+            let shape = measure_box(&unit_box(), matrix).unwrap();
+            assert!(shape.size.distance(Vec3::new(4.0, 30.0, 6.0)) < 1e-4);
+            let centre = Vec3::X * 9.0 + turn * (scale * 0.5);
+            assert!(shape.centre.distance(centre) < 1e-4);
+            // Every corner of the mesh is a corner of the box.
+            for p in unit_box() {
+                let p = matrix.transform_point3(p) - shape.centre;
+                let corner = (shape.rotation.inverse() * p).abs();
+                assert!(corner.distance(shape.size * 0.5) < 1e-3, "{corner}");
+            }
+            assert_eq!(counts("wall-colvis", matrix, unit_box()), [0, 1, 1, 0]);
+        }
+    }
+
+    #[test]
+    fn shapes_that_are_not_boxes_are_refused() {
+        let turned: Vec<Vec3> = unit_box()
+            .iter()
+            .map(|&p| Quat::from_rotation_y(0.5) * p)
+            .collect();
+        assert_eq!(counts("cuboid-sdf", Mat4::IDENTITY, turned), [0, 1, 1, 1]);
+        let skewed = Mat4::from_scale(Vec3::new(1.0, 5.0, 1.0)) * Mat4::from_rotation_x(0.5);
+        assert!(measure_box(&unit_box(), skewed).is_err());
+        let long = Mat4::from_scale(Vec3::new(1.0, 200.0, 1.0));
+        assert_eq!(counts("cuboid-sdf", long, unit_box()), [0, 1, 1, 1]);
+    }
+
+    #[test]
+    fn the_sample_scene_has_ground_a_block_and_a_tower() {
+        let glb = include_bytes!("../assets/scenes/scene2.glb");
+        let level = Level::from_glb(glb).unwrap();
+        assert_eq!(level.problems, Vec::<String>::new());
+        assert_eq!((level.solids.len(), level.visuals.len()), (2, 2));
+        let [tower] = &level.cuboids[..] else {
+            panic!("{} cuboids", level.cuboids.len());
+        };
+        assert!(tower.shape.size.distance(Vec3::new(14.0, 56.0, 14.0)) < 1e-3);
+        assert!(tower.shape.centre.distance(Vec3::new(14.0, 28.0, 0.0)) < 1e-3);
+        assert!(tower.color.y > 10.0 * tower.color.x, "it should be green");
+        // Only the block belongs in the reflections, which have ground of their own.
+        assert_eq!(
+            level
+                .visuals
+                .iter()
+                .filter(|v| v.mirrored.is_some())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_broken_file_is_an_error() {
+        assert!(Level::from_glb(b"not a glb").is_err());
+    }
+}
