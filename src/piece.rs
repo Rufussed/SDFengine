@@ -12,7 +12,7 @@ pub const CELL: f32 = 0.5;
 /// Distances are only tracked this close to a hole. Uncut material holds `-BAND`.
 pub const BAND: f32 = 4.0;
 /// Severed bits smaller than this many cubic metres are discarded as dust.
-const MIN_VOLUME: f32 = 8.0;
+pub const MIN_VOLUME: f32 = 8.0;
 /// Strength of a tower, as the height in metres of a column that would crush its own base.
 pub const MAX_LOAD: f32 = 350.0;
 /// Collision points are spread out at one per block of this many nodes per side.
@@ -58,6 +58,14 @@ pub struct Piece {
     pub inv_inertia: Mat3,
     /// Points on the surface used to detect contacts, relative to the centre of mass.
     pub shell: Vec<Vec3>,
+}
+
+/// What is left of a piece that broke up.
+pub struct Split {
+    /// Each comes with the position of its centre of mass, relative to the old piece's.
+    pub chunks: Vec<(Piece, Vec3)>,
+    /// The middle and the volume of the bits too small to keep.
+    pub crumbs: Vec<(Vec3, f32)>,
 }
 
 impl Piece {
@@ -396,7 +404,7 @@ impl Piece {
         Some((Vec3::new(centre.x, height, centre.y), towards))
     }
 
-    /// Breaks the piece in two along a slightly jagged plane. Results are as for [`Self::split`].
+    /// Breaks the piece in two along a slightly jagged plane. Results are as for [`Split::chunks`].
     pub fn crack(self, point: Vec3, normal: Vec3) -> Vec<(Piece, Vec3)> {
         let (across, along) = normal.any_orthonormal_pair();
         let side = |p: Vec3| {
@@ -418,14 +426,14 @@ impl Piece {
             *one = one.max(d);
             *two = two.max(-d);
         }
-        let mut chunks = piece.split();
-        chunks.extend(other.split());
+        let mut chunks = piece.split(MIN_VOLUME).chunks;
+        chunks.extend(other.split(MIN_VOLUME).chunks);
         chunks
     }
 
-    /// Breaks the piece into its connected chunks. Each comes with the position of its centre of
-    /// mass, relative to this piece's old one. Dust is dropped, so the result can be empty.
-    pub fn split(self) -> Vec<(Piece, Vec3)> {
+    /// Breaks the piece into its connected chunks. Those of less than `least` cubic metres become
+    /// crumbs, so there can be no chunks at all.
+    pub fn split(self, least: f32) -> Split {
         const EMPTY: u32 = u32::MAX;
         struct Chunk {
             label: u32,
@@ -493,9 +501,20 @@ impl Piece {
             }
         }
 
-        chunks
+        // The labels that were merged into others are left with nothing.
+        let (whole, crumbs): (Vec<_>, Vec<_>) = chunks
             .iter()
-            .filter(|chunk| chunk.volume >= MIN_VOLUME)
+            .filter(|chunk| chunk.volume > 0.0)
+            .partition(|chunk| chunk.volume >= least);
+        let crumbs = crumbs
+            .into_iter()
+            .map(|crumb| {
+                let middle = (self.position(crumb.lo) + self.position(crumb.hi)) * 0.5;
+                (middle, crumb.volume)
+            })
+            .collect();
+        let chunks = whole
+            .into_iter()
             .map(|chunk| {
                 // Keep one layer of empty nodes around the chunk, for the surface to sit in.
                 let lo = chunk.lo.saturating_sub(UVec3::ONE);
@@ -527,7 +546,8 @@ impl Piece {
                 let com = piece.recentre();
                 (piece, com)
             })
-            .collect()
+            .collect();
+        Split { chunks, crumbs }
     }
 
     /// Smooths out the jump in distance left around nodes whose chunk was deleted, working outwards
@@ -618,7 +638,10 @@ impl Piece {
             from_middle * from_middle.y,
             from_middle * from_middle.z,
         );
-        let spread = spread - shift * mass;
+        // Each node stands for a cube, not a point. Otherwise a splinter that is a single row of nodes
+        // would not resist being spun at all.
+        let cube = Mat3::from_diagonal(Vec3::splat(CELL * CELL / 12.0));
+        let spread = spread - shift * mass + cube * mass;
         let trace = spread.x_axis.x + spread.y_axis.y + spread.z_axis.z;
         let inertia = Mat3::from_diagonal(Vec3::splat(trace)) - spread;
         self.inv_inertia = inertia.inverse();
@@ -720,6 +743,23 @@ mod tests {
     }
 
     #[test]
+    fn even_a_splinter_resists_being_spun() {
+        // Carved down to a single row of nodes.
+        let mut piece = Piece::cuboid(Vec3::new(10.0, 4.0, 4.0));
+        let ends = [Vec3::new(-6.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 0.0)];
+        for side in [Vec3::Y, Vec3::Z] {
+            for sign in [-1.0, 1.0] {
+                let [a, b] = ends.map(|end| end + side * sign * 1.7);
+                let half = Vec3::new(6.0, 5.0, 5.0) - side.abs() * 3.6;
+                piece.carve_box((a + b) * 0.5, Quat::IDENTITY, half);
+            }
+        }
+        let splinter = piece.split(0.5).chunks.remove(0).0;
+        assert!(splinter.mass < 5.0, "{}", splinter.mass);
+        assert!(splinter.inv_inertia.is_finite());
+    }
+
+    #[test]
     fn collision_reads_the_carved_grid() {
         let mut piece = tower();
         assert!(piece.penetration(Vec3::ZERO).is_some());
@@ -759,7 +799,7 @@ mod tests {
         let mut piece = tower();
         shoot(&mut piece, 0.0, 0.0);
         assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_none());
-        assert_eq!(piece.split().len(), 1);
+        assert_eq!(piece.split(MIN_VOLUME).chunks.len(), 1);
     }
 
     #[test]
@@ -775,7 +815,7 @@ mod tests {
         shoot(&mut piece, -4.0, 0.0);
         shoot(&mut piece, 0.5, 0.0);
         assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_some());
-        let chunks = piece.split();
+        let chunks = piece.split(MIN_VOLUME).chunks;
         assert_eq!(chunks.len(), 2);
         let mut heights: Vec<f32> = chunks.iter().map(|c| c.1.y).collect();
         heights.sort_by(f32::total_cmp);
@@ -825,7 +865,7 @@ mod tests {
             whole.recentre();
             whole.mass
         };
-        let chunks = piece.split();
+        let chunks = piece.split(MIN_VOLUME).chunks;
         assert_eq!(chunks.len(), 2);
         // The cusps between neighbouring holes may shed a little dust.
         let total: f32 = chunks.iter().map(|c| c.0.mass).sum();

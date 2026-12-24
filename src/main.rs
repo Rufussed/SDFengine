@@ -5,6 +5,7 @@ mod camera;
 mod city;
 mod controls;
 mod effects;
+mod glazing;
 mod holes;
 mod level;
 mod movers;

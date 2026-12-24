@@ -6,9 +6,10 @@
 //! moving as one until it hits something.
 
 use crate::{
+    glazing,
     level::BoxShape,
     physics::{Body, Contact, Effect, World},
-    piece::{Burden, CELL, Piece},
+    piece::{Burden, CELL, MIN_VOLUME, Piece},
 };
 use bevy::{
     math::{Mat3, Quat, UVec3, Vec2, Vec3},
@@ -30,6 +31,8 @@ const BUCKLE_REACH: f32 = 60.0;
 /// Distance between the points of a weld, and how far apart its two sides may be.
 const WELD_SPACING: f32 = 2.0;
 const WELD_GAP: f32 = 0.3;
+/// Closer than that for sheets of glass, or they would stay joined across a rifle hole.
+const GLASS_WELD_GAP: f32 = 0.15;
 /// Building parts that hit something with their edge are ground to dust there, if they are faster
 /// than this. Glass goes first and barely resists.
 const COLUMN_CRUSH_SPEED: f32 = 5.0;
@@ -77,7 +80,7 @@ pub struct Block {
 
 /// Two bodies that hold on to each other.
 pub struct Weld {
-    ids: [u32; 2],
+    pub ids: [u32; 2],
     /// Points on the contact, relative to the centre of mass of each of the two.
     points: Vec<[Vec3; 2]>,
 }
@@ -197,7 +200,13 @@ impl World {
                 kept.push(weld);
                 continue;
             };
+            let is_glass = |id| {
+                let body = self.bodies.iter().find(|b| b.id == id);
+                body.is_some_and(|b| b.part == Some(Part::Cladding))
+            };
             for &(id, shift) in chunks {
+                let glass = is_glass(id) && is_glass(weld.ids[1 - side]);
+                let gap = if glass { GLASS_WELD_GAP } else { WELD_GAP };
                 let Some(chunk) = self.bodies.iter().find(|b| b.id == id) else {
                     continue;
                 };
@@ -207,7 +216,7 @@ impl World {
                     .filter_map(|&pair| {
                         let mut pair = pair;
                         pair[side] -= shift;
-                        (chunk.piece.clearance(pair[side]).0 < WELD_GAP).then_some(pair)
+                        (chunk.piece.clearance(pair[side]).0 < gap).then_some(pair)
                     })
                     .collect();
                 if !points.is_empty() {
@@ -218,6 +227,8 @@ impl World {
             }
         }
         self.welds = kept;
+        // Something changed even if there are no chunks left.
+        self.disturbed.push(old);
         self.disturbed.extend(chunks.iter().map(|&(id, _)| id));
     }
 
@@ -435,6 +446,7 @@ impl World {
                 }
                 let Some((least, edge_on)) = (match body.part {
                     Some(Part::Column) => Some((COLUMN_CRUSH_SPEED, true)),
+                    Some(Part::Cladding) if glazing::withstands(heaviest) => None,
                     Some(Part::Cladding) if hopeless => Some((0.0, false)),
                     Some(Part::Cladding) => Some((GLASS_CRUSH_SPEED, false)),
                     _ => None,
@@ -580,15 +592,16 @@ impl World {
     }
 
     /// Keeps the cut-off top of a building from coming to rest on its stump. Crushes what props it
-    /// up on the side that it hangs over. `centre` is the centre of mass of the cluster.
-    pub fn unsettle(&mut self, cluster: u32, centre: Vec3, contacts: &[Contact]) {
+    /// up on the side that it hangs over. `centre` is the centre of mass of the cluster. Returns
+    /// whether it broke anything.
+    pub fn unsettle(&mut self, cluster: u32, centre: Vec3, contacts: &[Contact]) -> bool {
         let members = self.bodies.iter().filter(|b| b.cluster == cluster);
         let columns = members.clone().filter(|b| b.part == Some(Part::Column));
         let upright = columns
             .clone()
             .any(|b| (b.rotation * Vec3::Y).y > 0.7 && !b.anchored);
         if members.count() < TOP_HEAVY || !upright {
-            return;
+            return false;
         }
         // Points that carry it, and the bodies on both sides of each.
         let props: Vec<(Vec3, [Option<u32>; 2])> = contacts
@@ -607,7 +620,7 @@ impl World {
             })
             .collect();
         if props.is_empty() {
-            return;
+            return false;
         }
         let middle = props.iter().map(|(point, _)| point).sum::<Vec3>() / props.len() as f32;
         let towards = (centre - middle).with_y(0.0).normalize_or(Vec3::X);
@@ -632,6 +645,7 @@ impl World {
         for body in self.bodies.iter_mut().filter(|b| b.cluster == cluster) {
             body.stalled_for = 0.0;
         }
+        crushes > 0
     }
 
     /// Turns a whole body into dust.
@@ -641,7 +655,6 @@ impl World {
         };
         let body = self.bodies.swap_remove(i);
         self.pass_on_welds(id, &[]);
-        self.disturbed.push(id);
         self.effects.push(Effect::Slam {
             tower: body.tower,
             point: body.to_world(body.piece.box_centre()),
@@ -693,7 +706,7 @@ impl World {
                 normal: old.rotation * Vec3::Y,
                 reach: old.piece.size().x.min(old.piece.size().z) * 0.5,
             });
-            self.replace(old, piece.split(), &mut Vec::new());
+            self.replace(old, piece.split(MIN_VOLUME).chunks, &mut Vec::new());
             snapped = true;
         }
         snapped
@@ -783,13 +796,13 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::{level::Level, physics::Shot};
 
     const DT: f32 = 1.0 / 60.0;
 
-    fn skyscraper() -> World {
+    pub fn skyscraper() -> World {
         let level = Level::from_glb(include_bytes!("../assets/scenes/scene3.glb")).unwrap();
         let mut world = World::default();
         world.ground = false;
@@ -820,7 +833,7 @@ mod tests {
         }
     }
 
-    fn run(world: &mut World, seconds: f32) {
+    pub fn run(world: &mut World, seconds: f32) {
         for _ in 0..(seconds / DT) as usize {
             world.step(DT);
         }

@@ -601,7 +601,7 @@ impl World {
                 reach: old.piece.size().x.min(old.piece.size().z) * 0.5,
             });
         }
-        let chunks = old.piece.clone().split();
+        let chunks = self.split_up(&old);
         self.replace(old, chunks, ids);
         true
     }
@@ -656,7 +656,16 @@ impl World {
             }
         }
         if old.part.is_some() {
+            let cut_from = (old.part == Some(Part::Cladding) && old.anchored && placed.len() > 1)
+                .then(|| self.away_from_building(&old, Vec3::ZERO))
+                .flatten();
             self.pass_on_welds(old.id, &placed);
+            if let Some(out) = cut_from {
+                // The biggest chunk is the rest of the wall.
+                for &(id, _) in &placed[1..] {
+                    self.cut_free(id, out);
+                }
+            }
         }
     }
 
@@ -921,7 +930,10 @@ impl World {
             .map(|(body, position)| (body.cluster, position))
             .collect();
         for (cluster, centre) in stalled {
-            self.unsettle(cluster, centre, contacts);
+            // The contacts are out of date once this breaks something. Others can wait a step.
+            if self.unsettle(cluster, centre, contacts) {
+                break;
+            }
         }
     }
 
