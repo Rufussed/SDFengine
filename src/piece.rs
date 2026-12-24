@@ -3,7 +3,6 @@
 //! The box itself is exact. The holes live in a grid of signed distances, positive in empty space
 //! and negative in solid. Rendering and collision both read this one grid, so they always agree.
 
-use crate::holes::{self, Hole};
 use bevy::math::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
 
@@ -145,12 +144,6 @@ impl Piece {
             let radial = (p - axis * along).length() - radius;
             radial.max(-along).max(along - length)
         })
-    }
-
-    /// Subtracts the hole of a rifle round, given relative to the centre of mass.
-    /// Returns whether any solid was removed.
-    pub fn carve_hole(&mut self, hole: Hole) -> bool {
-        self.carve(hole.start, hole.tip(), holes::RADIUS, |p| hole.distance(p))
     }
 
     /// Subtracts a shape that lies within `radius` of the line from `a` to `b`. `shape` gives the

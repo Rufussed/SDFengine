@@ -1,11 +1,16 @@
 //! Rounds from the autoRifle. Unlike the ultraCanon's balls they stop inside what they hit, and only
 //! then is their hole cut. Drawing and firing them is up to `rifle.rs`.
 
-use crate::{
-    holes::{DEPTH, Hole, LENGTH},
-    physics::{Body, Effect, World},
-};
+use crate::physics::{Body, Effect, World};
 use bevy::math::Vec3;
+
+/// The hole is a cylinder of this radius, in metres. It is only a little wider than a cell of a
+/// piece's grid, so holes come out uneven. Much narrower ones could miss every node of it.
+const HOLE_RADIUS: f32 = 0.35;
+/// How deep a round goes after first contact, which is also how long the hole is.
+const DEPTH: f32 = 2.0;
+/// The hole is cut this much longer on the outside, so that a slanting hit leaves no lip.
+const TAIL: f32 = 1.0;
 
 pub struct Bullet {
     origin: Vec3,
@@ -68,7 +73,7 @@ impl World {
             return;
         }
         if bullet.embedding {
-            self.cut_hole(Hole::ending_at(bullet.nose(), bullet.dir));
+            self.cut_hole(bullet.nose(), bullet.dir);
         }
         if let Some(normal) = bullet.stopped_by {
             self.effects.push(Effect::Chip {
@@ -97,9 +102,11 @@ impl World {
         Some((contact, effect))
     }
 
-    /// Subtracts a hole from every body that has material in its way.
-    fn cut_hole(&mut self, hole: Hole) {
-        let hit = |body: &Body| body.first_material(hole.start, hole.dir, LENGTH).is_some();
+    /// Subtracts the hole of a round that ended up at `end` from every body with material in its way.
+    fn cut_hole(&mut self, end: Vec3, dir: Vec3) {
+        let length = DEPTH + TAIL;
+        let start = end - dir * length;
+        let hit = |body: &Body| body.first_material(start, dir, length).is_some();
         let targets: Vec<u32> = self
             .bodies
             .iter()
@@ -112,13 +119,10 @@ impl World {
                 continue;
             };
             self.carve(index, &mut Vec::new(), |body| {
-                let local = Hole {
-                    start: body.to_local(hole.start),
-                    dir: body.rotation.inverse() * hole.dir,
-                };
+                let (from, to) = (body.to_local(start), body.to_local(end));
                 // Even if no node goes, the distances change, and those are drawn.
                 body.version += 1;
-                body.piece.carve_hole(local)
+                body.piece.carve_cylinder(from, to, HOLE_RADIUS)
             });
         }
     }
@@ -127,10 +131,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        holes::{CONE_LENGTH, CYLINDER_LENGTH, RADIUS},
-        solid::{Solid, tests::box_triangles},
-    };
+    use crate::solid::{Solid, tests::box_triangles};
 
     /// One tower whose front face is at z = 6.
     fn world() -> World {
@@ -188,8 +189,7 @@ mod tests {
         }
         assert_eq!(world.bodies.len(), 1);
         let each = (before - world.bodies[0].piece.mass) / 40.0;
-        let expected =
-            std::f32::consts::PI * RADIUS * RADIUS * (CYLINDER_LENGTH + CONE_LENGTH / 3.0);
+        let expected = std::f32::consts::PI * HOLE_RADIUS * HOLE_RADIUS * DEPTH;
         assert!((each / expected - 1.0).abs() < 0.4, "{each} of {expected}");
         assert!(removed >= 38, "only {removed} of 40 left a hole");
     }
