@@ -802,8 +802,14 @@ pub mod tests {
 
     const DT: f32 = 1.0 / 60.0;
 
+    /// A tower of 100 x 100 x 351 m. Not the one in the game, whose sizes are free to change.
     pub fn skyscraper() -> World {
-        let level = Level::from_glb(include_bytes!("../assets/scenes/scene3.glb")).unwrap();
+        from_glb(include_bytes!("../tests/data/tower.glb"))
+    }
+
+    fn from_glb(file: &[u8]) -> World {
+        let level = Level::from_glb(file).unwrap();
+        assert_eq!(level.problems, Vec::<String>::new());
         let mut world = World::default();
         world.ground = false;
         world.solids = level.solids;
@@ -862,6 +868,17 @@ pub mod tests {
         assert!(world.surface_at(Vec3::new(30.0, 100.5, 0.0)).is_some());
         assert!(world.surface_at(Vec3::new(30.0, 103.0, 0.0)).is_none());
         assert!(world.surface_at(Vec3::new(0.0, 349.0, 0.0)).is_some());
+    }
+
+    /// Has to hold for any sizes that `tools/make_scene3.py` accepts.
+    #[test]
+    fn the_scene_in_the_game_stands() {
+        let mut world = from_glb(include_bytes!("../assets/scenes/scene3.glb"));
+        let height = top(&world);
+        assert_eq!(standing(&world), world.bodies.len());
+        run(&mut world, 1.0);
+        assert_eq!(standing(&world), world.bodies.len());
+        assert_eq!(top(&world), height);
     }
 
     #[test]
