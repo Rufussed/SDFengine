@@ -52,8 +52,10 @@ const LIVELY: f32 = 0.95;
 const CALM: f32 = 0.5;
 /// Average speed at which the water is as lively as it gets, in metres per second.
 const BUSY_SPEED: f32 = 0.6;
-/// Water that is slower than this on average for this many steps goes to sleep.
+/// Water that is slower than this on average for this many steps goes to sleep...
 const SLEEP_SPEED: f32 = 0.06;
+/// ...unless any of it is faster than this, or drops would stop in mid-air. Both in metres per second.
+const STILL_FALLING: f32 = 0.5;
 const SLEEP_STEPS: u32 = 30;
 /// Particles stay this far away from walls.
 const GAP: f32 = 0.12;
@@ -279,7 +281,9 @@ impl Flip {
         }
         let sum: f32 = self.velocities.iter().map(|v| v.length()).sum();
         self.average = self.cell * sum / self.velocities.len().max(1) as f32;
-        self.still_for = if self.average < SLEEP_SPEED {
+        let limit = (STILL_FALLING / self.cell).powi(2);
+        let falling = || self.velocities.iter().any(|v| v.length_squared() > limit);
+        self.still_for = if self.average < SLEEP_SPEED && !falling() {
             self.still_for + 1
         } else {
             0
@@ -288,6 +292,11 @@ impl Flip {
 
     /// Whether so little water is around a particle that the surface leaves it out.
     fn is_loose(&self, p: Vec3) -> bool {
+        // Right on top of something, even a little water shows up as a puddle.
+        let below = self.index(p.as_uvec3()) - (self.dims.x * self.dims.z) as usize;
+        if self.cells[below] == Cell::Wall {
+            return false;
+        }
         corners(p - 0.5, self.dims)
             .into_iter()
             .all(|(i, _)| self.density[i] < 0.5)
@@ -687,5 +696,19 @@ mod tests {
             );
         }
         assert!(most > 20.0, "{most}");
+    }
+
+    #[test]
+    fn water_stays_awake_while_some_of_it_falls() {
+        let (mut world, mut flip) = small_tanks();
+        shoot(&mut world, Vec3::new(2.2, 5.5, 60.0), Vec3::NEG_Z);
+        // Most of it is still within a few seconds, but the tilted tank drips for much longer.
+        flow(&mut world, &mut flip, 9.0);
+        let speeds = flip.velocities.iter().map(|v| v.length() * flip.cell);
+        let falling = speeds.filter(|v| *v > STILL_FALLING).count();
+        println!("average {:.3}, {falling} falling", flip.average);
+        assert!(flip.average < SLEEP_SPEED);
+        assert!(falling > 20);
+        assert!(!flip.is_asleep());
     }
 }
