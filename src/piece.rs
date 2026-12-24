@@ -13,6 +13,9 @@ pub const CELL: f32 = 0.5;
 pub const BAND: f32 = 4.0;
 /// Severed bits smaller than this many cubic metres are discarded as dust.
 pub const MIN_VOLUME: f32 = 8.0;
+/// Material has to be this deep, in metres, to join what is on either side of it. Grid nodes on the
+/// very surface are solid too, but a string of them is drawn so thin that it can't be seen.
+const VISIBLE_DEPTH: f32 = 0.1;
 /// Strength of a tower, as the height in metres of a column that would crush its own base.
 pub const MAX_LOAD: f32 = 350.0;
 /// Collision points are spread out at one per block of this many nodes per side.
@@ -169,7 +172,9 @@ impl Piece {
                     let hole = shape(min + n.as_vec3() * CELL);
                     let i = (n.x + dims.x * (n.y + dims.y * n.z)) as usize;
                     if -hole > grid[i] {
-                        removed |= grid[i] <= 0.0 && hole < 0.0;
+                        // Thinning a link until it can't be seen breaks it too.
+                        let crosses = |level: f32| grid[i] <= level && -hole > level;
+                        removed |= crosses(0.0) || crosses(-VISIBLE_DEPTH);
                         grid[i] = -hole;
                     }
                 }
@@ -273,6 +278,19 @@ impl Piece {
         } else {
             (gap.length(), gap.normalize_or(Vec3::Y))
         }
+    }
+
+    /// Whether there is material right beside a point on the surface, enough to hold on to.
+    pub fn holds_at(&self, p: Vec3) -> bool {
+        const REACH: f32 = 0.4;
+        const DEPTH: f32 = 0.25;
+        let sides = [Vec3::X, Vec3::Y, Vec3::Z].into_iter();
+        sides.flat_map(|axis| [axis, -axis]).any(|side| {
+            let q = p + side * REACH;
+            let to_face = (q - self.box_centre()).abs() - self.size() * 0.5;
+            // Contacts often run along the edges of a box, so only holes count against the depth.
+            to_face.max_element() < 0.05 && self.sample_grid(q) <= -DEPTH
+        })
     }
 
     /// Whether a point on the surface is on the original outside, and not on a cut.
@@ -431,10 +449,12 @@ impl Piece {
         chunks
     }
 
-    /// Breaks the piece into its connected chunks. Those of less than `least` cubic metres become
+    /// Breaks the piece into the chunks that are visibly connected. Those of less than `least` cubic metres become
     /// crumbs, so there can be no chunks at all.
     pub fn split(self, least: f32) -> Split {
         const EMPTY: u32 = u32::MAX;
+        // Solid, but not joined to anything.
+        const FILM: u32 = u32::MAX - 1;
         struct Chunk {
             label: u32,
             volume: f32,
@@ -442,7 +462,8 @@ impl Piece {
             hi: UVec3,
         }
 
-        // Label each solid node, merging with the neighbours already visited on each axis.
+        // Label each node that is deep enough, merging with the neighbours already visited on each
+        // axis.
         // `parent` forms trees of labels that turned out to be the same chunk.
         fn root(parent: &mut [u32], mut label: u32) -> u32 {
             while parent[label as usize] != label {
@@ -454,8 +475,12 @@ impl Piece {
         let strides = [1, self.dims.x, self.dims.x * self.dims.y].map(|s| s as usize);
         let mut labels = vec![EMPTY; self.grid.len()];
         let mut parent: Vec<u32> = Vec::new();
+        let mut shallow: Vec<UVec3> = Vec::new();
         for (i, n) in self.nodes().enumerate() {
-            if self.grid[i] > 0.0 {
+            if self.grid[i] > -VISIBLE_DEPTH {
+                if self.grid[i] <= 0.0 {
+                    shallow.push(n);
+                }
                 continue;
             }
             let mut label = EMPTY;
@@ -479,6 +504,27 @@ impl Piece {
             labels[i] = label;
         }
 
+        // Nodes near the surface go with the material next to them, spreading outwards from it. They
+        // don't join chunks to each other.
+        loop {
+            let mut reached = Vec::new();
+            shallow.retain(|&n| {
+                let mut beside = self.neighbours(n).map(|m| labels[self.index(m)]);
+                let label = beside.find(|&label| label != EMPTY);
+                reached.extend(label.map(|label| (self.index(n), label)));
+                label.is_none()
+            });
+            if reached.is_empty() {
+                break;
+            }
+            for (i, label) in reached {
+                labels[i] = label;
+            }
+        }
+        for n in shallow {
+            labels[self.index(n)] = FILM;
+        }
+
         let roots: Vec<u32> = (0..parent.len() as u32)
             .map(|label| root(&mut parent, label))
             .collect();
@@ -492,7 +538,7 @@ impl Piece {
             })
             .collect();
         for (i, n) in self.nodes().enumerate() {
-            if labels[i] != EMPTY {
+            if labels[i] != EMPTY && labels[i] != FILM {
                 labels[i] = roots[labels[i] as usize];
                 let chunk = &mut chunks[labels[i] as usize];
                 chunk.volume += self.node_volume(n);
@@ -852,6 +898,23 @@ mod tests {
         let total: f32 = chunks.iter().map(|c| c.0.mass).sum();
         assert!((total / mass - 1.0).abs() < 0.02, "{total} of {mass}");
         assert!(chunks[0].1.y < 0.0 && chunks[1].1.y > 5.0);
+    }
+
+    /// Two blocks with only a bridge between them, whose lower side is cut away up to `bottom`.
+    fn bridge(bottom: f32) -> usize {
+        let mut piece = Piece::cuboid(Vec3::new(20.0, 10.0, 10.0));
+        let half = Vec3::new(3.0, 5.0, 6.0);
+        piece.carve_box(Vec3::new(0.0, 5.1, 0.0), Quat::IDENTITY, half);
+        // The bridge now reaches up to 0.1.
+        piece.carve_box(Vec3::new(0.0, bottom - 5.0, 0.0), Quat::IDENTITY, half);
+        piece.split(MIN_VOLUME).chunks.len()
+    }
+
+    #[test]
+    fn a_link_too_thin_to_see_joins_nothing() {
+        assert_eq!(bridge(-1.0), 1);
+        // One layer of nodes is left, but hardly any depth.
+        assert_eq!(bridge(-0.05), 2);
     }
 
     #[test]

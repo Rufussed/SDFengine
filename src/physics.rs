@@ -610,12 +610,7 @@ impl World {
     pub fn replace(&mut self, old: Body, mut chunks: Vec<(Piece, Vec3)>, ids: &mut Vec<u32>) {
         // Anything leaning on this body may have just lost its support.
         let (lo, hi) = old.bounds();
-        for other in &mut self.bodies {
-            let (other_lo, other_hi) = other.bounds();
-            if (lo - 0.5).cmple(other_hi).all() && (hi + 0.5).cmpge(other_lo).all() {
-                other.wake();
-            }
-        }
+        self.wake_near(lo, hi);
 
         chunks.sort_by(|a, b| b.0.mass.total_cmp(&a.0.mass));
         let mut placed = Vec::with_capacity(chunks.len());
@@ -801,13 +796,30 @@ impl World {
         }
         for c in &contacts {
             let Some(b) = c.b else { continue };
-            if self.closing_speed(c) > WAKE_SPEED {
+            // Also when what it rests on moves away.
+            if self.closing_speed(c).abs() > WAKE_SPEED {
                 for cluster in [self.bodies[c.a].cluster, self.bodies[b].cluster] {
                     self.wake_cluster(cluster);
                 }
             }
         }
         self.solve(&contacts, dt);
+    }
+
+    /// Wakes everything that touches a box, together with what it is joined to. A joined body that
+    /// woke up alone would stay where it is, held by the others.
+    pub fn wake_near(&mut self, lo: Vec3, hi: Vec3) {
+        let mut clusters: Vec<u32> = Vec::new();
+        for body in self.bodies.iter().filter(|b| b.asleep && !b.anchored) {
+            let (other_lo, other_hi) = body.bounds();
+            let near = (lo - 0.5).cmple(other_hi).all() && (hi + 0.5).cmpge(other_lo).all();
+            if near && !clusters.contains(&body.cluster) {
+                clusters.push(body.cluster);
+            }
+        }
+        for cluster in clusters {
+            self.wake_cluster(cluster);
+        }
     }
 
     fn wake_cluster(&mut self, cluster: u32) {
@@ -1258,5 +1270,24 @@ mod tests {
             camera.distance(Vec3::new(-12.5, 1.5, 0.0)) < 1e-4,
             "{camera}"
         );
+    }
+
+    #[test]
+    fn joined_bodies_wake_up_together() {
+        let mut world = world();
+        for (y, asleep) in [(80.0, true), (90.0, true)] {
+            let i = world.place(
+                Piece::cuboid(Vec3::splat(4.0)),
+                Vec3::Y * y,
+                Quat::IDENTITY,
+                asleep,
+            );
+            world.bodies[i].cluster = 77;
+        }
+        // Only near the lower one.
+        world.wake_near(Vec3::new(-1.0, 76.0, -1.0), Vec3::new(1.0, 78.0, 1.0));
+        world.step(DT);
+        let joined = world.bodies.iter().filter(|b| b.cluster == 77);
+        assert!(joined.clone().count() == 2 && joined.clone().all(|b| b.velocity.y < 0.0));
     }
 }
