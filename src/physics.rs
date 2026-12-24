@@ -5,12 +5,15 @@
 
 use crate::{
     movers::{self, Mover},
-    piece::{MAX_LOAD, Piece},
+    piece::{MAX_LOAD, Piece, Snap},
     solid::Solid,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
 };
-use bevy::math::{Mat3, Quat, Vec3};
+use bevy::{
+    math::{Mat3, Quat, Vec3},
+    platform::collections::HashMap,
+};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const FRICTION: f32 = 0.6;
@@ -74,6 +77,10 @@ pub struct Body {
     pub founded: bool,
     /// Belongs to what is still standing of a building, which can't be moved, only broken.
     pub anchored: bool,
+    /// What it can carry as a column, if that isn't up to its substance. In metres of its own height.
+    pub strength: Option<f32>,
+    /// Mass of the water that weighs on it. Only the simulated kind does.
+    pub water_load: f32,
     still_for: f32,
     /// Seconds for which it has hardly moved. Matters for the tops of buildings.
     pub stalled_for: f32,
@@ -466,6 +473,8 @@ impl World {
             cluster: self.next_id,
             founded: false,
             anchored: false,
+            strength: None,
+            water_load: 0.0,
             still_for: 0.0,
             stalled_for: 0.0,
             last_spin: 0.0,
@@ -609,7 +618,7 @@ impl World {
         if old.part.is_none()
             && upright
             && grounded
-            && let Some((point, _)) = old.piece.snap_weak_layer(&[], MAX_LOAD)
+            && let Some(Snap { point, .. }) = old.piece.snap_weak_layer(&[], MAX_LOAD)
         {
             self.effects.push(Effect::Crack {
                 tower: old.tower,
@@ -650,6 +659,9 @@ impl World {
                 cluster: old.cluster,
                 founded: old.founded,
                 anchored: old.anchored,
+                strength: old.strength,
+                // Until the water has found out what is left to rest on.
+                water_load: if n == 0 { old.water_load } else { 0.0 },
                 still_for: 0.0,
                 stalled_for: old.stalled_for,
                 last_spin: 0.0,
@@ -823,6 +835,47 @@ impl World {
             }
         }
         self.solve(&contacts, dt);
+    }
+
+    /// Pushes bodies: each entry has an id, the impulse, and its moment about the origin. Bodies that
+    /// are joined pass it on to each other. Those at rest only wake up if it is enough to move them
+    /// within `dt`, the time that the impulse stands for.
+    pub fn push(&mut self, pushes: impl Iterator<Item = (u32, Vec3, Vec3)>, dt: f32) {
+        let (mut movers, mover_of) = movers::gather(&self.bodies);
+        let index: HashMap<u32, usize> = self
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id, i))
+            .collect();
+        let mut sums = vec![(Vec3::ZERO, Vec3::ZERO); movers.len()];
+        for (id, impulse, moment) in pushes {
+            if let Some(&i) = index.get(&id) {
+                sums[mover_of[i]].0 += impulse;
+                sums[mover_of[i]].1 += moment;
+            }
+        }
+        for (mover, (impulse, moment)) in movers.iter_mut().zip(sums) {
+            let body = &self.bodies[mover.members[0]];
+            if impulse == Vec3::ZERO || body.anchored {
+                continue;
+            }
+            if mover.inv_mass == 0.0 {
+                let mass: f32 = mover
+                    .members
+                    .iter()
+                    .map(|&i| self.bodies[i].piece.mass)
+                    .sum();
+                let holds = FRICTION * (-GRAVITY.y * dt * mass - impulse.y);
+                if impulse.with_y(0.0).length() > holds {
+                    self.wake_cluster(body.cluster);
+                }
+                continue;
+            }
+            mover.velocity += impulse * mover.inv_mass;
+            mover.spin += mover.inv_inertia * (moment - mover.position.cross(impulse));
+            mover.carry(&mut self.bodies, 0.0);
+        }
     }
 
     /// Wakes everything that touches a box, together with what it is joined to. A joined body that

@@ -45,6 +45,16 @@ impl Burden {
     }
 }
 
+/// Where a tower gave way.
+pub struct Snap {
+    /// The middle of the cross-section.
+    pub point: Vec3,
+    /// The direction from there, seen from above, in which the stress was highest.
+    pub towards: Vec2,
+    /// Whether the weight above isn't over what was left of the cross-section, but beside it.
+    pub overhangs: bool,
+}
+
 #[derive(Clone)]
 pub struct Piece {
     /// Distance between grid nodes, in metres. Everything about the piece that depends on how fine it
@@ -340,6 +350,18 @@ impl Piece {
         }
     }
 
+    /// The distance alone, negative inside. Much quicker.
+    pub fn distance(&self, p: Vec3) -> f32 {
+        let on_box = p.clamp(self.min, self.min + self.size());
+        self.sample_grid(on_box).max(self.to_faces(p))
+    }
+
+    /// Distance to the box around the piece, negative inside.
+    fn to_faces(&self, p: Vec3) -> f32 {
+        let out = (p - self.box_centre()).abs() - self.size() * 0.5;
+        out.max(Vec3::ZERO).length() + out.max_element().min(0.0)
+    }
+
     /// Whether there is material right beside a point on the surface, enough to hold on to.
     pub fn holds_at(&self, p: Vec3) -> bool {
         const REACH: f32 = 0.4;
@@ -375,10 +397,9 @@ impl Piece {
     }
 
     /// For a tower standing upright: finds the horizontal cross-section under the most stress, and
-    /// if that is more than `strength`, removes that one layer of nodes. Returns its middle,
-    /// and the direction from there, seen from above, in which the stress was highest. `load` is what
-    /// the tower carries besides itself.
-    pub fn snap_weak_layer(&mut self, load: &[Burden], strength: f32) -> Option<(Vec3, Vec2)> {
+    /// if that is more than `strength`, removes that one layer of nodes. `load` is what the tower
+    /// carries besides itself.
+    pub fn snap_weak_layer(&mut self, load: &[Burden], strength: f32) -> Option<Snap> {
         const DIRECTIONS: usize = 16;
         let directions: [Vec2; DIRECTIONS] = std::array::from_fn(|i| {
             Vec2::from_angle(i as f32 / DIRECTIONS as f32 * std::f32::consts::TAU)
@@ -425,7 +446,7 @@ impl Piece {
 
         let mut above = 0.0;
         let mut moment = Vec2::ZERO;
-        let mut worst: Option<(f32, usize, Vec2, Vec2)> = None;
+        let mut worst: Option<(f32, usize, Vec2, Vec2, bool)> = None;
         for (y, layer) in layers.iter().enumerate().rev() {
             let (own, own_moment) = (above, moment);
             let height = self.min.y + y as f32 * self.cell;
@@ -460,13 +481,14 @@ impl Piece {
                 let reach = layer.extent[nearest] - centre.dot(directions[nearest]);
                 let stress = above * self.cell * (1.0 / layer.volume + slope.length() * reach);
                 if stress > strength && worst.is_none_or(|(s, ..)| stress > s) {
-                    worst = Some((stress, y, centre, directions[nearest]));
+                    let overhangs = lean.dot(directions[nearest]) > reach;
+                    worst = Some((stress, y, centre, directions[nearest], overhangs));
                 }
             }
             above = own + layer.volume;
             moment = own_moment + layer.moment;
         }
-        let (_, y, centre, towards) = worst?;
+        let (_, y, centre, towards, overhangs) = worst?;
         // Subtract a thin slab, keeping true distances around it.
         let (nx, ny) = (self.dims.x as usize, self.dims.y as usize);
         for (row, distances) in Arc::make_mut(&mut self.grid)
@@ -479,7 +501,11 @@ impl Piece {
             }
         }
         let height = self.min.y + y as f32 * self.cell;
-        Some((Vec3::new(centre.x, height, centre.y), towards))
+        Some(Snap {
+            point: Vec3::new(centre.x, height, centre.y),
+            towards,
+            overhangs,
+        })
     }
 
     /// Breaks the piece in two along a slightly jagged plane. Results are as for [`Split::chunks`].

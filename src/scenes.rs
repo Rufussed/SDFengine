@@ -177,6 +177,7 @@ fn build_level(level: Level) -> (Physics, SceneLook) {
             shape: carvable.shape,
             concrete: carvable.concrete,
             cell: carvable.cell,
+            strength: carvable.strength,
         });
         look.tubes.push(tube(&carvable.shape, &level.cuts));
         let [r, g, b] = carvable.color.to_array();

@@ -39,6 +39,8 @@ const BUCKLE_HEIGHT: f32 = 6.0;
 /// share of the width.
 const GLASS_BUCKLE: f32 = 0.5;
 const BUCKLE_PAST: f32 = 6.0;
+/// In thin columns, neither is more than this share of the width.
+const THIN_BUCKLE: f32 = 0.35;
 const BUCKLE_REACH: f32 = 60.0;
 /// When solid glass comes to rest on its stump, this much breaks away under the side it leans to.
 const UNDERMINE_DEPTH: f32 = 8.0;
@@ -91,6 +93,8 @@ pub struct Block {
     pub concrete: bool,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
+    /// What it can carry as a column, if that isn't up to its substance.
+    pub strength: Option<f32>,
 }
 
 /// Two bodies that hold on to each other.
@@ -220,6 +224,7 @@ impl World {
                     }
                     let i = self.place(piece, position, shape.rotation, false);
                     self.bodies[i].tower = tower;
+                    self.bodies[i].strength = block.strength;
                 }
             }
         }
@@ -769,31 +774,36 @@ impl World {
                     Burden {
                         bottom: lo.y - column.position.y,
                         top: hi.y - column.position.y,
-                        mass: b.piece.mass,
+                        mass: b.piece.mass + b.water_load,
                         centre: Vec2::new(centre.x, centre.z),
                     }
                 })
                 .collect();
             let mut piece = column.piece.clone();
-            let strength = if column.is_concrete() {
+            let strength = column.strength.unwrap_or(if column.is_concrete() {
                 COLUMN_STRENGTH
             } else {
                 GLASS_STRENGTH
-            };
-            let Some((point, towards)) = piece.snap_weak_layer(&load, strength) else {
+            });
+            let Some(snap) = piece.snap_weak_layer(&load, strength) else {
                 continue;
             };
             // The side under the most stress gives way, and the building leans over it.
-            let towards = Vec3::new(towards.x, 0.0, towards.y);
+            let (point, towards) = (snap.point, Vec3::new(snap.towards.x, 0.0, snap.towards.y));
             let size = piece.size();
+            let width = size.x.min(size.z);
             let height = if column.is_concrete() {
-                BUCKLE_HEIGHT
+                BUCKLE_HEIGHT.min(width * THIN_BUCKLE)
             } else {
-                size.x.min(size.z) * GLASS_BUCKLE
+                width * GLASS_BUCKLE
             };
+            let past = BUCKLE_PAST.min(width * THIN_BUCKLE);
             let half = Vec3::new(BUCKLE_REACH, height * 0.5, BUCKLE_REACH);
             let turn = Quat::from_rotation_arc(Vec3::X, towards);
-            piece.carve_box(point + towards * (BUCKLE_REACH - BUCKLE_PAST), turn, half);
+            // Weight beside what is left tips over the edge of that by itself.
+            if !snap.overhangs {
+                piece.carve_box(point + towards * (BUCKLE_REACH - past), turn, half);
+            }
             let old = self.bodies.swap_remove(i);
             self.effects.push(Effect::Crack {
                 tower: old.tower,
@@ -919,6 +929,7 @@ pub mod tests {
                 shape: c.shape,
                 concrete: c.concrete,
                 cell: c.cell,
+                strength: c.strength,
             })
             .collect();
         world.build(&blocks, &level.cuts);

@@ -226,7 +226,7 @@ fn simulate(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: 
     }
     flood.waited = 0.0;
     let start = Instant::now();
-    if !sim.step(&simulation.0, &std::mem::take(&mut flood.changed)) {
+    if !sim.step(&mut simulation.0, &std::mem::take(&mut flood.changed)) {
         return;
     }
     flood.moved = true;

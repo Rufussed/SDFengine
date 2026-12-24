@@ -60,6 +60,9 @@ for number, width in enumerate(CHAMBERS):
         water = scene.box("full-water", (width, full, DEPTH), (x + width / 2, full / 2, 0), looks["water"])
     x += width
 
+# Out of sight in the ground. The dividers are joined to it, or the water would push them over.
+scene.box("footing-cuboid-sdf", (inside, 1, DEPTH), (0, -0.5, 0), looks["concrete"])
+
 # Looks along the basin from the empty end, so that it fits on a phone held upright.
 scene.camera("start", (44, 62, 12), (2, 8, 0))
 scene.save(OUTPUT / "scene5.glb")

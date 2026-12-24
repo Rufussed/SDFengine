@@ -4,7 +4,8 @@
 //! Particles carry the water and its momentum. For each step, their speeds are averaged on a grid of
 //! cells, where the pressure is worked out that keeps water from being squeezed. The particles
 //! then get what the pressure changed. Jets, waves and connected chambers that level out all follow
-//! from that, without any rules of their own.
+//! from that, without any rules of their own. The same pressure pushes on everything that it touches,
+//! and walls that move raise it, so tanks and their water carry each other along.
 //!
 //! The cells can have any size, which the scene chooses: smaller ones show more, but take more time.
 //! In here, all lengths are in cells and all speeds in cells per second, unless something says
@@ -21,7 +22,10 @@ use crate::{
     solid::Solid,
     water_surface::{SIDE, Sample},
 };
-use bevy::math::{IVec3, UVec3, Vec3};
+use bevy::{
+    math::{IVec3, UVec3, Vec3},
+    platform::collections::HashMap,
+};
 use grid::{Face, corners};
 use walls::Walls;
 
@@ -30,6 +34,10 @@ pub const RATE: f32 = 30.0;
 const DT: f32 = 1.0 / RATE;
 /// In metres per second squared.
 const GRAVITY: f32 = 9.81;
+/// Mass of a cubic metre, compared to concrete.
+const DENSITY: f32 = 0.42;
+/// Share of the way that the weight on each body goes towards its new value per step.
+const LOAD_CHANGE: f32 = 0.2;
 /// Particles along each side of a full cell.
 const PER_SIDE: u32 = 2;
 /// Particles in a full cell.
@@ -78,6 +86,9 @@ pub struct Flip {
     pressure: Vec<f32>,
     /// Speed across the faces of the cells on their low x, y and z sides.
     faces: [Vec<Face>; 3],
+    /// What the water did to each body in the last step: an impulse, and its moment about the origin
+    /// of the world. Both are in the units of `physics.rs`.
+    pushes: HashMap<u32, (Vec3, Vec3)>,
     /// Average speed of all the water, in metres per second.
     average: f32,
     still_for: u32,
@@ -110,6 +121,7 @@ impl Flip {
             speed: vec![0.0; count],
             pressure: vec![0.0; count],
             faces: std::array::from_fn(|_| vec![Face::default(); count]),
+            pushes: HashMap::default(),
             average: 0.0,
             still_for: 0,
         };
@@ -151,8 +163,8 @@ impl Flip {
         self.still_for >= SLEEP_STEPS
     }
 
-    /// Moves the water by one step. Returns whether anything changed.
-    pub fn step(&mut self, world: &World, changed: &[(Vec3, Vec3)]) -> bool {
+    /// Moves the water by one step, and lets it push on the bodies. Returns whether anything changed.
+    pub fn step(&mut self, world: &mut World, changed: &[(Vec3, Vec3)]) -> bool {
         if self.walls.update(world, changed) {
             self.still_for = 0;
         }
@@ -164,7 +176,22 @@ impl Flip {
         self.to_grid();
         self.press();
         self.from_grid();
+        self.push(world);
         true
+    }
+
+    /// Passes on what the pressure does to the bodies.
+    fn push(&self, world: &mut World) {
+        for body in &mut world.bodies {
+            let down = self.pushes.get(&body.id).map_or(0.0, |push| -push.0.y);
+            let load = (down / (GRAVITY * DT)).max(0.0);
+            body.water_load += (load - body.water_load) * LOAD_CHANGE;
+        }
+        let pushes = self.pushes.iter();
+        world.push(
+            pushes.map(|(&id, &(impulse, moment))| (id, impulse, moment)),
+            DT,
+        );
     }
 
     /// Moves every particle by its own speed, and keeps it out of the walls.
@@ -342,7 +369,12 @@ impl Flip {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::tests::{from_glb, run, shoot};
+    use crate::{
+        piece::Piece,
+        solid::tests::box_triangles,
+        structure::tests::{from_glb, run, shoot},
+    };
+    use bevy::math::Quat;
 
     fn scene() -> (World, Flip) {
         let (world, level) = from_glb(include_bytes!("../assets/scenes/scene6.glb"));
@@ -477,5 +509,183 @@ mod tests {
         }
         assert!(above(&flip, 10.6) < high / 4);
         assert!(flip.positions.iter().all(|p| p.is_finite()));
+    }
+
+    fn cuboid(min: Vec3, max: Vec3) -> Solid {
+        Solid::from_triangles(&box_triangles(min, max)).unwrap()
+    }
+
+    /// A loose tank of 6 x 5 x 6 m with 4 m of water in it, in mid-air.
+    fn loose_tank(height: f32) -> (World, Flip) {
+        let mut world = World::default();
+        let mut piece = Piece::with_cell(Vec3::new(6.0, 5.0, 6.0), 0.25);
+        piece.carve_box(Vec3::Y * 0.5, Quat::IDENTITY, Vec3::new(2.5, 2.5, 2.5));
+        let mut chunks = piece.split(0.0).chunks;
+        let (piece, middle) = chunks.remove(0);
+        world.place(
+            piece,
+            middle + Vec3::Y * (height + 2.5),
+            Quat::IDENTITY,
+            false,
+        );
+        let space = cuboid(
+            Vec3::new(-2.5, height + 0.5, -2.5),
+            Vec3::new(2.5, height + 4.5, 2.5),
+        );
+        let flip = Flip::new(&[space], &world, 0.5).unwrap();
+        (world, flip)
+    }
+
+    fn momentum(world: &World, flip: &Flip) -> Vec3 {
+        let bodies = world.bodies.iter().map(|b| b.velocity * b.piece.mass);
+        let particle = DENSITY * flip.cell.powi(4) / PER_CELL;
+        let water = flip.velocities.iter().sum::<Vec3>() * particle;
+        bodies.sum::<Vec3>() + water
+    }
+
+    #[test]
+    fn water_weighs_as_much_as_it_should() {
+        let (mut world, mut flip) = loose_tank(0.0);
+        flow(&mut world, &mut flip, 1.0);
+        let weight = 100.0 * DENSITY;
+        let load = world.bodies[0].water_load;
+        println!(
+            "{load:.1} instead of {weight:.1}, tank {:.1}",
+            world.bodies[0].piece.mass
+        );
+        assert!((load / weight - 1.0).abs() < 0.1);
+        assert!(world.bodies[0].position.x.abs() < 0.05);
+    }
+
+    #[test]
+    fn a_tank_and_its_water_fall_together() {
+        let (mut world, _) = loose_tank(12.0);
+        // Something lower down, so that there is room to fall.
+        world.place(
+            Piece::with_cell(Vec3::ONE, 0.25),
+            Vec3::new(6.0, 0.5, 0.0),
+            Quat::IDENTITY,
+            true,
+        );
+        let space = cuboid(Vec3::new(-2.5, 12.5, -2.5), Vec3::new(2.5, 16.5, 2.5));
+        let mut flip = Flip::new(&[space], &world, 0.5).unwrap();
+        let mass = world.bodies[0].piece.mass + 100.0 * DENSITY;
+        flow(&mut world, &mut flip, 1.0);
+        let tank = world.bodies[0].velocity.y;
+        let total = momentum(&world, &flip).y / mass;
+        let water = flip.velocities.iter().map(|v| v.y).sum::<f32>() * flip.cell;
+        println!("water {:.2} m/s", water / flip.positions.len() as f32);
+        println!("tank {tank:.2} m/s, all of it {total:.2} m/s");
+        assert!((tank + GRAVITY).abs() < 1.0, "{tank}");
+        assert!((total + GRAVITY).abs() < 0.7, "{total}");
+        assert_eq!(flip.positions.iter().filter(|p| !p.is_finite()).count(), 0);
+    }
+
+    #[test]
+    fn water_goes_along_with_a_tank_that_is_shoved() {
+        let (mut world, mut flip) = loose_tank(0.0);
+        flow(&mut world, &mut flip, 0.5);
+        for tenth in 1..=12 {
+            // Held at a steady speed, on its way to the right.
+            for _ in 0..3 {
+                world.bodies[0].velocity = Vec3::X * 4.0;
+                world.bodies[0].spin = Vec3::ZERO;
+                flow(&mut world, &mut flip, 1.0 / RATE);
+            }
+            let tank = world.bodies[0].position.x;
+            let side = |sign: f32| {
+                let near = flip.positions.iter().map(|&p| flip.to_world(p));
+                let near =
+                    near.filter(|p| ((p.x - tank) * sign - 2.0).abs() < 0.5 && p.z.abs() < 2.0);
+                near.map(|p| p.y).fold(0.0, f32::max)
+            };
+            let inside = flip.positions.iter().map(|&p| flip.to_world(p));
+            let inside = inside.filter(|p| (p.x - tank).abs() < 3.0).count();
+            println!(
+                "{tenth}: x {tank:.1}, back {:.1} m, front {:.1} m, {inside} inside",
+                side(-1.0),
+                side(1.0)
+            );
+            if tenth == 3 {
+                // It piles up against the wall that pushes it.
+                assert!(side(-1.0) > side(1.0) + 0.5);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tank_that_tilts_spills_over_its_lower_side() {
+        let (mut world, mut flip) = loose_tank(4.0);
+        let all = flip.positions.len();
+        for tenth in 1..=20 {
+            for _ in 0..3 {
+                // Turned about its middle, by hand.
+                world.bodies[0].velocity = Vec3::ZERO;
+                world.bodies[0].spin = Vec3::NEG_Z * 0.5;
+                flow(&mut world, &mut flip, 1.0 / RATE);
+            }
+            let body = &world.bodies[0];
+            let count = |test: &dyn Fn(Vec3) -> bool| {
+                let local = flip
+                    .positions
+                    .iter()
+                    .map(|&p| body.to_local(flip.to_world(p)));
+                local.filter(|&p| test(p)).count()
+            };
+            let middle = body.piece.box_centre();
+            let inside = count(&|p| (p - middle).abs().max_element() < 3.0);
+            let below = count(&|p| p.y - middle.y < -2.6 && (p.x.abs() < 2.0));
+            println!(
+                "{tenth}: {:.2} rad, {inside} of {all} inside, {below} below, right {}, at {:.2}",
+                body.rotation.to_scaled_axis().length(),
+                count(&|p| p.x > 3.0),
+                body.position
+            );
+            if tenth == 20 {
+                // By now it leans by a radian, and the water that is out went over the side.
+                assert!((all / 2..all * 9 / 10).contains(&inside), "{inside}");
+                assert!(below < all / 50, "{below}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_flood_shoves_a_loose_block() {
+        let mut world = World::default();
+        let piece = Piece::with_cell(Vec3::ONE, 0.25);
+        world.place(piece, Vec3::new(4.0, 0.5, 0.0), Quat::IDENTITY, true);
+        let space = cuboid(Vec3::new(-4.0, 0.0, -2.0), Vec3::new(1.0, 8.0, 2.0));
+        let mut flip = Flip::new(&[space], &world, 0.5).unwrap();
+        flow(&mut world, &mut flip, 2.0);
+        let moved = world.bodies[0].position.x - 4.0;
+        println!("shoved by {moved:.1} m");
+        assert!((0.5..8.0).contains(&moved));
+    }
+
+    #[test]
+    fn a_tank_on_a_carved_out_stand_tilts_and_spills() {
+        let (mut world, mut flip) = small_tanks();
+        flow(&mut world, &mut flip, 1.2);
+        let high = above(&flip, 10.6);
+        // Takes most of the stand of the highest tank, but not all of it.
+        shoot(&mut world, Vec3::new(2.2, 5.5, 60.0), Vec3::NEG_Z);
+        let mut most = 0.0f32;
+        for fifth in 1..=25 {
+            let (average, _) = flow(&mut world, &mut flip, 0.2);
+            let tank = world.bodies.iter().find(|b| b.tower == 1).unwrap();
+            let tilt = (tank.rotation * Vec3::Y)
+                .y
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            most = most.max(tilt);
+            println!(
+                "{:.1} s: tilt {tilt:.0}, at {:.1}, {} of {high} up there, {average:.1} ms",
+                fifth as f32 / 5.0,
+                tank.position,
+                above(&flip, 10.6)
+            );
+        }
+        assert!(most > 20.0, "{most}");
     }
 }

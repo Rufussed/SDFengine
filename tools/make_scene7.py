@@ -31,6 +31,7 @@ HEIGHT = 5
 WALL = 0.5                  # Thickness of its sides and its bottom.
 WATER_GAP = 0.5             # From the rim down to the water.
 CELL_SIZE = 0.25
+STRENGTH = 300              # Of the blocks. They give way once most of one is carved out.
 WATER_CELL_SIZE = 0.5
 
 # ---------------------------------------------------------------------------------------------
@@ -50,7 +51,8 @@ for number, (x, z, width, height, look) in enumerate(STANDS):
 
     inside = WIDTH - 2 * WALL
     floor = height + WALL
-    box("stand-cuboid-sdf", (width, height, width), 0, look, cell_size=CELL_SIZE)
+    box("stand-cuboid-sdf", (width, height, width), 0, look,
+        cell_size=CELL_SIZE, strength=STRENGTH)
     box("tank-cuboid-sdf", (WIDTH, HEIGHT, WIDTH), height, "concrete", cell_size=CELL_SIZE)
     # Reaches past the rim, so that the tank is open at the top.
     box("inside-cuboid-sdf-sub", (inside, HEIGHT, inside), floor, "concrete")

@@ -41,6 +41,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | --- | --- | --- | --- |
 | `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. 0.5 if left out. |
 | `cell_size` | simulated water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
+| `strength` | carvable objects that carry something | Float | How much a column can carry, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `simulated` | water | Boolean | The water of the scene is a real simulation. |
 
 - **Smaller cells** show finer edges, make smaller holes come out rounder, and let smaller bits break off. Half the size takes 8 times the memory. An object that asks for too much gets the smallest cells that fit, and the game says so.

@@ -11,6 +11,8 @@ use bevy::{
 const FINE: u32 = 2;
 /// Distances past this many cells don't matter.
 const FAR: f32 = 1.5;
+/// Stands for the ground and anything else that can't be moved.
+const NOBODY: u32 = u32::MAX;
 /// A body has to move this far before the water takes notice, in cells.
 const NOTICEABLE: f32 = 0.2;
 
@@ -24,6 +26,8 @@ pub struct Walls {
     cells: UVec3,
     /// Distance to the nearest solid at each point, in cells and negative inside.
     distance: Vec<f32>,
+    /// The body that is nearest to each point, or `NOBODY`.
+    owner: Vec<u32>,
     /// How much of the face on the low x, y and z side of each cell is open, from 0 to 1.
     openings: [Vec<f32>; 3],
     /// The share of each cell that is open.
@@ -49,6 +53,7 @@ impl Walls {
             points,
             cells,
             distance: vec![FAR; points.element_product() as usize],
+            owner: vec![NOBODY; points.element_product() as usize],
             openings: std::array::from_fn(|_| vec![1.0; count]),
             share: vec![1.0; count],
             room: vec![1.0; count],
@@ -105,7 +110,7 @@ impl Walls {
             let (from, to) = self.around(lo - self.size, hi + self.size, self.cells, 1);
             for n in all(from, to) {
                 let p = self.origin + (n.as_vec3() + 0.5) * self.size;
-                if body.piece.clearance(body.to_local(p)).0 < self.size {
+                if body.piece.distance(body.to_local(p)) < self.size {
                     let i = self.cell(n);
                     self.motion[i] = body.velocity_at(p) / self.size;
                     self.moving.push(i);
@@ -157,15 +162,16 @@ impl Walls {
             let y = self.origin.y + n.y as f32 / FINE as f32 * self.size;
             let i = self.point(n);
             self.distance[i] = if world.ground { y.min(far) } else { far };
+            self.owner[i] = NOBODY;
         }
         for solid in &world.solids {
             let near = (solid.min - far, solid.max + far);
-            self.add_solid((from, to), near, |p| solid.surface(p).0);
+            self.add_solid((from, to), near, NOBODY, |p| solid.surface(p).0);
         }
         for body in &world.bodies {
             let (lo, hi) = body.bounds();
-            self.add_solid((from, to), (lo - far, hi + far), |p| {
-                body.piece.clearance(body.to_local(p)).0
+            self.add_solid((from, to), (lo - far, hi + far), body.id, |p| {
+                body.piece.distance(body.to_local(p))
             });
         }
         for n in all(from, to) {
@@ -180,13 +186,18 @@ impl Walls {
         &mut self,
         (from, to): (UVec3, UVec3),
         near: (Vec3, Vec3),
+        owner: u32,
         distance: impl Fn(Vec3) -> f32,
     ) {
         let (lo, hi) = self.around(near.0, near.1, self.points, FINE);
         for n in all(from.max(lo), to.min(hi)) {
             let p = self.origin + n.as_vec3() / FINE as f32 * self.size;
             let i = self.point(n);
-            self.distance[i] = self.distance[i].min(distance(p));
+            let distance = distance(p);
+            if distance < self.distance[i] {
+                self.distance[i] = distance;
+                self.owner[i] = owner;
+            }
         }
     }
 
@@ -313,6 +324,17 @@ impl Walls {
         if a.abs() > b.abs() { a } else { b }
     }
 
+    /// The body that closes the face on the low side of a cell, if it is one, and the middle of that
+    /// face.
+    pub fn owner(&self, axis: usize, cell: usize) -> Option<(u32, Vec3)> {
+        let (n, row) = (cell as u32, self.cells.x);
+        let cell = UVec3::new(n % row, n / (row * self.cells.z), n / row % self.cells.z);
+        let mut point = cell * FINE + FINE / 2;
+        point[axis] -= FINE / 2;
+        let owner = self.owner[self.point(point)];
+        (owner != NOBODY).then(|| (owner, point.as_vec3() / FINE as f32))
+    }
+
     pub fn room(&self, cell: usize) -> f32 {
         self.room[cell]
     }
@@ -320,6 +342,10 @@ impl Walls {
     /// Whether there is no room for water in a cell.
     pub fn fills(&self, cell: usize) -> bool {
         self.share[cell] < 0.35
+    }
+
+    pub fn is_near(&self, cell: usize) -> bool {
+        self.near[cell]
     }
 
     /// Whether a point could be close to something solid.

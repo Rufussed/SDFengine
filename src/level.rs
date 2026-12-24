@@ -45,6 +45,8 @@ pub struct Carvable {
     pub concrete: bool,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
+    /// What it can carry, if that isn't up to its substance. See `Properties`.
+    pub strength: Option<f32>,
 }
 
 /// A box, or the upright cylinder that fits in it.
@@ -180,6 +182,7 @@ impl Level {
                     }
                     return self.carvables.push(Carvable {
                         cell,
+                        strength: properties.strength,
                         shape: *shape,
                         visible,
                         color: surface.color,

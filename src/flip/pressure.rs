@@ -1,6 +1,7 @@
 //! The pressure that keeps as much water flowing out of every cell as into it.
 
 use super::{Cell, Flip};
+use bevy::math::Vec3;
 
 /// Rounds of evening out the pressure per step. It starts from the last step's, which is close.
 const ROUNDS: usize = 40;
@@ -99,6 +100,7 @@ impl Flip {
             }
         }
 
+        self.press_on_walls(&wet, steps);
         for (axis, step) in steps.into_iter().enumerate() {
             for w in wet.iter().flatten() {
                 for i in [w.cell, w.cell + step] {
@@ -108,6 +110,41 @@ impl Flip {
                     if !twice && self.walls.opening(axis, i) > 0.0 {
                         self.faces[axis][i].speed += self.pressure[other] - self.pressure[i];
                     }
+                }
+            }
+        }
+    }
+
+    /// Adds up how the pressure pushes on each body: against every face that it closes, for as long as
+    /// a step takes.
+    fn press_on_walls(&mut self, wet: &[Vec<Wet>; 2], steps: [usize; 3]) {
+        self.pushes.clear();
+        // The pressure is a change in speed, in cells per second, of the water in one cell.
+        let unit = super::DENSITY * self.cell.powi(4);
+        for w in wet.iter().flatten() {
+            // A few drops that hit a wall don't weigh as much as a full cell.
+            let pressure = self.pressure[w.cell] * self.density[w.cell].min(1.0) * unit;
+            if pressure == 0.0 || !self.walls.is_near(w.cell) {
+                continue;
+            }
+            for (axis, step) in steps.into_iter().enumerate() {
+                let slot = [0, 4, 2][axis];
+                for (face, open, way) in [
+                    (w.cell, w.open[slot], -1.0),
+                    (w.cell + step, w.open[slot + 1], 1.0),
+                ] {
+                    if open == 1.0 {
+                        continue;
+                    }
+                    let Some((body, middle)) = self.walls.owner(axis, face) else {
+                        continue;
+                    };
+                    let mut impulse = Vec3::ZERO;
+                    impulse[axis] = way * pressure * (1.0 - open);
+                    let at = self.origin + middle * self.cell;
+                    let push = self.pushes.entry(body).or_default();
+                    push.0 += impulse;
+                    push.1 += at.cross(impulse);
                 }
             }
         }
