@@ -1,0 +1,340 @@
+<!doctype html>
+<!-- Finds out whether the simulated water could run on a phone's graphics chip, and how fast. It does
+the same kinds of work as src/flip, at the size of scene 7, but without the scene around it. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SDFengine WebGPU check</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0 auto; max-width: 36rem; padding: 24px 18px; background: #14202c; color: #e8eef3; font: 17px/1.5 system-ui, sans-serif; }
+    h1 { font-size: 22px; }
+    #verdict { font-size: 20px; font-weight: 600; margin: 16px 0; }
+    table { width: 100%; border-collapse: collapse; }
+    td { padding: 7px 0; border-top: 1px solid #fff2; vertical-align: top; }
+    td:last-child { text-align: right; overflow-wrap: anywhere; padding-left: 14px; }
+    a { color: #8ecbff; }
+  </style>
+</head>
+<body>
+  <h1>Can this phone run the water on its graphics chip?</h1>
+  <div id="verdict" role="status">Testing, this takes a few seconds…</div>
+  <table id="results"></table>
+  <p>Send a screenshot of this page. <a href="./">Back to the game</a></p>
+
+  <script type="module">
+    const SIZE = [96, 34, 80];          // Cells along x, y and z.
+    const CELLS = SIZE[0] * SIZE[1] * SIZE[2];
+    const PARTICLES = 32768;
+    const ROUNDS = 40;                  // Of evening out the pressure per step.
+
+    const row = (name, value) => {
+      const line = document.getElementById("results").insertRow();
+      line.insertCell().textContent = name;
+      line.insertCell().textContent = value;
+    };
+    const verdict = (text) => { document.getElementById("verdict").textContent = text; };
+
+    const CODE = /* wgsl */ `
+      const SIZE = vec3i(${SIZE.join(", ")});
+      const CELLS = ${CELLS};
+      const FIXED = 16384.0;            // Atomics only add whole numbers.
+      const DT = 1.0 / 30.0;
+
+      @group(0) @binding(0) var<storage, read_write> places: array<vec4f>;
+      @group(0) @binding(1) var<storage, read_write> speeds: array<vec4f>;
+      // For each axis: the speed on each face, then the weight. Then the particles in each cell.
+      @group(0) @binding(2) var<storage, read_write> sums: array<atomic<i32>>;
+      // For each axis: the speed on each face, and what it was before the pressure.
+      @group(0) @binding(3) var<storage, read_write> faces: array<vec2f>;
+      @group(0) @binding(4) var<storage, read_write> pressure: array<f32>;
+      // What flows out of each cell, and whether there is water in it.
+      @group(0) @binding(5) var<storage, read_write> flow: array<vec2f>;
+
+      fn index(n: vec3i) -> i32 { return n.x + SIZE.x * (n.z + SIZE.z * n.y); }
+      fn step_along(axis: i32) -> i32 { return array(1, SIZE.x * SIZE.z, SIZE.x)[axis]; }
+      fn cell_of(i: i32) -> vec3i { return vec3i(i % SIZE.x, i / (SIZE.x * SIZE.z), (i / SIZE.x) % SIZE.z); }
+      fn is_wall(n: vec3i) -> bool { return any(n < vec3i(1)) || any(n >= SIZE - 1); }
+
+      struct Corner { at: i32, weight: f32 }
+      fn corner(p: vec3f, axis: i32, k: i32) -> Corner {
+        var q = p - 0.5;
+        q[axis] += 0.5;
+        let f = fract(q);
+        let o = vec3i(k & 1, (k >> 1) & 1, k >> 2);
+        let w = select(1.0 - f, f, o == vec3i(1));
+        return Corner(index(vec3i(floor(q)) + o), w.x * w.y * w.z);
+      }
+
+      @compute @workgroup_size(64) fn clear(@builtin(global_invocation_id) id: vec3u) {
+        let i = i32(id.x + id.y * 65536u);
+        if (i >= CELLS) { return; }
+        for (var k = 0; k < 7; k++) { atomicStore(&sums[i + k * CELLS], 0); }
+      }
+
+      @compute @workgroup_size(64) fn scatter(@builtin(global_invocation_id) id: vec3u) {
+        let p = places[id.x].xyz;
+        let v = speeds[id.x].xyz;
+        atomicAdd(&sums[6 * CELLS + index(vec3i(p))], 1);
+        for (var axis = 0; axis < 3; axis++) {
+          for (var k = 0; k < 8; k++) {
+            let c = corner(p, axis, k);
+            atomicAdd(&sums[c.at + axis * CELLS], i32(round(c.weight * v[axis] * FIXED)));
+            atomicAdd(&sums[c.at + (axis + 3) * CELLS], i32(round(c.weight * FIXED)));
+          }
+        }
+      }
+
+      @compute @workgroup_size(64) fn average(@builtin(global_invocation_id) id: vec3u) {
+        let i = i32(id.x + id.y * 65536u);
+        if (i >= CELLS) { return; }
+        let n = cell_of(i);
+        for (var axis = 0; axis < 3; axis++) {
+          let weight = f32(atomicLoad(&sums[i + (axis + 3) * CELLS]));
+          var speed = f32(atomicLoad(&sums[i + axis * CELLS])) / max(weight, 1.0);
+          var low = n;
+          low[axis] -= 1;
+          if (is_wall(n) || is_wall(low)) { speed = 0.0; }
+          faces[i + axis * CELLS] = vec2f(speed, speed);
+        }
+      }
+
+      @compute @workgroup_size(64) fn measure(@builtin(global_invocation_id) id: vec3u) {
+        let i = i32(id.x + id.y * 65536u);
+        if (i >= CELLS) { return; }
+        let wet = atomicLoad(&sums[i + 6 * CELLS]) > 0 && !is_wall(cell_of(i));
+        var out = 0.0;
+        if (wet) {
+          for (var axis = 0; axis < 3; axis++) {
+            out += faces[i + step_along(axis) + axis * CELLS].x - faces[i + axis * CELLS].x;
+          }
+        } else {
+          pressure[i] = 0.0;
+        }
+        flow[i] = vec2f(out, f32(wet));
+      }
+
+      fn even_out(id: vec3u, colour: i32) {
+        // Two neighbours along x have different colours, so each run only needs half of the cells.
+        var n = vec3i(id.xzy).xzy;
+        n.x = n.x * 2 + ((n.y + n.z + colour) & 1);
+        if (is_wall(n)) { return; }
+        let i = index(n);
+        if (flow[i].y == 0.0) { return; }
+        var around = 0.0;
+        var open = 0.0;
+        for (var axis = 0; axis < 3; axis++) {
+          for (var side = -1; side <= 1; side += 2) {
+            var m = n;
+            m[axis] += side;
+            if (!is_wall(m)) { around += pressure[index(m)]; open += 1.0; }
+          }
+        }
+        let wanted = (around - flow[i].x) / open;
+        pressure[i] = max(0.0, pressure[i] + 1.85 * (wanted - pressure[i]));
+      }
+      @compute @workgroup_size(8, 4, 4) fn red(@builtin(global_invocation_id) id: vec3u) { even_out(id, 0); }
+      @compute @workgroup_size(8, 4, 4) fn black(@builtin(global_invocation_id) id: vec3u) { even_out(id, 1); }
+
+      @compute @workgroup_size(64) fn push(@builtin(global_invocation_id) id: vec3u) {
+        let i = i32(id.x + id.y * 65536u);
+        if (i >= CELLS) { return; }
+        let n = cell_of(i);
+        for (var axis = 0; axis < 3; axis++) {
+          var low = n;
+          low[axis] -= 1;
+          if (!is_wall(n) && !is_wall(low)) {
+            faces[i + axis * CELLS].x += pressure[index(low)] - pressure[i];
+          }
+        }
+      }
+
+      @compute @workgroup_size(64) fn gather(@builtin(global_invocation_id) id: vec3u) {
+        var p = places[id.x].xyz;
+        var v = speeds[id.x].xyz;
+        for (var axis = 0; axis < 3; axis++) {
+          var sum = vec2f(0.0);
+          for (var k = 0; k < 8; k++) {
+            let c = corner(p, axis, k);
+            sum += c.weight * faces[c.at + axis * CELLS];
+          }
+          v[axis] = 0.95 * (v[axis] + sum.x - sum.y) + 0.05 * sum.x;
+        }
+        p = clamp(p + v * DT, vec3f(1.05), vec3f(SIZE) - 1.05);
+        v.y -= 9.81 / 0.5 * DT;
+        places[id.x] = vec4f(p, 0.0);
+        speeds[id.x] = vec4f(v, 0.0);
+      }`;
+
+    /** A block of water that is about to collapse, with a little movement of its own. */
+    function start() {
+      const places = new Float32Array(PARTICLES * 4), speeds = new Float32Array(PARTICLES * 4);
+      for (let i = 0; i < PARTICLES; i++) {
+        const [x, y, z] = [i % 32, Math.floor(i / 1024), Math.floor(i / 32) % 32];
+        places.set([20.25 + x / 2, 1.25 + y / 2, 20.25 + z / 2, 0], i * 4);
+        speeds.set([Math.sin(z), Math.sin(x) - 1, Math.cos(y), 0], i * 4);
+      }
+      return [places, speeds];
+    }
+
+    /** The pressure after one step, worked out here instead, to compare with. */
+    function expected([places, speeds]) {
+      const [X, Y, Z] = SIZE, steps = [1, X * Z, X];
+      const at = (x, y, z) => x + X * (z + Z * y);
+      const wall = (x, y, z) => x < 1 || y < 1 || z < 1 || x >= X - 1 || y >= Y - 1 || z >= Z - 1;
+      const sum = new Float64Array(CELLS * 3), weight = new Float64Array(CELLS * 3), wet = new Uint8Array(CELLS);
+      for (let i = 0; i < PARTICLES; i++) {
+        const p = places.subarray(i * 4, i * 4 + 3);
+        wet[at(...p.map(Math.floor))] = 1;
+        for (let axis = 0; axis < 3; axis++) {
+          const q = [...p].map((v, a) => v - (a == axis ? 0 : 0.5));
+          for (let k = 0; k < 8; k++) {
+            const o = [k & 1, k >> 1 & 1, k >> 2];
+            const w = q.reduce((w, v, a) => w * (o[a] ? v % 1 : 1 - v % 1), 1);
+            const j = at(...q.map((v, a) => Math.floor(v) + o[a])) + axis * CELLS;
+            sum[j] += w * speeds[i * 4 + axis];
+            weight[j] += w;
+          }
+        }
+      }
+      const pressure = new Float32Array(CELLS), flow = new Float64Array(CELLS), cells = [[], []];
+      const speed = (axis, x, y, z) => {
+        const low = [x, y, z];
+        low[axis]--;
+        const j = at(x, y, z) + axis * CELLS;
+        return wall(x, y, z) || wall(...low) || !weight[j] ? 0 : sum[j] / weight[j];
+      };
+      for (let y = 1; y < Y - 1; y++) for (let z = 1; z < Z - 1; z++) for (let x = 1; x < X - 1; x++) {
+        const i = at(x, y, z);
+        if (!wet[i]) continue;
+        flow[i] = speed(0, x + 1, y, z) - speed(0, x, y, z) + speed(1, x, y + 1, z) - speed(1, x, y, z)
+          + speed(2, x, y, z + 1) - speed(2, x, y, z);
+        const around = [];
+        for (let axis = 0; axis < 3; axis++) for (const side of [-1, 1]) {
+          const m = [x, y, z];
+          m[axis] += side;
+          if (!wall(...m)) around.push(i + side * steps[axis]);
+        }
+        cells[x + y + z & 1].push([i, around]);
+      }
+      for (let round = 0; round < ROUNDS; round++) for (const colour of cells) for (const [i, around] of colour) {
+        const wanted = (around.reduce((s, j) => s + pressure[j], 0) - flow[i]) / around.length;
+        pressure[i] = Math.max(0, pressure[i] + 1.85 * (wanted - pressure[i]));
+      }
+      return pressure;
+    }
+
+    async function run() {
+      if (!navigator.gpu) throw "This browser has no WebGPU. The game itself still works.";
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+      if (!adapter) throw "The browser knows WebGPU, but doesn't offer it on this graphics chip.";
+      const { vendor, architecture, device: chip, description } = adapter.info ?? {};
+      row("Graphics chip", [vendor, architecture, chip, description].filter(Boolean).join(", ") || "not named");
+      const device = await adapter.requestDevice();
+      const problems = [];
+      device.addEventListener("uncapturederror", (e) => problems.push(e.error.message));
+      device.lost.then((info) => verdict("The graphics chip gave up: " + info.message));
+
+      const module = device.createShaderModule({ code: CODE });
+      const types = Array(6).fill({ type: "storage" });
+      const group = device.createBindGroupLayout({
+        entries: types.map((buffer, binding) => ({ binding, buffer, visibility: GPUShaderStage.COMPUTE })),
+      });
+      const layout = device.createPipelineLayout({ bindGroupLayouts: [group] });
+      const before = performance.now();
+      const names = ["clear", "scatter", "average", "measure", "red", "black", "push", "gather"];
+      const made = await Promise.all(names.map((entryPoint) =>
+        device.createComputePipelineAsync({ layout, compute: { module, entryPoint } })));
+      const pipelines = Object.fromEntries(names.map((name, i) => [name, made[i]]));
+      row("Preparing the programs", `${Math.round(performance.now() - before)} ms`);
+
+      const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+      const sizes = [PARTICLES * 16, PARTICLES * 16, CELLS * 28, CELLS * 24, CELLS * 4, CELLS * 8];
+      const buffers = sizes.map((size) => device.createBuffer({ size, usage }));
+      const bind = device.createBindGroup({ layout: group, entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })) });
+      const first = start();
+      const reset = () => {
+        first.forEach((data, i) => device.queue.writeBuffer(buffers[i], 0, data));
+        const encoder = device.createCommandEncoder();
+        encoder.clearBuffer(buffers[4]);
+        device.queue.submit([encoder.finish()]);
+      };
+
+      const step = (encoder) => {
+        const pass = encoder.beginComputePass();
+        pass.setBindGroup(0, bind);
+        const go = (name, ...count) => { pass.setPipeline(pipelines[name]); pass.dispatchWorkgroups(...count); };
+        const cells = [1024, Math.ceil(CELLS / 65536)], particles = [PARTICLES / 64];
+        go("clear", ...cells);
+        go("scatter", ...particles);
+        go("average", ...cells);
+        go("measure", ...cells);
+        const half = [Math.ceil(SIZE[0] / 16), Math.ceil(SIZE[1] / 4), Math.ceil(SIZE[2] / 4)];
+        for (let i = 0; i < ROUNDS; i++) { go("red", ...half); go("black", ...half); }
+        go("push", ...cells);
+        go("gather", ...particles);
+        pass.end();
+      };
+      const steps = (count) => {
+        const encoder = device.createCommandEncoder();
+        for (let i = 0; i < count; i++) step(encoder);
+        device.queue.submit([encoder.finish()]);
+      };
+      const read = async (buffer, size) => {
+        const copy = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const encoder = device.createCommandEncoder();
+        encoder.copyBufferToBuffer(buffer, 0, copy, 0, size);
+        device.queue.submit([encoder.finish()]);
+        await copy.mapAsync(GPUMapMode.READ);
+        const data = copy.getMappedRange().slice(0);
+        copy.destroy();
+        return data;
+      };
+
+      // One step, compared with the same worked out by the processor.
+      reset();
+      steps(1);
+      const got = new Float32Array(await read(buffers[4], CELLS * 4));
+      if (problems.length) throw "The graphics chip refused the program: " + problems[0];
+      const wanted = expected(first);
+      const highest = wanted.reduce((a, b) => Math.max(a, b), 0);
+      const off = wanted.reduce((worst, p, i) => Math.max(worst, Number.isFinite(got[i]) ? Math.abs(p - got[i]) : Infinity), 0) / highest;
+      const right = off < 0.02;
+      row("Answers", right ? "right" : `wrong by up to ${(off * 100).toFixed(1)}%`);
+
+      // How long steps take, a batch at a time so that starting and stopping hardly counts.
+      const times = [];
+      for (let batch = 0; batch < 8; batch++) {
+        const from = performance.now();
+        steps(10);
+        await device.queue.onSubmittedWorkDone();
+        times.push((performance.now() - from) / 10);
+      }
+      times.sort((a, b) => a - b);
+      const time = times[times.length >> 1];
+      row(`One step, ${PARTICLES.toLocaleString("en")} particles`, `${time.toFixed(1)} ms`);
+      row("Fastest and slowest", `${times[0].toFixed(1)} and ${times.at(-1).toFixed(1)} ms`);
+
+      // What the water does to the tanks has to come back to the processor.
+      const trips = [];
+      for (let i = 0; i < 12; i++) {
+        steps(1);
+        const from = performance.now();
+        await read(buffers[0], 256);
+        trips.push(performance.now() - from);
+      }
+      trips.sort((a, b) => a - b);
+      row("Wait for a step's results", `${trips[6].toFixed(1)} ms`);
+      const end = new Float32Array(await read(buffers[0], PARTICLES * 16));
+      const lost = end.some((v) => !Number.isFinite(v));
+      row("Water after 93 steps", lost ? "broken" : "fine");
+      row("Browser", navigator.userAgent.match(/(Chrome|Version|Firefox)\/[\d.]+/)?.[0] ?? "unknown");
+      if (problems.length) throw "It ran, but with errors: " + problems[0];
+      if (!right || lost) return "It runs, but this chip gets the answers wrong.";
+      return time < 8 ? "Yes, and it is fast." : time < 20 ? "Yes, at a usable speed." : "It works, but it is slow.";
+    }
+
+    run().then(verdict, (problem) => verdict(problem?.message ?? String(problem)));
+  </script>
+</body>
+</html>
