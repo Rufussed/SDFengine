@@ -48,6 +48,8 @@ pub struct Flood {
     /// Whether the simulation moved since it was drawn.
     moved: bool,
     clock: Clock,
+    /// Shown along with that.
+    note: String,
     /// The entity that shows each chunk. They are removed with the rest of the scene.
     drawn: HashMap<usize, Entity>,
     /// The entity that shows the water in the air.
@@ -63,7 +65,8 @@ pub struct Flood {
 struct Clock {
     steps: u32,
     spent: f32,
-    text: String,
+    /// When the first of those steps was.
+    since: Option<Instant>,
 }
 
 /// Loose particles that are drawn, at most.
@@ -224,23 +227,45 @@ fn simulate(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: 
     if flood.waited < 1.0 / flip::RATE - 1e-3 {
         return;
     }
+    let busy = sim.is_gpu_busy().unwrap_or_else(|problem| {
+        flood.note = format!("\nThe processor does the work, because {problem}.");
+        controls::show_problems(flood.note.trim());
+        false
+    });
+    if busy {
+        return;
+    }
     flood.waited = 0.0;
     let start = Instant::now();
-    if !sim.step(&mut simulation.0, &std::mem::take(&mut flood.changed)) {
+    let changed = std::mem::take(&mut flood.changed);
+    let moved = if sim.is_on_gpu() {
+        sim.step_on_gpu(&mut simulation.0, &changed)
+    } else {
+        sim.step(&mut simulation.0, &changed)
+    };
+    if !moved {
         return;
     }
     flood.moved = true;
     let clock = &mut flood.clock;
+    clock.since.get_or_insert(start);
     clock.spent += start.elapsed().as_secs_f32() * 1000.0;
     clock.steps += 1;
     if clock.steps == flip::RATE as u32 {
-        clock.text = format!(
-            "Simulated water: {} particles, {:.1} ms per step",
-            sim.positions.len(),
+        let per_second =
+            clock.steps as f32 / clock.since.map_or(1.0, |t| t.elapsed().as_secs_f32());
+        let place = if sim.is_on_gpu() {
+            "Water on the graphics chip"
+        } else {
+            "Simulated water"
+        };
+        controls::show_problems(&format!(
+            "{place}: {} particles, {:.1} ms per step of the processor's time, {per_second:.0} steps a second{}",
+            sim.count(),
             clock.spent / clock.steps as f32,
-        );
-        controls::show_problems(&clock.text);
-        (clock.steps, clock.spent) = (0, 0.0);
+            flood.note,
+        ));
+        *clock = Clock::default();
     }
 }
 

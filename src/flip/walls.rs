@@ -16,16 +16,26 @@ const NOBODY: u32 = u32::MAX;
 /// A body has to move this far before the water takes notice, in cells.
 const NOTICEABLE: f32 = 0.2;
 
+/// The parts of the walls that changed, each from one corner up to another.
+#[derive(Default)]
+pub struct Changes {
+    pub cells: Vec<(UVec3, UVec3)>,
+    /// Of the finer grid of distances.
+    pub points: Vec<(UVec3, UVec3)>,
+    /// Cells in which the motion is different.
+    pub motion: Option<(UVec3, UVec3)>,
+}
+
 pub struct Walls {
     /// Size of a cell in metres.
     size: f32,
     origin: Vec3,
     /// Points along each axis.
-    points: UVec3,
+    pub points: UVec3,
     /// Cells along each axis.
-    cells: UVec3,
+    pub cells: UVec3,
     /// Distance to the nearest solid at each point, in cells and negative inside.
-    distance: Vec<f32>,
+    pub distance: Vec<f32>,
     /// The body that is nearest to each point, or `NOBODY`.
     owner: Vec<u32>,
     /// How much of the face on the low x, y and z side of each cell is open, from 0 to 1.
@@ -37,10 +47,14 @@ pub struct Walls {
     /// Whether anything solid is in or close to a cell.
     near: Vec<bool>,
     /// How fast the solid in or next to a cell moves, and the cells where it does.
-    motion: Vec<Vec3>,
+    pub motion: Vec<Vec3>,
     moving: Vec<usize>,
+    /// The box that those are in.
+    moving_box: Option<(UVec3, UVec3)>,
     /// The bounds of each body when that was last looked at.
     bodies: HashMap<u32, (Vec3, Vec3)>,
+    /// What changed since this was last taken, for the graphics chip.
+    changes: Changes,
 }
 
 impl Walls {
@@ -60,13 +74,19 @@ impl Walls {
             near: vec![false; count],
             motion: vec![Vec3::ZERO; count],
             moving: Vec::new(),
+            moving_box: None,
             bodies: world.bodies.iter().map(|b| (b.id, b.bounds())).collect(),
+            changes: Changes::default(),
         };
         walls.measure(
             world,
             [(origin, origin + cells.as_vec3() * size)].into_iter(),
         );
         walls
+    }
+
+    pub fn take_changes(&mut self) -> Changes {
+        std::mem::take(&mut self.changes)
     }
 
     /// Takes in what broke or moved since last time. Returns whether anything did.
@@ -102,6 +122,8 @@ impl Walls {
 
     /// Finds out where walls move and how fast, so that they push the water along.
     fn follow(&mut self, world: &World) {
+        // What moved a step ago has to be reset, and what moves now set.
+        let mut touched = self.moving_box.take();
         for i in self.moving.drain(..) {
             self.motion[i] = Vec3::ZERO;
         }
@@ -116,6 +138,13 @@ impl Walls {
                     self.moving.push(i);
                 }
             }
+            self.moving_box = Some(join(self.moving_box, (from, to)));
+        }
+        if let Some(now) = self.moving_box {
+            touched = Some(join(touched, now));
+        }
+        if let Some(touched) = touched {
+            self.changes.motion = Some(join(self.changes.motion, touched));
         }
     }
 
@@ -158,6 +187,7 @@ impl Walls {
     fn measure_distances(&mut self, world: &World, lo: Vec3, hi: Vec3) {
         let far = FAR * self.size;
         let (from, to) = self.around(lo, hi, self.points, FINE);
+        self.changes.points.push((from, to));
         for n in all(from, to) {
             let y = self.origin.y + n.y as f32 / FINE as f32 * self.size;
             let i = self.point(n);
@@ -253,6 +283,9 @@ impl Walls {
             }
         }
         self.room = room;
+        self.changes
+            .cells
+            .push((from - 1, (to + 1).min(self.cells)));
     }
 
     /// Whether a cell or one next to it is close to something solid.
@@ -366,6 +399,11 @@ fn all(lo: UVec3, hi: UVec3) -> impl Iterator<Item = UVec3> {
     (lo.y..hi.y).flat_map(move |y| {
         (lo.z..hi.z).flat_map(move |z| (lo.x..hi.x).map(move |x| UVec3::new(x, y, z)))
     })
+}
+
+/// The smallest box around another, if there is one, and a second.
+fn join(a: Option<(UVec3, UVec3)>, b: (UVec3, UVec3)) -> (UVec3, UVec3) {
+    a.map_or(b, |a| (a.0.min(b.0), a.1.max(b.1)))
 }
 
 fn overlap(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {

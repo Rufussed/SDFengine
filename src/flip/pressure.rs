@@ -4,14 +4,14 @@ use super::{Cell, Flip};
 use bevy::math::Vec3;
 
 /// Rounds of evening out the pressure per step. It starts from the last step's, which is close.
-const ROUNDS: usize = 40;
+pub const ROUNDS: usize = 40;
 /// Goes past each cell's own answer by this factor, because its neighbours will follow.
 const OVERSHOOT: f32 = 1.85;
 /// How hard cells with too many particles push them out, and those with too few draw some in, as a
 /// share of the difference per step. Without this, water would slowly lose or gain volume.
-const SPREAD_OUT: f32 = 0.1;
+pub const SPREAD_OUT: f32 = 0.1;
 /// Differences from a full cell up to this share are left alone, or water would never come to rest.
-const EVEN: f32 = 0.1;
+pub const EVEN: f32 = 0.1;
 
 /// What there is to know about a wet cell.
 struct Wet {
@@ -30,8 +30,7 @@ impl Flip {
     pub(super) fn press(&mut self) {
         let row = self.dims.x as usize;
         let layer = row * self.dims.z as usize;
-        // Along x, y and z.
-        let steps = [1, layer, row];
+        let steps = self.steps();
         self.stop_at_walls(steps);
 
         let mut wet: [Vec<Wet>; 2] = [Vec::new(), Vec::new()];
@@ -100,7 +99,7 @@ impl Flip {
             }
         }
 
-        self.press_on_walls(&wet, steps);
+        self.press_on_walls();
         for (axis, step) in steps.into_iter().enumerate() {
             for w in wet.iter().flatten() {
                 for i in [w.cell, w.cell + step] {
@@ -117,22 +116,19 @@ impl Flip {
 
     /// Adds up how the pressure pushes on each body: against every face that it closes, for as long as
     /// a step takes.
-    fn press_on_walls(&mut self, wet: &[Vec<Wet>; 2], steps: [usize; 3]) {
+    pub(super) fn press_on_walls(&mut self) {
         self.pushes.clear();
         // The pressure is a change in speed, in cells per second, of the water in one cell.
         let unit = super::DENSITY * self.cell.powi(4);
-        for w in wet.iter().flatten() {
+        for i in self.busy.iter().flatten() {
             // A few drops that hit a wall don't weigh as much as a full cell.
-            let pressure = self.pressure[w.cell] * self.density[w.cell].min(1.0) * unit;
-            if pressure == 0.0 || !self.walls.is_near(w.cell) {
+            let pressure = self.pressure[i] * self.density[i].min(1.0) * unit;
+            if pressure == 0.0 || !self.walls.is_near(i) {
                 continue;
             }
-            for (axis, step) in steps.into_iter().enumerate() {
-                let slot = [0, 4, 2][axis];
-                for (face, open, way) in [
-                    (w.cell, w.open[slot], -1.0),
-                    (w.cell + step, w.open[slot + 1], 1.0),
-                ] {
+            for (axis, step) in self.steps().into_iter().enumerate() {
+                for (face, way) in [(i, -1.0), (i + step, 1.0)] {
+                    let open = self.walls.opening(axis, face);
                     if open == 1.0 {
                         continue;
                     }
@@ -148,6 +144,12 @@ impl Flip {
                 }
             }
         }
+    }
+
+    /// How far apart neighbours along x, y and z are in the lists of cells.
+    fn steps(&self) -> [usize; 3] {
+        let row = self.dims.x as usize;
+        [1, row * self.dims.z as usize, row]
     }
 
     /// Nothing flows through walls. Water next to one that moves goes along.

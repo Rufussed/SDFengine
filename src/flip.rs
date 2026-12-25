@@ -13,6 +13,7 @@
 //!
 //! `flip/walls.rs` knows where the solid things are, and `flip/pressure.rs` works on the grid.
 
+mod gpu;
 mod grid;
 mod pressure;
 mod walls;
@@ -26,7 +27,9 @@ use bevy::{
     math::{IVec3, UVec3, Vec2, Vec3},
     platform::collections::HashMap,
 };
+use gpu::{Gpu, State};
 use grid::{Face, corners};
+use pressure::{EVEN, SPREAD_OUT};
 use std::ops::Range;
 use walls::Walls;
 
@@ -128,6 +131,9 @@ pub struct Flip {
     /// Average speed of all the water, in metres per second.
     average: f32,
     still_for: u32,
+    /// Set if the graphics chip does the work. Then `positions` and `velocities` only say how the water
+    /// started out.
+    gpu: Option<Gpu>,
 }
 
 impl Flip {
@@ -167,6 +173,7 @@ impl Flip {
             pushes: HashMap::default(),
             average: 0.0,
             still_for: 0,
+            gpu: None,
         };
         for space in spaces {
             flip.fill(space);
@@ -221,6 +228,73 @@ impl Flip {
         self.from_grid();
         self.push(world);
         true
+    }
+
+    /// Lets the graphics chip do the work from now on, if it can.
+    pub fn move_to_gpu(&mut self) {
+        self.gpu = Some(Gpu::start(self));
+    }
+
+    pub fn is_on_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// Whether the graphics chip still has work to do, or isn't ready yet. Then there is no use in
+    /// calling [`Self::step_on_gpu`]. Fails if it can't do this at all: the processor takes over then.
+    pub fn is_gpu_busy(&mut self) -> Result<bool, String> {
+        match self.gpu.as_ref().map(Gpu::state) {
+            Some(State::Failed(problem)) => {
+                self.gpu = None;
+                Err(problem)
+            }
+            state => Ok(matches!(state, Some(State::Starting | State::Busy))),
+        }
+    }
+
+    /// Takes in the last step that the graphics chip did, and starts on the next. Returns whether
+    /// anything changed.
+    pub fn step_on_gpu(&mut self, world: &mut World, changed: &[(Vec3, Vec3)]) -> bool {
+        let Some(mut gpu) = self.gpu.take() else {
+            return false;
+        };
+        let done = gpu.state() == State::Done;
+        if done {
+            let (average, highest) = self.take_results(&mut gpu);
+            self.average = average;
+            self.count_stillness(highest > STILL_FALLING);
+            self.busy = Rows::new(UVec3::ONE, self.dims - 1, self.dims);
+            self.press_on_walls();
+            self.push(world);
+        }
+        if self.walls.update(world, changed) {
+            self.still_for = 0;
+        }
+        if !self.is_asleep() {
+            gpu.step(&gpu::settings(self), &mut self.walls);
+        }
+        self.gpu = Some(gpu);
+        done
+    }
+
+    /// How many particles there are.
+    pub fn count(&self) -> usize {
+        self.gpu
+            .as_ref()
+            .map_or(self.positions.len(), |gpu| gpu.count)
+    }
+
+    /// How much is going on, from 0 to 1.
+    fn liveliness(&self) -> f32 {
+        (self.average / BUSY_SPEED).min(1.0)
+    }
+
+    /// Keeps track of how long the water has been still, which decides whether it can sleep.
+    fn count_stillness(&mut self, falling: bool) {
+        self.still_for = if self.average < SLEEP_SPEED && !falling {
+            self.still_for + 1
+        } else {
+            0
+        };
     }
 
     /// Passes on what the pressure does to the bodies.
@@ -343,7 +417,7 @@ impl Flip {
 
     /// Lets the particles take over what changed on the grid.
     fn from_grid(&mut self) {
-        let keep = CALM + (LIVELY - CALM) * (self.average / BUSY_SPEED).min(1.0);
+        let keep = CALM + (LIVELY - CALM) * self.liveliness();
         for (&p, velocity) in self.positions.iter().zip(&mut self.velocities) {
             for axis in 0..3 {
                 let Some((new, change)) = grid::read(&self.faces[axis], p, axis, self.dims) else {
@@ -355,12 +429,8 @@ impl Flip {
         let sum: f32 = self.velocities.iter().map(|v| v.length()).sum();
         self.average = self.cell * sum / self.velocities.len().max(1) as f32;
         let limit = (STILL_FALLING / self.cell).powi(2);
-        let falling = || self.velocities.iter().any(|v| v.length_squared() > limit);
-        self.still_for = if self.average < SLEEP_SPEED && !falling() {
-            self.still_for + 1
-        } else {
-            0
-        };
+        let falling = self.velocities.iter().any(|v| v.length_squared() > limit);
+        self.count_stillness(falling);
     }
 
     /// Whether so little water is around a particle that the surface leaves it out.
@@ -377,11 +447,15 @@ impl Flip {
 
     /// The particles that fly on their own: where they are in the world, and how fast.
     pub fn loose(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
-        self.positions
+        let picked = self.gpu.iter().flat_map(|gpu| gpu.loose.iter().copied());
+        let ours = self
+            .positions
             .iter()
-            .zip(&self.velocities)
-            .filter(|(p, _)| self.is_loose(**p))
-            .map(|(&p, &v)| (self.to_world(p), v * self.cell))
+            .copied()
+            .zip(self.velocities.iter().copied());
+        ours.filter(|(p, _)| self.gpu.is_none() && self.is_loose(*p))
+            .chain(picked)
+            .map(|(p, v)| (self.to_world(p), v * self.cell))
     }
 
     /// What the cells of a chunk and those around it look like, or `None` if there is no water in

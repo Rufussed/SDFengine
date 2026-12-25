@@ -21,10 +21,12 @@ enum Scene {
     Towers,
     /// The contents of a GLB file. `docs/blender-naming.md` says how to make one.
     Glb(&'static [u8]),
+    /// The same, but the graphics chip simulates the water, if the browser has WebGPU.
+    GlbOnGpu(&'static [u8]),
 }
 
 /// The Next button goes through these in order, and then starts again.
-const SCENES: [Scene; 7] = [
+const SCENES: [Scene; 8] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
@@ -32,6 +34,7 @@ const SCENES: [Scene; 7] = [
     Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene6.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
+    Scene::GlbOnGpu(include_bytes!("../assets/scenes/scene7.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -112,7 +115,7 @@ fn change_scene(
             ));
             build_towers()
         }
-        Scene::Glb(bytes) => {
+        Scene::Glb(bytes) | Scene::GlbOnGpu(bytes) => {
             let mut level = Level::from_glb(bytes).unwrap_or_else(|problem| Level {
                 problems: vec![format!("This scene can't be read: {problem}")],
                 ..default()
@@ -140,7 +143,12 @@ fn change_scene(
             let (physics, look) = build_level(level);
             if !spaces.is_empty() {
                 let made = if let Some(cell) = simulated {
-                    Flip::new(&spaces, &physics, cell).map(|sim| flood.sim = Some(sim))
+                    Flip::new(&spaces, &physics, cell).map(|mut sim| {
+                        if matches!(SCENES[next], Scene::GlbOnGpu(_)) {
+                            sim.move_to_gpu();
+                        }
+                        flood.sim = Some(sim);
+                    })
                 } else {
                     Water::new(&spaces, &physics).map(|water| flood.water = Some(water))
                 };
