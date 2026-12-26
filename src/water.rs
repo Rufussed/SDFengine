@@ -14,7 +14,7 @@ use crate::{
     solid::Solid,
 };
 use bevy::{
-    math::{IVec3, UVec3, Vec3},
+    math::{IVec3, UVec3, Vec2, Vec3, Vec3Swizzles},
     platform::collections::HashMap,
 };
 
@@ -37,8 +37,8 @@ const DRYING: f32 = 0.002;
 const LEAST_FLOW: f32 = 0.004;
 /// Depth that adds to the speed of an outflow, at most, in metres.
 const MAX_HEAD: usize = 10;
-/// Loose concrete with more mass than this carries the water in it along as it falls.
-const CARRIER_MASS: f32 = 2000.0;
+/// Falling concrete with more water in it than this goes on holding it, in cubic metres.
+const VESSEL: f32 = 20.0;
 /// How many cells further the surface of deep water flows at a time, taking turns. Only going from
 /// cell to cell, a tank would take minutes to level out, because deep water moves at all depths.
 const STRIDES: [usize; 4] = [1, 3, 1, 6];
@@ -82,8 +82,9 @@ pub struct Water {
     dirty: Vec<bool>,
     /// The bodies that hold back water, with their bounds when that was last looked at.
     walls: HashMap<u32, (Vec3, Vec3)>,
-    /// How far each falling thing that holds water has come since that last fell by a cell.
-    fallen: HashMap<u32, f32>,
+    /// The concrete that is on the move. For what has water in it, this is how far it has gone
+    /// sideways, along x and z, since that water last went along by a cell.
+    vessels: HashMap<u32, Option<Vec2>>,
     /// Pressure passed on to cells that have a ceiling and not water above them. See
     /// `water/jets.rs`.
     push: Vec<u8>,
@@ -99,22 +100,21 @@ pub struct Water {
 struct Surroundings<'a> {
     world: &'a World,
     walls: Vec<(&'a Body, (Vec3, Vec3))>,
-    /// Bounds of falling things that hold water, and whether that falls by a cell this time.
-    carriers: Vec<(Vec3, Vec3, bool)>,
 }
 
-/// Whether a body holds back water. Whatever is moving is too costly to follow.
-fn is_wall(body: &Body) -> bool {
+/// Whether a body is at rest, and so holds back water. Following everything that moves would cost too
+/// much, so of that only what has water in it does. See [`Water::find_vessels`].
+fn is_still(body: &Body) -> bool {
     body.anchored || body.asleep || body.velocity.length() < STILL
 }
 
 impl<'a> Surroundings<'a> {
-    fn new(world: &'a World) -> Self {
-        let walls = world.bodies.iter().filter(|b| is_wall(b));
+    fn new(world: &'a World, vessels: &HashMap<u32, Option<Vec2>>) -> Self {
+        let holds = |b: &&Body| is_still(b) || matches!(vessels.get(&b.id), Some(Some(_)));
+        let walls = world.bodies.iter().filter(holds);
         Self {
             world,
             walls: walls.map(|b| (b, b.bounds())).collect(),
-            carriers: Vec::new(),
         }
     }
 
@@ -148,12 +148,6 @@ impl<'a> Surroundings<'a> {
         let open: Vec<Vec3> = self.open_samples(corner);
         open.iter().sum::<Vec3>() / f32::max(open.len() as f32, 1.0) - corner
     }
-
-    /// If something that falls holds the water at this point: whether that falls by a cell now.
-    fn carried(&self, p: Vec3) -> Option<bool> {
-        let holds = |(lo, hi, _): &&(Vec3, Vec3, bool)| p.cmpge(*lo).all() && p.cmple(*hi).all();
-        self.carriers.iter().find(holds).map(|(_, _, falls)| *falls)
-    }
 }
 
 impl Water {
@@ -184,7 +178,7 @@ impl Water {
             is_awake: vec![false; cells],
             dirty: vec![false; chunks.element_product() as usize],
             walls: HashMap::default(),
-            fallen: HashMap::default(),
+            vessels: HashMap::default(),
             push: vec![0; cells],
             drops: Vec::new(),
             visited: pressure::Visited::new(cells),
@@ -192,7 +186,7 @@ impl Water {
             random: 0x2545_F491,
         };
 
-        let around = Surroundings::new(world);
+        let around = Surroundings::new(world, &water.vessels);
         for (body, bounds) in &around.walls {
             water.walls.insert(body.id, *bounds);
         }
@@ -316,8 +310,8 @@ impl Water {
 
     /// Moves the water once. `changed` lists the parts of the world where something was cut.
     pub fn step(&mut self, world: &World, changed: &[(Vec3, Vec3)]) -> Vec<Effect> {
-        let mut around = Surroundings::new(world);
-        self.follow(&mut around);
+        self.find_vessels(world);
+        let around = Surroundings::new(world, &self.vessels);
         self.notice(&around, changed);
         self.ticks += 1;
 
@@ -350,25 +344,63 @@ impl Water {
         spray
     }
 
-    /// Works out for falling things how far the water in them has to follow. It moves by whole cells,
-    /// because it would get smeared out otherwise.
-    fn follow(&mut self, around: &mut Surroundings) {
-        let falling = around
-            .world
-            .bodies
-            .iter()
-            .filter(|b| !is_wall(b) && b.is_concrete() && b.piece.mass > CARRIER_MASS);
-        let mut fallen = HashMap::default();
-        for body in falling {
-            let before = self.fallen.get(&body.id).copied().unwrap_or(0.0);
-            // It can't catch up with anything faster than a cell per move.
-            let now = (before - body.velocity.y / RATE).clamp(0.0, 2.0);
-            let falls = now >= 1.0;
-            fallen.insert(body.id, if falls { now - 1.0 } else { now });
-            let (lo, hi) = body.bounds();
-            around.carriers.push((lo, hi, falls));
+    /// Finds the falling things that have water in them, like a tank whose tower was shot away. Each
+    /// is looked at once, when it starts to move or breaks off.
+    fn find_vessels(&mut self, world: &World) {
+        let before = std::mem::take(&mut self.vessels);
+        for body in &world.bodies {
+            if is_still(body) || !body.is_concrete() {
+                continue;
+            }
+            let known = before.get(&body.id).copied();
+            let mut drift = known.unwrap_or_else(|| {
+                (self.water_within(body.bounds()) > VESSEL).then_some(Vec2::ZERO)
+            });
+            if let Some(drift) = &mut drift {
+                self.take_along(body, drift);
+            }
+            self.vessels.insert(body.id, drift);
         }
-        self.fallen = fallen;
+    }
+
+    /// Moves the water in a vessel sideways with it, by whole cells so that it doesn't get smeared
+    /// out. Water has no speed of its own here, so the walls would pass through it otherwise. Down it
+    /// goes by itself.
+    fn take_along(&mut self, body: &Body, drift: &mut Vec2) {
+        let middle = body.to_world(body.piece.box_centre());
+        *drift += body.velocity_at(middle).xz() / RATE;
+        // Nothing outruns a cell per move by much, and it would leave its water behind if it did.
+        let step = drift.round().clamp(Vec2::NEG_ONE, Vec2::ONE);
+        if step == Vec2::ZERO {
+            return;
+        }
+        *drift = (*drift - step).clamp(Vec2::NEG_ONE, Vec2::ONE);
+        let half = body.piece.size() * 0.5;
+        let (lo, hi) = body.bounds();
+        let mut taken = Vec::new();
+        self.for_cells(lo, hi, |water, i| {
+            let from_middle = body.rotation.inverse() * (water.corner(i) + 0.5 - middle);
+            if water.amount[i] > 0.0 && from_middle.abs().cmple(half).all() {
+                taken.push((i, std::mem::take(&mut water.amount[i])));
+                water.touch(i);
+                water.wake_around(i);
+            }
+        });
+        for (i, amount) in taken {
+            let to = self.cell(i).as_ivec3() + IVec3::new(step.x as i32, 0, step.y as i32);
+            // Past the edge of the grid, it is gone.
+            if to.cmpge(IVec3::ZERO).all() && to.cmplt(self.dims.as_ivec3()).all() {
+                let to = self.index(to.as_uvec3());
+                self.put(to, amount);
+            }
+        }
+    }
+
+    /// The water in the cells that have their middle in this box.
+    fn water_within(&mut self, (lo, hi): (Vec3, Vec3)) -> f32 {
+        let mut sum = 0.0;
+        self.for_cells(lo + 0.5, hi - 0.5, |water, i| sum += water.amount[i]);
+        sum
     }
 
     /// Finds out what broke, moved or came to rest since last time.
@@ -451,30 +483,24 @@ impl Water {
         let pressed = self.push[i] > 0;
 
         if left > capacity + 1e-3 {
-            // Something came down on it, or into it. What finds no room above has to squeeze out to
-            // the sides, unless something solid took all of the space.
-            let extra = match self.above(i) {
-                Some(above) => self.fill_up(above, left - capacity, around),
-                None => 0.0,
-            };
+            // Something came down on it, or into it, or the wall of a tilting tank pushes it aside.
+            // What finds no room above or beside it stays, unless all of the space was taken.
+            let mut extra = left - capacity;
+            for near in self.sides(i).into_iter().chain([self.above(i)]).flatten() {
+                extra = self.fill_up(near, extra, around);
+            }
             left = capacity + if capacity > 0.0 { extra } else { 0.0 };
         }
 
         let corner = self.corner(i);
         let middle = corner + 0.5;
-        let carrier = around.carried(middle);
-        let carried = carrier.is_some();
         let mut falling = false;
         // What left to the sides, even if it was replaced from above.
         let mut flowed = 0.0;
         if let Some(below) = i.checked_sub(self.layer()) {
             let room = self.capacity(below, around) - self.amount[below];
             if room > 1e-3 {
-                let falls = if carrier == Some(false) {
-                    0.0
-                } else {
-                    left.min(room)
-                };
+                let falls = left.min(room);
                 left -= falls;
                 let into_water = self.amount[below] > 0.3;
                 if falls > 0.0 {
@@ -495,7 +521,7 @@ impl Water {
             left = 0.0;
         }
 
-        if !falling && !carried && left > 0.0 && capacity > 0.0 {
+        if !falling && left > 0.0 && capacity > 0.0 {
             let before = left;
             left = self.spread(i, left, capacity, middle, around, spray);
             flowed = before - left;
@@ -510,7 +536,7 @@ impl Water {
         }
         self.amount[i] = left;
         let stir = (moved.max(flowed) * 500.0) as u8;
-        if moved.abs() > 1e-5 || flowed > 0.0 || carried || pressed || self.stir[i] != stir {
+        if moved.abs() > 1e-5 || flowed > 0.0 || pressed || self.stir[i] != stir {
             self.stir[i] = stir;
             self.touch(i);
             self.wake(i);
@@ -711,6 +737,16 @@ pub mod tests {
     use super::*;
     use crate::structure::tests::{from_glb, run, shoot};
 
+    /// The middle of the tank on the glass tower.
+    const TANK: Vec3 = Vec3::new(0.0, 100.0, -30.0);
+
+    /// Bounds of what is left of that tank.
+    fn tank(world: &World) -> (Vec3, Vec3) {
+        let near = |b: &&Body| b.is_concrete() && b.position.distance(TANK) < 25.0;
+        let tanks = world.bodies.iter().filter(near);
+        tanks.map(Body::bounds).next().unwrap()
+    }
+
     fn scene() -> (World, Water) {
         let (world, level) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
         let water = Water::new(&level.water, &world).unwrap();
@@ -818,6 +854,7 @@ pub mod tests {
     #[test]
     fn a_falling_tank_spills_and_the_flood_comes_to_rest() {
         let (mut world, mut water) = scene();
+        let volume = water.water_within(tank(&world));
         for x in [-7.0, -1.0, 5.0] {
             shoot(&mut world, Vec3::new(x, 40.0, 100.0), Vec3::NEG_Z);
         }
@@ -829,11 +866,27 @@ pub mod tests {
                 water.awake.len(),
             );
         }
-        let high = wet_in(
-            &mut water,
-            Vec3::new(-12.0, 60.0, -42.0),
-            Vec3::new(12.0, 120.0, -18.0),
-        );
-        assert!(high < 50.0, "{high}");
+        // It ends up leaning, so what is above the lower side of its rim is gone. It isn't empty,
+        // because its floor and walls are whole.
+        let left = water.water_within(tank(&world)) / volume;
+        assert!((0.3..0.95).contains(&left), "{left}");
+        assert!(water.awake.len() < 1000, "{}", water.awake.len());
+    }
+
+    /// The tank on the glass tower drops by 9 m, and lands upright and in one piece.
+    #[test]
+    fn a_tank_that_lands_upright_keeps_its_water() {
+        let (mut world, mut water) = scene();
+        for x in [-7.0, -1.0, 5.0] {
+            shoot(&mut world, Vec3::new(x, 40.0, 100.0), Vec3::NEG_Z);
+        }
+        let before = tank(&world);
+        let volume = water.water_within(before);
+        let (average, longest) = flow(&mut world, &mut water, 2.0);
+        println!("{average:.1} ms, longest {longest:.1} ms");
+        let after = tank(&world);
+        assert!(after.0.y < before.0.y - 5.0, "{after:?}");
+        let left = water.water_within(after) / volume;
+        assert!(left > 0.97, "{left}");
     }
 }

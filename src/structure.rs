@@ -119,8 +119,8 @@ impl World {
             let bigger = (0..blocks.len())
                 .filter(|&j| volume(j) > volume(i) || (volume(j) == volume(i) && j < i))
                 .map(|j| &blocks[j].shape);
-            let holes: Vec<&BoxShape> = cuts.iter().chain(bigger).collect();
-            self.add_block(i as u32, block, &holes);
+            let bigger: Vec<&BoxShape> = bigger.collect();
+            self.add_block(i as u32, block, &bigger, cuts);
         }
 
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
@@ -156,7 +156,8 @@ impl World {
         self.regroup();
     }
 
-    fn add_block(&mut self, tower: u32, block: &Block, holes: &[&BoxShape]) {
+    /// `fillings` are the other blocks that take up some of its space, and `cuts` stay empty.
+    fn add_block(&mut self, tower: u32, block: &Block, fillings: &[&BoxShape], cuts: &[BoxShape]) {
         let shape = block.shape;
         let cell = block.cell;
         let cells = (shape.size / cell).round().as_uvec3().max(UVec3::ONE);
@@ -193,14 +194,19 @@ impl World {
                         let radius = shape.size.x * 0.5;
                         cut = piece.make_round(back * (shape.centre - position), radius);
                     }
-                    for hole in holes {
+                    // Whatever the cuts still take away after the fillings can be looked into.
+                    let mut has_opening = shape.round;
+                    let holes = fillings.iter().map(|&hole| (hole, false));
+                    for (hole, is_cut) in holes.chain(cuts.iter().map(|cut| (cut, true))) {
                         let centre = back * (hole.centre - position);
                         let (turn, half) = (back * hole.rotation, hole.size * 0.5);
-                        cut |= if hole.round {
+                        let removed = if hole.round {
                             piece.carve_round(centre, turn, half)
                         } else {
                             piece.carve_box(centre, turn, half)
                         };
+                        cut |= removed;
+                        has_opening |= removed && is_cut;
                     }
                     if cut {
                         // Buildings repeat themselves, and copies share their memory.
@@ -225,6 +231,7 @@ impl World {
                     let i = self.place(piece, position, shape.rotation, false);
                     self.bodies[i].tower = tower;
                     self.bodies[i].strength = block.strength;
+                    self.bodies[i].has_opening = has_opening;
                 }
             }
         }
@@ -963,6 +970,20 @@ pub mod tests {
     fn top(world: &World) -> f32 {
         let tops = world.bodies.iter().map(|b| b.bounds().1.y);
         tops.fold(0.0, f32::max)
+    }
+
+    /// Whatever has no opening to look into is drawn as a plain box, so this decides whether the
+    /// inside of a tank can be seen.
+    #[test]
+    fn tanks_have_openings_and_floors_around_a_core_do_not() {
+        let (world, _) = from_glb(include_bytes!("../assets/scenes/scene7.glb"));
+        let open = world.bodies.iter().filter(|b| b.has_opening);
+        assert_eq!(open.count(), 5);
+        let (world, _) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
+        let floors = |b: &&Body| b.part == Some(Part::Slab) && b.bounds().1.y < 100.5;
+        let mut floors = world.bodies.iter().filter(floors);
+        assert!(floors.clone().count() > 20);
+        assert!(floors.all(|b| !b.has_opening));
     }
 
     #[test]

@@ -116,8 +116,8 @@ pub fn draw_pieces(
         let centre = body.position + body.rotation * body.piece.box_centre();
         let transform = Transform::from_translation(centre).with_rotation(body.rotation);
         let tube = look.tube(body.tower);
-        let floor = body.part == Some(Part::Slab) && tube == Vec3::ZERO;
-        // A floor's opening is filled for as long as it hangs on a column.
+        let floor = body.part == Some(Part::Slab) && !body.has_opening;
+        // The column through a floor fills the hole for it, for as long as the floor hangs on that.
         let filled = body.version == 0 && floor && body.cluster != body.id;
         if let Some(drawn) = drawn.get_mut(&body.id)
             && drawn.version == body.version

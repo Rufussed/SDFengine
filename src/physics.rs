@@ -79,6 +79,8 @@ pub struct Body {
     pub anchored: bool,
     /// What it can carry as a column, if that isn't up to its substance. In metres of its own height.
     pub strength: Option<f32>,
+    /// Whether it was built with an opening that no other body fills, like a tank.
+    pub has_opening: bool,
     /// Mass of the water that weighs on it. Only the simulated kind does.
     pub water_load: f32,
     still_for: f32,
@@ -474,6 +476,7 @@ impl World {
             founded: false,
             anchored: false,
             strength: None,
+            has_opening: false,
             water_load: 0.0,
             still_for: 0.0,
             stalled_for: 0.0,
@@ -660,6 +663,7 @@ impl World {
                 founded: old.founded,
                 anchored: old.anchored,
                 strength: old.strength,
+                has_opening: old.has_opening,
                 // Until the water has found out what is left to rest on.
                 water_load: if n == 0 { old.water_load } else { 0.0 },
                 still_for: 0.0,
