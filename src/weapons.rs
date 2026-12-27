@@ -15,7 +15,7 @@ impl Plugin for WeaponsPlugin {
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub enum Weapon {
     #[default]
-    UltraCanon,
+    SingularityLauncher,
     AutoRifle,
     IcecreamLobber,
 }
@@ -24,7 +24,7 @@ impl Weapon {
     /// What its button says.
     fn name(self) -> &'static str {
         match self {
-            Self::UltraCanon => "ultraCanon",
+            Self::SingularityLauncher => "singularityLauncher",
             Self::AutoRifle => "autoRifle",
             Self::IcecreamLobber => "icecreamLobber",
         }
@@ -32,9 +32,9 @@ impl Weapon {
 
     fn next(self) -> Self {
         match self {
-            Self::UltraCanon => Self::AutoRifle,
+            Self::SingularityLauncher => Self::AutoRifle,
             Self::AutoRifle => Self::IcecreamLobber,
-            Self::IcecreamLobber => Self::UltraCanon,
+            Self::IcecreamLobber => Self::SingularityLauncher,
         }
     }
 }

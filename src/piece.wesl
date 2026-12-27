@@ -7,6 +7,7 @@
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
+import sdfengine::noise::{hash, noise};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::prepass::io::VertexOutput;
@@ -207,33 +208,6 @@ fn on_face(p: vec3<f32>, normal: vec3<f32>) -> vec2<f32> {
         return p.xz;
     }
     return select(p.xy, p.zy, n.x > 0.5);
-}
-
-@if(!PREPASS_PIPELINE)
-fn hash(p: vec3<f32>) -> f32 {
-    var q = fract(p * 0.1031);
-    q += dot(q, q.zyx + 31.32);
-    return fract((q.x + q.y) * q.z);
-}
-
-// Smooth random values between 0 and 1, changing over a distance of about 1.
-@if(!PREPASS_PIPELINE)
-fn noise(p: vec3<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let e = vec2(0.0, 1.0);
-    let low = mix(
-        mix(hash(i), hash(i + e.yxx), u.x),
-        mix(hash(i + e.xyx), hash(i + e.yyx), u.x),
-        u.y,
-    );
-    let high = mix(
-        mix(hash(i + e.xxy), hash(i + e.yxy), u.x),
-        mix(hash(i + e.xyy), hash(i + e.yyy), u.x),
-        u.y,
-    );
-    return mix(low, high, u.z);
 }
 
 @if(!PREPASS_PIPELINE)

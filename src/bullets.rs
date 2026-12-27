@@ -1,4 +1,4 @@
-//! Rounds from the autoRifle. Unlike the ultraCanon's balls they stop inside what they hit, and only
+//! Rounds from the autoRifle. Unlike the singularityLauncher's balls they stop inside what they hit, and only
 //! then is their hole cut. Drawing and firing them is up to `rifle.rs`.
 
 use crate::physics::{Body, Effect, World};

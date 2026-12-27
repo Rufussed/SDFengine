@@ -20,7 +20,7 @@ On a laptop or desktop, click the game to take control:
 
 The button at the bottom right with a weapon's name on it swaps weapons:
 
-- **ultraCanon** launches a ball that flies 1000 m and cuts through everything on the way.
+- **singularityLauncher** launches a black ball with white swirls that flies 1000 m and cuts through everything on the way.
 - **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
 - **icecreamLobber** lobs a white scoop, 2 m across, that flies in an arc and sticks to what it hits. Aimed up at 45 degrees it gets 50 m higher than you are. Scoops stick to each other too, so they pile up.
 
@@ -50,7 +50,8 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/weapons.rs` | Which weapon a tap fires. |
-| `src/shots.rs` | The ultraCanon and its balls. |
+| `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
+| `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/rifle.rs`, `src/bullets.rs` | The autoRifle: firing and drawing its rounds, and the holes they bore. |
 | `src/lobber.rs`, `src/scoops.rs` | The icecreamLobber: firing and drawing its scoops, and how they fly, stick and hang on. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |

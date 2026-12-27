@@ -24,8 +24,8 @@
     /* Laptops and desktops use the keyboard instead. */
     @media (hover: hover) and (pointer: fine) { #pad { display: none; } }
     /* On a narrow phone a long weapon name would cover the right arrow, so the
-       weapon button sits above the arrow's row instead. */
-    @media (max-width: 480px) and (not ((hover: hover) and (pointer: fine))) { #weapon { margin-bottom: 78px; } }
+       weapon button sits above that row instead, small enough to clear the up arrow. */
+    @media (max-width: 480px) and (not ((hover: hover) and (pointer: fine))) { #actions #weapon { margin-bottom: 78px; padding: 0 11px; font-size: 16px; } }
     #problems { position: fixed; left: 14px; right: 14px; top: max(52px, calc(env(safe-area-inset-top) + 32px)); white-space: pre-line; font: 13px system-ui, sans-serif; color: #ffd9a0; text-shadow: 0 1px 3px #000; pointer-events: none; }
     #note { position: fixed; left: 0; right: 0; top: max(20px, env(safe-area-inset-top)); text-align: center; font: 15px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #000a; pointer-events: none; }
   </style>
