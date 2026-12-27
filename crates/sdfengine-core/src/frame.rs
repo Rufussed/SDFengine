@@ -10,7 +10,7 @@ use crate::{
     structure::Part,
     substance::Substance,
 };
-use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
+use glam::{Mat3, Quat, Vec2, Vec3, Vec3Swizzles};
 
 /// Height of the strip that is lost all the way across where a building gives way, in metres...
 const GAP: f32 = 1.0;
@@ -67,11 +67,7 @@ impl World {
             if damage.is_empty() || !self.is_framed(cluster) {
                 continue;
             }
-            let failure = damage
-                .iter()
-                .filter_map(|&heights| self.weakest_layer(cluster, heights))
-                .max_by(|a, b| a.overload.total_cmp(&b.overload));
-            if let Some(failure) = failure {
+            if let Some(failure) = self.weakest_layer(cluster, damage) {
                 self.give_way(cluster, &failure);
                 broke = true;
             }
@@ -79,7 +75,7 @@ impl World {
         broke
     }
 
-    fn weakest_layer(&self, cluster: u32, (low, high): (f32, f32)) -> Option<Failure> {
+    fn weakest_layer(&self, cluster: u32, damage: &[(f32, f32)]) -> Option<Failure> {
         let members = || self.bodies.iter().filter(|b| b.cluster == cluster);
         let burdens: Vec<Burden> = members()
             .map(|b| {
@@ -95,16 +91,21 @@ impl World {
         let ground = burdens.iter().fold(f32::INFINITY, |y, b| y.min(b.bottom));
         let roof = burdens.iter().fold(ground, |y, b| y.max(b.top));
         // The lowest layer rests on the ground, so it can't be missing.
-        let (low, high) = (low.max(ground + LAYER), high.min(roof - LAYER));
-        if low > high {
-            return None;
+        let mut layers: Vec<f32> = Vec::new();
+        for (low, high) in damage {
+            let (low, high) = (low.max(ground + LAYER), high.min(roof - LAYER));
+            if low <= high {
+                let steps = ((high - low) / LAYER).ceil().clamp(1.0, MAX_LAYERS);
+                let layer = |n| low + (high - low) * n as f32 / steps;
+                layers.extend((0..=steps as u32).map(layer));
+            }
         }
-        let steps = ((high - low) / LAYER).ceil().clamp(1.0, MAX_LAYERS);
-        (0..=steps as u32)
-            .filter_map(|n| {
-                let y = low + (high - low) * n as f32 / steps;
-                check_layer(members().filter(|b| carries(b)), &burdens, y)
-            })
+        // Breaks close together damage the same layers. Each has to be looked at only once.
+        layers.sort_unstable_by(f32::total_cmp);
+        layers.dedup_by(|next, kept| *next - *kept < LAYER * 0.5);
+        layers
+            .into_iter()
+            .filter_map(|y| check_layer(members().filter(|b| carries(b)), &burdens, y))
             .max_by(|a, b| a.overload.total_cmp(&b.overload))
     }
 
@@ -176,18 +177,26 @@ fn check_layer<'a>(
     if above <= 0.0 {
         return None;
     }
-    let mut section: Vec<(Vec2, f32)> = Vec::new();
+    // The ends of every row of nodes, its middle and area, and how that is spread along it.
+    let mut section: Vec<([Vec2; 2], Vec2, f32, Vec2)> = Vec::new();
     for body in members {
         let (lo, hi) = body.bounds();
         if y < lo.y || y > hi.y {
             continue;
         }
         let worth = body.strength() / usual;
-        body.piece.each_in_layer(y - body.position.y, |p, area| {
-            section.push((body.to_world(p).xz(), area * worth));
+        let turn = Mat3::from_quat(body.rotation);
+        let to_world = |p: Vec3| (body.position + turn * p).xz();
+        body.piece.each_run_in_layer(y - body.position.y, |run| {
+            section.push((
+                run.ends.map(to_world),
+                to_world(run.middle),
+                run.area * worth,
+                turn.x_axis.xz() * run.spread,
+            ));
         });
     }
-    let area: f32 = section.iter().map(|(_, a)| a).sum();
+    let area: f32 = section.iter().map(|(_, _, a, _)| a).sum();
     let weight = moment / above;
     let point = Vec3::new(weight.x, y, weight.y);
     if area <= 0.0 {
@@ -198,26 +207,25 @@ fn check_layer<'a>(
             width: 30.0,
         });
     }
-    let centre = section.iter().map(|&(p, a)| p * a).sum::<Vec2>() / area;
+    let centre = section.iter().map(|&(_, p, a, _)| p * a).sum::<Vec2>() / area;
     let (mut xx, mut yy, mut xy) = (0.0, 0.0, 0.0);
-    for &(p, a) in &section {
+    for &(_, p, a, spread) in &section {
         let p = p - centre;
-        xx += p.x * p.x * a;
-        yy += p.y * p.y * a;
-        xy += p.x * p.y * a;
+        xx += (p.x * p.x + spread.x * spread.x) * a;
+        yy += (p.y * p.y + spread.y * spread.y) * a;
+        xy += (p.x * p.y + spread.x * spread.y) * a;
     }
     let det = (xx * yy - xy * xy).max(1e-3);
     let lean = weight - centre;
     let slope = Vec2::new(yy * lean.x - xy * lean.y, xx * lean.y - xy * lean.x) / det;
-    let reach = section
-        .iter()
-        .map(|&(p, _)| (p - centre).dot(slope))
-        .fold(0.0, f32::max);
+    // What is outermost is always at the end of a row.
+    let ends = || section.iter().flat_map(|(ends, ..)| *ends);
+    let reach = ends().map(|p| (p - centre).dot(slope)).fold(0.0, f32::max);
     let overload = above * (1.0 / area + reach) / usual;
     if overload <= 1.0 {
         return None;
     }
-    let furthest = section.iter().map(|&(p, _)| p.distance(centre));
+    let furthest = ends().map(|p| p.distance(centre));
     let towards = slope.normalize_or(Vec2::X);
     Some(Failure {
         overload,

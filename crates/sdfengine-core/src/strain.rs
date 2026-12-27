@@ -134,6 +134,8 @@ type Cut = (Vec3, Vec3, Bounds);
 /// A break that is about to happen. Bodies move about in the list, so this has their ids.
 pub struct Break {
     cuts: Vec<(u32, Vec<Cut>)>,
+    /// The ids and versions of the bodies on both sides of it.
+    versions: Vec<(u32, u32)>,
     /// Points of welds that come loose, as the first of the two bodies sees them.
     loosened: Vec<([u32; 2], Vec3)>,
     tower: u32,
@@ -144,10 +146,19 @@ pub struct Break {
 }
 
 impl World {
-    /// Checks the standing buildings that were carved since the last time, but not too often. Breaks
-    /// each where it can't carry itself.
+    /// Checks the standing buildings that were carved since the last time, but not too often. Each
+    /// breaks where it can't carry itself, one step later: doing both at once would take too long.
     pub fn check_joints(&mut self, dt: f32) {
         self.check_pause = (self.check_pause - dt).max(0.0);
+        if !self.planned.is_empty() {
+            for failure in std::mem::take(&mut self.planned) {
+                // If something else changed it in the meantime, it is about to be checked again.
+                if self.is_current(&failure) {
+                    self.break_apart(failure);
+                }
+            }
+            return;
+        }
         if self.unchecked.is_empty() || self.check_pause > 0.0 {
             return;
         }
@@ -159,14 +170,20 @@ impl World {
             .collect();
         anchored.sort_unstable();
         anchored.dedup();
-        let mut breaks = Vec::new();
         for cluster in anchored {
             let members = self.members(cluster);
-            breaks.extend(self.weakest_joint(&members, &[], None, false));
+            let found = self.weakest_joint(&members, &[], None, false);
+            self.planned.extend(found);
         }
-        for failure in breaks {
-            self.break_apart(failure);
-        }
+    }
+
+    /// Whether everything that a break goes through still has the shape it had when that was planned.
+    fn is_current(&self, failure: &Break) -> bool {
+        let same = |&(id, version): &(u32, u32)| {
+            let body = self.bodies.iter().find(|b| b.id == id);
+            body.is_some_and(|b| b.version == version && b.anchored)
+        };
+        failure.versions.iter().all(same)
     }
 
     fn members(&self, cluster: u32) -> Vec<usize> {
@@ -567,8 +584,14 @@ impl World {
         // It crumbles as whatever breaks does, and welds as the weaker of the two sides.
         let first = &lattice.lumps[lattice.links[section.links[0]].lumps[0]];
         let first = &self.bodies[first.body];
+        let sides = links().flat_map(|link| link.lumps);
+        let mut sides: Vec<usize> = sides.map(|i| lattice.lumps[i].body).collect();
+        sides.sort_unstable();
+        sides.dedup();
+        let version = |&i: &usize| (self.bodies[i].id, self.bodies[i].version);
         Break {
             cuts,
+            versions: sides.iter().map(version).collect(),
             loosened,
             tower: first.tower,
             point,

@@ -9,6 +9,7 @@ use crate::{
     movers::{self, Mover},
     piece::{Piece, Snap, points_in_groups, points_within},
     solid::Solid,
+    strain::Break,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
 };
@@ -56,6 +57,17 @@ const DUST_SPEED: f32 = 4.0;
 const SLEEP_SPEED: f32 = 0.12;
 const SLEEP_SPIN: f32 = 0.01;
 const SLEEP_DELAY: f32 = 1.0;
+/// Rubble that rattles without getting anywhere falls asleep as well: if no part of it is further than
+/// this from where it was, after this long. In metres and seconds.
+const DRIFT: f32 = 0.05;
+const DRIFT_DELAY: f32 = 1.5;
+/// Anything heavier than this may be about to topple, which starts just as slowly. So it has to have
+/// been slow for this long first.
+const DRIFT_MASS: f32 = 1_000.0;
+const DRIFT_PATIENCE: f32 = 20.0;
+/// A big wreck goes on creeping under its own weight. For every this many seconds that something has
+/// been slow, it may stray by as much again.
+const DRIFT_GROWTH: f32 = 10.0;
 /// How long something has to have been still to look once more at whether it bears its own weight.
 const RECHECK: f32 = 0.3;
 /// The top of a building that was cut off, but moves no faster than this for this long, gets a push.
@@ -96,6 +108,9 @@ pub struct Body {
     /// Mass of the water that weighs on it. Only the simulated kind does.
     pub water_load: f32,
     still_for: f32,
+    /// Where it was a while ago, and the seconds since then. See `World::settle`.
+    was_at: (Vec3, Quat),
+    drifted_for: f32,
     /// Seconds for which it has hardly moved. Matters for the tops of buildings.
     pub stalled_for: f32,
     last_spin: f32,
@@ -139,6 +154,7 @@ impl Body {
         if !self.anchored {
             self.asleep = false;
             self.still_for = 0.0;
+            self.drifted_for = 0.0;
         }
     }
 
@@ -472,6 +488,8 @@ pub struct World {
     /// Bodies whose building still has to be checked by `strain.rs`, and the seconds until it may.
     pub unchecked: Vec<u32>,
     pub check_pause: f32,
+    /// What that found to be too weak, to break in the next step.
+    pub(crate) planned: Vec<Break>,
     /// Grid nodes that recent cracks had to go through. More cracks have to wait until they are
     /// paid off, so that a phone isn't asked to break a whole building at once.
     pub crack_cost: f32,
@@ -491,6 +509,7 @@ impl Default for World {
             damaged: Vec::new(),
             unchecked: Vec::new(),
             check_pause: 0.0,
+            planned: Vec::new(),
             crack_cost: 0.0,
             next_id: 0,
         }
@@ -534,6 +553,8 @@ impl World {
             has_opening: false,
             water_load: 0.0,
             still_for: 0.0,
+            was_at: (position, rotation),
+            drifted_for: 0.0,
             stalled_for: 0.0,
             last_spin: 0.0,
             crack_pause: 0.0,
@@ -730,6 +751,8 @@ impl World {
                 // Until the water has found out what is left to rest on.
                 water_load: if n == 0 { old.water_load } else { 0.0 },
                 still_for: 0.0,
+                was_at: (old.position + offset, old.rotation),
+                drifted_for: 0.0,
                 stalled_for: old.stalled_for,
                 last_spin: 0.0,
                 crack_pause: old.crack_pause,
@@ -1190,7 +1213,30 @@ impl World {
         };
         let still_for = if still { first.still_for + dt } else { 0.0 };
 
+        let first_index = mover.members[0];
+        let mass: f32 = mover
+            .members
+            .iter()
+            .map(|&i| self.bodies[i].piece.mass)
+            .sum();
         mover.carry(&mut self.bodies, dt);
+        let first = &mut self.bodies[first_index];
+        first.drifted_for += dt;
+        let mut rattles = false;
+        if first.drifted_for > DRIFT_DELAY {
+            let (position, rotation) = first.was_at;
+            let turned = rotation.angle_between(first.rotation) * first.piece.size().length();
+            let strayed = position.distance(first.position) + turned;
+            rattles = (mass < DRIFT_MASS || stalled_for > DRIFT_PATIENCE)
+                && strayed < DRIFT * (1.0 + stalled_for / DRIFT_GROWTH);
+            first.was_at = (first.position, first.rotation);
+            first.drifted_for = 0.0;
+        }
+        let still_for = if rattles {
+            still_for.max(SLEEP_DELAY)
+        } else {
+            still_for
+        };
         for &i in &mover.members {
             let body = &mut self.bodies[i];
             if body.still_for <= RECHECK && still_for > RECHECK {
@@ -1200,7 +1246,7 @@ impl World {
             body.last_spin = spin;
             body.still_for = still_for;
             body.stalled_for = stalled_for;
-            if still_for > SLEEP_DELAY {
+            if still_for > SLEEP_DELAY || rattles {
                 body.asleep = true;
                 body.velocity = Vec3::ZERO;
                 body.spin = Vec3::ZERO;

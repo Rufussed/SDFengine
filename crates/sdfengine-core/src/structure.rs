@@ -5,7 +5,7 @@
 //! weld. Whatever is no longer joined to the part that stands on the ground falls, moving as one
 //! until it hits something. `frame.rs` decides whether what is left standing can carry its load.
 
-use crate::collections::HashMap;
+use crate::collections::{HashMap, HashSet};
 use crate::{
     glazing,
     level::{BoxShape, Carvable, Level},
@@ -335,6 +335,12 @@ impl World {
     /// Works out which bodies still hang together, and lets go of the ones nothing holds up.
     pub fn regroup(&mut self) {
         let mut changed = std::mem::take(&mut self.disturbed);
+        let mut touched: HashSet<u32> = changed.iter().copied().collect();
+        let mut sizes: HashMap<u32, usize> = HashMap::default();
+        for body in &self.bodies {
+            *sizes.entry(body.cluster).or_default() += 1;
+        }
+        let before: HashMap<u32, u32> = self.bodies.iter().map(|b| (b.id, b.cluster)).collect();
         self.renew_grips();
         // Every round breaks something, so this ends. The limit only bounds the time it can take.
         for _ in 0..12 {
@@ -353,9 +359,27 @@ impl World {
                 break;
             }
             changed = std::mem::take(&mut self.disturbed);
+            touched.extend(&changed);
         }
         self.disturbed.clear();
         self.damaged.clear();
+
+        // Only what this changed has to wake up, or rubble would never come to rest while anything
+        // else still breaks.
+        let mut groups: HashMap<u32, Vec<&Body>> = HashMap::default();
+        for body in &self.bodies {
+            groups.entry(body.cluster).or_default().push(body);
+        }
+        let is_same = |group: &[&Body]| {
+            let old = before.get(&group[0].id);
+            old.is_some_and(|old| sizes[old] == group.len())
+                && group.iter().all(|b| before.get(&b.id) == old)
+                && !group.iter().any(|b| touched.contains(&b.id))
+                && group.iter().all(|b| b.asleep == group[0].asleep)
+        };
+        let same = groups.iter().filter(|(_, group)| is_same(group));
+        let same: HashSet<u32> = same.map(|(&cluster, _)| cluster).collect();
+        drop(groups);
 
         let anchored = self.anchored_clusters();
         for body in self.bodies.iter_mut().filter(|b| b.part.is_some()) {
@@ -368,7 +392,7 @@ impl World {
                 body.asleep = true;
                 body.velocity = Vec3::ZERO;
                 body.spin = Vec3::ZERO;
-            } else if !body.anchored {
+            } else if !body.anchored && !same.contains(&body.cluster) {
                 body.wake();
             }
         }
@@ -694,6 +718,8 @@ impl World {
             let props = props.iter().flat_map(|(_, ids)| ids.iter().flatten());
             return self.undermine(cluster, props.copied().collect(), middle, towards);
         }
+        // Where each body is crushed. Together, because every cut means going through all of a body.
+        let mut crushed: Vec<(u32, Vec<Vec3>)> = Vec::new();
         let mut crushes = 0;
         // The ones furthest out first, because those keep it up the most.
         let mut props = props;
@@ -705,20 +731,33 @@ impl World {
                 continue;
             }
             for id in ids.into_iter().flatten() {
-                let found = self.bodies.iter().position(|b| b.id == id);
-                let Some(i) = found.filter(|_| crushes < MAX_UNDERMINED) else {
-                    continue;
-                };
-                let area = self.bodies[i].bounds();
-                let carved = self.carve(i, area, &mut Vec::new(), |body| {
-                    let half = Vec3::new(CRUSH_REACH, COLUMN_CRUSH_DEPTH, CRUSH_REACH);
-                    let point = body.to_local(point);
-                    body.piece.carve_box(point, Quat::IDENTITY, half)
-                });
-                crushes += usize::from(carved);
+                if crushes == MAX_UNDERMINED {
+                    break;
+                }
+                crushes += 1;
+                match crushed.iter_mut().find(|(other, _)| *other == id) {
+                    Some((_, points)) => points.push(point),
+                    None => crushed.push((id, vec![point])),
+                }
             }
         }
-        crushes > 0
+        let mut broke = false;
+        for (id, points) in crushed {
+            let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
+                continue;
+            };
+            let area = self.bodies[i].bounds();
+            broke |= self.carve(i, area, &mut Vec::new(), |body| {
+                let half = Vec3::new(CRUSH_REACH, COLUMN_CRUSH_DEPTH, CRUSH_REACH);
+                let mut removed = false;
+                for point in points {
+                    let point = body.to_local(point);
+                    removed |= body.piece.carve_box(point, Quat::IDENTITY, half);
+                }
+                removed
+            });
+        }
+        broke
     }
 
     /// Breaks a wedge out from under a tower of solid glass, on the side that it leans to. It is too
@@ -989,6 +1028,24 @@ pub mod tests {
     fn top(world: &World) -> f32 {
         let tops = world.bodies.iter().map(|b| b.bounds().1.y);
         tops.fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_break_elsewhere_lets_rubble_sleep() {
+        let mut world = World::default();
+        for x in [0.0, 50.0] {
+            let i = world.place(
+                Piece::cuboid(Vec3::new(8.0, 1.0, 8.0)),
+                Vec3::new(x, 0.5, 0.0),
+                Quat::IDENTITY,
+                true,
+            );
+            world.bodies[i].part = Some(Part::Slab);
+        }
+        world.knock_loose(world.bodies[0].id);
+        world.regroup();
+        assert!(!world.bodies[0].asleep);
+        assert!(world.bodies[1].asleep);
     }
 
     /// Whatever has no opening to look into is drawn as a plain box, so this decides whether the

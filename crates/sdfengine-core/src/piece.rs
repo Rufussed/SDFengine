@@ -43,6 +43,17 @@ impl Burden {
     }
 }
 
+/// Solid nodes next to each other along the x axis.
+pub struct Run {
+    /// The first and the last of them.
+    pub ends: [Vec3; 2],
+    /// The middle of the area they stand for.
+    pub middle: Vec3,
+    pub area: f32,
+    /// How far from the middle that area is, as the root of the mean square.
+    pub spread: f32,
+}
+
 /// Where a tower gave way.
 pub struct Snap {
     /// The middle of the cross-section.
@@ -230,19 +241,26 @@ impl Piece {
         let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
         let cell = self.cell;
         let reach = radius + substance.roughness(radius, self.cell);
-        self.carve(a, b, reach, |p| {
+        self.carve(a, b, reach, |p, d| {
             let from_a = p - a;
             let along = from_a.dot(axis);
             let radial = (from_a - axis * along).length() - radius;
+            let caps = (-along).max(along - length);
+            // Most nodes are too far away for the roughness to matter.
+            let least = substance.least_to_hole(radial, radius, cell).max(caps);
+            if -least <= d {
+                return least;
+            }
             let (p, centre) = (p + to_pattern, a + to_pattern);
             let rough = substance.roughen_hole(radial, p, centre, axis, radius, cell);
-            rough.max(-along).max(along - length)
+            rough.max(caps)
         })
     }
 
     /// Subtracts a shape that lies within `radius` of the line from `a` to `b`. `shape` gives the
-    /// distance to it, negative inside: exact there, and a safe underestimate outside.
-    fn carve(&mut self, a: Vec3, b: Vec3, radius: f32, shape: impl Fn(Vec3) -> f32) -> bool {
+    /// distance to it, negative inside: exact there, and a safe underestimate outside. It also gets the
+    /// distance that is in the grid, below minus which its own no longer matters.
+    fn carve(&mut self, a: Vec3, b: Vec3, radius: f32, shape: impl Fn(Vec3, f32) -> f32) -> bool {
         let to_node = |p: Vec3| (p - self.min) / self.cell;
         let reach = Vec3::splat((radius + BAND) / self.cell);
         let last = (self.dims - 1).as_ivec3();
@@ -256,8 +274,8 @@ impl Piece {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let n = IVec3::new(x, y, z).as_uvec3();
-                    let hole = shape(min + n.as_vec3() * cell);
                     let i = (n.x + dims.x * (n.y + dims.y * n.z)) as usize;
+                    let hole = shape(min + n.as_vec3() * cell, grid[i]);
                     if -hole > grid[i] {
                         // Thinning a link until it can't be seen breaks it too.
                         let crosses = |level: f32| grid[i] <= level && -hole > level;
@@ -363,8 +381,12 @@ impl Piece {
         let (middle, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
         self.carve_shape((lo - BAND, hi + BAND), |p| {
             let distance = (p - point).dot(normal);
-            let distance = substance.roughen_crack(distance, p + to_pattern, across, along, scale);
             let to_box = ((p - middle).abs() - half).max_element();
+            if to_box >= BAND || Substance::is_far_from_crack(distance, scale, BAND + cell) {
+                // Too far to change anything.
+                return BAND;
+            }
+            let distance = substance.roughen_crack(distance, p + to_pattern, across, along, scale);
             (distance.abs() - HALF_WIDTH * cell).max(to_box)
         })
     }
@@ -457,18 +479,40 @@ impl Piece {
         out.max(Vec3::ZERO).length() + out.max_element().min(0.0)
     }
 
-    /// Calls `visit` with every solid node in the layer nearest to a height, and the area it stands
-    /// for.
-    pub fn each_in_layer(&self, y: f32, mut visit: impl FnMut(Vec3, f32)) {
+    /// Calls `visit` with every row of solid nodes in the layer nearest to a height.
+    pub fn each_run_in_layer(&self, y: f32, mut visit: impl FnMut(Run)) {
         let layer = ((y - self.min.y) / self.cell).round().max(0.0) as u32;
         let layer = layer.min(self.dims.y - 1);
+        let nx = self.dims.x as usize;
         for z in 0..self.dims.z {
-            for x in 0..self.dims.x {
-                let n = UVec3::new(x, layer, z);
-                if self.grid[self.index(n)] <= 0.0 {
-                    let area = self.cell.powi(2) * share(x, self.dims.x) * share(z, self.dims.z);
-                    visit(self.position(n), area);
+            let row = &self.grid[self.index(UVec3::new(0, layer, z))..][..nx];
+            let mut start = 0;
+            while let Some(gap) = row[start..].iter().position(|&d| d <= 0.0) {
+                let first = start + gap;
+                let length = row[first..].iter().take_while(|&&d| d <= 0.0).count();
+                start = first + length;
+                // Sums over the nodes of 1, of their distance from the first, and of its square.
+                let last = (length - 1) as f32;
+                let mut count = length as f32;
+                let mut sum = last * (last + 1.0) / 2.0;
+                let mut squares = sum * (2.0 * last + 1.0) / 3.0;
+                // Nodes on the faces of the box only stand for half as much.
+                if first == 0 {
+                    count -= 0.5;
                 }
+                if start == nx {
+                    count -= 0.5;
+                    sum -= 0.5 * last;
+                    squares -= 0.5 * last * last;
+                }
+                let mean = sum / count;
+                let from = self.position(UVec3::new(first as u32, layer, z));
+                visit(Run {
+                    ends: [from, from + Vec3::X * last * self.cell],
+                    middle: from + Vec3::X * mean * self.cell,
+                    area: self.cell.powi(2) * count * share(z, self.dims.z),
+                    spread: (squares / count - mean * mean).max(0.0).sqrt() * self.cell,
+                });
             }
         }
     }
@@ -626,6 +670,9 @@ impl Piece {
         let scale = (self.cell / CELL).min(1.0);
         let side = |p: Vec3| {
             let distance = (p - point).dot(normal);
+            if Substance::is_far_from_crack(distance, scale, BAND) {
+                return distance;
+            }
             substance.roughen_crack(distance, p + to_pattern, across, along, scale)
         };
         let mut other = self.clone();
@@ -1027,6 +1074,34 @@ mod tests {
         let expected = mass / 12.0 * (40.0f32.powi(2) + 12.0f32.powi(2));
         assert!((1.0 / piece.inv_inertia.x_axis.x / expected - 1.0).abs() < 0.02);
         assert!((piece.box_centre()).length() < 1e-3);
+    }
+
+    #[test]
+    fn runs_add_up_to_the_layer() {
+        let mut piece = Piece::cuboid(Vec3::new(12.0, 20.0, 9.0));
+        assert!(piece.carve_cylinder(Vec3::new(1.0, 2.0, -20.0), Vec3::new(2.0, 2.0, 20.0), 3.0));
+        let layer = ((2.0 - piece.min.y) / piece.cell).round() as u32;
+        let (mut area, mut moment, mut second) = (0.0, 0.0, 0.0);
+        for n in piece.nodes().filter(|n| n.y == layer) {
+            if piece.grid[piece.index(n)] <= 0.0 {
+                let share = piece.node_volume(n) / piece.cell;
+                let x = piece.position(n).x;
+                area += share;
+                moment += share * x;
+                second += share * x * x;
+            }
+        }
+        let mut runs = 0;
+        piece.each_run_in_layer(2.0, |run| {
+            runs += 1;
+            let x = run.middle.x;
+            area -= run.area;
+            moment -= run.area * x;
+            second -= run.area * (x * x + run.spread * run.spread);
+        });
+        // The hole splits the rows in two.
+        assert!(runs > piece.dims.z);
+        assert!(area.abs() < 0.01 && moment.abs() < 0.1 && second.abs() < 1.0);
     }
 
     #[test]

@@ -19,6 +19,8 @@ pub enum Substance {
 
 /// No cut reaches further than this past its smooth shape, in metres.
 pub const MAX_ROUGHNESS: f32 = 0.9;
+/// No crack strays further than this from its plane, in metres.
+const MAX_JAGGEDNESS: f32 = 0.75;
 /// Distances to a very rough cut are scaled down by this, so that its slopes can't make them too
 /// long. Drawing and collision both rely on that.
 const SAFETY: f32 = 0.75;
@@ -90,6 +92,12 @@ impl Substance {
         (hole - roughness * (0.5 - 0.5 * bump)) * safety
     }
 
+    /// At least this far from a hole whatever [`Self::roughen_hole`] makes of it, and much quicker.
+    pub fn least_to_hole(self, hole: f32, radius: f32, cell: f32) -> f32 {
+        let least = hole - self.roughness(radius, cell);
+        least.min(least * SAFETY)
+    }
+
     /// Bends the distance to a flat crack through `centre`. `across` and `along` span its plane.
     /// `scale` is 1 for a piece with cells of the usual size, and less for a finer one.
     pub fn roughen_crack(
@@ -110,6 +118,11 @@ impl Substance {
             }
         };
         (distance + bump * scale) * SAFETY
+    }
+
+    /// Whether [`Self::roughen_crack`] makes at least `far` of a distance, on either side.
+    pub fn is_far_from_crack(distance: f32, scale: f32, far: f32) -> bool {
+        (distance.abs() - MAX_JAGGEDNESS * scale) * SAFETY >= far
     }
 }
 
@@ -174,6 +187,30 @@ fn random(n: IVec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cuts skip the noise wherever these say that it can't matter.
+    #[test]
+    fn shortcuts_never_promise_too_much() {
+        let (centre, axis) = (Vec3::new(20.3, 41.0, 6.1), Vec3::new(0.6, 0.0, 0.8));
+        let (across, along) = axis.any_orthonormal_pair();
+        for substance in [Substance::Glass, Substance::Concrete, Substance::IceCream] {
+            for i in 0..100_000 {
+                let spot = |k| random(IVec3::new(i, k, 7)) * 2.0 - 1.0;
+                let from = Vec3::new(spot(0), spot(1), spot(2)) * 9.0;
+                let p = centre + from;
+                for (radius, cell) in [(3.0, 0.5), (0.35, 0.25)] {
+                    let radial = (from - axis * from.dot(axis)).length() - radius;
+                    let hole = substance.roughen_hole(radial, p, centre, axis, radius, cell);
+                    assert!(substance.least_to_hole(radial, radius, cell) <= hole + 1e-4);
+                }
+                let distance = from.dot(axis);
+                let crack = substance.roughen_crack(distance, p, across, along, 1.0);
+                if Substance::is_far_from_crack(distance, 1.0, 4.0) {
+                    assert!(crack.abs() >= 4.0 && crack.signum() == distance.signum());
+                }
+            }
+        }
+    }
 
     /// The drawn surface has holes in it if a distance is longer than the way to the cut really is.
     #[test]
