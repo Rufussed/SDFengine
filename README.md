@@ -123,4 +123,20 @@ trunk serve
 
 `cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Add `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
 
+### On Linux
+
+The game also runs as a normal program, without a browser. It opens a Wayland window where the desktop uses Wayland, and an X11 window elsewhere:
+
+```
+cargo run --release
+```
+
+Building needs [Rust](https://rustup.rs) (on Arch, the package `rustup` or `rust`) and a C linker, but no Wayland or X11 packages. Running needs a Vulkan driver, and the Wayland libraries that a Wayland desktop already has. On Arch or Omarchy, this installs whatever is missing:
+
+```
+sudo pacman -S --needed base-devel wayland libxkbcommon vulkan-icd-loader
+```
+
+The driver itself comes with `nvidia-utils`, `vulkan-radeon` or `vulkan-intel`. To try X11 on a Wayland desktop, run `env -u WAYLAND_DISPLAY cargo run --release`.
+
 GitHub Actions tests and builds every pull request, and publishes `main` to GitHub Pages. This needs Settings > Pages > Source set to "GitHub Actions".
