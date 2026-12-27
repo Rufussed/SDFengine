@@ -6,7 +6,7 @@
 use crate::collections::HashMap;
 use crate::{
     movers::{self, Mover},
-    piece::{MAX_LOAD, Piece, Snap},
+    piece::{MAX_LOAD, Piece, Snap, points_in_groups, points_within},
     solid::Solid,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
@@ -23,6 +23,8 @@ const PUSH_OUT: f32 = 0.15;
 const MAX_PUSH_SPEED: f32 = 3.0;
 /// Contacts with the ground and with solids are created this far ahead of touching.
 const GROUND_MARGIN: f32 = 0.1;
+/// Added to the space that is searched for contacts, so that rounding never hides one, in metres.
+const ROUNDING: f32 = 0.01;
 /// Approach speed that knocks a sleeping body awake.
 const WAKE_SPEED: f32 = 1.0;
 /// A piece can crack when something hits it faster than this at one spot...
@@ -95,6 +97,16 @@ impl Body {
 
     pub fn to_world(&self, p: Vec3) -> Vec3 {
         self.position + self.rotation * p
+    }
+
+    /// The points of its shell, relative to its centre of mass, except for groups of them that are out
+    /// of reach. `may_touch` gets a ball around each group, as its centre in the world and its radius.
+    fn shell_near(&self, may_touch: impl Fn(Vec3, f32) -> bool) -> impl Iterator<Item = Vec3> {
+        let piece = &self.piece;
+        points_in_groups(&piece.shell, &piece.shell_groups, move |(lo, hi)| {
+            let radius = (hi - lo).length() * 0.5 + ROUNDING;
+            may_touch(self.to_world((lo + hi) * 0.5), radius)
+        })
     }
 
     pub fn velocity_at(&self, p: Vec3) -> Vec3 {
@@ -959,7 +971,8 @@ impl World {
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
         for (a, body) in self.bodies.iter().enumerate() {
             if self.ground && !body.asleep && bounds[a].0.y < GROUND_MARGIN {
-                found.extend(body.piece.shell.iter().filter_map(|&p| {
+                let low = |centre: Vec3, radius| centre.y < GROUND_MARGIN + radius;
+                found.extend(body.shell_near(low).filter_map(|p| {
                     let point = body.to_world(p);
                     (point.y < GROUND_MARGIN).then_some(Contact {
                         a,
@@ -1005,12 +1018,17 @@ impl World {
             normal,
             depth,
         };
-        found.extend(body.piece.shell.iter().filter_map(|&p| {
+        let near = |centre, radius| solid.surface(centre).0 < GROUND_MARGIN + radius;
+        found.extend(body.shell_near(near).filter_map(|p| {
             let point = body.to_world(p);
             let (distance, normal) = solid.surface(point);
             (distance < GROUND_MARGIN).then(|| contact(point, normal, -distance))
         }));
-        found.extend(solid.points.iter().filter_map(|&point| {
+        // The ground has thousands of points, nearly all of them far away.
+        let bounds = body.bounds();
+        let bounds = (bounds.0 - ROUNDING, bounds.1 + ROUNDING);
+        let points = points_within(&solid.points, &solid.point_groups, bounds);
+        found.extend(points.filter_map(|point| {
             let (depth, out) = body.piece.penetration(body.to_local(point))?;
             // The way out of the body, so the body has to go the other way.
             Some(contact(point, body.rotation * -out, depth))
@@ -1023,7 +1041,17 @@ impl World {
         // Tested for thousands of points, for which a matrix is faster than a quaternion.
         let turn = Mat3::from_quat(other.rotation.inverse() * body.rotation);
         let shift = other.to_local(body.position);
-        found.extend(body.piece.shell.iter().filter_map(|&p| {
+        // The space around the other body, as this one sees it. Most points are outside that.
+        let back = turn.transpose();
+        let middle = back * (other.piece.box_centre() - shift);
+        let half = back.abs() * (other.piece.size() * 0.5) + ROUNDING;
+        let piece = &body.piece;
+        let near = points_within(
+            &piece.shell,
+            &piece.shell_groups,
+            (middle - half, middle + half),
+        );
+        found.extend(near.filter_map(|p| {
             let (depth, normal) = other.piece.penetration(shift + turn * p)?;
             Some(Contact {
                 a,

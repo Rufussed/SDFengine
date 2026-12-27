@@ -76,6 +76,8 @@ pub struct Piece {
     pub inv_inertia: Mat3,
     /// Points on the surface used to detect contacts, relative to the centre of mass.
     pub shell: Vec<Vec3>,
+    /// As given by [`group_bounds`].
+    pub shell_groups: Vec<Bounds>,
     /// Decides how rough the holes shot in it are.
     pub substance: Substance,
 }
@@ -86,6 +88,49 @@ pub struct Split {
     pub chunks: Vec<(Piece, Vec3)>,
     /// The middle and the volume of the bits too small to keep.
     pub crumbs: Vec<(Vec3, f32)>,
+}
+
+/// The area of a shape that has no end.
+const EVERYWHERE: Bounds = (Vec3::NEG_INFINITY, Vec3::INFINITY);
+
+/// Points that are looked at together, to skip those that can't touch something.
+const GROUP: usize = 16;
+
+/// The space that a group of points takes up, as its lowest and highest corner.
+pub type Bounds = (Vec3, Vec3);
+
+/// The bounds of every [`GROUP`] of points.
+pub fn group_bounds(points: &[Vec3]) -> Vec<Bounds> {
+    let around = |group: &[Vec3]| {
+        let first = (group[0], group[0]);
+        group
+            .iter()
+            .fold(first, |(lo, hi), &p| (lo.min(p), hi.max(p)))
+    };
+    points.chunks(GROUP).map(around).collect()
+}
+
+/// The points in the groups that `may_touch` lets through.
+pub fn points_in_groups(
+    points: &[Vec3],
+    groups: &[Bounds],
+    may_touch: impl Fn(Bounds) -> bool,
+) -> impl Iterator<Item = Vec3> {
+    let groups = points.chunks(GROUP).zip(groups);
+    groups
+        .filter(move |&(_, &bounds)| may_touch(bounds))
+        .flat_map(|(points, _)| points.iter().copied())
+}
+
+/// The points that lie in a box.
+pub fn points_within(
+    points: &[Vec3],
+    groups: &[Bounds],
+    (lo, hi): Bounds,
+) -> impl Iterator<Item = Vec3> {
+    let overlaps = move |(a, b): Bounds| a.cmple(hi).all() && b.cmpge(lo).all();
+    points_in_groups(points, groups, overlaps)
+        .filter(move |p| p.cmpge(lo).all() && p.cmple(hi).all())
 }
 
 impl Piece {
@@ -108,6 +153,7 @@ impl Piece {
             density: 1.0,
             inv_inertia: Mat3::ZERO,
             shell: Vec::new(),
+            shell_groups: Vec::new(),
             substance: Substance::default(),
         };
         piece.recentre();
@@ -118,7 +164,7 @@ impl Piece {
     pub fn ball(radius: f32, margin: f32, cell: f32, density: f32) -> Self {
         let mut piece = Self::with_cell(Vec3::splat((radius + margin) * 2.0), cell);
         piece.density = density;
-        piece.carve_shape(|p| radius - p.length());
+        piece.carve_shape(EVERYWHERE, |p| radius - p.length());
         piece.recentre();
         piece
     }
@@ -234,7 +280,9 @@ impl Piece {
             return false;
         }
         let back = rotation.inverse();
-        self.carve_shape(|p| {
+        // Further away than this it changes nothing.
+        let near = Mat3::from_quat(rotation).abs() * half_size + BAND + self.cell;
+        self.carve_shape((centre - near, centre + near), |p| {
             let to_face = (back * (p - centre)).abs() - half_size;
             to_face.max(Vec3::ZERO).length() + to_face.max_element().min(0.0)
         })
@@ -248,7 +296,7 @@ impl Piece {
             return false;
         }
         let back = rotation.inverse();
-        self.carve_shape(|p| {
+        self.carve_shape(EVERYWHERE, |p| {
             let p = back * (p - centre);
             let to_side = Vec2::new(p.x, p.z).length() - half_size.x;
             let to_side = Vec2::new(to_side, p.y.abs() - half_size.y);
@@ -259,28 +307,48 @@ impl Piece {
     /// Subtracts everything outside an endless cylinder of this radius along the y axis through
     /// `centre`. This is how a box becomes a cylinder.
     pub fn make_round(&mut self, centre: Vec3, radius: f32) -> bool {
-        self.carve_shape(|p| {
+        self.carve_shape(EVERYWHERE, |p| {
             let p = p - centre;
             radius - Vec2::new(p.x, p.z).length()
         })
     }
 
     /// Subtracts any shape, given by the distance to it from a point relative to the centre of mass,
-    /// negative inside. Goes through the whole grid. Leaves the piece as it was if that removes nothing.
-    fn carve_shape(&mut self, shape: impl Fn(Vec3) -> f32) -> bool {
-        let distance = |n: UVec3| {
-            let hole = shape(self.position(n));
-            // Rounding shouldn't decide whether a node right on the surface is solid.
-            if hole.abs() < 1e-3 { 0.0 } else { hole }
-        };
-        let holes: Vec<f32> = self.nodes().map(distance).collect();
-        let removed = holes
-            .iter()
-            .zip(&*self.grid)
-            .any(|(h, d)| *h < 0.0 && *d <= 0.0);
+    /// negative inside. It has to be at least [`BAND`] away from everything outside `area`. Leaves the
+    /// piece as it was if that removes nothing.
+    fn carve_shape(&mut self, (lo, hi): Bounds, shape: impl Fn(Vec3) -> f32) -> bool {
+        let last = (self.dims - 1).as_vec3();
+        let lo = ((lo - self.min) / self.cell).floor().max(Vec3::ZERO);
+        let hi = ((hi - self.min) / self.cell).ceil().min(last);
+        if lo.cmpgt(hi).any() {
+            return false;
+        }
+        let (lo, hi) = (lo.as_uvec3(), hi.as_uvec3());
+        let rows = (lo.z..=hi.z).flat_map(|z| (lo.y..=hi.y).map(move |y| (y, z)));
+        let row_length = (hi.x - lo.x + 1) as usize;
+        let mut holes = Vec::with_capacity(rows.clone().count() * row_length);
+        let mut removed = false;
+        for (y, z) in rows.clone() {
+            let start = self.index(UVec3::new(lo.x, y, z));
+            for (x, &d) in (lo.x..=hi.x).zip(&self.grid[start..]) {
+                let hole = shape(self.position(UVec3::new(x, y, z)));
+                // Rounding shouldn't decide whether a node right on the surface is solid.
+                let hole = if hole.abs() < 1e-3 { 0.0 } else { hole };
+                removed |= hole < 0.0 && d <= 0.0;
+                holes.push(hole);
+            }
+        }
         if removed {
-            for (d, hole) in Arc::make_mut(&mut self.grid).iter_mut().zip(holes) {
-                *d = d.max(-hole).min(BAND);
+            let starts = rows.map(|(y, z)| self.index(UVec3::new(lo.x, y, z)));
+            let starts: Vec<usize> = starts.collect();
+            let grid = Arc::make_mut(&mut self.grid);
+            for (start, holes) in starts.into_iter().zip(holes.chunks_exact(row_length)) {
+                for (d, hole) in grid[start..].iter_mut().zip(holes) {
+                    *d = d.max(-hole);
+                }
+            }
+            for d in grid {
+                *d = d.min(BAND);
             }
         }
         removed
@@ -586,36 +654,52 @@ impl Piece {
             }
             label
         }
-        let strides = [1, self.dims.x, self.dims.x * self.dims.y].map(|s| s as usize);
+        // Works on runs of nodes that are next to each other along x, because there are far fewer of
+        // those.
+        let [nx, ny, _] = self.dims.to_array().map(|d| d as usize);
+        let deep = -self.visible_depth();
         let mut labels = vec![EMPTY; self.grid.len()];
         let mut parent: Vec<u32> = Vec::new();
         let mut shallow: Vec<UVec3> = Vec::new();
-        for (i, n) in self.nodes().enumerate() {
-            if self.grid[i] > -self.visible_depth() {
-                if self.grid[i] <= 0.0 {
-                    shallow.push(n);
-                }
-                continue;
-            }
-            let mut label = EMPTY;
-            for (coordinate, stride) in n.to_array().into_iter().zip(strides) {
-                if coordinate == 0 || labels[i - stride] == EMPTY {
+        for (row, distances) in self.grid.chunks_exact(nx).enumerate() {
+            let (start, y, z) = (row * nx, row % ny, row / ny);
+            let (before, here) = labels.split_at_mut(start);
+            let below = (y > 0).then(|| &before[start - nx..][..nx]);
+            let behind = (z > 0).then(|| &before[start - nx * ny..][..nx]);
+            let mut x = 0;
+            while x < nx {
+                if distances[x] > deep {
+                    if distances[x] <= 0.0 {
+                        shallow.push(UVec3::new(x as u32, y as u32, z as u32));
+                    }
+                    x += 1;
                     continue;
                 }
-                let other = labels[i - stride];
-                if label == EMPTY {
-                    label = other;
-                } else if label != other {
-                    let (a, b) = (root(&mut parent, label), root(&mut parent, other));
-                    parent[a.max(b) as usize] = a.min(b);
-                    label = a.min(b);
+                let length = distances[x..].iter().take_while(|d| **d <= deep).count();
+                let mut label = EMPTY;
+                let mut last = EMPTY;
+                for beside in [below, behind].into_iter().flatten() {
+                    for &other in &beside[x..x + length] {
+                        if other == last || other == EMPTY {
+                            continue;
+                        }
+                        last = other;
+                        let other = root(&mut parent, other);
+                        if label == EMPTY {
+                            label = other;
+                        } else if label != other {
+                            parent[label.max(other) as usize] = label.min(other);
+                            label = label.min(other);
+                        }
+                    }
                 }
+                if label == EMPTY {
+                    label = parent.len() as u32;
+                    parent.push(label);
+                }
+                here[x..x + length].fill(label);
+                x += length;
             }
-            if label == EMPTY {
-                label = parent.len() as u32;
-                parent.push(label);
-            }
-            labels[i] = label;
         }
 
         // Nodes near the surface go with the material next to them, spreading outwards from it. They
@@ -651,13 +735,18 @@ impl Piece {
                 hi: UVec3::ZERO,
             })
             .collect();
-        for (i, n) in self.nodes().enumerate() {
-            if labels[i] != EMPTY && labels[i] != FILM {
-                labels[i] = roots[labels[i] as usize];
-                let chunk = &mut chunks[labels[i] as usize];
-                chunk.volume += self.node_volume(n);
-                chunk.lo = chunk.lo.min(n);
-                chunk.hi = chunk.hi.max(n);
+        for (row, labels) in labels.chunks_exact_mut(nx).enumerate() {
+            let (y, z) = ((row % ny) as u32, (row / ny) as u32);
+            let volume = self.node_volume(UVec3::new(0, y, z)) / share(0, self.dims.x);
+            for (x, label) in (0..).zip(labels) {
+                if *label != EMPTY && *label != FILM {
+                    *label = roots[*label as usize];
+                    let chunk = &mut chunks[*label as usize];
+                    let n = UVec3::new(x, y, z);
+                    chunk.volume += volume * share(x, self.dims.x);
+                    chunk.lo = chunk.lo.min(n);
+                    chunk.hi = chunk.hi.max(n);
+                }
             }
         }
 
@@ -689,21 +778,26 @@ impl Piece {
                     density: self.density,
                     inv_inertia: Mat3::ZERO,
                     shell: Vec::new(),
+                    shell_groups: Vec::new(),
                     substance: self.substance,
                 };
                 let mut deleted = Vec::new();
-                let grid = piece
-                    .nodes()
-                    .map(|n| {
-                        let i = self.index(n + lo);
-                        if labels[i] == chunk.label || labels[i] == EMPTY {
-                            self.grid[i]
-                        } else {
-                            deleted.push(n);
-                            BAND
-                        }
-                    })
-                    .collect();
+                let mut grid = Vec::with_capacity(piece.dims.element_product() as usize);
+                for z in 0..piece.dims.z {
+                    for y in 0..piece.dims.y {
+                        let start = self.index(lo + UVec3::new(0, y, z));
+                        let row = start..start + piece.dims.x as usize;
+                        let nodes = self.grid[row.clone()].iter().zip(&labels[row]);
+                        grid.extend((0..).zip(nodes).map(|(x, (&d, &label))| {
+                            if label == chunk.label || label == EMPTY {
+                                d
+                            } else {
+                                deleted.push(UVec3::new(x, y, z));
+                                BAND
+                            }
+                        }));
+                    }
+                }
                 piece.grid = Arc::new(grid);
                 piece.repair_distances(deleted);
                 let com = piece.recentre();
@@ -840,12 +934,18 @@ impl Piece {
         // corners would slide past an identical wall below.
         let mut caps = best.clone();
         let caps_matter = self.dims.y > self.dims.x.min(self.dims.z);
-        for (n, &d) in self.nodes().zip(self.grid.iter()) {
+        let last = self.dims - 1;
+        let row_length = self.dims.x as usize;
+        let deep = -self.cell * 1.01;
+        for (i, &d) in self.grid.iter().enumerate() {
+            // First what can be seen without working out where the node is.
             if d > 0.0 {
                 continue;
             }
-            let on_box = n.cmpeq(UVec3::ZERO).any() || n.cmpeq(self.dims - 1).any();
-            if !on_box && d < -self.cell * 1.01 {
+            let (row, x) = ((i / row_length) as u32, (i % row_length) as u32);
+            let n = UVec3::new(x, row % self.dims.y, row / self.dims.y);
+            let on_box = n.cmpeq(UVec3::ZERO).any() || n.cmpeq(last).any();
+            if !on_box && d < deep {
                 // Too far from any hole to have an empty neighbour.
                 continue;
             }
@@ -880,6 +980,7 @@ impl Piece {
                 (p - self.grid_gradient(p) * d).clamp(lo, hi)
             })
             .collect();
+        self.shell_groups = group_bounds(&self.shell);
     }
 }
 
