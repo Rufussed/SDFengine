@@ -1,4 +1,4 @@
-//! The ultraCanon and its balls. What they do to towers, and what stops them, is in `physics.rs`.
+//! The singularityLauncher and its balls. What they do to towers, and what stops them, is in `physics.rs`.
 
 use crate::{
     camera::{self, Pov, Tap},
@@ -6,18 +6,24 @@ use crate::{
     physics::Shot,
     weapons::{self, Weapon},
 };
-use bevy::prelude::*;
+use bevy::{
+    asset::embedded_asset, prelude::*, render::render_resource::AsBindGroup, shader::ShaderRef,
+};
 
 const BALL_RADIUS: f32 = 3.0;
 const BALL_SPEED: f32 = 250.0;
 /// How far a ball flies before it vanishes, in metres.
 const BALL_RANGE: f32 = 1000.0;
 
+const SHADER: &str = "embedded://sdfengine/singularity.wesl";
+
 pub struct ShotsPlugin;
 
 impl Plugin for ShotsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, prepare_look)
+        embedded_asset!(app, "singularity.wesl");
+        app.add_plugins(MaterialPlugin::<SingularityMaterial>::default())
+            .add_systems(Startup, prepare_look)
             .add_systems(FixedUpdate, advance.before(city::step))
             .add_systems(
                 Update,
@@ -32,22 +38,33 @@ impl Plugin for ShotsPlugin {
 #[derive(Component)]
 struct Ball(Shot);
 
+/// Black with white arms that swirl. The shader does it all, so there is nothing to set.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+struct SingularityMaterial {}
+
+impl Material for SingularityMaterial {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn enable_prepass() -> bool {
+        // The camera has no prepass. Shadow maps are drawn either way.
+        false
+    }
+}
+
 /// The mesh and material that all balls share.
 #[derive(Resource)]
-struct BallLook(Handle<Mesh>, Handle<StandardMaterial>);
+struct BallLook(Handle<Mesh>, Handle<SingularityMaterial>);
 
 fn prepare_look(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<SingularityMaterial>>,
 ) {
     commands.insert_resource(BallLook(
         meshes.add(Sphere::new(BALL_RADIUS)),
-        materials.add(StandardMaterial {
-            base_color: Color::srgb(0.90, 0.16, 0.10),
-            perceptual_roughness: 0.6,
-            ..default()
-        }),
+        materials.add(SingularityMaterial {}),
     ));
 }
 
@@ -60,7 +77,7 @@ fn fire(
     simulation: Res<Simulation>,
     camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
-    if *weapon != Weapon::UltraCanon {
+    if *weapon != Weapon::SingularityLauncher {
         taps.clear();
         return;
     }
@@ -78,7 +95,8 @@ fn fire(
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
-            Transform::from_translation(shot.position()),
+            // The arms wind around the way it flies.
+            Transform::from_translation(shot.position()).looking_to(shot.dir, Vec3::Y),
             Ball(shot),
             SceneObject,
         ));

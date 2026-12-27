@@ -11,7 +11,7 @@ use bevy::{
         AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, ShaderType,
         SpecializedMeshPipelineError, TextureDimension, TextureFormat,
     },
-    shader::ShaderRef,
+    shader::{ShaderRef, load_shader_library},
 };
 
 const SHADER: &str = "embedded://sdfengine/piece.wesl";
@@ -20,6 +20,7 @@ pub struct PieceRenderPlugin;
 
 impl Plugin for PieceRenderPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library!(app, "noise.wesl");
         embedded_asset!(app, "piece.wesl");
         app.add_plugins(MaterialPlugin::<PieceMaterial>::default());
     }

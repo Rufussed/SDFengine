@@ -8,7 +8,7 @@ use crate::{
 };
 use bevy::prelude::*;
 
-/// Slower than the ultraCanon's balls, so that rounds can be seen flying.
+/// Slower than the singularityLauncher's balls, so that rounds can be seen flying.
 const BULLET_SPEED: f32 = 150.0;
 /// How far a round flies if it hits nothing, in metres.
 const BULLET_RANGE: f32 = 1000.0;
