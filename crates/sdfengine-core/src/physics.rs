@@ -5,15 +5,17 @@
 
 use crate::collections::HashMap;
 use crate::{
+    blocks::Blocks,
     movers::{self, Mover},
-    piece::{MAX_LOAD, Piece, Snap, points_in_groups, points_within},
+    piece::{Piece, Snap, points_in_groups, points_within},
     solid::Solid,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
 };
 use glam::{Mat3, Quat, Vec3};
+use std::sync::OnceLock;
 
-const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+pub const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const FRICTION: f32 = 0.6;
 const ITERATIONS: usize = 16;
 /// Overlap that is left alone, so resting contacts persist from step to step.
@@ -32,6 +34,9 @@ const CRACK_SPEED: f32 = 10.0;
 /// ...or faster than this when the hit is spread along more than `SPREAD` of its length.
 const FLAT_CRACK_SPEED: f32 = 25.0;
 const SPREAD: f32 = 0.4;
+/// Objects that are stronger or weaker than their substance usually is crack at speeds that differ by
+/// up to this factor.
+const HARDNESSES: std::ops::RangeInclusive<f32> = 0.5..=4.0;
 /// Cracks never leave a stub shorter than this.
 const MIN_STUB: f32 = 4.0;
 /// Speed kept by the halves. The rest goes into the crack.
@@ -51,6 +56,8 @@ const DUST_SPEED: f32 = 4.0;
 const SLEEP_SPEED: f32 = 0.12;
 const SLEEP_SPIN: f32 = 0.01;
 const SLEEP_DELAY: f32 = 1.0;
+/// How long something has to have been still to look once more at whether it bears its own weight.
+const RECHECK: f32 = 0.3;
 /// The top of a building that was cut off, but moves no faster than this for this long, gets a push.
 /// Has to come before it can fall asleep.
 const STALL_SPEED: f32 = 1.2;
@@ -77,8 +84,13 @@ pub struct Body {
     pub founded: bool,
     /// Belongs to what is still standing of a building, which can't be moved, only broken.
     pub anchored: bool,
-    /// What it can carry as a column, if that isn't up to its substance. In metres of its own height.
+    /// What it can carry and how it breaks, if that isn't up to its substance. See `substance.rs`.
     pub strength: Option<f32>,
+    pub crumble: Option<f32>,
+    /// The highest load that it was found to bear in its present shape. See `strain.rs`.
+    pub borne: f32,
+    /// What `strain.rs` needs to know about its shape, once that has asked for it.
+    pub blocks: OnceLock<Blocks>,
     /// Whether it was built with an opening that no other body fills, like a tank.
     pub has_opening: bool,
     /// Mass of the water that weighs on it. Only the simulated kind does.
@@ -116,6 +128,11 @@ impl Body {
     /// Whether it moves enough to push water around.
     pub fn velocity_matters(&self) -> bool {
         self.velocity.length() + self.spin.length() > 0.02
+    }
+
+    /// Whether it has been lying still for a moment.
+    pub fn is_settled(&self) -> bool {
+        self.still_for > RECHECK
     }
 
     pub fn wake(&mut self) {
@@ -191,6 +208,23 @@ impl Body {
     /// Whether it is made of concrete, and not of glass.
     pub fn is_concrete(&self) -> bool {
         self.piece.substance == Substance::Concrete
+    }
+
+    /// Its shape as `strain.rs` sees it.
+    pub fn measured(&self) -> &Blocks {
+        self.blocks.get_or_init(|| Blocks::new(&self.piece))
+    }
+
+    /// How much it can carry, as in `substance.rs`.
+    pub fn strength(&self) -> f32 {
+        self.strength
+            .unwrap_or_else(|| self.piece.substance.strength())
+    }
+
+    /// How it breaks, as in `substance.rs`.
+    pub fn crumble(&self) -> f32 {
+        self.crumble
+            .unwrap_or_else(|| self.piece.substance.crumble())
     }
 
     /// The glass broken by a shot: where it goes in and out, unless there already is a hole.
@@ -435,6 +469,9 @@ pub struct World {
     pub disturbed: Vec<u32>,
     /// Heights between which standing buildings were damaged since then.
     pub damaged: Vec<(f32, f32)>,
+    /// Bodies whose building still has to be checked by `strain.rs`, and the seconds until it may.
+    pub unchecked: Vec<u32>,
+    pub check_pause: f32,
     /// Grid nodes that recent cracks had to go through. More cracks have to wait until they are
     /// paid off, so that a phone isn't asked to break a whole building at once.
     pub crack_cost: f32,
@@ -452,6 +489,8 @@ impl Default for World {
             welds: Vec::new(),
             disturbed: Vec::new(),
             damaged: Vec::new(),
+            unchecked: Vec::new(),
+            check_pause: 0.0,
             crack_cost: 0.0,
             next_id: 0,
         }
@@ -489,6 +528,9 @@ impl World {
             founded: false,
             anchored: false,
             strength: None,
+            crumble: None,
+            borne: 0.0,
+            blocks: OnceLock::new(),
             has_opening: false,
             water_load: 0.0,
             still_for: 0.0,
@@ -639,7 +681,7 @@ impl World {
         if old.part.is_none()
             && upright
             && grounded
-            && let Some(Snap { point, .. }) = old.piece.snap_weak_layer(&[], MAX_LOAD)
+            && let Some(Snap { point, .. }) = old.piece.snap_weak_layer(&[], old.strength())
         {
             self.effects.push(Effect::Crack {
                 tower: old.tower,
@@ -681,6 +723,9 @@ impl World {
                 founded: old.founded,
                 anchored: old.anchored,
                 strength: old.strength,
+                crumble: old.crumble,
+                borne: 0.0,
+                blocks: OnceLock::new(),
                 has_opening: old.has_opening,
                 // Until the water has found out what is left to rest on.
                 water_load: if n == 0 { old.water_load } else { 0.0 },
@@ -754,7 +799,7 @@ impl World {
             let hits: Vec<(&Contact, f32)> = hits
                 .iter()
                 .map(|c| (c, self.closing_speed(c)))
-                .filter(|(_, speed)| *speed > CRACK_SPEED)
+                .filter(|(_, speed)| *speed > CRACK_SPEED * HARDNESSES.start())
                 .collect();
             let Some(&(hardest, speed)) = hits.iter().max_by(|x, y| x.1.total_cmp(&y.1)) else {
                 continue;
@@ -762,10 +807,14 @@ impl World {
             for index in [Some(hardest.a), hardest.b].into_iter().flatten() {
                 let body = &self.bodies[index];
                 let known = cracks.iter().any(|c| c.body == body.id && c.speed >= speed);
-                if body.crack_pause > 0.0 || known {
+                // The energy of a hit goes up with the square of its speed.
+                let hardness = (body.strength() / body.piece.substance.strength()).sqrt();
+                let hardness = hardness.clamp(*HARDNESSES.start(), *HARDNESSES.end());
+                if body.crack_pause > 0.0 || known || speed < CRACK_SPEED * hardness {
                     continue;
                 }
-                if let Some((point, normal)) = body.crack_plane(&hits, hardest, speed) {
+                let plane = body.crack_plane(&hits, hardest, speed / hardness);
+                if let Some((point, normal)) = plane {
                     cracks.retain(|c| c.body != body.id);
                     cracks.push(Crack {
                         body: body.id,
@@ -783,6 +832,10 @@ impl World {
     pub fn step(&mut self, dt: f32) {
         self.bodies.retain(|body| body.position.y > ABYSS);
         self.crack_cost = (self.crack_cost - CRACK_BUDGET).max(0.0);
+        if self.needs_regrouping() {
+            self.regroup();
+        }
+        self.check_joints(dt);
         if self.needs_regrouping() {
             self.regroup();
         }
@@ -844,13 +897,16 @@ impl World {
             let to_crack = (crack.point - old.position).dot(crack.normal);
             let size = old.piece.size();
             let middle_side = size.element_sum() - size.min_element() - size.max_element();
+            let middle = old.position + crack.normal * to_crack;
             self.effects.push(Effect::Crack {
                 tower: old.tower,
-                point: old.position + crack.normal * to_crack,
+                point: middle,
                 normal: crack.normal,
                 reach: middle_side * 0.5,
             });
-            self.replace(old, chunks, &mut Vec::new());
+            let (crumble, mut pieces) = (old.crumble(), vec![old.id]);
+            self.replace(old, chunks, &mut pieces);
+            self.crumble(&pieces, middle, crack.normal, middle_side, crumble);
             cracked = true;
         }
         if cracked {
@@ -962,7 +1018,12 @@ impl World {
 
     /// Whether breaking things up any further would make it too much for a phone.
     pub fn too_much_rubble(&self) -> bool {
-        self.count_loose() >= MAX_LOOSE
+        self.room_for_rubble() == 0
+    }
+
+    /// How many more loose things there can be.
+    pub fn room_for_rubble(&self) -> usize {
+        MAX_LOOSE.saturating_sub(self.count_loose())
     }
 
     pub fn find_contacts(&self) -> Vec<Contact> {
@@ -1071,13 +1132,30 @@ impl World {
             .iter()
             .map(|c| Row::new(c, &movers, &mover_of, dt))
             .collect();
+        let before: Vec<(Vec3, Vec3)> = movers.iter().map(|m| (m.velocity, m.spin)).collect();
         for _ in 0..ITERATIONS {
             for row in &mut rows {
                 row.solve(&mut movers);
             }
         }
-        for mover in &movers {
-            self.settle(mover, dt);
+        // Whatever can't bear the pushes breaks. Under a blow, the parts keep their speed instead of being
+        // stopped together.
+        let impulse = |row: &Row| (0..3).map(|k| row.axes[k] * row.impulse[k]).sum();
+        let impulses: Vec<Vec3> = rows.iter().map(impulse).collect();
+        let (breaks, stopped) =
+            self.find_breaks(&movers, &mover_of, &before, contacts, &impulses, dt);
+        for (m, mover) in movers.iter().enumerate() {
+            if !stopped.contains(&m) {
+                self.settle(mover, dt);
+            }
+        }
+        let broke = !breaks.is_empty();
+        for failure in breaks {
+            self.break_apart(failure);
+        }
+        if broke {
+            // The contacts are out of date.
+            return;
         }
         let stalled: Vec<(u32, Vec3)> = movers
             .iter()
@@ -1115,6 +1193,10 @@ impl World {
         mover.carry(&mut self.bodies, dt);
         for &i in &mover.members {
             let body = &mut self.bodies[i];
+            if body.still_for <= RECHECK && still_for > RECHECK {
+                // It may have ended up on other supports than those it landed on.
+                body.borne = 0.0;
+            }
             body.last_spin = spin;
             body.still_for = still_for;
             body.stalled_for = stalled_for;
@@ -1218,7 +1300,9 @@ mod tests {
         run(&mut world, 20.0);
         assert!(top(&world) < 35.0, "top {}", top(&world));
         for body in &world.bodies {
-            assert!(body.bounds().0.y > -0.5, "sank to {}", body.bounds().0.y);
+            let lowest = body.piece.shell.iter().map(|&p| body.to_world(p).y);
+            let lowest = lowest.fold(f32::INFINITY, f32::min);
+            assert!(lowest > -0.5, "sank to {lowest}");
             assert!(body.asleep, "speed {} spin {}", body.velocity, body.spin);
         }
     }

@@ -16,8 +16,6 @@ const LEAST_CELLS: f32 = 32.0;
 /// Material has to be this deep, in grid cells, to join what is on either side of it. Grid nodes on the
 /// very surface are solid too, but a string of them is drawn so thin that it can't be seen.
 const VISIBLE_DEPTH: f32 = 0.2;
-/// Strength of a tower, as the height in metres of a column that would crush its own base.
-pub const MAX_LOAD: f32 = 350.0;
 /// Collision points are spread out at one per block of this many nodes per side.
 const SHELL_BLOCK: u32 = 4;
 /// Pieces with more grid nodes than this have them twice as far apart, to keep phones fast.
@@ -352,6 +350,23 @@ impl Piece {
             }
         }
         removed
+    }
+
+    /// Subtracts a thin sheet along a plane, as jagged as the substance breaks, but only between
+    /// `lo` and `hi`. It is just wide enough for what is on both sides to come apart. Returns whether
+    /// any solid was removed.
+    pub fn carve_crack(&mut self, point: Vec3, normal: Vec3, (lo, hi): Bounds) -> bool {
+        const HALF_WIDTH: f32 = 0.6;
+        let (across, along) = normal.any_orthonormal_pair();
+        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let (cell, scale) = (self.cell, (self.cell / CELL).min(1.0));
+        let (middle, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+        self.carve_shape((lo - BAND, hi + BAND), |p| {
+            let distance = (p - point).dot(normal);
+            let distance = substance.roughen_crack(distance, p + to_pattern, across, along, scale);
+            let to_box = ((p - middle).abs() - half).max_element();
+            (distance.abs() - HALF_WIDTH * cell).max(to_box)
+        })
     }
 
     /// Whether a point is inside solid material that water can't get through. Leaves out what is too
@@ -988,6 +1003,8 @@ impl Piece {
 mod tests {
     use super::*;
 
+    const STRENGTH: f32 = 350.0;
+
     fn split(piece: Piece) -> Split {
         let least = piece.least_volume();
         piece.split(least)
@@ -1071,7 +1088,7 @@ mod tests {
     fn one_central_hole_leaves_the_tower_standing() {
         let mut piece = tower();
         shoot(&mut piece, 0.0, 0.0);
-        assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_none());
+        assert!(piece.snap_weak_layer(&[], STRENGTH).is_none());
         assert_eq!(split(piece).chunks.len(), 1);
     }
 
@@ -1079,7 +1096,7 @@ mod tests {
     fn losing_almost_half_is_survivable() {
         let mut piece = Piece::cuboid(Vec3::new(14.0, 70.0, 14.0));
         shoot(&mut piece, -4.6, -6.0);
-        assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_none());
+        assert!(piece.snap_weak_layer(&[], STRENGTH).is_none());
     }
 
     #[test]
@@ -1087,7 +1104,7 @@ mod tests {
         let mut piece = tower();
         shoot(&mut piece, -4.0, 0.0);
         shoot(&mut piece, 0.5, 0.0);
-        assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_some());
+        assert!(piece.snap_weak_layer(&[], STRENGTH).is_some());
         let chunks = split(piece).chunks;
         assert_eq!(chunks.len(), 2);
         let mut heights: Vec<f32> = chunks.iter().map(|c| c.1.y).collect();
@@ -1110,7 +1127,7 @@ mod tests {
         shoot(&mut piece, 6.8, 0.0);
         shoot(&mut piece, -0.4, 0.0);
         assert!(piece.penetration(Vec3::new(3.2, 0.0, 0.0)).is_some());
-        assert!(piece.snap_weak_layer(&[], MAX_LOAD).is_some());
+        assert!(piece.snap_weak_layer(&[], STRENGTH).is_some());
     }
 
     #[test]

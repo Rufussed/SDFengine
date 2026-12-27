@@ -39,11 +39,12 @@ The engine, in `crates/sdfengine-core`:
 | File | What it does |
 | --- | --- |
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
-| `src/substance.rs` | What concrete and glass do to the shape of a cut. |
+| `src/substance.rs` | How strong concrete and glass are, how much they crumble, and what they do to the shape of a cut. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/frame.rs` | Whether the columns and walls left in a damaged building can still carry it. |
+| `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |
 | `src/water_simple.rs`, `src/water_simple/` | Simple water: how it flows, falls and comes to rest, its jets, and how connected waters push each other up until they are level. |
@@ -88,7 +89,11 @@ A scoop of ice cream weighs 200 kg. While it flies, about 250 points spread thro
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 
-The third scene is a skyscraper with a hollow concrete core, 3 m wide pillars at the corners and about every 20 m, 20 floors, a roof and glass walls: about 40 pieces, each with a grid of its own. Its sizes and number of floors are at the top of `tools/make_scene3.py`. Change them there and run `python3 tools/make_scene3.py`, or just push: every publish runs the script. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. The constants at the top of `crates/sdfengine-core/src/structure.rs` decide how strong everything is. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. When a collapse is too much for a phone, it plays in slow motion.
+Anything else that is too thin for what it carries breaks as well, whichever way it points: a side arm on a narrow neck, a beam that leans on something, or a slab that lies across rubble. For that, everything joined together is divided into blocks of about 4 m, and swept from all sides. Whatever is ahead of the sweep hangs on the joints that it cuts through, so what those bear follows from weight and leverage. A section breaks if that is too much and it is narrow compared to what hangs on it. Buildings are checked after they are carved, at most four times a second, and loose pieces when they are hit or come to rest. A landing counts as extra weight, so a tumbling piece can snap at its neck. What is falling freely carries nothing and isn't checked. A bridge that is held at both ends counts as carried by both, so it is a little too strong.
+
+Two numbers decide how things break, and objects can have their own (see [custom properties](docs/blender-naming.md#custom-properties)). `strength` is how much they carry. `crumble` is how many pieces they leave: at 0 one clean break, at 1 up to six more cracks around it. Concrete has 0.4 and glass 0.7. Breaks less than about 2 m wide are always clean, and nothing crumbles further once there are 60 loose things.
+
+The third scene is a skyscraper with a hollow concrete core, 3 m wide pillars at the corners and about every 20 m, 20 floors, a roof and glass walls: about 40 pieces, each with a grid of its own. Its sizes and number of floors are at the top of `tools/make_scene3.py`. Change them there and run `python3 tools/make_scene3.py`, or just push: every publish runs the script. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. How strong each substance is stands in `crates/sdfengine-core/src/substance.rs`. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. When a collapse is too much for a phone, it plays in slow motion.
 
 The fourth scene has three buildings, each with a round tank of water on its roof: two skyscrapers of 50 x 50 x 100 m like that of the third scene, and a smaller tower of solid mirror glass like those of the first. Its sizes are at the top of `tools/make_scene4.py`, which works in the same way.
 

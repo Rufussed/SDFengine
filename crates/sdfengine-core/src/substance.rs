@@ -1,7 +1,7 @@
-//! What pieces are made of, as far as it decides the shape of a cut: concrete crumbles away in
-//! lumps, and glass breaks into jagged teeth.
+//! What pieces are made of: how much they can carry, how they break, and the shape of a cut. Concrete
+//! crumbles away in lumps, and glass breaks into jagged teeth.
 //!
-//! Everything here bends the distance to a smooth cut. A hole only ever gets wider than whatever made
+//! Most of this bends the distance to a smooth cut. A hole only ever gets wider than whatever made
 //! it, never narrower, because nothing can stay where that went through. Positions are relative to the corner of the
 //! tower, so a cut has the same shape whichever way a tower has broken up.
 
@@ -28,6 +28,35 @@ const LUMPS: f32 = 2.2;
 const TEETH: f32 = 1.4;
 
 impl Substance {
+    /// What it can carry, as the height in metres of a pillar that would crush its own base. The core
+    /// of the first sample skyscraper carried about 3900 there. Objects can have their own.
+    pub fn strength(self) -> f32 {
+        match self {
+            Self::Concrete => 14_000.0,
+            Self::Glass => 350.0,
+            // Never asked, as nothing rests on it.
+            Self::IceCream => 1.0,
+        }
+    }
+
+    /// The share of that which it can take when it is pulled apart or bent, and not pressed together.
+    pub fn toughness(self) -> f32 {
+        match self {
+            Self::Concrete => 0.4,
+            Self::Glass | Self::IceCream => 1.0,
+        }
+    }
+
+    /// How it breaks: 0 is one clean break, and at 1 it falls apart into many small pieces. Objects
+    /// can have their own.
+    pub fn crumble(self) -> f32 {
+        match self {
+            Self::Concrete => 0.4,
+            Self::Glass => 0.7,
+            Self::IceCream => 0.0,
+        }
+    }
+
     /// How far past its radius a hole can break out, in metres. Small holes stay round: there is
     /// less to break off, and a grid with cells of the usual size is too coarse to show it.
     pub fn roughness(self, radius: f32, cell: f32) -> f32 {
