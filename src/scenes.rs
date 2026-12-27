@@ -170,11 +170,7 @@ fn change_scene(
                 let made = if simple {
                     Water::new(&spaces, &physics).map(|water| flood.simple = Some(water))
                 } else {
-                    Flip::new(&spaces, &physics, cell).map(|mut water| {
-                        // The processor takes over if the browser has no WebGPU.
-                        water.move_to_gpu();
-                        flood.complex = Some(water);
-                    })
+                    Flip::new(&spaces, &physics, cell).map(|water| flood.complex = Some(water))
                 };
                 if let Err(problem) = made {
                     problems.push(problem.into());

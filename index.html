@@ -115,11 +115,17 @@
     // The game is drawn with WebGPU, so say so at once where that is missing.
     const needed = "This game needs WebGPU, which ";
     const newer = "\n\nIt works in Chrome on most Android phones and computers, and in Safari on iOS 26, macOS 26 or newer.";
+    // What the browser calls the graphics chip. Asked for from Rust.
+    let chip = "unnamed";
+    window.chipName = () => chip;
+    const check = (adapter) => {
+      if (!adapter) return stop(needed + "this browser doesn't support on this device's graphics chip." + newer);
+      const { vendor, architecture, description } = adapter.info ?? {};
+      chip = [vendor, architecture, description].filter(Boolean).join(" ") || chip;
+    };
     if (!navigator.gpu) stop(needed + (isSecureContext ? "this browser doesn't have." : "browsers only allow on https pages.") + newer);
-    else navigator.gpu.requestAdapter().then(
-      (adapter) => adapter || stop(needed + "this browser doesn't support on this device's graphics chip." + newer),
-      (e) => stop(needed + "didn't start: " + e.message + newer),
-    );
+    // Bevy asks for a fast one too, so this is the same.
+    else navigator.gpu.requestAdapter({ powerPreference: "high-performance" }).then(check, (e) => stop(needed + "didn't start: " + e.message + newer));
     addEventListener("error", (e) => fail(e.message));
     addEventListener("unhandledrejection", (e) => {
       // winit leaves its start-up call by throwing this. It isn't a failure.

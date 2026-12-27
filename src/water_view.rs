@@ -13,13 +13,14 @@ use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey},
     platform::{collections::HashMap, time::Instant},
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    render::{
+        render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
+        renderer::{RenderAdapterInfo, RenderDevice, RenderQueue},
     },
     shader::ShaderRef,
 };
 use sdfengine_core::{
-    flip::{self, Flip},
+    flip::{self, Chip, Flip},
     water_jets::{self, Drop},
     water_simple::{self, Water},
     water_surface::{self, CHUNK, Surface},
@@ -34,7 +35,7 @@ impl Plugin for WaterPlugin {
         embedded_asset!(app, "water.wesl");
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .init_resource::<Flood>()
-            .add_systems(Startup, prepare_look)
+            .add_systems(Startup, (prepare_look, prepare_chip))
             .add_systems(FixedUpdate, (flow_simple, flow_complex).after(city::step))
             .add_systems(Update, (draw_simple, draw_complex).after(city::draw_pieces));
     }
@@ -46,6 +47,8 @@ pub struct Flood {
     pub simple: Option<Water>,
     /// The other kind. A scene has one or the other.
     pub complex: Option<Flip>,
+    /// Whether the complex kind was handed to the graphics chip.
+    handed_over: bool,
     /// Whether the complex kind moved since it was drawn.
     moved: bool,
     clock: Clock,
@@ -135,6 +138,31 @@ fn prepare_look(
     })));
 }
 
+/// The graphics chip that draws the game, which also moves complex water.
+#[derive(Resource)]
+struct WaterChip {
+    chip: Chip,
+    /// Computers can have two of them, and the browser may have picked the slow one.
+    name: String,
+}
+
+fn prepare_chip(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    info: Res<RenderAdapterInfo>,
+) {
+    let name = if info.name.is_empty() {
+        controls::chip_name()
+    } else {
+        info.name.clone()
+    };
+    commands.insert_resource(WaterChip {
+        chip: Chip::new(device.wgpu_device().clone(), (**queue).clone()),
+        name,
+    });
+}
+
 /// Adds something that looks like water. It still needs a mesh.
 fn show(commands: &mut Commands, look: &WaterLook) -> Entity {
     commands
@@ -219,11 +247,20 @@ fn draw_simple(
 }
 
 /// Moves complex water, also less often than the physics runs.
-fn flow_complex(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+fn flow_complex(
+    mut flood: ResMut<Flood>,
+    mut simulation: ResMut<Simulation>,
+    chip: Res<WaterChip>,
+    time: Res<Time>,
+) {
     let flood = &mut *flood;
     let Some(water) = &mut flood.complex else {
         return;
     };
+    if !flood.handed_over {
+        flood.handed_over = true;
+        water.move_to_gpu(&chip.chip);
+    }
     flood.changed.append(&mut simulation.0.changed);
     flood.waited += time.delta_secs();
     if flood.waited < 1.0 / flip::RATE - 1e-3 {
@@ -260,7 +297,7 @@ fn flow_complex(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, ti
         let per_second =
             clock.steps as f32 / clock.since.map_or(1.0, |t| t.elapsed().as_secs_f32());
         let place = if water.is_on_gpu() {
-            format!("Water on the graphics chip ({})", flip::chip_name())
+            format!("Water on the graphics chip ({})", chip.name)
         } else {
             "Water on the processor".into()
         };

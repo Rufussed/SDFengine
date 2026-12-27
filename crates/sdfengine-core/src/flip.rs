@@ -25,7 +25,7 @@ use crate::{
     water_surface::{SIDE, Sample},
 };
 use glam::{IVec3, UVec3, Vec2, Vec3};
-pub use gpu::chip_name;
+pub use gpu::Chip;
 use gpu::{Gpu, State};
 use grid::{Face, corners};
 use pressure::{EVEN, SPREAD_OUT};
@@ -223,9 +223,9 @@ impl Flip {
         true
     }
 
-    /// Lets the graphics chip do the work from now on, if it can.
-    pub fn move_to_gpu(&mut self) {
-        self.gpu = Some(Gpu::start(self));
+    /// Lets the graphics chip do the work from now on, if it can. A [`Chip`] takes the `gpu` feature.
+    pub fn move_to_gpu(&mut self, chip: &Chip) {
+        self.gpu = Some(Gpu::start(self, chip));
     }
 
     pub fn is_on_gpu(&self) -> bool {
@@ -235,7 +235,7 @@ impl Flip {
     /// Whether the graphics chip has enough to do, or isn't ready yet. Then there is no use in
     /// calling [`Self::step_on_gpu`]. Fails if it can't do this at all: the processor takes over then.
     pub fn is_gpu_busy(&mut self) -> Result<bool, String> {
-        match self.gpu.as_ref().map(Gpu::state) {
+        match self.gpu.as_mut().map(Gpu::state) {
             Some(State::Failed(problem)) => {
                 self.gpu = None;
                 Err(problem)

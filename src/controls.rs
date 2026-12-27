@@ -104,3 +104,18 @@ pub fn show_failure(text: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     eprintln!("{text}");
 }
+
+/// What the browser calls the graphics chip, or nothing outside of one. Bevy isn't told.
+pub fn chip_name() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_name = chipName)]
+            fn chip_name() -> String;
+        }
+        chip_name()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    String::new()
+}
