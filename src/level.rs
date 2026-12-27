@@ -596,7 +596,7 @@ mod tests {
         let glb = include_bytes!("../assets/scenes/scene4.glb");
         let level = Level::from_glb(glb).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
-        assert_eq!((level.water.len(), level.water_cell), (3, 1.5));
+        assert_eq!((level.water.len(), level.water_cell), (3, 2.0));
         let tanks: Vec<_> = level.carvables.iter().filter(|c| c.shape.round).collect();
         assert_eq!(tanks.len(), 3);
         for tank in tanks {

@@ -31,7 +31,7 @@ TANK_HEIGHT = 8         # From the roof to the rim.
 TANK_WALL = 2
 TANK_FLOOR = 2
 WATER_GAP = 0.5         # From the rim down to the water.
-WATER_CELL_SIZE = 1.5   # Much smaller ones don't fit into a scene this big.
+WATER_CELL_SIZE = 2     # Coarse, because this much water in smaller cells is too much for many devices.
 
 # Where the buildings stand: left to right, and front to back.
 SKYSCRAPERS = [(-45, 0), (45, 0)]

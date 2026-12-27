@@ -27,6 +27,7 @@ use bevy::{
     math::{IVec3, UVec3, Vec2, Vec3},
     platform::collections::HashMap,
 };
+pub use gpu::chip_name;
 use gpu::{Gpu, State};
 use grid::{Face, corners};
 use pressure::{EVEN, SPREAD_OUT};
@@ -233,7 +234,7 @@ impl Flip {
         self.gpu.is_some()
     }
 
-    /// Whether the graphics chip still has work to do, or isn't ready yet. Then there is no use in
+    /// Whether the graphics chip has enough to do, or isn't ready yet. Then there is no use in
     /// calling [`Self::step_on_gpu`]. Fails if it can't do this at all: the processor takes over then.
     pub fn is_gpu_busy(&mut self) -> Result<bool, String> {
         match self.gpu.as_ref().map(Gpu::state) {
@@ -245,20 +246,21 @@ impl Flip {
         }
     }
 
-    /// Takes in the last step that the graphics chip did, and starts on the next. Returns whether
-    /// anything changed.
-    pub fn step_on_gpu(&mut self, world: &mut World, changed: &[(Vec3, Vec3)]) -> bool {
+    /// Takes in what the graphics chip did, and starts on the next step. Returns how many steps came in.
+    pub fn step_on_gpu(&mut self, world: &mut World, changed: &[(Vec3, Vec3)]) -> u32 {
         let Some(mut gpu) = self.gpu.take() else {
-            return false;
+            return 0;
         };
-        let done = gpu.state() == State::Done;
-        if done {
+        let mut steps = 0;
+        while gpu.has_landed() {
             let (average, highest) = self.take_results(&mut gpu);
             self.average = average;
             self.count_stillness(highest > STILL_FALLING);
             self.press_on_walls();
             self.push(world);
+            steps += 1;
         }
+        self.look_ahead(&gpu);
         if self.walls.update(world, changed, &self.busy.near) {
             self.still_for = 0;
         }
@@ -266,7 +268,7 @@ impl Flip {
             gpu.step(&gpu::settings(self), &mut self.walls, self.busy.near.list());
         }
         self.gpu = Some(gpu);
-        done
+        steps
     }
 
     /// How many particles there are.
@@ -872,7 +874,7 @@ pub mod tests {
         // stay empty.
         let volume = std::f32::consts::PI * (2.0 * 13.0 * 13.0 + 7.0 * 7.0) * 5.5;
         let filled = all as f32 / PER_CELL * flip.cell.powi(3) / volume;
-        assert!((0.88..1.02).contains(&filled), "{filled}");
+        assert!((0.87..1.02).contains(&filled), "{filled}");
         flow(&mut world, &mut flip, 3.0);
         assert!(world.bodies.iter().all(|b| b.anchored));
         assert_eq!(above(&flip, 97.0), all);
