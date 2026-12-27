@@ -14,6 +14,7 @@ On a laptop or desktop, click the game to take control:
 
 - **Move the mouse** to look around, and **click** to fire at the crosshair.
 - **WASD** or the **arrow keys** fly.
+- **1** to **8** go straight to that scene. The number of the scene you are in starts it afresh.
 - **Esc** lets go of the mouse.
 
 The button at the bottom right with a weapon's name on it swaps weapons:
@@ -33,7 +34,7 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 | `src/substance.rs` | What concrete and glass do to the shape of a cut. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
-| `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next. |
+| `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next or to one by its number key. |
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
