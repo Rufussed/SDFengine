@@ -4329,13 +4329,14 @@ dependencies = [
 name = "sdfengine-core"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "foldhash 0.2.0",
  "glam",
  "gltf",
  "half",
  "hashbrown 0.16.1",
  "serde_json",
- "wasm-bindgen",
+ "wgpu",
 ]
 
 [[package]]

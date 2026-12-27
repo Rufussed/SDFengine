@@ -1,11 +1,21 @@
-//! The same simulation on the graphics chip, where the browser has WebGPU. The steps themselves are in
-//! `water.wgsl`, and `web/water-gpu.js` runs them. This side keeps the walls up to date there, and takes
-//! in what comes back: enough to draw the water, and to push on things.
+//! The same simulation on the graphics chip. The steps themselves are in `water.wgsl`, and `gpu/chip.rs`
+//! runs them. This side keeps the walls up to date there, and takes in what comes back: enough to draw
+//! the water, and to push on things.
 //!
 //! Results take a few frames to arrive, on any device. The next steps don't wait for them, so several
 //! are on their way at once. What the water does to things comes that much late.
 //!
 //! Only the tiles close to water are worked on, and only wet cells come back.
+
+#[cfg(feature = "gpu")]
+mod chip;
+#[cfg(not(feature = "gpu"))]
+#[path = "gpu/no_chip.rs"]
+mod chip;
+#[cfg(all(test, feature = "gpu"))]
+mod tests;
+
+pub use chip::Chip;
 
 use super::{
     CALM, DT, EVEN, Flip, GAP, GRAVITY, LIVELY, MAX_SPEED, PER_CELL, RATE, SHORE, SPREAD_OUT,
@@ -13,13 +23,12 @@ use super::{
     tiles::TILE,
     walls::{FINE, Walls, all},
 };
+use chip::Tank;
 use glam::{UVec3, Vec3};
 use half::f16;
 
 /// Loose particles that come back, at most.
 const MAX_LOOSE: usize = 4096;
-/// Steps that can be on their way at once, as in `web/water-gpu.js`.
-const IN_FLIGHT: u32 = 4;
 /// Numbers for each of those, and for each wet cell.
 const LOOSE_WORDS: usize = 6;
 const WET_WORDS: usize = 3;
@@ -35,7 +44,7 @@ const NEAR: u32 = 25;
 
 /// How far the graphics chip is.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 pub enum State {
     Starting,
     /// It has as many steps to do as it can take.
@@ -45,8 +54,9 @@ pub enum State {
     Failed(String),
 }
 
-/// What came back from the last step.
+/// The water on the graphics chip, and what came back from the last step.
 pub struct Gpu {
+    tank: Tank,
     results: Vec<u32>,
     /// The cells that were wet, by their indices.
     wet: Vec<usize>,
@@ -60,22 +70,16 @@ pub struct Gpu {
     pub count: usize,
 }
 
-/// What the browser calls the graphics chip that does the work. Computers can have two of them, and it
-/// may have picked the slow one.
-pub fn chip_name() -> String {
-    js::chip_name()
-}
-
 impl Gpu {
     /// Hands over all of the water. The walls follow with the first step.
-    pub fn start(flip: &Flip) -> Self {
+    pub fn start(flip: &Flip, chip: &Chip) -> Self {
         let mut particles = Vec::with_capacity(flip.positions.len() * 8);
         for (p, v) in flip.positions.iter().zip(&flip.velocities) {
             particles.extend([p.x, p.y, p.z, 1.0, v.x, v.y, v.z, 0.0]);
         }
         let sizes = [MAX_LOOSE, max_wet(flip), MAX_PATCHES * PATCH];
-        js::start(include_str!("water.wgsl"), flip.dims, &particles, sizes);
         Self {
+            tank: Tank::new(chip, flip.dims, &particles, sizes),
             results: vec![0; TOTALS + MAX_LOOSE * LOOSE_WORDS + max_wet(flip) * WET_WORDS],
             wet: flip.busy.cells().collect(),
             highest: 0.0,
@@ -85,35 +89,26 @@ impl Gpu {
         }
     }
 
-    pub fn state(&self) -> State {
-        match js::state() {
-            State::Ready if js::flying() >= IN_FLIGHT && !js::landed() => State::Busy,
-            state => state,
-        }
+    pub fn state(&mut self) -> State {
+        self.tank.state()
     }
 
     /// Whether the results of a step are here.
     pub fn has_landed(&self) -> bool {
-        js::landed()
+        self.tank.landed()
     }
 
     /// Starts on a step, which only works on these tiles.
-    pub fn step(&self, settings: &[u32; 20], walls: &mut Walls, tiles: &[u32]) {
-        send_walls(walls);
-        js::step(settings, tiles, super::pressure::ROUNDS);
-    }
-}
-
-impl Drop for Gpu {
-    fn drop(&mut self) {
-        js::stop();
+    pub fn step(&mut self, settings: &[u32; 20], walls: &mut Walls, tiles: &[u32]) {
+        send_walls(&self.tank, walls);
+        self.tank.step(settings, tiles, super::pressure::ROUNDS);
     }
 }
 
 impl Flip {
     /// Takes in what a step came to. Returns the average and the highest speed, in metres per second.
     pub(super) fn take_results(&mut self, gpu: &mut Gpu) -> (f32, f32) {
-        js::take(&mut gpu.results);
+        gpu.tank.take(&mut gpu.results);
         self.read_results(gpu)
     }
 
@@ -158,7 +153,7 @@ impl Flip {
 
     /// Makes room for what the water did since the last results.
     pub(super) fn look_ahead(&mut self, gpu: &Gpu) {
-        let flying = js::flying();
+        let flying = gpu.tank.flying() as u32;
         if flying > 0 && gpu.has_results {
             let wet = gpu.wet.iter().map(|&i| self.walls.place(i));
             self.busy.update(wet, self.reach_of(gpu, flying));
@@ -196,7 +191,7 @@ fn max_wet(flip: &Flip) -> usize {
 }
 
 /// Passes on the walls in the tiles that changed since the last time.
-fn send_walls(walls: &mut Walls) {
+fn send_walls(tank: &Tank, walls: &mut Walls) {
     let changed: Vec<usize> = walls.changes.iter().collect();
     walls.changes.clear();
     for tiles in changed.chunks(MAX_PATCHES) {
@@ -204,7 +199,7 @@ fn send_walls(walls: &mut Walls) {
         for (&tile, patch) in tiles.iter().zip(words.chunks_exact_mut(PATCH)) {
             pack_tile(walls, tile, patch);
         }
-        js::patch(tiles.len(), &words);
+        tank.patch(tiles.len(), &words);
     }
 }
 
@@ -238,92 +233,4 @@ fn pack_cell(walls: &Walls, i: usize) -> [u32; 2] {
         packed |= ((walls.opening(axis, i) * 255.0).round() as u32) << (8 * axis);
     }
     [packed, walls.room(i).to_bits()]
-}
-
-/// The page's side, in `web/water-gpu.js`.
-#[cfg(target_arch = "wasm32")]
-mod js {
-    use super::State;
-    use glam::UVec3;
-    use wasm_bindgen::prelude::wasm_bindgen;
-
-    #[wasm_bindgen(module = "/web/water-gpu.js")]
-    extern "C" {
-        fn water_start(code: &str, size: &[u32], particles: &[f32], sizes: &[u32]);
-        fn water_stop();
-        fn water_state() -> String;
-        fn water_problem() -> String;
-        fn water_chip() -> String;
-        fn water_flying() -> u32;
-        fn water_landed() -> bool;
-        fn water_patch(count: u32, words: &[u32]);
-        fn water_step(settings: &[u32], tiles: &[u32], rounds: u32);
-        fn water_take(into: &mut [u32]);
-    }
-
-    /// `sizes` are the most loose particles, wet cells and words of patches there can be.
-    pub fn start(code: &str, size: UVec3, particles: &[f32], sizes: [usize; 3]) {
-        water_start(code, &size.to_array(), particles, &sizes.map(|n| n as u32));
-    }
-
-    pub fn stop() {
-        water_stop();
-    }
-
-    pub fn state() -> State {
-        match water_state().as_str() {
-            "starting" => State::Starting,
-            "ready" => State::Ready,
-            _ => State::Failed(water_problem()),
-        }
-    }
-
-    pub fn chip_name() -> String {
-        water_chip()
-    }
-
-    pub fn flying() -> u32 {
-        water_flying()
-    }
-
-    pub fn landed() -> bool {
-        water_landed()
-    }
-
-    pub fn patch(count: usize, words: &[u32]) {
-        water_patch(count as u32, words);
-    }
-
-    pub fn step(settings: &[u32], tiles: &[u32], rounds: usize) {
-        water_step(settings, tiles, rounds as u32);
-    }
-
-    pub fn take(into: &mut [u32]) {
-        water_take(into);
-    }
-}
-
-/// There is no WebGPU outside of a browser.
-#[cfg(not(target_arch = "wasm32"))]
-mod js {
-    use super::State;
-    use glam::UVec3;
-
-    pub fn start(_: &str, _: UVec3, _: &[f32], _: [usize; 3]) {}
-    pub fn stop() {}
-    pub fn state() -> State {
-        State::Failed("this isn't a browser".into())
-    }
-    pub fn chip_name() -> String {
-        "none".into()
-    }
-    pub fn flying() -> u32 {
-        0
-    }
-    pub fn landed() -> bool {
-        false
-    }
-    pub fn patch(_: usize, _: &[u32]) {}
-    pub fn step(_: &[u32], _: &[u32], _: usize) {}
-    pub fn take(_: &mut [u32]) {}
 }

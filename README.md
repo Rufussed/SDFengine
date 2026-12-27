@@ -48,7 +48,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |
 | `src/water_simple.rs`, `src/water_simple/` | Simple water: how it flows, falls and comes to rest, its jets, and how connected waters push each other up until they are level. |
 | `src/flip.rs`, `src/flip/` | Complex water: a simulation with particles and a grid (FLIP). |
-| `src/flip/gpu.rs`, `src/flip/water.wgsl`, `web/water-gpu.js` | That simulation on the graphics chip, with WebGPU. |
+| `src/flip/gpu.rs`, `src/flip/gpu/`, `src/flip/water.wgsl` | That simulation on the graphics chip, with wgpu. Only built with the `gpu` feature, which the game switches on. |
 | `src/water_jets.rs` | The mesh of water that flies through the air. |
 | `src/water_surface.rs` | Turning the water into a mesh. |
 | `src/movers.rs` | Lets joined pieces move as one. |
@@ -104,7 +104,7 @@ There are two kinds of water, and each scene has one of them. The fourth has `wa
 
 **Complex water** is simulated with a method called FLIP: particles carry the water and its momentum, and a grid works out the pressure that keeps it from being squeezed. Jets, waves and levelling follow from that without any rules. It comes to rest and then costs nothing. Only the parts of the grid close to water are worked on, including the walls there, so a scene costs as much as the water in it and not as its size. That grid can have 1.3 million cells. Floods run off a little past the buildings.
 
-The graphics chip does the work where the browser has WebGPU. It has a WebGPU device of its own there, apart from the one that draws the game: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a few frames later. The next steps don't wait for that, or the water would play in slow motion. In other browsers the processor does it, and the game says so on screen. `crates/sdfengine-core/src/flip/water.wgsl` repeats the steps in `crates/sdfengine-core/src/flip.rs` one by one, so change both together. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each. It also names the graphics chip, in case a computer has two and the browser picked the slow one. When there is too much water for the processor, the water slows down, and not everything else.
+The graphics chip does the work, on the same WebGPU device that draws the game: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a few frames later. The next steps don't wait for that, or the water would play in slow motion. If the chip can't do it, the processor does, and the game says so on screen. `crates/sdfengine-core/src/flip/water.wgsl` repeats the steps in `crates/sdfengine-core/src/flip.rs` one by one, so change both together. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each. It also names the graphics chip, in case a computer has two and the browser picked the slow one. When there is too much water for the processor, the water slows down, and not everything else.
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 
@@ -121,6 +121,6 @@ cargo test
 trunk serve
 ```
 
-`cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start.
+`cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Add `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
 
 GitHub Actions tests and builds every pull request, and publishes `main` to GitHub Pages. This needs Settings > Pages > Source set to "GitHub Actions".

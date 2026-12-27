@@ -1,6 +1,6 @@
 // One step of the simulated water on the graphics chip. It does the same as `flip.rs`, `grid.rs` and
 // `pressure.rs`, function by function, so changes there belong here too. Lengths are in cells, and
-// speeds in cells per second. `web/water-gpu.js` runs the entry points in order.
+// speeds in cells per second. `gpu/chip.rs` runs the entry points in order.
 //
 // What goes through all cells only does so in the tiles close to water, as in `tiles.rs`, and evening
 // out the pressure only goes through the wet cells.
