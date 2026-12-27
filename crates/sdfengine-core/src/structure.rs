@@ -10,7 +10,7 @@ use crate::{
     glazing,
     level::{BoxShape, Carvable, Level},
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
-    piece::{Burden, MAX_LOAD, Piece},
+    piece::{Burden, Piece},
     substance::Substance,
 };
 use glam::{Mat3, Quat, UVec3, Vec2, Vec3};
@@ -20,11 +20,6 @@ use glam::{Mat3, Quat, UVec3, Vec2, Vec3};
 const MAX_SIDE: u32 = 254;
 /// ...no longer than this, in cells. Shorter ones are quicker to carve, but there are more to draw.
 const SEGMENT: u32 = 120;
-/// Strength of a column, as the height in metres of a pillar of concrete that would crush its own
-/// base. The core of the sample skyscraper carries about 3900 there when it is undamaged.
-pub const COLUMN_STRENGTH: f32 = 14_000.0;
-/// The same for columns of solid glass, which topple as easily as the towers of the first scene.
-pub const GLASS_STRENGTH: f32 = MAX_LOAD;
 /// Glass at least this thick is a solid tower, and carries things as concrete does. In metres.
 const SOLID_GLASS: f32 = 4.0;
 /// Columns with more grid nodes than this are stacked from several segments, so that a hole in one
@@ -42,6 +37,8 @@ const THIN_BUCKLE: f32 = 0.35;
 const BUCKLE_REACH: f32 = 60.0;
 /// When solid glass comes to rest on its stump, this much breaks away under the side it leans to.
 const UNDERMINE_DEPTH: f32 = 8.0;
+/// A contact that is thinner than this is flat. Otherwise one body goes through the other.
+const FLAT: f32 = 0.2;
 /// Distance between the points of a weld.
 const WELD_SPACING: f32 = 2.0;
 /// Building parts that hit something with their edge are ground to dust there, if they are faster
@@ -95,21 +92,32 @@ pub struct Block {
     pub concrete: bool,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
-    /// What it can carry as a column, if that isn't up to its substance.
+    /// What it can carry and how it breaks, if that isn't up to its substance.
     pub strength: Option<f32>,
+    pub crumble: Option<f32>,
 }
 
 /// Two bodies that hold on to each other.
 pub struct Weld {
     pub ids: [u32; 2],
     /// Points on the contact, relative to the centre of mass of each of the two.
-    points: Vec<[Vec3; 2]>,
+    pub points: Vec<[Vec3; 2]>,
+    /// The part of the contact that each point stands for, in square metres.
+    pub share: f32,
+    /// The way across a flat contact, from the first body to the second, as the first one sees it.
+    /// Zero if one goes through the other, like a pillar through a floor.
+    pub normal: Vec3,
 }
 
 impl Weld {
     /// Joins two bodies at these points, each given relative to both centres of mass.
     pub fn new(ids: [u32; 2], points: Vec<[Vec3; 2]>) -> Self {
-        Self { ids, points }
+        Self {
+            ids,
+            points,
+            share: 0.0,
+            normal: Vec3::ZERO,
+        }
     }
 
     /// The number of points that hold.
@@ -130,6 +138,7 @@ impl World {
             concrete: carvable.concrete,
             cell: carvable.cell,
             strength: carvable.strength,
+            crumble: carvable.crumble,
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
@@ -185,6 +194,9 @@ impl World {
             }
         }
         self.regroup();
+        // Nothing is damaged yet. Looking at everything once now saves time at the first shot.
+        self.unchecked.clear();
+        self.measure_blocks();
     }
 
     /// `fillings` are the other blocks that take up some of its space, and `cuts` stay empty.
@@ -262,6 +274,7 @@ impl World {
                     let i = self.place(piece, position, shape.rotation, false);
                     self.bodies[i].tower = tower;
                     self.bodies[i].strength = block.strength;
+                    self.bodies[i].crumble = block.crumble;
                     self.bodies[i].has_opening = has_opening;
                 }
             }
@@ -294,7 +307,11 @@ impl World {
                 if !points.is_empty() {
                     let mut ids = weld.ids;
                     ids[side] = id;
-                    kept.push(Weld { ids, points });
+                    kept.push(Weld {
+                        ids,
+                        points,
+                        ..weld
+                    });
                 }
             }
         }
@@ -330,6 +347,7 @@ impl World {
             }
             let damage = std::mem::take(&mut self.damaged);
             let anchored = self.anchored_clusters();
+            self.unchecked.extend(&changed);
             // Both, whatever the first one finds.
             if !(self.check_frames(&anchored, &damage) | self.snap_columns(&changed)) {
                 break;
@@ -826,11 +844,7 @@ impl World {
                 })
                 .collect();
             let mut piece = column.piece.clone();
-            let strength = column.strength.unwrap_or(if column.is_concrete() {
-                COLUMN_STRENGTH
-            } else {
-                GLASS_STRENGTH
-            });
+            let strength = column.strength();
             let Some(snap) = piece.snap_weak_layer(&load, strength) else {
                 continue;
             };
@@ -875,11 +889,18 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
     let hi = (middle + half).min(a.piece.min + a.piece.size());
     let span = (hi - lo).max(Vec3::ZERO);
     let steps = (span / WELD_SPACING).ceil().as_uvec3();
+    let flat = span.min_element() < FLAT;
     let mut points = Vec::new();
     for z in 0..=steps.z {
         for y in 0..=steps.y {
             for x in 0..=steps.x {
-                let n = UVec3::new(x, y, z).as_vec3() / steps.max(UVec3::ONE).as_vec3();
+                let n = UVec3::new(x, y, z).as_vec3();
+                let n = if flat {
+                    // In the middle of the part that each stands for.
+                    (n + 0.5) / (steps + 1).as_vec3()
+                } else {
+                    n / steps.max(UVec3::ONE).as_vec3()
+                };
                 let p = lo + span * n;
                 let q = b.to_local(a.to_world(p));
                 if a.piece.clearance(p).0 < 0.1 && b.piece.clearance(q).0 < 0.1 {
@@ -888,10 +909,35 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
             }
         }
     }
+    let (share, normal) = measure_contact(lo, hi, steps, middle);
     (!points.is_empty()).then_some(Weld {
         ids: [a.id, b.id],
         points,
+        share,
+        normal,
     })
+}
+
+/// How much of a contact between `lo` and `hi` each of its points stands for, and the way across it to
+/// the other body, which is around `middle`.
+fn measure_contact(lo: Vec3, hi: Vec3, steps: UVec3, middle: Vec3) -> (f32, Vec3) {
+    let span = (hi - lo).max(Vec3::ZERO);
+    let thin = span.min_position();
+    let per_point = span.max(Vec3::splat(FLAT)) / (steps + 1).as_vec3();
+    let mut normal = Vec3::ZERO;
+    if span[thin] < FLAT {
+        normal[thin] = (middle - (lo + hi) * 0.5)[thin].signum();
+        return (per_point.element_product() / per_point[thin], normal);
+    }
+    // The points are on the sides, half of which face each way.
+    let up = span.max_element() / span[thin] > 2.0;
+    let side = (per_point.element_product() / per_point[thin]).sqrt();
+    let share = if up {
+        per_point[thin] * side
+    } else {
+        side * side
+    };
+    (share, normal)
 }
 
 #[cfg(test)]

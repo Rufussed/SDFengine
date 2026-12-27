@@ -7,7 +7,8 @@
 use crate::{
     physics::{Body, Effect, World},
     piece::Burden,
-    structure::{COLUMN_STRENGTH, GLASS_STRENGTH, Part},
+    structure::Part,
+    substance::Substance,
 };
 use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 
@@ -42,15 +43,6 @@ struct Failure {
 /// what is above and below them.
 fn carries(body: &Body) -> bool {
     matches!(body.part, Some(Part::Column | Part::Slab | Part::Cladding))
-}
-
-fn strength(body: &Body) -> f32 {
-    let usual = if body.is_concrete() {
-        COLUMN_STRENGTH
-    } else {
-        GLASS_STRENGTH
-    };
-    body.strength.unwrap_or(usual)
 }
 
 impl World {
@@ -173,6 +165,7 @@ fn check_layer<'a>(
     burdens: &[Burden],
     y: f32,
 ) -> Option<Failure> {
+    let usual = Substance::Concrete.strength();
     let mut above = 0.0;
     let mut moment = Vec2::ZERO;
     for burden in burdens {
@@ -189,7 +182,7 @@ fn check_layer<'a>(
         if y < lo.y || y > hi.y {
             continue;
         }
-        let worth = strength(body) / COLUMN_STRENGTH;
+        let worth = body.strength() / usual;
         body.piece.each_in_layer(y - body.position.y, |p, area| {
             section.push((body.to_world(p).xz(), area * worth));
         });
@@ -220,7 +213,7 @@ fn check_layer<'a>(
         .iter()
         .map(|&(p, _)| (p - centre).dot(slope))
         .fold(0.0, f32::max);
-    let overload = above * (1.0 / area + reach) / COLUMN_STRENGTH;
+    let overload = above * (1.0 / area + reach) / usual;
     if overload <= 1.0 {
         return None;
     }

@@ -72,13 +72,15 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | --- | --- | --- | --- |
 | `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. 0.5 if left out. |
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
-| `strength` | carvable objects that carry something | Float | How much a column can carry, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
+| `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
+| `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
 | `fluid` | water | String | What it is: `water`, `oil`, `honey` or `lava`. Water if left out. No effect yet. |
 | `viscosity` | water | Float | How many times thicker than water. That of the `fluid` if left out. No effect yet. |
 | `density` | water | Float | How many times heavier than water. That of the `fluid` if left out. No effect yet. |
 
 - **Smaller cells** show finer edges, make smaller holes come out rounder, and let smaller bits break off. Half the size takes 8 times the memory. An object that asks for too much gets the smallest cells that fit, and the game says so.
 - **Rough estimate:** a cell size of about 1/20 of the object's shortest side looks good.
+- **Something like steel:** a `strength` of 200000 and a `crumble` of 0.
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
@@ -143,7 +145,7 @@ Nothing is dropped silently. The game lists the object's name and the reason at 
 
 - **Compound objects:** parenting one object to another in Blender will mean "these are one body", for example an iron pyramid parented to `column-cylinder-sdf`. The names above won't need to change.
 - **More shapes:** `sphere-sdf` and `pyramid-sdf` are reserved.
-- **Material, weight and strength** will come from the Blender material or custom properties, not from the name.
+- **Material and weight** will come from the Blender material or custom properties, not from the name.
 
 ## Adding a scene to the game
 

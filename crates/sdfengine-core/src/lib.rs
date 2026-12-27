@@ -33,11 +33,13 @@ pub mod piece;
 pub mod substance;
 
 // Physics, and buildings that collapse.
+mod blocks;
 mod frame;
 mod glazing;
 mod movers;
 pub mod physics;
 pub mod solid;
+mod strain;
 pub mod structure;
 
 // What weapons shoot besides the plain cut of `physics::Shot`.

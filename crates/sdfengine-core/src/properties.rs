@@ -6,6 +6,7 @@ use serde_json::Value;
 
 /// Strengths have to be in this range, in metres.
 const STRENGTHS: std::ops::RangeInclusive<f64> = 1.0..=1e6;
+const CRUMBLES: std::ops::RangeInclusive<f64> = 0.0..=1.0;
 /// Cells can't be smaller or bigger than this, in metres.
 const CELL_SIZES: std::ops::RangeInclusive<f64> = 0.01..=2.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
@@ -16,9 +17,11 @@ const DENSITIES: std::ops::RangeInclusive<f64> = 0.01..=20.0;
 pub struct Properties {
     /// `cell_size`: how fine the object's grid is, in metres. For water, that of the simulation.
     pub cell_size: Option<f32>,
-    /// `strength`: how much a column can carry, as the height in metres of a pillar of the same
-    /// stuff that would crush its own base. See `structure.rs`.
+    /// `strength`: how much it can carry, as the height in metres of a pillar of the same stuff that
+    /// would crush its own base. See `substance.rs`.
     pub strength: Option<f32>,
+    /// `crumble`: how it breaks, from 0 for one clean break to 1 for many small pieces.
+    pub crumble: Option<f32>,
     /// `fluid`, `viscosity` and `density`: what a space is full of. The first names one of the usual
     /// fluids, and the other two replace its numbers. `None` if none of them is there.
     pub fluid: Option<Fluid>,
@@ -41,6 +44,10 @@ impl Properties {
             let strength = strength.as_f64().filter(|s| STRENGTHS.contains(s));
             let strength = strength.ok_or("needs a strength between 1 and 1000000 metres")?;
             properties.strength = Some(strength as f32);
+        }
+        if let Some(crumble) = all.get("crumble") {
+            let crumble = crumble.as_f64().filter(|c| CRUMBLES.contains(c));
+            properties.crumble = Some(crumble.ok_or("needs a crumble between 0 and 1")? as f32);
         }
         properties.fluid = read_fluid(&all)?;
         Ok(properties)
@@ -85,6 +92,8 @@ mod tests {
         assert_eq!(fine.cell_size, Some(0.1));
         assert_eq!(read(r#"{"strength": 500}"#).unwrap().strength, Some(500.0));
         assert!(read(r#"{"strength": -1}"#).is_err());
+        assert_eq!(read(r#"{"crumble": 0}"#).unwrap().crumble, Some(0.0));
+        assert!(read(r#"{"crumble": 1.5}"#).is_err());
         assert!(read(r#"{"cell_size": 0}"#).is_err());
         assert!(read(r#"{"cell_size": "small"}"#).is_err());
     }
