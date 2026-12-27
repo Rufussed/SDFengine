@@ -131,6 +131,8 @@ trunk serve
 
 `cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Add `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
 
+`cargo run --release -p sdfengine-core --example collapse` brings down the skyscraper of the third scene without drawing it, and times the physics. Run it before and after a change to the physics to see whether collapses still run smoothly and the rubble still comes to rest.
+
 ### On Linux
 
 The game also runs as a normal program, without a browser. It opens a Wayland window where the desktop uses Wayland, and an X11 window elsewhere:
