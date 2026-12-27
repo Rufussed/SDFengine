@@ -1,4 +1,5 @@
-//! Runs the water of a scene along with its physics, and shows it. How it flows is in `flip.rs`.
+//! Runs the water of a scene along with its physics, and shows it. There are two
+//! kinds, and how they flow is in `water_simple.rs` and in `flip.rs`.
 
 use crate::{
     city::{self, SceneObject, Simulation},
@@ -6,6 +7,7 @@ use crate::{
     flip::{self, Flip},
     sky::{SkyImage, sun_direction},
     water_jets::{self, Drop},
+    water_simple::{self, Water},
     water_surface::{self, CHUNK, Surface},
 };
 use bevy::{
@@ -31,16 +33,18 @@ impl Plugin for WaterPlugin {
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .init_resource::<Flood>()
             .add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, flow.after(city::step))
-            .add_systems(Update, draw.after(city::draw_pieces));
+            .add_systems(FixedUpdate, (flow_simple, flow_complex).after(city::step))
+            .add_systems(Update, (draw_simple, draw_complex).after(city::draw_pieces));
     }
 }
 
 /// The water in the current scene, if it has any.
 #[derive(Resource, Default)]
 pub struct Flood {
-    pub water: Option<Flip>,
-    /// Whether it moved since it was drawn.
+    pub simple: Option<Water>,
+    /// The other kind. A scene has one or the other.
+    pub complex: Option<Flip>,
+    /// Whether the complex kind moved since it was drawn.
     moved: bool,
     clock: Clock,
     /// Shown along with that.
@@ -69,6 +73,8 @@ struct Clock {
 /// How long the processor leaves the water alone after a step, compared to how long that took. When
 /// there is too much water for it, the water slows down, and not everything else.
 const REST: f32 = 1.5;
+/// Chunks of simple water whose mesh is rebuilt per frame, at most. The others wait for the next frame.
+const MAX_REBUILDS: usize = 14;
 /// Loose particles that are drawn, at most.
 const MAX_LOOSE: usize = 1500;
 
@@ -149,10 +155,71 @@ fn to_mesh(surface: Surface) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, surface.uvs)
 }
 
-/// Moves the water, less often than the physics runs.
-fn flow(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+/// Moves simple water, less often than the physics runs.
+fn flow_simple(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
     let flood = &mut *flood;
-    let Some(water) = &mut flood.water else {
+    let Some(water) = &mut flood.simple else {
+        return;
+    };
+    flood.changed.append(&mut simulation.0.changed);
+    flood.waited += time.delta_secs();
+    // The small allowance keeps rounding from adding a step now and then.
+    if flood.waited < 1.0 / water_simple::RATE - 1e-3 {
+        return;
+    }
+    flood.waited = 0.0;
+    let spray = water.step(&simulation.0, &std::mem::take(&mut flood.changed));
+    simulation.0.effects.extend(spray);
+}
+
+/// Rebuilds the meshes of the chunks in which simple water moved.
+fn draw_simple(
+    mut flood: ResMut<Flood>,
+    look: Res<WaterLook>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let flood = &mut *flood;
+    let Some(water) = &mut flood.simple else {
+        return;
+    };
+    let mut set = |commands: &mut Commands, entity: Entity, surface: Surface| {
+        let mesh = Mesh3d(meshes.add(to_mesh(surface)));
+        commands.entity(entity).insert(mesh);
+    };
+    // The first time, everything has to be there at once.
+    let limit = if flood.drawn.is_empty() {
+        usize::MAX
+    } else {
+        MAX_REBUILDS
+    };
+    for chunk in water.take_dirty(limit) {
+        let surface = water.surface(chunk);
+        if surface.positions.is_empty() {
+            if let Some(entity) = flood.drawn.remove(&chunk) {
+                commands.entity(entity).despawn();
+            }
+            continue;
+        }
+        let entity = flood.drawn.entry(chunk);
+        let entity = *entity.or_insert_with(|| show(&mut commands, &look));
+        set(&mut commands, entity, surface);
+    }
+
+    // Drops move every frame. The physics runs more often than the water, so this is smooth.
+    if !water.drops.is_empty() {
+        let entity = *flood.jets.get_or_insert_with(|| show(&mut commands, &look));
+        let surface = water_jets::build(&water.drops, flood.waited);
+        set(&mut commands, entity, surface);
+    } else if let Some(entity) = flood.jets.take() {
+        commands.entity(entity).despawn();
+    }
+}
+
+/// Moves complex water, also less often than the physics runs.
+fn flow_complex(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+    let flood = &mut *flood;
+    let Some(water) = &mut flood.complex else {
         return;
     };
     flood.changed.append(&mut simulation.0.changed);
@@ -205,15 +272,15 @@ fn flow(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<
     }
 }
 
-/// Rebuilds the meshes: one surface for each chunk, and streaks for what flies.
-fn draw(
+/// Rebuilds the meshes of complex water: one surface for each chunk, and streaks for what flies.
+fn draw_complex(
     mut flood: ResMut<Flood>,
     look: Res<WaterLook>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let flood = &mut *flood;
-    let Some(water) = &flood.water else {
+    let Some(water) = &flood.complex else {
         return;
     };
     let mut set = |commands: &mut Commands, entity: Entity, surface: Surface| {

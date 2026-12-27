@@ -26,6 +26,7 @@ mod solid;
 mod structure;
 mod substance;
 mod water_jets;
+mod water_simple;
 mod water_surface;
 mod water_view;
 mod weapons;

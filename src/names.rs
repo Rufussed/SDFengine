@@ -21,8 +21,8 @@ pub enum Role {
     /// `cuboid-sdf-sub` and so on: the space is left empty in every carvable shape it overlaps.
     Subtracted(Shape),
     /// `-water` or `-fluid`: a space that is full of water, or of the fluid that its custom properties
-    /// name, when the scene starts.
-    Fluid,
+    /// name, when the scene starts. `simple` and `complex` say how it moves.
+    Fluid { simple: bool },
 }
 
 /// Reads the markers in an object's name. They are whole words, so `column` isn't a `col`.
@@ -58,7 +58,12 @@ pub fn role(name: &str) -> Result<Role, String> {
         });
     }
     Ok(if has("water") || has("fluid") {
-        Role::Fluid
+        if has("simple") && has("complex") {
+            return Err("can't be both simple and complex".into());
+        }
+        Role::Fluid {
+            simple: has("simple"),
+        }
     } else if has("colvis") {
         Role::Collider { visible: true }
     } else if has("col") {
@@ -88,8 +93,12 @@ mod tests {
         }
         let hole = Ok(Role::Subtracted(Shape::Cuboid));
         assert_eq!(role("shaft-cuboid-sdf-sub.002"), hole);
-        assert_eq!(role("tank-water.002"), Ok(Role::Fluid));
-        assert_eq!(role("honey-fluid"), Ok(Role::Fluid));
+        for name in ["tank-water.002", "honey-fluid", "tank-water-complex"] {
+            assert_eq!(role(name), Ok(Role::Fluid { simple: false }), "{name}");
+        }
+        let simple = Ok(Role::Fluid { simple: true });
+        assert_eq!(role("tank-water-simple.001"), simple);
+        assert!(role("water-simple-complex").is_err());
         assert_eq!(role("ground-colvis"), Ok(Role::Collider { visible: true }));
         assert_eq!(role("wall-col.012"), Ok(Role::Collider { visible: false }));
     }
@@ -118,6 +127,7 @@ mod tests {
             "tower-cuboid",
             "sdfish",
             "a-sub",
+            "simple",
         ] {
             assert_eq!(role(name), Ok(Role::Visual), "{name}");
         }

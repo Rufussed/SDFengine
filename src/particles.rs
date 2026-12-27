@@ -1,4 +1,4 @@
-//! Glass shards and dust. A small simulation on the CPU, because WebGL2 has no compute shaders,
+//! Glass shards, dust and spray. A small simulation on the CPU, because WebGL2 has no compute shaders,
 //! drawn as a single mesh that is rebuilt every frame.
 
 use crate::physics::{Effect, World};
@@ -8,8 +8,10 @@ use std::f32::consts::TAU;
 const MAX_SHARDS: usize = 1500;
 /// Dust covers a lot of the screen, so it is the expensive kind.
 const MAX_DUST: usize = 220;
+const MAX_SPRAY: usize = 160;
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const DUST_COLOR: Vec3 = Vec3::new(0.50, 0.48, 0.45);
+const SPRAY_COLOR: Vec3 = Vec3::new(0.80, 0.88, 0.92);
 
 enum Kind {
     Shard {
@@ -24,6 +26,8 @@ enum Kind {
         /// Picks a different cloud pattern for each puff.
         seed: f32,
         opacity: f32,
+        /// Spray, which falls. Dust floats.
+        wet: bool,
     },
 }
 
@@ -81,7 +85,7 @@ impl Particles {
     fn count(&self, dust: bool) -> usize {
         self.particles
             .iter()
-            .filter(|p| matches!(p.kind, Kind::Dust { .. }) == dust)
+            .filter(|p| matches!(p.kind, Kind::Dust { wet: false, .. }) == dust)
             .count()
     }
 
@@ -136,12 +140,40 @@ impl Particles {
                 growth: size * self.range(0.5, 0.9),
                 seed: self.range(0.0, 60.0).floor(),
                 opacity: self.range(0.35, 0.6),
+                wet: false,
             };
             self.particles.push(Particle {
                 kind,
                 position,
                 velocity,
                 color: DUST_COLOR * shade,
+                size,
+                age: 0.0,
+                life,
+            });
+        }
+    }
+
+    /// Adds a burst of spray. Flies off like the water it came from.
+    fn add_spray(&mut self, count: usize, point: Vec3, velocity: Vec3) {
+        let is_wet = |p: &&Particle| matches!(p.kind, Kind::Dust { wet: true, .. });
+        let room = MAX_SPRAY.saturating_sub(self.particles.iter().filter(is_wet).count());
+        for _ in 0..count.min(room) {
+            let size = self.range(0.35, 0.9);
+            let kind = Kind::Dust {
+                growth: self.range(0.2, 0.5),
+                seed: self.range(0.0, 60.0).floor(),
+                opacity: self.range(0.4, 0.75),
+                wet: true,
+            };
+            let position = point + self.in_ball() * 0.5;
+            let velocity = velocity * self.range(0.7, 1.1) + self.in_ball() * 1.5;
+            let life = self.range(1.2, 3.0);
+            self.particles.push(Particle {
+                kind,
+                position,
+                velocity,
+                color: SPRAY_COLOR,
                 size,
                 age: 0.0,
                 life,
@@ -217,6 +249,7 @@ impl Particles {
                 let spread = s.in_ball();
                 (point + normal + spread, (spread + normal * 0.6) * 12.0)
             }),
+            Effect::Spray { point, velocity } => self.add_spray(3, point, velocity),
             Effect::Chip {
                 point,
                 out,
@@ -265,6 +298,16 @@ impl Particles {
                     }
                 }
                 Kind::Shard { .. } => {}
+                Kind::Dust {
+                    growth, wet: true, ..
+                } => {
+                    p.velocity += GRAVITY * dt;
+                    p.position += p.velocity * dt;
+                    p.size += *growth * dt;
+                    if world.surface_at(p.position).is_some() {
+                        return false;
+                    }
+                }
                 Kind::Dust { growth, .. } => {
                     p.velocity *= (1.0 - 1.6 * dt).max(0.0);
                     p.velocity.y += 0.25 * dt;

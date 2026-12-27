@@ -1,4 +1,4 @@
-//! Water, as a real simulation. The method is called FLIP, for fluid-implicit-particle.
+//! `water-complex`: water as a real simulation, where `water_simple.rs` only follows a few rules. The method is called FLIP, for fluid-implicit-particle.
 //!
 //! Particles carry the water and its momentum. For each step, their speeds are averaged on a grid of
 //! cells, where the pressure is worked out that keeps water from being squeezed. The particles
@@ -851,10 +851,11 @@ pub mod tests {
         assert!(!flip.is_asleep());
     }
 
-    /// Three buildings with a round tank on each, the middle one narrower and behind the others.
+    /// Three buildings with a round tank on each, the middle one narrower and behind the others. The
+    /// scene has simple water, but its size makes it a good test for this kind too.
     fn big_tanks() -> (World, Flip) {
         let (world, level) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
-        let flip = Flip::new(&level.water, &world, level.water_cell).unwrap();
+        let flip = Flip::new(&level.water, &world, 2.0).unwrap();
         (world, flip)
     }
 

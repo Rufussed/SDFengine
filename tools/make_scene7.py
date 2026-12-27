@@ -56,7 +56,7 @@ for number, (x, z, width, height, look) in enumerate(STANDS):
     box("tank-cuboid-sdf", (WIDTH, HEIGHT, WIDTH), height, "concrete", cell_size=CELL_SIZE)
     # Reaches past the rim, so that the tank is open at the top.
     box("inside-cuboid-sdf-sub", (inside, HEIGHT, inside), floor, "concrete")
-    box("water", (inside, HEIGHT - WALL - WATER_GAP, inside), floor, "water",
+    box("water-complex", (inside, HEIGHT - WALL - WATER_GAP, inside), floor, "water",
         cell_size=WATER_CELL_SIZE)
 
 scene.camera("start", (0, 19, 37), (0, 6, 3))

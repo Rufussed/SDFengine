@@ -27,7 +27,9 @@ pub struct Level {
     pub cuts: Vec<BoxShape>,
     /// Spaces that are full of water when the level starts. Only where nothing else is, though.
     pub water: Vec<Solid>,
-    /// Size of the cells that the water is simulated in, in metres.
+    /// Whether that is `water-simple`. There is one kind in a level, `water-complex` if none is named.
+    pub simple_water: bool,
+    /// Size of the cells that complex water is simulated in, in metres.
     pub water_cell: f32,
     /// What those spaces are full of, if an object says so. There is one fluid in a level.
     pub fluid: Option<Fluid>,
@@ -45,6 +47,7 @@ impl Default for Level {
             carvables: Vec::new(),
             cuts: Vec::new(),
             water: Vec::new(),
+            simple_water: false,
             water_cell: WATER_CELL,
             fluid: None,
             solids: Vec::new(),
@@ -177,6 +180,31 @@ impl Level {
         }
     }
 
+    /// Adds a space that is full of a fluid.
+    fn add_fluid(&mut self, name: &str, space: Solid, simple: bool, properties: &Properties) {
+        if self.water.is_empty() {
+            self.simple_water = simple;
+        } else if self.simple_water != simple {
+            self.report(
+                name,
+                "is another kind of water than the first, but a scene can have only one",
+            );
+        }
+        self.water.push(space);
+        if let Some(size) = properties.cell_size {
+            if self.simple_water && size != WATER_CELL {
+                self.report(
+                    name,
+                    "can't have a cell_size: simple water has cells of 1 m",
+                );
+            }
+            self.water_cell = size;
+        }
+        if let Some(fluid) = properties.fluid {
+            self.fill_with(name, fluid);
+        }
+    }
+
     fn add_object(&mut self, name: &str, matrix: Mat4, parts: Vec<Part>, properties: Properties) {
         let Some(surface) = parts.first().map(|part| part.surface) else {
             return self.report(name, "has no faces");
@@ -253,15 +281,9 @@ impl Level {
                 );
                 instead
             }
-            Ok(Role::Fluid) => {
+            Ok(Role::Fluid { simple }) => {
                 match Solid::from_triangles(&triangles(&local, matrix)) {
-                    Ok(space) => {
-                        self.water.push(space);
-                        self.water_cell = properties.cell_size.unwrap_or(self.water_cell);
-                        if let Some(fluid) = properties.fluid {
-                            self.fill_with(name, fluid);
-                        }
-                    }
+                    Ok(space) => self.add_fluid(name, space, simple, &properties),
                     Err(problem) => self.report(name, &format!("can't hold a fluid: it {problem}")),
                 }
                 return;
@@ -509,6 +531,23 @@ mod tests {
     }
 
     #[test]
+    fn a_level_has_one_kind_of_water() {
+        let mut level = Level::default();
+        let mut add = |name, cell_size| {
+            let properties = Properties {
+                cell_size,
+                ..Default::default()
+            };
+            level.add_object(name, Mat4::IDENTITY, vec![part(unit_box())], properties);
+            (level.simple_water, level.problems.len())
+        };
+        assert_eq!(add("tank-water-simple", None), (true, 0));
+        assert_eq!(add("tank-water-simple.001", Some(0.5)), (true, 1));
+        assert_eq!(add("tank-water", None), (true, 2));
+        assert_eq!(level.water.len(), 3);
+    }
+
+    #[test]
     fn a_carvable_cuboid_can_be_invisible() {
         for (name, visible) in [("cuboid-sdf", true), ("cuboid-sdf-col", false)] {
             let mut level = Level::default();
@@ -596,7 +635,7 @@ mod tests {
         let glb = include_bytes!("../assets/scenes/scene4.glb");
         let level = Level::from_glb(glb).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
-        assert_eq!((level.water.len(), level.water_cell), (3, 2.0));
+        assert_eq!((level.water.len(), level.simple_water), (3, true));
         let tanks: Vec<_> = level.carvables.iter().filter(|c| c.shape.round).collect();
         assert_eq!(tanks.len(), 3);
         for tank in tanks {

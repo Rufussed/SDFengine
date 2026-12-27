@@ -56,7 +56,7 @@ for number, width in enumerate(CHAMBERS):
         x += DIVIDER
     if number == 0:
         full = HEIGHT - WATER_GAP
-        scene.box("full-water", (width, full, DEPTH), (x + width / 2, full / 2, 0), looks["water"])
+        scene.box("full-water-complex", (width, full, DEPTH), (x + width / 2, full / 2, 0), looks["water"])
     x += width
 
 # Out of sight in the ground. The dividers are joined to it, or the water would push them over.

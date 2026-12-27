@@ -166,7 +166,7 @@ impl Block {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::{
         flip::{Flip, tests::flow},
@@ -192,7 +192,7 @@ mod tests {
 
     /// Triangles have to face the way their normals point, or they would be invisible. The odd one
     /// may be folded over where thin streams meet.
-    fn check(surfaces: &[Surface]) -> usize {
+    pub fn check(surfaces: &[Surface]) -> usize {
         let (mut count, mut wrong) = (0, 0);
         for surface in surfaces {
             let corners = surface.positions.chunks_exact(3);

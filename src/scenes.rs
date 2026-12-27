@@ -9,6 +9,7 @@ use crate::{
     physics::World as Physics,
     render::MirroredBox,
     structure::Block,
+    water_simple::Water,
     water_view::Flood,
 };
 use bevy::{
@@ -24,7 +25,7 @@ enum Scene {
 
 /// The Next button goes through these in order, and then starts again. The number keys go straight
 /// to one: 1 is the first. The sixth and the eighth are the same as the fifth and the seventh: they are
-/// what is left of comparing kinds of water.
+/// left over from comparing kinds of water.
 const SCENES: [Scene; 8] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
@@ -162,16 +163,20 @@ fn change_scene(
                 **pov = Pov::looking(position, ahead);
             }
             let spaces = std::mem::take(&mut level.water);
-            let cell = level.water_cell;
+            let (simple, cell) = (level.simple_water, level.water_cell);
             let (physics, look) = build_level(level);
             if !spaces.is_empty() {
-                match Flip::new(&spaces, &physics, cell) {
-                    Ok(mut water) => {
+                let made = if simple {
+                    Water::new(&spaces, &physics).map(|water| flood.simple = Some(water))
+                } else {
+                    Flip::new(&spaces, &physics, cell).map(|mut water| {
                         // The processor takes over if the browser has no WebGPU.
                         water.move_to_gpu();
-                        flood.water = Some(water);
-                    }
-                    Err(problem) => problems.push(problem.into()),
+                        flood.complex = Some(water);
+                    })
+                };
+                if let Err(problem) = made {
+                    problems.push(problem.into());
                 }
             }
             (physics, look)

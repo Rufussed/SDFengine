@@ -8,8 +8,9 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-colvis` | `ground-colvis` | yes | yes | no |
 | `-col` | `edge-col` | no | yes | no |
 | `<shape>-sdf` | `tower-cuboid-sdf` | yes | yes | yes |
-| `-water` | `tank-water` | as water | no | no |
-| `-fluid` | `honey-fluid` | as water, for now | no | no |
+| `-water-simple` | `tank-water-simple` | as water | no | no |
+| `-water-complex` | `tank-water-complex` | as water | no | no |
+| `-fluid-simple`, `-fluid-complex` | `honey-fluid-complex` | as water, for now | no | no |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
 `-colvis` and `-col` objects never move and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
@@ -30,11 +31,24 @@ Add `sub` to the name of a cuboid or cylinder, such as `shaft-cuboid-sdf-sub`, t
 
 ## Water
 
-An object with `water` in its name is a space that is full of water when the scene starts. The mesh can be any convex shape. Water only fills what is left open, so let it reach a little into the walls around it. Put it in something, or it runs off at once. It is simulated in cells of 1 m, or as the custom property `cell_size` says, and walls at least one cell thick hold it best. The water and everything carvable around it have to fit into 1.3 million cells, so big scenes need bigger cells. `tools/make_scene4.py` makes tanks this way.
+An object with `water` in its name is a space that is full of water when the scene starts. The mesh can be any convex shape. Water only fills what is left open, so let it reach a little into the walls around it. Put it in something, or it runs off at once. Walls at least one of its cells thick, on whole cells, hold it best.
+
+There are two kinds:
+
+| | `water-simple` | `water-complex` |
+| --- | --- | --- |
+| How it moves | by a few rules, from cell to cell | as a real simulation, with weight and momentum |
+| Pushes on things, and is pushed by them | no | yes |
+| Cells | always 1 m | 1 m, or as the custom property `cell_size` says |
+| Good for | big scenes, up to 12 million cells | small scenes, up to 1.3 million cells |
+| Runs on | the processor | the graphics chip, if the browser has WebGPU |
+| Example | `tools/make_scene4.py` | `tools/make_scene7.py` |
+
+Those cells have to hold the water and everything carvable around it. `water` alone means `water-complex`. A scene can have one kind: if objects ask for both, the first counts and the game says so.
 
 ## Other fluids
 
-`-fluid` in a name means exactly the same as `-water`. What the space is full of is up to the custom property `fluid`:
+`fluid` in a name means exactly the same as `water`, also with `-simple` and `-complex`. What the space is full of is up to the custom property `fluid`:
 
 | `fluid` | `viscosity` | `density` |
 | --- | --- | --- |
@@ -57,7 +71,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | Property | On | Type | Means |
 | --- | --- | --- | --- |
 | `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. 0.5 if left out. |
-| `cell_size` | water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
+| `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects that carry something | Float | How much a column can carry, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `fluid` | water | String | What it is: `water`, `oil`, `honey` or `lava`. Water if left out. No effect yet. |
 | `viscosity` | water | Float | How many times thicker than water. That of the `fluid` if left out. No effect yet. |
@@ -65,7 +79,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 
 - **Smaller cells** show finer edges, make smaller holes come out rounder, and let smaller bits break off. Half the size takes 8 times the memory. An object that asks for too much gets the smallest cells that fit, and the game says so.
 - **Rough estimate:** a cell size of about 1/20 of the object's shortest side looks good.
-- **Water** needs walls at least one of its cells thick, on whole cells. All the water of a scene gets the same cells, those of the last object that names a size.
+- **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
 `tools/make_scene7.py` uses the first three.
