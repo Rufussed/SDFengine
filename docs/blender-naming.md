@@ -9,6 +9,7 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-col` | `edge-col` | no | yes | no |
 | `<shape>-sdf` | `tower-cuboid-sdf` | yes | yes | yes |
 | `-water` | `tank-water` | as water | no | no |
+| `-fluid` | `honey-fluid` | as water, for now | no | no |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
 `-colvis` and `-col` objects never move and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
@@ -33,6 +34,24 @@ An object with `water` in its name is a space that is full of water when the sce
 
 To have it really simulated, give it the custom property `simulated` (see below). This suits small scenes: the water and everything carvable around it have to fit into 400,000 cells.
 
+## Other fluids
+
+`-fluid` in a name means exactly the same as `-water`. What the space is full of is up to the custom property `fluid`:
+
+| `fluid` | `viscosity` | `density` |
+| --- | --- | --- |
+| `water` | 1 | 1 |
+| `oil` | 100 | 0.9 |
+| `honey` | 5000 | 1.4 |
+| `lava` | 100000 | 2.7 |
+
+- **`viscosity`** is how many times thicker than water the fluid is. Water is about 1 mPa·s, so numbers in mPa·s from a table can be used as they are.
+- **`density`** is how many times heavier than water it is. Heavier fluids will push harder on walls.
+- **To make your own**, start from the closest name and add `viscosity` or `density`. They replace the numbers in the table. Without a name, they start from water.
+- **One fluid per scene.** If objects ask for different ones, the first counts and the game says so. Objects that ask for none get the same fluid.
+
+**Not working yet:** the game reads and checks these three, but every fluid still flows, weighs and looks like water. It says so when a scene asks for another one. They are meant for simulated fluids, so set `simulated` too.
+
 ## Custom properties
 
 Names say what an object is. Custom properties say how it behaves. Add them in Blender under Object Properties (orange square) > Custom Properties > New, then click the cog to set the type and name. Tick Custom Properties under Include when you export.
@@ -43,13 +62,16 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `cell_size` | simulated water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects that carry something | Float | How much a column can carry, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `simulated` | water | Boolean | The water of the scene is a real simulation. |
+| `fluid` | water | String | What it is: `water`, `oil`, `honey` or `lava`. Water if left out. No effect yet. |
+| `viscosity` | water | Float | How many times thicker than water. That of the `fluid` if left out. No effect yet. |
+| `density` | water | Float | How many times heavier than water. That of the `fluid` if left out. No effect yet. |
 
 - **Smaller cells** show finer edges, make smaller holes come out rounder, and let smaller bits break off. Half the size takes 8 times the memory. An object that asks for too much gets the smallest cells that fit, and the game says so.
 - **Rough estimate:** a cell size of about 1/20 of the object's shortest side looks good.
 - **Water** needs walls at least one of its cells thick, on whole cells. All the water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
-`tools/make_scene7.py` uses all of these.
+`tools/make_scene7.py` uses the first four.
 
 ## Where the player starts
 

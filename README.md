@@ -37,6 +37,7 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
+| `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |
 | `src/water.rs` | How water flows, falls and comes to rest. |
 | `src/flip.rs`, `src/flip/` | The same water as a real simulation, with particles and a grid (FLIP). |
 | `src/flip/gpu.rs`, `src/flip/water.wgsl`, `web/water-gpu.js` | That simulation on the graphics chip, with WebGPU. |

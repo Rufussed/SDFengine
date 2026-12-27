@@ -6,6 +6,7 @@ mod city;
 mod controls;
 mod effects;
 mod flip;
+mod fluid;
 mod glazing;
 mod level;
 mod movers;

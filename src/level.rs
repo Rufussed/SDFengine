@@ -2,6 +2,7 @@
 //! look like. The names decide, as described in `names.rs`. Nothing here depends on the renderer.
 
 use crate::{
+    fluid::Fluid,
     names::{Role, Shape, role},
     piece::CELL,
     properties::Properties,
@@ -27,6 +28,8 @@ pub struct Level {
     pub water: Vec<Solid>,
     /// Set if the water is to be really simulated, to the size of its cells in metres.
     pub simulated: Option<f32>,
+    /// What those spaces are full of, if an object says so. There is one fluid in a level.
+    pub fluid: Option<Fluid>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
     /// Objects that couldn't be used as their names ask, and why.
@@ -142,6 +145,21 @@ impl Level {
         self.problems.push(format!("{name} {problem}"));
     }
 
+    /// Takes note of the fluid that an object asks for, and says what won't come of it.
+    fn fill_with(&mut self, name: &str, fluid: Fluid) {
+        if *self.fluid.get_or_insert(fluid) != fluid {
+            self.report(
+                name,
+                "asks for a second fluid, but a scene can have only one",
+            );
+        } else if fluid != Fluid::WATER {
+            self.report(
+                name,
+                "asks for another fluid, but all of them flow like water so far",
+            );
+        }
+    }
+
     fn add_object(&mut self, name: &str, matrix: Mat4, parts: Vec<Part>, properties: Properties) {
         let Some(surface) = parts.first().map(|part| part.surface) else {
             return self.report(name, "has no faces");
@@ -218,15 +236,18 @@ impl Level {
                 );
                 instead
             }
-            Ok(Role::Water) => {
+            Ok(Role::Fluid) => {
                 match Solid::from_triangles(&triangles(&local, matrix)) {
                     Ok(space) => {
                         self.water.push(space);
                         if properties.simulated {
                             self.simulated = Some(properties.cell_size.unwrap_or(1.0));
                         }
+                        if let Some(fluid) = properties.fluid {
+                            self.fill_with(name, fluid);
+                        }
                     }
-                    Err(problem) => self.report(name, &format!("can't hold water: it {problem}")),
+                    Err(problem) => self.report(name, &format!("can't hold a fluid: it {problem}")),
                 }
                 return;
             }
@@ -451,6 +472,25 @@ mod tests {
         assert_eq!(made("hill-cone-sdf"), [0, 1, 1, 1]);
         assert_eq!(made("hill-coone-sdf"), [0, 1, 1, 1]);
         assert_eq!(made("tip-cone-sdf-col"), [0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn a_level_has_one_fluid() {
+        let mut level = Level::default();
+        let mut add = |fluid| {
+            let properties = Properties {
+                fluid,
+                ..Default::default()
+            };
+            let box_of_it = vec![part(unit_box())];
+            level.add_object("tank-fluid", Mat4::IDENTITY, box_of_it, properties);
+            (level.fluid, level.problems.len())
+        };
+        let honey = Fluid::named("honey");
+        assert_eq!(add(None), (None, 0));
+        assert_eq!(add(honey), (honey, 1));
+        assert_eq!(add(Fluid::named("oil")), (honey, 2));
+        assert_eq!(level.water.len(), 3);
     }
 
     #[test]

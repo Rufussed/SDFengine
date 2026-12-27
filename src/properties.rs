@@ -1,12 +1,16 @@
 //! Custom properties that objects have been given in Blender. They are exported along with the
 //! object if Custom Properties is ticked. `docs/blender-naming.md` lists them for modellers.
 
+use crate::fluid::Fluid;
 use serde_json::Value;
 
 /// Strengths have to be in this range, in metres.
 const STRENGTHS: std::ops::RangeInclusive<f64> = 1.0..=1e6;
 /// Cells can't be smaller or bigger than this, in metres.
 const CELL_SIZES: std::ops::RangeInclusive<f64> = 0.01..=2.0;
+/// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
+const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
+const DENSITIES: std::ops::RangeInclusive<f64> = 0.01..=20.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Properties {
@@ -17,6 +21,9 @@ pub struct Properties {
     pub strength: Option<f32>,
     /// `simulated`: for water, whether it is really simulated. See `flip.rs`.
     pub simulated: bool,
+    /// `fluid`, `viscosity` and `density`: what a space is full of. The first names one of the usual
+    /// fluids, and the other two replace its numbers. `None` if none of them is there.
+    pub fluid: Option<Fluid>,
 }
 
 impl Properties {
@@ -37,6 +44,7 @@ impl Properties {
             let strength = strength.ok_or("needs a strength between 1 and 1000000 metres")?;
             properties.strength = Some(strength as f32);
         }
+        properties.fluid = read_fluid(&all)?;
         // Blender has both real yes-or-no properties and plain numbers.
         properties.simulated = match all.get("simulated") {
             Some(Value::Bool(yes)) => *yes,
@@ -45,6 +53,28 @@ impl Properties {
         };
         Ok(properties)
     }
+}
+
+fn read_fluid(all: &Value) -> Result<Option<Fluid>, String> {
+    let [name, viscosity, density] = ["fluid", "viscosity", "density"].map(|key| all.get(key));
+    if name.or(viscosity).or(density).is_none() {
+        return Ok(None);
+    }
+    let mut fluid = Fluid::default();
+    if let Some(name) = name {
+        let known = name.as_str().and_then(Fluid::named);
+        fluid = known.ok_or_else(|| format!("needs a fluid that is one of {}", Fluid::names()))?;
+    }
+    if let Some(viscosity) = viscosity {
+        let viscosity = viscosity.as_f64().filter(|v| VISCOSITIES.contains(v));
+        let viscosity = viscosity.ok_or("needs a viscosity between 0.01 and 1000000000")?;
+        fluid.viscosity = viscosity as f32;
+    }
+    if let Some(density) = density {
+        let density = density.as_f64().filter(|d| DENSITIES.contains(d));
+        fluid.density = density.ok_or("needs a density between 0.01 and 20")? as f32;
+    }
+    Ok(Some(fluid))
 }
 
 #[cfg(test)]
@@ -68,5 +98,28 @@ mod tests {
         assert!(read(r#"{"strength": -1}"#).is_err());
         assert!(read(r#"{"cell_size": 0}"#).is_err());
         assert!(read(r#"{"cell_size": "small"}"#).is_err());
+    }
+
+    #[test]
+    fn fluids_have_a_name_and_numbers_of_their_own() {
+        let fluid = |text| read(text).unwrap().fluid;
+        let honey = Fluid::named("honey").unwrap();
+        assert_eq!(fluid(r#"{"simulated": 1}"#), None);
+        assert_eq!(fluid(r#"{"fluid": "water"}"#), Some(Fluid::WATER));
+        assert_eq!(fluid(r#"{"fluid": "Honey"}"#), Some(honey));
+        // A number replaces the one that comes with the name, and leaves the other.
+        let runny = fluid(r#"{"fluid": "honey", "viscosity": 50}"#).unwrap();
+        assert_eq!((runny.viscosity, runny.density), (50.0, honey.density));
+        // Without a name it starts from water.
+        let heavy = fluid(r#"{"density": 13.5}"#).unwrap();
+        assert_eq!((heavy.viscosity, heavy.density), (1.0, 13.5));
+        for wrong in [
+            r#"{"fluid": "hony"}"#,
+            r#"{"fluid": 3}"#,
+            r#"{"viscosity": 0}"#,
+            r#"{"density": "heavy"}"#,
+        ] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
     }
 }
