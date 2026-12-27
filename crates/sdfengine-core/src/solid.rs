@@ -1,6 +1,7 @@
 //! Indestructible colliders that never move: any convex mesh, or a flat one such as a ground plane.
 
 use crate::collections::{HashMap, HashSet};
+use crate::piece::{Bounds, group_bounds};
 use glam::{IVec3, Vec3};
 
 /// A flat mesh has no inside, so it is treated as being this thick, in metres, behind its front.
@@ -32,6 +33,8 @@ pub struct Solid {
     planes: Vec<Plane>,
     /// Points on the corners and edges, which could poke into the faces of a carvable piece.
     pub points: Vec<Vec3>,
+    /// As given by [`group_bounds`].
+    pub point_groups: Vec<Bounds>,
     pub min: Vec3,
     pub max: Vec3,
 }
@@ -63,6 +66,7 @@ impl Solid {
         let mut solid = Self {
             planes: Vec::new(),
             points: Vec::new(),
+            point_groups: Vec::new(),
             min,
             max,
         };
@@ -93,6 +97,7 @@ impl Solid {
                 solid.add(Plane::through(min, -axis), tolerance);
             }
             solid.points = points_along_edges(&triangles, tolerance);
+            solid.point_groups = group_bounds(&solid.points);
         }
         if corners().any(|p| solid.surface(p).0 > tolerance * 2.0) {
             return Err("has a dent or hole in it, so split it into convex parts");
