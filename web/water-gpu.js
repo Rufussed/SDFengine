@@ -22,16 +22,22 @@ const TOTALS = 32;    // Bytes.
 const LOOSE = 6 * 4;  // For each loose particle, and for each wet cell.
 const WET = 3 * 4;
 const TILE = 4;
+// Steps that can be on their way at once. Results take a few frames to come back, however fast the
+// graphics chip is, and water that waited for them would play in slow motion.
+const IN_FLIGHT = 4;
 
 let chip;          // A promise of the device and its programs, which are kept from scene to scene.
 let water;         // What belongs to the current water.
 let state = "none";
 let problem = "";
+let chipName = "";
 
 async function prepare(code) {
   if (!navigator.gpu) throw new Error("this browser has no WebGPU");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw new Error("WebGPU doesn't support this graphics chip yet");
+  const { vendor, architecture, description } = adapter.info ?? {};
+  chipName = [vendor, architecture, description].filter(Boolean).join(" ") || "unnamed";
   const device = await adapter.requestDevice();
   const module = device.createShaderModule({ code });
   const programs = {};
@@ -66,7 +72,11 @@ export function water_start(code, [x, y, z], particles, [maxLoose, maxWet, patch
       size: words * 4,
       usage: i === 0 ? GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST : i === 13 ? usage | GPUBufferUsage.INDIRECT : usage,
     }));
-    mine.back = device.createBuffer({ size: TOTALS + results * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    // Results come back through these. `flying` has the steps that are on their way, oldest first.
+    mine.free = Array.from({ length: IN_FLIGHT }, () => device.createBuffer({
+      size: TOTALS + results * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    }));
+    mine.flying = [];
     mine.groups = {};
     for (const [name, bindings] of Object.entries(PROGRAMS)) {
       mine.groups[name] = device.createBindGroup({
@@ -87,14 +97,20 @@ export function water_start(code, [x, y, z], particles, [maxLoose, maxWet, patch
 
 /** Lets go of the current water and its memory. */
 export function water_stop() {
-  for (const buffer of [...water?.buffers ?? [], water?.back]) buffer?.destroy();
+  const back = water?.flying?.map((step) => step.back) ?? [];
+  for (const buffer of [...water?.buffers ?? [], ...water?.free ?? [], ...back]) buffer.destroy();
   water = undefined;
   state = "none";
 }
 
-/** "none", "starting", "ready" for a step, "busy" with one, "done" with it, or "failed". */
+/** "none", "starting", "ready" for steps, or "failed". */
 export function water_state() { return state; }
+/** How many steps are on their way, and whether the results of the oldest are here. */
+export function water_flying() { return water?.flying?.length ?? 0; }
+export function water_landed() { return water?.flying?.[0]?.landed ?? false; }
 export function water_problem() { return problem; }
+/** What the browser calls the graphics chip. */
+export function water_chip() { return chipName; }
 
 /** Changes the walls in a number of tiles. Only once a step can start. */
 export function water_patch(count, data) {
@@ -109,9 +125,12 @@ export function water_patch(count, data) {
   device.queue.submit([encoder.finish()]);
 }
 
-/** Does one step in these tiles. `settings` is what the shader calls that. */
+/** Starts one step in these tiles, unless too many are on their way. `settings` is what the shader calls
+ * that. */
 export function water_step(settings, tiles, rounds) {
-  const { device, programs, groups, buffers, back, cells, count, maxLoose, maxWet, expected } = water;
+  const { device, programs, groups, buffers, free, flying, cells, count, maxLoose, expected } = water;
+  const back = free.pop();
+  if (!back) return;
   device.queue.writeBuffer(buffers[0], 0, settings);
   device.queue.writeBuffer(buffers[10], 0, tiles);
   const encoder = device.createCommandEncoder();
@@ -149,23 +168,21 @@ export function water_step(settings, tiles, rounds) {
   encoder.copyBufferToBuffer(buffers[2], cells * 36, back, 0, TOTALS);
   encoder.copyBufferToBuffer(buffers[9], 0, back, TOTALS, bytes);
   device.queue.submit([encoder.finish()]);
-  state = "busy";
-  const mine = water;
-  back.mapAsync(GPUMapMode.READ, 0, TOTALS + bytes).then(() => {
-    if (water !== mine || state !== "busy") return;
-    mine.fetched = TOTALS + bytes;
-    state = "done";
-  }, () => {});
+  const step = { back, expected, bytes: TOTALS + bytes, landed: false };
+  flying.push(step);
+  back.mapAsync(GPUMapMode.READ, 0, step.bytes).then(() => { step.landed = true; }, () => {});
 }
 
-/** Copies what the step came to: the totals, and then the shader's `results`. */
+/** Copies what the oldest step came to, which has to be here: the totals, and then the shader's
+ * `results`. */
 export function water_take(into) {
-  const found = new Uint32Array(water.back.getMappedRange(0, water.fetched));
+  const { back, expected, bytes } = water.flying.shift();
+  const found = new Uint32Array(back.getMappedRange(0, bytes));
   into.set(found);
   // Some more than there were this time. If that isn't enough, the rest is left out for a step.
   const wet = found[6];
-  into[6] = Math.min(wet, water.expected);
+  into[6] = Math.min(wet, expected);
   water.expected = Math.min(water.maxWet, Math.ceil(wet * 1.5) + 4096);
-  water.back.unmap();
-  state = "ready";
+  back.unmap();
+  water.free.push(back);
 }

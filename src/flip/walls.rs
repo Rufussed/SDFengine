@@ -5,7 +5,7 @@
 //! falling building would take longer than the water itself.
 
 use super::tiles::{Set, Tiling};
-use crate::physics::World;
+use crate::physics::{Body, World};
 use bevy::{
     math::{Mat3, UVec3, Vec3},
     platform::collections::HashMap,
@@ -125,9 +125,13 @@ impl Walls {
     /// any.
     pub fn refresh(&mut self, world: &World, near: &Set) -> bool {
         let stale: Vec<usize> = near.iter().filter(|&tile| self.stale[tile]).collect();
+        if stale.is_empty() {
+            return false;
+        }
+        let bodies = placed(world);
         for &tile in &stale {
             self.stale[tile] = false;
-            self.measure_distances(world, tile);
+            self.measure_distances(world, &bodies, tile);
         }
         for &tile in &stale {
             self.measure_cells(tile);
@@ -148,7 +152,7 @@ impl Walls {
             self.measure_room(tile);
             self.changes.insert(tile);
         }
-        !stale.is_empty()
+        true
     }
 
     /// Finds out where walls move and how fast, so that they push the water along.
@@ -204,7 +208,7 @@ impl Walls {
         UVec3::new(n % row, n / (row * self.cells.z), n / row % self.cells.z)
     }
 
-    fn measure_distances(&mut self, world: &World, tile: usize) {
+    fn measure_distances(&mut self, world: &World, bodies: &[Placed], tile: usize) {
         let far = FAR * self.size;
         let (from, to) = self.tiling.cells_of(tile);
         // The points on the far sides belong to the next tiles, but the cells here need them too.
@@ -219,10 +223,16 @@ impl Walls {
             let near = (solid.min - far, solid.max + far);
             self.add_solid((from, to), near, NOBODY, |p| solid.surface(p).0);
         }
-        for body in &world.bodies {
-            let (lo, hi) = body.bounds();
-            let turn = Mat3::from_quat(body.rotation.inverse());
-            self.add_solid((from, to), (lo - far, hi + far), body.id, |p| {
+        let place = |n: UVec3| self.origin + n.as_vec3() / FINE as f32 * self.size;
+        let (first, last) = (place(from) - far, place(to) + far);
+        for placed in bodies {
+            // Most of them are nowhere near this tile.
+            if placed.lo.cmpgt(last).any() || placed.hi.cmplt(first).any() {
+                continue;
+            }
+            let (body, turn) = (placed.body, placed.turn);
+            let near = (placed.lo - far, placed.hi + far);
+            self.add_solid((from, to), near, body.id, |p| {
                 body.piece.distance(turn * (p - body.position))
             });
         }
@@ -447,6 +457,24 @@ impl Walls {
     fn middle(&self, n: UVec3) -> f32 {
         self.distance[self.point(n * FINE + FINE / 2)]
     }
+}
+
+/// A body, and what every tile needs to know about where it is.
+struct Placed<'a> {
+    body: &'a Body,
+    lo: Vec3,
+    hi: Vec3,
+    /// Turns directions in the world into those of the body.
+    turn: Mat3,
+}
+
+fn placed(world: &World) -> Vec<Placed<'_>> {
+    let place = |body| {
+        let (lo, hi) = Body::bounds(body);
+        let turn = Mat3::from_quat(body.rotation.inverse());
+        Placed { body, lo, hi, turn }
+    };
+    world.bodies.iter().map(place).collect()
 }
 
 /// Points along the sides of the blocks that are looked at as a whole first.

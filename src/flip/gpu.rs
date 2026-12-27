@@ -2,8 +2,8 @@
 //! `water.wgsl`, and `web/water-gpu.js` runs them. This side keeps the walls up to date there, and takes
 //! in what comes back: enough to draw the water, and to push on things.
 //!
-//! Results take a frame or two to arrive. Until then the game goes on, so what moves in the meantime
-//! only counts for the next step.
+//! Results take a few frames to arrive, on any device. The next steps don't wait for them, so several
+//! are on their way at once. What the water does to things comes that much late.
 //!
 //! Only the tiles close to water are worked on, and only wet cells come back.
 
@@ -18,6 +18,8 @@ use half::f16;
 
 /// Loose particles that come back, at most.
 const MAX_LOOSE: usize = 4096;
+/// Steps that can be on their way at once, as in `web/water-gpu.js`.
+const IN_FLIGHT: u32 = 4;
 /// Numbers for each of those, and for each wet cell.
 const LOOSE_WORDS: usize = 6;
 const WET_WORDS: usize = 3;
@@ -36,11 +38,9 @@ const NEAR: u32 = 25;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub enum State {
     Starting,
-    Ready,
-    /// A step is on its way.
+    /// It has as many steps to do as it can take.
     Busy,
-    /// Its results are here.
-    Done,
+    Ready,
     /// It can't do this, and why.
     Failed(String),
 }
@@ -50,10 +50,20 @@ pub struct Gpu {
     results: Vec<u32>,
     /// The cells that were wet, by their indices.
     wet: Vec<usize>,
+    /// The highest speed in the last results, in metres per second.
+    highest: f32,
+    /// Whether there were any yet. Until then, `wet` has all the cells that may be.
+    has_results: bool,
     /// Loose particles: where, and how fast.
     pub loose: Vec<(Vec3, Vec3)>,
     /// How many particles are left.
     pub count: usize,
+}
+
+/// What the browser calls the graphics chip that does the work. Computers can have two of them, and it
+/// may have picked the slow one.
+pub fn chip_name() -> String {
+    js::chip_name()
 }
 
 impl Gpu {
@@ -68,13 +78,23 @@ impl Gpu {
         Self {
             results: vec![0; TOTALS + MAX_LOOSE * LOOSE_WORDS + max_wet(flip) * WET_WORDS],
             wet: flip.busy.cells().collect(),
+            highest: 0.0,
+            has_results: false,
             loose: Vec::new(),
             count: flip.positions.len(),
         }
     }
 
     pub fn state(&self) -> State {
-        js::state()
+        match js::state() {
+            State::Ready if js::flying() >= IN_FLIGHT && !js::landed() => State::Busy,
+            state => state,
+        }
+    }
+
+    /// Whether the results of a step are here.
+    pub fn has_landed(&self) -> bool {
+        js::landed()
     }
 
     /// Starts on a step, which only works on these tiles.
@@ -114,8 +134,9 @@ impl Flip {
             gpu.wet.push(i);
         }
         let wet = gpu.wet.iter().map(|&i| self.walls.place(i));
-        self.busy
-            .update(wet, reach((speed(totals[2]) + SURPRISE) / self.cell));
+        gpu.highest = speed(totals[2]);
+        gpu.has_results = true;
+        self.busy.update(wet, self.reach_of(gpu, 0));
         let count = (totals[3] as usize).min(MAX_LOOSE);
         gpu.loose.clear();
         gpu.loose
@@ -127,7 +148,21 @@ impl Flip {
                 )
             }));
         gpu.count = totals[0] as usize;
-        (speed(totals[1]) / gpu.count.max(1) as f32, speed(totals[2]))
+        (speed(totals[1]) / gpu.count.max(1) as f32, gpu.highest)
+    }
+
+    /// How far the water can get in the steps that are on their way, and the next one.
+    fn reach_of(&self, gpu: &Gpu, flying: u32) -> u32 {
+        reach((gpu.highest + SURPRISE) / self.cell * (flying + 1) as f32)
+    }
+
+    /// Makes room for what the water did since the last results.
+    pub(super) fn look_ahead(&mut self, gpu: &Gpu) {
+        let flying = js::flying();
+        if flying > 0 && gpu.has_results {
+            let wet = gpu.wet.iter().map(|&i| self.walls.place(i));
+            self.busy.update(wet, self.reach_of(gpu, flying));
+        }
     }
 }
 
@@ -218,6 +253,9 @@ mod js {
         fn water_stop();
         fn water_state() -> String;
         fn water_problem() -> String;
+        fn water_chip() -> String;
+        fn water_flying() -> u32;
+        fn water_landed() -> bool;
         fn water_patch(count: u32, words: &[u32]);
         fn water_step(settings: &[u32], tiles: &[u32], rounds: u32);
         fn water_take(into: &mut [u32]);
@@ -236,10 +274,20 @@ mod js {
         match water_state().as_str() {
             "starting" => State::Starting,
             "ready" => State::Ready,
-            "busy" => State::Busy,
-            "done" => State::Done,
             _ => State::Failed(water_problem()),
         }
+    }
+
+    pub fn chip_name() -> String {
+        water_chip()
+    }
+
+    pub fn flying() -> u32 {
+        water_flying()
+    }
+
+    pub fn landed() -> bool {
+        water_landed()
     }
 
     pub fn patch(count: usize, words: &[u32]) {
@@ -265,6 +313,15 @@ mod js {
     pub fn stop() {}
     pub fn state() -> State {
         State::Failed("this isn't a browser".into())
+    }
+    pub fn chip_name() -> String {
+        "none".into()
+    }
+    pub fn flying() -> u32 {
+        0
+    }
+    pub fn landed() -> bool {
+        false
     }
     pub fn patch(_: usize, _: &[u32]) {}
     pub fn step(_: &[u32], _: &[u32], _: usize) {}

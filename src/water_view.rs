@@ -51,6 +51,8 @@ pub struct Flood {
     jets: Option<Entity>,
     /// Time that passed since the water last moved, in seconds.
     waited: f32,
+    /// When the processor is done resting from the last step.
+    rested: Option<Instant>,
     /// Where something was cut in that time.
     changed: Vec<(Vec3, Vec3)>,
 }
@@ -64,6 +66,9 @@ struct Clock {
     since: Option<Instant>,
 }
 
+/// How long the processor leaves the water alone after a step, compared to how long that took. When
+/// there is too much water for it, the water slows down, and not everything else.
+const REST: f32 = 1.5;
 /// Loose particles that are drawn, at most.
 const MAX_LOOSE: usize = 1500;
 
@@ -160,32 +165,35 @@ fn flow(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<
         controls::show_problems(flood.note.trim());
         false
     });
-    if busy {
+    let resting = flood.rested.is_some_and(|end| Instant::now() < end);
+    if busy || resting && !water.is_on_gpu() {
         return;
     }
-    flood.waited = 0.0;
+    // What is left counts for the next step, or it would come too late.
+    flood.waited = (flood.waited - 1.0 / flip::RATE).clamp(0.0, 1.0 / flip::RATE);
     let start = Instant::now();
     let changed = std::mem::take(&mut flood.changed);
-    let moved = if water.is_on_gpu() {
+    let steps = if water.is_on_gpu() {
         water.step_on_gpu(&mut simulation.0, &changed)
     } else {
-        water.step(&mut simulation.0, &changed)
+        u32::from(water.step(&mut simulation.0, &changed))
     };
-    if !moved {
+    if steps == 0 {
         return;
     }
+    flood.rested = Some(start + start.elapsed().mul_f32(1.0 + REST));
     flood.moved = true;
     let clock = &mut flood.clock;
     clock.since.get_or_insert(start);
     clock.spent += start.elapsed().as_secs_f32() * 1000.0;
-    clock.steps += 1;
-    if clock.steps == flip::RATE as u32 {
+    clock.steps += steps;
+    if clock.steps >= flip::RATE as u32 {
         let per_second =
             clock.steps as f32 / clock.since.map_or(1.0, |t| t.elapsed().as_secs_f32());
         let place = if water.is_on_gpu() {
-            "Water on the graphics chip"
+            format!("Water on the graphics chip ({})", flip::chip_name())
         } else {
-            "Water on the processor"
+            "Water on the processor".into()
         };
         controls::show_problems(&format!(
             "{place}: {} particles, {:.1} ms per step of the processor's time, {per_second:.0} steps a second{}",
