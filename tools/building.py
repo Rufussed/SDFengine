@@ -21,11 +21,11 @@ def add_ground(scene, looks):
 
 
 def pillar_lines(length, pillar, spacing):
-    """Where rows of pillars stand along one side: at both ends, and every `spacing` metres from the
-    middle, except where that is closer to an end than half the spacing."""
+    """Where rows of pillars stand along one side: at both ends, and evenly in between, as close to
+    `spacing` metres apart as fits. Rounded to half metres, like everything else."""
     end = (length - pillar) / 2
-    count = int((end - spacing / 2) // spacing) if end > spacing / 2 else -1
-    return [-end, *(n * spacing for n in range(-count, count + 1)), end]
+    gaps = max(1, round(2 * end / spacing))
+    return [round(2 * (-end + 2 * end * n / gaps)) / 2 for n in range(gaps + 1)]
 
 
 def add_skyscraper(scene, looks, *, x=0, z=0, prefix="", storeys, storey_height, width, depth,

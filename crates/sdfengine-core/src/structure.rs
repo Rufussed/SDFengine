@@ -1053,14 +1053,14 @@ pub mod tests {
         assert!(furthest > 60.0, "{furthest}");
     }
 
-    /// The building in the game, with pillars that run through its floors.
-    fn game_tower() -> World {
-        from_glb(include_bytes!("../../../assets/scenes/scene3.glb")).0
+    /// A building of 70 x 70 x 210 m, with pillars that run through its floors.
+    fn pillar_tower() -> World {
+        from_glb(include_bytes!("../tests/data/pillars.glb")).0
     }
 
     #[test]
     fn a_building_on_pillars_only_falls_once_enough_of_them_are_gone() {
-        let mut world = game_tower();
+        let mut world = pillar_tower();
         let height = top(&world);
         let is_up = |b: &&Body| b.part == Some(Part::Column) && b.bounds().0.y > 70.0;
         let holds = |world: &World| world.bodies.iter().filter(is_up).all(|b| b.anchored);

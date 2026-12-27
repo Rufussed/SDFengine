@@ -16,21 +16,22 @@ from glb import Scene
 # The building. Sizes are in metres, in steps of 0.5, and no side can be longer than 500.
 # ---------------------------------------------------------------------------------------------
 
-STOREYS = 42            # How many floors, not counting the roof.
+STOREYS = 20            # How many floors, not counting the roof.
 STOREY_HEIGHT = 5       # From the bottom of one floor to the bottom of the next.
-                        # Height of the building = STOREYS x STOREY_HEIGHT, here 210 m.
+                        # Height of the building = STOREYS x STOREY_HEIGHT, here 100 m.
 
-BUILDING_WIDTH = 70     # Left to right.
-BUILDING_DEPTH = 70     # Front to back.
+BUILDING_WIDTH = 60     # Left to right.
+BUILDING_DEPTH = 60     # Front to back.
 FLOOR_THICKNESS = 1
 GLASS_THICKNESS = 1     # Added outside the width and depth.
 
-CORE_WIDTH = 20         # The concrete core, measured on the outside.
-CORE_DEPTH = 20
+CORE_WIDTH = 15         # The concrete core, measured on the outside.
+CORE_DEPTH = 15
 CORE_WALL = 2           # Also the thickness of the core's top and bottom.
 
 PILLAR_WIDTH = 3        # Square concrete pillars, at the corners of every floor...
-PILLAR_SPACING = 20     # ...and this far apart across it, counted from the middle.
+PILLAR_SPACING = 20     # ...and about this far apart across it. The gaps are made
+                        # equal: 60 m of building gives 4 rows, 19 m apart.
 
 # ---------------------------------------------------------------------------------------------
 
