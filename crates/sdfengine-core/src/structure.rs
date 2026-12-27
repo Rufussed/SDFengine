@@ -5,17 +5,15 @@
 //! weld. Whatever is no longer joined to the part that stands on the ground falls, moving as one
 //! until it hits something. `frame.rs` decides whether what is left standing can carry its load.
 
+use crate::collections::HashMap;
 use crate::{
     glazing,
-    level::BoxShape,
+    level::{BoxShape, Carvable, Level},
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
     piece::{Burden, MAX_LOAD, Piece},
     substance::Substance,
 };
-use bevy::{
-    math::{Mat3, Quat, UVec3, Vec2, Vec3},
-    platform::collections::HashMap,
-};
+use glam::{Mat3, Quat, UVec3, Vec2, Vec3};
 
 /// Boxes with more grid cells than this along a side are built from several segments, because a
 /// browser can only draw grids of up to 256 nodes...
@@ -121,6 +119,23 @@ impl Weld {
 }
 
 impl World {
+    /// Builds what is in a level, except for its water. Carvable shape number i becomes tower i. The
+    /// solids move into the world, and the rest of the level stays, for drawing it.
+    pub fn from_level(level: &mut Level) -> Self {
+        let mut world = Self::default();
+        world.ground = false;
+        world.solids = std::mem::take(&mut level.solids);
+        let block = |carvable: &Carvable| Block {
+            shape: carvable.shape,
+            concrete: carvable.concrete,
+            cell: carvable.cell,
+            strength: carvable.strength,
+        };
+        let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
+        world.build(&blocks, &level.cuts);
+        world
+    }
+
     /// Adds boxes, and joins those that touch. Where two overlap, the bigger one takes up the
     /// space, but upright ones go before flat ones. `cuts` are left empty in all of them. Body
     /// number i of `blocks` becomes tower i.
@@ -413,8 +428,8 @@ impl World {
         let mut hits: Vec<(u32, Vec3, Vec3)> = Vec::new();
         let mut sheared: Vec<u32> = Vec::new();
         let mut ground_up: Vec<u32> = Vec::new();
-        let mut weights: HashMap<u32, f32> = HashMap::new();
-        let mut counts: HashMap<u32, usize> = HashMap::new();
+        let mut weights: HashMap<u32, f32> = HashMap::default();
+        let mut counts: HashMap<u32, usize> = HashMap::default();
         if !self.welds.is_empty() {
             // What still stands doesn't press on anything.
             for body in self.bodies.iter().filter(|b| !b.anchored) {
@@ -556,7 +571,7 @@ impl World {
     /// comes off, and glass that takes the blow shatters. Returns whether anything did.
     pub fn shock(&mut self, contacts: &[Contact]) -> bool {
         // The hardest hit on each cluster, as the speed and the direction into it.
-        let mut hits: HashMap<u32, (f32, Vec3)> = HashMap::new();
+        let mut hits: HashMap<u32, (f32, Vec3)> = HashMap::default();
         let mut shattered = Vec::new();
         for contact in contacts {
             let speed = self.closing_speed(contact);
@@ -882,9 +897,9 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::{level::Level, physics::Shot};
+    use crate::physics::Shot;
 
-    use bevy::math::Vec3Swizzles;
+    use glam::Vec3Swizzles;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -897,20 +912,7 @@ pub mod tests {
     pub fn from_glb(file: &[u8]) -> (World, Level) {
         let mut level = Level::from_glb(file).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
-        let mut world = World::default();
-        world.ground = false;
-        world.solids = std::mem::take(&mut level.solids);
-        let blocks: Vec<Block> = level
-            .carvables
-            .iter()
-            .map(|c| Block {
-                shape: c.shape,
-                concrete: c.concrete,
-                cell: c.cell,
-                strength: c.strength,
-            })
-            .collect();
-        world.build(&blocks, &level.cuts);
+        let world = World::from_level(&mut level);
         (world, level)
     }
 
@@ -947,10 +949,10 @@ pub mod tests {
     /// inside of a tank can be seen.
     #[test]
     fn tanks_have_openings_and_floors_around_a_core_do_not() {
-        let (world, _) = from_glb(include_bytes!("../assets/scenes/scene7.glb"));
+        let (world, _) = from_glb(include_bytes!("../../../assets/scenes/scene7.glb"));
         let open = world.bodies.iter().filter(|b| b.has_opening);
         assert_eq!(open.count(), 5);
-        let (world, _) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
+        let (world, _) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
         let floors = |b: &&Body| b.part == Some(Part::Slab) && b.bounds().1.y < 100.5;
         let mut floors = world.bodies.iter().filter(floors);
         assert!(floors.clone().count() > 20);
@@ -976,7 +978,7 @@ pub mod tests {
     /// Has to hold for any sizes that `tools/make_scene3.py` accepts.
     #[test]
     fn the_scene_in_the_game_stands() {
-        let mut world = from_glb(include_bytes!("../assets/scenes/scene3.glb")).0;
+        let mut world = from_glb(include_bytes!("../../../assets/scenes/scene3.glb")).0;
         let height = top(&world);
         assert_eq!(standing(&world), world.bodies.len());
         run(&mut world, 1.0);
@@ -1083,7 +1085,7 @@ pub mod tests {
 
     #[test]
     fn a_solid_glass_tower_stands_until_one_side_is_cut_and_then_falls_over() {
-        let (mut world, _) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
+        let (mut world, _) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
         assert_eq!(standing(&world), world.bodies.len());
         // The only building between the other two. Debris can end up anywhere.
         let height = |world: &World| {

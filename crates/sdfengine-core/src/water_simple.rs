@@ -10,16 +10,14 @@
 //!
 //! `water_simple/surface.rs` turns the cells into a mesh, and `water_view.rs` puts that on screen.
 
+use crate::collections::HashMap;
 use crate::{
     physics::{Body, Effect, World},
     solid::Solid,
     water_jets::Drop,
     water_surface::CHUNK,
 };
-use bevy::{
-    math::{IVec3, UVec3, Vec2, Vec3, Vec3Swizzles},
-    platform::collections::HashMap,
-};
+use glam::{IVec3, UVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// Water moves this often per second. A cell falls at most 1 m each time, so this is also the speed
 /// at which it falls, in metres per second.
@@ -748,7 +746,7 @@ pub mod tests {
     }
 
     fn scene() -> (World, Water) {
-        let (world, level) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
+        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
         let water = Water::new(&level.water, &world).unwrap();
         (world, water)
     }

@@ -1,7 +1,7 @@
 //! The grid in tiles of 4 x 4 x 4 cells. Only the tiles close to water are worked on, so a scene costs
 //! as much as the water in it, however big it is.
 
-use bevy::math::UVec3;
+use glam::UVec3;
 use std::ops::Range;
 
 /// Cells along each side of a tile.

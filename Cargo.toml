@@ -1,3 +1,8 @@
+# `cargo test` and `cargo clippy` cover the engine too, not just the game.
+[workspace]
+members = ["crates/sdfengine-core"]
+default-members = [".", "crates/sdfengine-core"]
+
 [package]
 name = "sdfengine"
 version = "0.1.0"
@@ -19,9 +24,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "touch",
     "webgpu",
 ] }
-gltf = { version = "1.4", default-features = false, features = ["extras", "names", "utils"] }
 half = "2"
-serde_json = { version = "1", features = ["raw_value"] }
+sdfengine-core = { path = "crates/sdfengine-core" }
 wasm-bindgen = "0.2"
 zune-jpeg = "0.5"
 

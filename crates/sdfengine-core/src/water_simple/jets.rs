@@ -7,7 +7,7 @@
 
 use super::{GRAVITY, MAX_SPRAY, RATE, Surroundings, Water};
 use crate::{physics::Effect, water_jets::Drop};
-use bevy::math::{IVec3, Vec3};
+use glam::{IVec3, Vec3};
 
 /// A hole has to be this far under the surface to make a jet, in metres.
 pub const LEAST_HEAD: f32 = 0.6;
@@ -187,7 +187,7 @@ mod tests {
     /// Bores a rifle hole through the front of the right tank in scene 4 and returns how far in front
     /// of the wall the jet gets on its way down by 10 m, and how fast its drops start.
     fn jet(height: f32) -> (f32, f32) {
-        let (mut world, level) = from_glb(include_bytes!("../../assets/scenes/scene4.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../../../../assets/scenes/scene4.glb"));
         let mut water = Water::new(&level.water, &world).unwrap();
         for _ in 0..6 {
             let mut bullet = world.launch_bullet(Vec3::new(45.3, height, 60.0), Vec3::NEG_Z, 500.0);

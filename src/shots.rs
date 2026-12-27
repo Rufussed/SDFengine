@@ -3,12 +3,12 @@
 use crate::{
     camera::{self, Pov, Tap},
     city::{self, SceneObject, Simulation},
-    physics::Shot,
     weapons::{self, Weapon},
 };
 use bevy::{
     asset::embedded_asset, prelude::*, render::render_resource::AsBindGroup, shader::ShaderRef,
 };
+use sdfengine_core::physics::Shot;
 
 const BALL_RADIUS: f32 = 3.0;
 const BALL_SPEED: f32 = 250.0;

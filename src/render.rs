@@ -1,6 +1,5 @@
 //! Draws pieces by raymarching their distance grid inside an ordinary box mesh.
 
-use crate::piece::Piece;
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -13,6 +12,7 @@ use bevy::{
     },
     shader::{ShaderRef, load_shader_library},
 };
+use sdfengine_core::piece::Piece;
 
 const SHADER: &str = "embedded://sdfengine/piece.wesl";
 

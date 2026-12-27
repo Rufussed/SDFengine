@@ -4,16 +4,17 @@ use crate::{
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
     controls,
-    flip::Flip,
-    level::{BoxShape, Level, Visual},
-    physics::World as Physics,
     render::MirroredBox,
-    structure::Block,
-    water_simple::Water,
     water_view::Flood,
 };
 use bevy::{
     asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*, render::render_resource::Face,
+};
+use sdfengine_core::{
+    flip::Flip,
+    level::{BoxShape, Level, Visual},
+    physics::World as Physics,
+    water_simple::Water,
 };
 
 enum Scene {
@@ -197,19 +198,10 @@ fn build_towers() -> (Physics, SceneLook) {
     (physics, look)
 }
 
-fn build_level(level: Level) -> (Physics, SceneLook) {
+fn build_level(mut level: Level) -> (Physics, SceneLook) {
     let mut look = SceneLook::default();
-    let mut physics = Physics::default();
-    physics.ground = false;
-    physics.solids = level.solids;
-    let mut blocks = Vec::new();
+    let physics = Physics::from_level(&mut level);
     for carvable in level.carvables {
-        blocks.push(Block {
-            shape: carvable.shape,
-            concrete: carvable.concrete,
-            cell: carvable.cell,
-            strength: carvable.strength,
-        });
         look.tubes.push(tube(&carvable.shape, &level.cuts));
         let [r, g, b] = carvable.color.to_array();
         let tint = if carvable.concrete {
@@ -220,7 +212,6 @@ fn build_level(level: Level) -> (Physics, SceneLook) {
         };
         look.tints.push(carvable.visible.then_some(tint));
     }
-    physics.build(&blocks, &level.cuts);
     for visual in level.visuals {
         let Some(shape) = visual.mirrored else {
             continue;

@@ -4319,11 +4319,23 @@ name = "sdfengine"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "gltf",
  "half",
- "serde_json",
+ "sdfengine-core",
  "wasm-bindgen",
  "zune-jpeg",
+]
+
+[[package]]
+name = "sdfengine-core"
+version = "0.1.0"
+dependencies = [
+ "foldhash 0.2.0",
+ "glam",
+ "gltf",
+ "half",
+ "hashbrown 0.16.1",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

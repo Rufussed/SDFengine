@@ -2,7 +2,7 @@
 //! then is their hole cut. Drawing and firing them is up to `rifle.rs`.
 
 use crate::physics::{Body, Effect, World};
-use bevy::math::Vec3;
+use glam::Vec3;
 
 /// The hole is a cylinder of this radius, in metres. It is only a little wider than a cell of a
 /// piece's grid, so holes come out uneven. Much narrower ones could miss every node of it.

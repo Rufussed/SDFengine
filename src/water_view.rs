@@ -4,11 +4,7 @@
 use crate::{
     city::{self, SceneObject, Simulation},
     controls,
-    flip::{self, Flip},
     sky::{SkyImage, sun_direction},
-    water_jets::{self, Drop},
-    water_simple::{self, Water},
-    water_surface::{self, CHUNK, Surface},
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -21,6 +17,12 @@ use bevy::{
         AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
+};
+use sdfengine_core::{
+    flip::{self, Flip},
+    water_jets::{self, Drop},
+    water_simple::{self, Water},
+    water_surface::{self, CHUNK, Surface},
 };
 
 const SHADER: &str = "embedded://sdfengine/water.wesl";

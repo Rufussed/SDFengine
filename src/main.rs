@@ -1,34 +1,15 @@
 //! Glass towers you can shoot holes in, on the web. See the README for how it fits together.
 
-mod bullets;
 mod camera;
 mod city;
 mod controls;
 mod effects;
-mod flip;
-mod fluid;
-mod frame;
-mod glazing;
-mod level;
 mod lobber;
-mod movers;
-mod names;
-mod particles;
-mod physics;
-mod piece;
-mod properties;
 mod render;
 mod rifle;
 mod scenes;
-mod scoops;
 mod shots;
 mod sky;
-mod solid;
-mod structure;
-mod substance;
-mod water_jets;
-mod water_simple;
-mod water_surface;
 mod water_view;
 mod weapons;
 

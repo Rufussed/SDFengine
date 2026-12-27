@@ -13,7 +13,7 @@ use super::{
     tiles::TILE,
     walls::{FINE, Walls, all},
 };
-use bevy::math::{UVec3, Vec3};
+use glam::{UVec3, Vec3};
 use half::f16;
 
 /// Loose particles that come back, at most.
@@ -244,7 +244,7 @@ fn pack_cell(walls: &Walls, i: usize) -> [u32; 2] {
 #[cfg(target_arch = "wasm32")]
 mod js {
     use super::State;
-    use bevy::math::UVec3;
+    use glam::UVec3;
     use wasm_bindgen::prelude::wasm_bindgen;
 
     #[wasm_bindgen(module = "/web/water-gpu.js")]
@@ -307,7 +307,7 @@ mod js {
 #[cfg(not(target_arch = "wasm32"))]
 mod js {
     use super::State;
-    use bevy::math::UVec3;
+    use glam::UVec3;
 
     pub fn start(_: &str, _: UVec3, _: &[f32], _: [usize; 3]) {}
     pub fn stop() {}

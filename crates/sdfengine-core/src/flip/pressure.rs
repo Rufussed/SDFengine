@@ -1,7 +1,7 @@
 //! The pressure that keeps as much water flowing out of every cell as into it.
 
 use super::{Cell, Flip};
-use bevy::math::Vec3;
+use glam::Vec3;
 
 /// Rounds of evening out the pressure per step. It starts from the last step's, which is close.
 pub const ROUNDS: usize = 40;

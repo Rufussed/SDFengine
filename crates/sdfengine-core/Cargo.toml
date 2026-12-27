@@ -1,0 +1,19 @@
+[package]
+name = "sdfengine-core"
+version = "0.1.0"
+edition = "2024"
+description = "Carvable, collapsing solids and water, for any game engine"
+publish = false
+
+[dependencies]
+# The version that Bevy uses, so that vectors pass between the two without converting them.
+glam = { version = "0.33", default-features = false, features = ["std", "i32", "u32"] }
+gltf = { version = "1.4", default-features = false, features = ["extras", "names", "utils"] }
+half = "2"
+hashbrown = "0.16"
+foldhash = "0.2"
+serde_json = { version = "1", features = ["raw_value"] }
+
+# Only for running the water on the graphics chip, which so far goes through the browser.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

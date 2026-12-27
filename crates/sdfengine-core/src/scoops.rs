@@ -5,16 +5,14 @@
 //! then on it moves along with that, and falls when what it hangs on is gone. Scoops hold on to
 //! each other too, so they pile up. Drawing and firing them is up to `lobber.rs`.
 
+use crate::collections::HashMap;
 use crate::{
     physics::{Body, Contact, Effect, World},
     piece::Piece,
     structure::{Part, Weld},
     substance::Substance,
 };
-use bevy::{
-    math::{Quat, Vec3},
-    platform::collections::HashMap,
-};
+use glam::{Quat, Vec3};
 use std::sync::OnceLock;
 
 pub const RADIUS: f32 = 1.0;
@@ -231,8 +229,8 @@ impl World {
         let index: HashMap<u32, usize> =
             bodies.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
         // The other scoops that each one is stuck to, and its firmest hold on anything else.
-        let mut beside: HashMap<usize, Vec<usize>> = HashMap::new();
-        let mut firmest: HashMap<usize, (usize, usize)> = HashMap::new();
+        let mut beside: HashMap<usize, Vec<usize>> = HashMap::default();
+        let mut firmest: HashMap<usize, (usize, usize)> = HashMap::default();
         for weld in &self.welds {
             let [Some(&a), Some(&b)] = weld.ids.map(|id| index.get(&id)) else {
                 continue;
@@ -314,7 +312,7 @@ impl World {
         if contacts.is_empty() {
             return false;
         }
-        let mut masses: HashMap<u32, f32> = HashMap::new();
+        let mut masses: HashMap<u32, f32> = HashMap::default();
         for body in self.bodies.iter().filter(|b| !b.asleep) {
             *masses.entry(body.cluster).or_default() += body.piece.mass;
         }

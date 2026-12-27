@@ -5,11 +5,11 @@ use crate::{
     camera::{self, Pov, Tap},
     city::{self, ICE_CREAM, SceneObject, Simulation},
     render::{PieceMaterial, grid_image},
-    scoops::{self, RADIUS, Scoop},
     sky::{SkyImage, sun_direction},
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
+use sdfengine_core::scoops::{self, RADIUS, Scoop};
 
 /// A scoop starts out around the camera, and only shows once it is this far away, in metres.
 const SHOWS_FROM: f32 = RADIUS + 1.0;

@@ -3,6 +3,7 @@
 //! Contacts come from testing each piece's surface points against the ground plane, the indestructible
 //! solids and the other pieces' distance grids. A sequential impulse solver then resolves them.
 
+use crate::collections::HashMap;
 use crate::{
     movers::{self, Mover},
     piece::{MAX_LOAD, Piece, Snap},
@@ -10,10 +11,7 @@ use crate::{
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
 };
-use bevy::{
-    math::{Mat3, Quat, Vec3},
-    platform::collections::HashMap,
-};
+use glam::{Mat3, Quat, Vec3};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const FRICTION: f32 = 0.6;
