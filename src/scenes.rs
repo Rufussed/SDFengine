@@ -22,8 +22,9 @@ enum Scene {
     Glb(&'static [u8]),
 }
 
-/// The Next button goes through these in order, and then starts again. The sixth and the eighth are
-/// what is left of comparing kinds of water: the same as the fifth and the seventh.
+/// The Next button goes through these in order, and then starts again. The number keys go straight
+/// to one: 1 is the first. The sixth and the eighth are the same as the fifth and the seventh: they are
+/// what is left of comparing kinds of water.
 const SCENES: [Scene; 8] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
@@ -71,9 +72,32 @@ impl Plugin for ScenesPlugin {
     }
 }
 
-/// Loads the first scene when the game starts, and the next one when the page asks for it.
+/// The number keys in order, each in the row above the letters and on the number pad.
+const NUMBER_KEYS: [[KeyCode; 2]; 9] = [
+    [KeyCode::Digit1, KeyCode::Numpad1],
+    [KeyCode::Digit2, KeyCode::Numpad2],
+    [KeyCode::Digit3, KeyCode::Numpad3],
+    [KeyCode::Digit4, KeyCode::Numpad4],
+    [KeyCode::Digit5, KeyCode::Numpad5],
+    [KeyCode::Digit6, KeyCode::Numpad6],
+    [KeyCode::Digit7, KeyCode::Numpad7],
+    [KeyCode::Digit8, KeyCode::Numpad8],
+    [KeyCode::Digit9, KeyCode::Numpad9],
+];
+
+/// The index in `SCENES` that a number key was just pressed for. Keys without a scene do nothing.
+fn chosen_scene(keys: &ButtonInput<KeyCode>) -> Option<usize> {
+    NUMBER_KEYS
+        .iter()
+        .take(SCENES.len())
+        .position(|&pair| keys.any_just_pressed(pair))
+}
+
+/// Loads the first scene when the game starts, the next one when the page asks for it, and any
+/// other when its number key is pressed. The key of the scene that is showing starts it afresh.
 fn change_scene(
     mut current: Local<Option<usize>>,
+    keys: Res<ButtonInput<KeyCode>>,
     old: Query<Entity, With<SceneObject>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -84,10 +108,11 @@ fn change_scene(
     mut flood: ResMut<Flood>,
     mut pov: Single<&mut Pov>,
 ) {
-    let next = match *current {
-        None => 0,
-        Some(shown) if controls::take_next_scene() => (shown + 1) % SCENES.len(),
-        Some(_) => return,
+    let next = match (*current, chosen_scene(&keys)) {
+        (None, _) => 0,
+        (Some(_), Some(chosen)) => chosen,
+        (Some(shown), None) if controls::take_next_scene() => (shown + 1) % SCENES.len(),
+        (Some(_), None) => return,
     };
     *current = Some(next);
 
@@ -244,5 +269,25 @@ fn visual_material(visual: &Visual) -> StandardMaterial {
         double_sided: surface.double_sided,
         cull_mode: (!surface.double_sided).then_some(Face::Back),
         ..default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn number_keys_choose_scenes() {
+        for (index, pair) in NUMBER_KEYS.into_iter().enumerate() {
+            for key in pair {
+                let mut keys = ButtonInput::default();
+                assert_eq!(chosen_scene(&keys), None);
+                keys.press(key);
+                assert_eq!(chosen_scene(&keys), (index < SCENES.len()).then_some(index));
+                // Holding the key down doesn't load the scene again.
+                keys.clear();
+                assert_eq!(chosen_scene(&keys), None);
+            }
+        }
     }
 }
