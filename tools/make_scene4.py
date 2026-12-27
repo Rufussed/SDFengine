@@ -14,7 +14,7 @@ from building import add_ground, add_materials, add_skyscraper, add_tank
 from glb import Scene
 
 # ---------------------------------------------------------------------------------------------
-# Sizes are in metres. Water moves in cells of 1 m, so whole numbers work best.
+# Sizes are in metres.
 # ---------------------------------------------------------------------------------------------
 
 WIDTH = 50              # Of the two skyscrapers, both ways.
@@ -31,6 +31,7 @@ TANK_HEIGHT = 8         # From the roof to the rim.
 TANK_WALL = 2
 TANK_FLOOR = 2
 WATER_GAP = 0.5         # From the rim down to the water.
+WATER_CELL_SIZE = 1.5   # Much smaller ones don't fit into a scene this big.
 
 # Where the buildings stand: left to right, and front to back.
 SKYSCRAPERS = [(-45, 0), (45, 0)]
@@ -46,6 +47,7 @@ looks = add_materials(scene)
 add_ground(scene, looks)
 tank = {
     "height": TANK_HEIGHT, "wall": TANK_WALL, "floor": TANK_FLOOR, "gap": WATER_GAP,
+    "water_cell": WATER_CELL_SIZE,
 }
 
 for number, (x, z) in enumerate(SKYSCRAPERS, start=1):

@@ -1,6 +1,9 @@
 // One step of the simulated water on the graphics chip. It does the same as `flip.rs`, `grid.rs` and
 // `pressure.rs`, function by function, so changes there belong here too. Lengths are in cells, and
 // speeds in cells per second. `web/water-gpu.js` runs the entry points in order.
+//
+// What goes through all cells only does so in the tiles close to water, as in `tiles.rs`, and evening
+// out the pressure only goes through the wet cells.
 
 struct Settings {
     // Cells along each axis, and the number of particles.
@@ -21,6 +24,7 @@ struct Settings {
     even: f32,
     rate: f32,
     max_loose: i32,
+    max_wet: i32,
 }
 
 struct Particle {
@@ -39,6 +43,10 @@ struct Field {
     share: f32,
 }
 
+// Numbers for the walls in one tile: its first cell, then for each cell how fast they move and what
+// `walls` holds, and then the distances.
+const PATCH_WORDS = 4 + 64 * 6 + 512;
+
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 // Sums over particles. For each cell in turn: speed and weight on the faces across x, y and z, how
@@ -48,13 +56,21 @@ struct Field {
 @group(0) @binding(3) var<storage, read_write> faces: array<vec2f>;
 @group(0) @binding(4) var<storage, read_write> pressure: array<f32>;
 // How open the faces on the low sides are, one byte each, then flags. And `room`, as in `walls.rs`.
-@group(0) @binding(5) var<storage, read> walls: array<vec2u>;
-@group(0) @binding(6) var<storage, read> distances: array<f32>;
-@group(0) @binding(7) var<storage, read> motion: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> walls: array<vec2u>;
+@group(0) @binding(6) var<storage, read_write> distances: array<f32>;
+@group(0) @binding(7) var<storage, read_write> motion: array<vec4f>;
 @group(0) @binding(8) var<storage, read_write> field: array<Field>;
-// What goes back to the processor. For each cell density and speed in one number, and the pressure.
-// Then the loose particles.
+// What goes back to the processor: the loose particles, and then for each cell with any water its index,
+// density and speed in one number, and the pressure.
 @group(0) @binding(9) var<storage, read_write> results: array<u32>;
+// The tiles to work on.
+@group(0) @binding(10) var<storage, read> tiles: array<u32>;
+// Tiles whose walls changed, `PATCH_WORDS` for each.
+@group(0) @binding(11) var<storage, read> patches: array<u32>;
+// The wet cells of either colour, half of the list for each.
+@group(0) @binding(12) var<storage, read_write> wet: array<u32>;
+// How many groups of 64 those make, as WebGPU wants to have it.
+@group(0) @binding(13) var<storage, read_write> groups: array<u32, 6>;
 
 // Atomics only add whole numbers, so everything is scaled up by this.
 const FIXED = 16384.0;
@@ -65,7 +81,8 @@ const WEIGHT = 3;
 const COUNT = 6;
 const DENSITY = 7;
 const SPEED = 8;
-// The totals after those: particles, their speed (more coarsely), the highest, and the loose ones.
+// The totals after those: particles, their speed (more coarsely), the highest, the loose ones, wet cells
+// of each colour, and cells that go back.
 const TOTALS = 9;
 
 fn cells() -> i32 { return settings.size.x * settings.size.y * settings.size.z; }
@@ -73,7 +90,17 @@ fn index(n: vec3i) -> i32 { return n.x + settings.size.x * (n.z + settings.size.
 fn stride(axis: i32) -> i32 {
     return select(select(settings.size.x, settings.size.x * settings.size.z, axis == 1), 1, axis == 0);
 }
-fn flat(id: vec3u) -> i32 { return i32(id.x + id.y * 65536u); }
+fn total(k: i32) -> i32 { return TOTALS * cells() + k; }
+
+// The cell for one of the 64 calls for each tile, or -1 if it is past the edge of the grid.
+fn cell_of(id: vec3u) -> i32 {
+    let count = (settings.size + 3) / 4;
+    let tile = i32(tiles[id.y]);
+    let k = i32(id.x);
+    let at = vec3i(tile % count.x, tile / (count.x * count.z), (tile / count.x) % count.z);
+    let n = at * 4 + vec3i(k & 3, (k >> 4) & 3, (k >> 2) & 3);
+    return select(index(n), -1, any(n >= settings.size));
+}
 
 fn opening(axis: i32, i: i32) -> f32 { return f32((walls[i].x >> (8u * u32(axis))) & 255u) / 255.0; }
 fn fills(i: i32) -> bool { return ((walls[i].x >> FILLED) & 1u) == 1u; }
@@ -129,15 +156,32 @@ fn is_past_shore(p: vec3f) -> bool {
     return edge > -1.0 - (settings.shore - 1.0) * (0.5 + wave / 6.0);
 }
 
+// Puts the walls in place that changed: eight groups for each tile, the first of which also does the
+// cells.
+@compute @workgroup_size(64)
+fn patch_walls(@builtin(global_invocation_id) id: vec3u) {
+    let start = i32(id.y) * PATCH_WORDS;
+    let first = vec3i(i32(patches[start]), i32(patches[start + 1]), i32(patches[start + 2]));
+    let k = i32(id.x);
+    let point = first * 2 + vec3i(k & 7, (k >> 6) & 7, (k >> 3) & 7);
+    let points = settings.size * 2 + 1;
+    if (all(point < points - 1)) {
+        distances[point.x + points.x * (point.z + points.z * point.y)] =
+            bitcast<f32>(patches[start + 4 + 64 * 6 + k]);
+    }
+    let n = first + vec3i(k & 3, (k >> 4) & 3, (k >> 2) & 3);
+    if (k >= 64 || any(n >= settings.size)) { return; }
+    let i = index(n);
+    let at = start + 4 + k * 6;
+    motion[i] = bitcast<vec4f>(vec4u(patches[at], patches[at + 1], patches[at + 2], patches[at + 3]));
+    walls[i] = vec2u(patches[at + 4], patches[at + 5]);
+}
+
+// Forgets the last step in the tiles that count.
 @compute @workgroup_size(64)
 fn clear(@builtin(global_invocation_id) id: vec3u) {
-    let i = flat(id);
-    // One more round than there are cells, for the totals.
-    if (i > cells()) { return; }
-    if (i == cells()) {
-        for (var k = 0; k < 4; k++) { atomicStore(&sums[TOTALS * cells() + k], 0); }
-        return;
-    }
+    let i = cell_of(id);
+    if (i < 0) { return; }
     for (var k = 0; k < TOTALS; k++) { atomicStore(&sums[i + k * cells()], 0); }
 }
 
@@ -222,8 +266,8 @@ fn wall_speed(axis: i32, i: i32, other: i32) -> f32 {
 // Turns the sums into averages.
 @compute @workgroup_size(64)
 fn average(@builtin(global_invocation_id) id: vec3u) {
-    let i = flat(id);
-    if (i >= cells()) { return; }
+    let i = cell_of(id);
+    if (i < 0) { return; }
     let weight = f32(atomicLoad(&sums[i + DENSITY * cells()]));
     let speed = f32(atomicLoad(&sums[i + SPEED * cells()]));
     let room = max(bitcast<f32>(walls[i].y), 0.2);
@@ -248,8 +292,8 @@ fn across(axis: i32, i: i32) -> f32 {
 // Finds out how much more flows out of each wet cell than into it.
 @compute @workgroup_size(64)
 fn measure(@builtin(global_invocation_id) id: vec3u) {
-    let i = flat(id);
-    if (i >= cells()) { return; }
+    let i = cell_of(id);
+    if (i < 0) { return; }
     field[i].share = 0.0;
     if (!is_wet(i)) {
         pressure[i] = 0.0;
@@ -275,16 +319,29 @@ fn measure(@builtin(global_invocation_id) id: vec3u) {
     }
     field[i].outflow = outflow - settings.spread_out * excess * settings.rate;
     field[i].share = 1.0 / open;
+    let n = i32(id.x);
+    let colour = ((n & 1) + ((n >> 4) & 1) + ((n >> 2) & 1)) & 1;
+    let slot = atomicAdd(&sums[total(4 + colour)], 1);
+    if (slot < settings.max_wet) { wet[colour * settings.max_wet + slot] = u32(i); }
+}
+
+// Works out how many groups the rounds need.
+@compute @workgroup_size(1)
+fn plan() {
+    for (var colour = 0; colour < 2; colour++) {
+        let count = min(atomicLoad(&sums[total(4 + colour)]), settings.max_wet);
+        groups[colour * 3] = u32(count + 63) / 64u;
+        groups[colour * 3 + 1] = 1u;
+        groups[colour * 3 + 2] = 1u;
+    }
 }
 
 // One round of evening out the pressure, for the cells of one colour of a chessboard.
 fn even_out(id: vec3u, colour: i32) {
-    var n = vec3i(id);
-    n.x = n.x * 2 + ((n.y + n.z + colour) & 1);
-    if (any(n < vec3i(1)) || any(n >= settings.size - 1)) { return; }
-    let i = index(n);
+    let slot = i32(id.x);
+    if (slot >= min(atomicLoad(&sums[total(4 + colour)]), settings.max_wet)) { return; }
+    let i = i32(wet[colour * settings.max_wet + slot]);
     let share = field[i].share;
-    if (share == 0.0) { return; }
     var around = 0.0;
     for (var axis = 0; axis < 3; axis++) {
         let step = stride(axis);
@@ -295,16 +352,16 @@ fn even_out(id: vec3u, colour: i32) {
     // Water can push but not pull, so that it comes off walls and ceilings.
     pressure[i] = max(0.0, pressure[i] + 1.85 * (wanted - pressure[i]));
 }
-@compute @workgroup_size(8, 4, 4)
+@compute @workgroup_size(64)
 fn red(@builtin(global_invocation_id) id: vec3u) { even_out(id, 0); }
-@compute @workgroup_size(8, 4, 4)
+@compute @workgroup_size(64)
 fn black(@builtin(global_invocation_id) id: vec3u) { even_out(id, 1); }
 
 // Lets the pressure change the speeds.
 @compute @workgroup_size(64)
 fn press(@builtin(global_invocation_id) id: vec3u) {
-    let i = flat(id);
-    if (i >= cells()) { return; }
+    let i = cell_of(id);
+    if (i < 0) { return; }
     for (var axis = 0; axis < 3; axis++) {
         let other = i - stride(axis);
         if (other >= 0 && opening(axis, i) > 0.0) {
@@ -337,19 +394,23 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
     }
     particles[me].velocity = v;
     let speed = length(v) * settings.cell;
-    let totals = TOTALS * cells();
-    atomicAdd(&sums[totals], 1);
-    atomicAdd(&sums[totals + 1], i32(round(speed * 1024.0)));
-    atomicMax(&sums[totals + 2], i32(round(speed * 1024.0)));
+    atomicAdd(&sums[total(0)], 1);
+    atomicAdd(&sums[total(1)], i32(round(speed * 1024.0)));
+    atomicMax(&sums[total(2)], i32(round(speed * 1024.0)));
 }
 
-// Gets the cells ready for the processor.
+// Gets the cells with any water ready for the processor.
 @compute @workgroup_size(64)
 fn report(@builtin(global_invocation_id) id: vec3u) {
-    let i = flat(id);
-    if (i >= cells()) { return; }
-    results[i * 2] = pack2x16float(vec2f(field[i].density, field[i].speed));
-    results[i * 2 + 1] = bitcast<u32>(pressure[i]);
+    let i = cell_of(id);
+    if (i < 0) { return; }
+    if (field[i].density == 0.0) { return; }
+    let slot = atomicAdd(&sums[total(6)], 1);
+    if (slot >= settings.max_wet) { return; }
+    let at = settings.max_loose * 6 + slot * 3;
+    results[at] = u32(i);
+    results[at + 1] = pack2x16float(vec2f(field[i].density, field[i].speed));
+    results[at + 2] = bitcast<u32>(pressure[i]);
 }
 
 // Picks out the particles that the surface leaves out. See `is_loose` in `flip.rs`.
@@ -362,9 +423,9 @@ fn pick_loose(@builtin(global_invocation_id) id: vec3u) {
     for (var k = 0; k < 8; k++) {
         if (field[corner(p, -1, k).at].density >= 0.5) { return; }
     }
-    let slot = atomicAdd(&sums[TOTALS * cells() + 3], 1);
+    let slot = atomicAdd(&sums[total(3)], 1);
     if (slot >= settings.max_loose) { return; }
-    let at = cells() * 2 + slot * 6;
+    let at = slot * 6;
     let v = particles[me].velocity;
     for (var axis = 0; axis < 3; axis++) {
         results[at + axis] = bitcast<u32>(p[axis]);

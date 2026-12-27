@@ -38,12 +38,10 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |
-| `src/water.rs` | How water flows, falls and comes to rest. |
-| `src/flip.rs`, `src/flip/` | The same water as a real simulation, with particles and a grid (FLIP). |
+| `src/flip.rs`, `src/flip/` | The water: a simulation with particles and a grid (FLIP). |
 | `src/flip/gpu.rs`, `src/flip/water.wgsl`, `web/water-gpu.js` | That simulation on the graphics chip, with WebGPU. |
 | `web/webgpu-check.html` | A page that shows whether a phone can do that, and how fast. |
-| `src/water/jets.rs`, `src/water_jets.rs` | Water that shoots out of holes and flies through the air, and its mesh. |
-| `src/water/pressure.rs` | How connected waters push each other up until they are level. |
+| `src/water_jets.rs` | The mesh of water that flies through the air. |
 | `src/water_surface.rs`, `src/water_view.rs`, `src/water.wesl` | Turning the water into a mesh, and drawing it. |
 | `src/movers.rs` | Lets joined pieces move as one. |
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
@@ -72,13 +70,13 @@ The fourth scene has three buildings, each with a round tank of water on its roo
 
 The fifth scene is a basin with three chambers. The first is full of water and the others are empty. Shoot through the concrete between them, below the water, and the levels even out. Its sizes are at the top of `tools/make_scene5.py`.
 
-The sixth scene is the same basin with water that is really simulated, to compare the two. The method is FLIP: about 35,000 particles carry the water and its momentum, and a grid works out the pressure that keeps it from being squeezed. Jets, waves and levelling follow from that without any rules. It comes to rest and then costs nothing. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each.
+The sixth scene is the same as the fifth, and the eighth the same as the seventh. They are left over from comparing kinds of water.
 
-The seventh scene has five small concrete tanks of simulated water on small blocks. Everything in it is about ten times smaller than the skyscrapers, so the grids are finer: 0.25 m for what can be carved and 0.5 m for the water. The water pushes on whatever it touches, and moving things push on the water, so a full tank is heavier, a tank that tips over spills, and a flood shoves loose pieces along. Carve out most of a block on one side and its tank tilts. Its sizes are at the top of `tools/make_scene7.py`.
+The seventh scene has five small concrete tanks of water on small blocks. Everything in it is about ten times smaller than the skyscrapers, so the grids are finer: 0.25 m for what can be carved and 0.5 m for the water. The water pushes on whatever it touches, and moving things push on the water, so a full tank is heavier, a tank that tips over spills, and a flood shoves loose pieces along. Carve out most of a block on one side and its tank tilts. Its sizes are at the top of `tools/make_scene7.py`.
 
-The eighth scene is the seventh once more, with the water simulated on the graphics chip. The game is still drawn with WebGL2, which can't do that, so WebGPU runs beside it: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a frame or two later. Browsers without WebGPU let the processor do it, and say so on screen. `src/flip/water.wgsl` repeats the steps in `src/flip.rs` one by one, so change both together.
+Water is the same simulation in every scene. The method is FLIP: particles carry the water and its momentum, and a grid works out the pressure that keeps it from being squeezed. Jets, waves and levelling follow from that without any rules. It comes to rest and then costs nothing. Only the parts of the grid close to water are worked on, including the walls there, so a scene costs as much as the water in it and not as its size. That grid can have 1.3 million cells, so the fourth scene has cells of 1.5 m, where the small tanks have 0.5 m. Floods run off a little past the buildings.
 
-Water is made of cells of 1 m, each more or less full. Only cells that can change are worked on, 30 times a second: water falls if there is room below, or else spreads into emptier cells beside it. Only pressure pushes it up: a few times a second, moving water is followed to all the full cells it is connected to, and where that has several surfaces, water goes from the higher ones to the lower ones, as fast as the narrowest part on the way lets it through. The surface is drawn as a smooth mesh around the cells. Water that bursts out of a hole under pressure leaves the grid as drops with a speed of their own, so it makes a jet, longer the deeper the hole is. Where drops land, their water goes back into the grid. Cells with nowhere to go sleep until the water next to them moves or something near them breaks, so a full tank costs nothing. Deeper water pours out faster. When there is too much moving water to handle, it slows down instead of the game. Falling tanks hold their water, and spill it over the rim when they tilt. Other moving pieces don't push it, and its weight doesn't count. Thin puddles dry up, and floods drain away about 45 m past the buildings.
+The graphics chip does the work where the browser has WebGPU. The game is still drawn with WebGL2, which can't do that, so WebGPU runs beside it: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a frame or two later. In other browsers the processor does it, and the game says so on screen. `src/flip/water.wgsl` repeats the steps in `src/flip.rs` one by one, so change both together. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each.
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 

@@ -9,7 +9,6 @@ use crate::{
     physics::World as Physics,
     render::MirroredBox,
     structure::Block,
-    water::Water,
     water_view::Flood,
 };
 use bevy::{
@@ -21,20 +20,19 @@ enum Scene {
     Towers,
     /// The contents of a GLB file. `docs/blender-naming.md` says how to make one.
     Glb(&'static [u8]),
-    /// The same, but the graphics chip simulates the water, if the browser has WebGPU.
-    GlbOnGpu(&'static [u8]),
 }
 
-/// The Next button goes through these in order, and then starts again.
+/// The Next button goes through these in order, and then starts again. The sixth and the eighth are
+/// what is left of comparing kinds of water: the same as the fifth and the seventh.
 const SCENES: [Scene; 8] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene6.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
-    Scene::GlbOnGpu(include_bytes!("../assets/scenes/scene7.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -115,7 +113,7 @@ fn change_scene(
             ));
             build_towers()
         }
-        Scene::Glb(bytes) | Scene::GlbOnGpu(bytes) => {
+        Scene::Glb(bytes) => {
             let mut level = Level::from_glb(bytes).unwrap_or_else(|problem| Level {
                 problems: vec![format!("This scene can't be read: {problem}")],
                 ..default()
@@ -139,21 +137,16 @@ fn change_scene(
                 **pov = Pov::looking(position, ahead);
             }
             let spaces = std::mem::take(&mut level.water);
-            let simulated = level.simulated;
+            let cell = level.water_cell;
             let (physics, look) = build_level(level);
             if !spaces.is_empty() {
-                let made = if let Some(cell) = simulated {
-                    Flip::new(&spaces, &physics, cell).map(|mut sim| {
-                        if matches!(SCENES[next], Scene::GlbOnGpu(_)) {
-                            sim.move_to_gpu();
-                        }
-                        flood.sim = Some(sim);
-                    })
-                } else {
-                    Water::new(&spaces, &physics).map(|water| flood.water = Some(water))
-                };
-                if let Err(problem) = made {
-                    problems.push(problem.into());
+                match Flip::new(&spaces, &physics, cell) {
+                    Ok(mut water) => {
+                        // The processor takes over if the browser has no WebGPU.
+                        water.move_to_gpu();
+                        flood.water = Some(water);
+                    }
+                    Err(problem) => problems.push(problem.into()),
                 }
             }
             (physics, look)

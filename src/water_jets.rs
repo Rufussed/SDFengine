@@ -1,19 +1,28 @@
 //! The mesh of the water that flies through the air. Each drop is a round streak along its path, so
 //! close to the hole they merge into one jet, and further on that breaks up.
 
-use crate::water::{Drop, RATE};
-use crate::water_surface::Surface;
+use crate::{flip::RATE, water_surface::Surface};
 use bevy::math::Vec3;
 
 /// Corners around a streak.
 const AROUND: usize = 6;
 /// Its cross-sections: how far along from the middle, and how wide, as shares of the whole.
 const RINGS: [(f32, f32); 4] = [(-1.0, 0.0), (-0.45, 0.85), (0.45, 0.85), (1.0, 0.0)];
-/// A streak is as long as the drop flies in this many moves of the water, if that is more than it is
+/// A streak is as long as the drop flies in this many steps of the water, if that is more than it is
 /// wide.
 const TRAIL: f32 = 4.0;
 
-/// Builds the streaks, where the drops will be `ahead` seconds from their last move.
+/// Water flying through the air.
+pub struct Drop {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// In cubic metres.
+    pub volume: f32,
+    /// Decides how much it foams, in seconds.
+    pub age: f32,
+}
+
+/// Builds the streaks, where the drops will be `ahead` seconds from their last step.
 pub fn build(drops: &[Drop], ahead: f32) -> Surface {
     let mut surface = Surface::default();
     for drop in drops {
