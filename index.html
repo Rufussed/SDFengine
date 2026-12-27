@@ -27,7 +27,7 @@
        weapon button sits above that row instead, small enough to clear the up arrow. */
     @media (max-width: 480px) and (not ((hover: hover) and (pointer: fine))) { #actions #weapon { margin-bottom: 78px; padding: 0 11px; font-size: 16px; } }
     #problems { position: fixed; left: 14px; right: 14px; top: max(52px, calc(env(safe-area-inset-top) + 32px)); white-space: pre-line; font: 13px system-ui, sans-serif; color: #ffd9a0; text-shadow: 0 1px 3px #000; pointer-events: none; }
-    #note { position: fixed; left: 0; right: 0; top: max(20px, env(safe-area-inset-top)); text-align: center; font: 15px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #000a; pointer-events: none; }
+    #note { position: fixed; left: 14px; right: 14px; white-space: pre-line; top: max(20px, env(safe-area-inset-top)); text-align: center; font: 15px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #000a; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -59,6 +59,7 @@
     // the game has loaded is an error, so the buttons stay hidden until then too.
     let rust;
     addEventListener("TrunkApplicationStarted", () => {
+      if (note.dataset.error) return;
       rust = window.wasmBindings;
       document.getElementById("pad").hidden = false;
       document.getElementById("actions").hidden = false;
@@ -103,7 +104,22 @@
       rust?.capture_mouse(captured);
     });
     // Only the first error is shown, because later ones tend to follow from it.
-    const fail = (message) => { if (note.dataset.error) return; note.dataset.error = 1; note.textContent = "Something went wrong: " + message; };
+    const stop = (message) => {
+      if (note.dataset.error) return;
+      note.dataset.error = 1;
+      note.textContent = message;
+    };
+    const fail = (message) => stop("Something went wrong: " + message);
+    // Called from Rust when the graphics chip gives up.
+    window.showFailure = stop;
+    // The game is drawn with WebGPU, so say so at once where that is missing.
+    const needed = "This game needs WebGPU, which ";
+    const newer = "\n\nIt works in Chrome on most Android phones and computers, and in Safari on iOS 26, macOS 26 or newer.";
+    if (!navigator.gpu) stop(needed + (isSecureContext ? "this browser doesn't have." : "browsers only allow on https pages.") + newer);
+    else navigator.gpu.requestAdapter().then(
+      (adapter) => adapter || stop(needed + "this browser doesn't support on this device's graphics chip." + newer),
+      (e) => stop(needed + "didn't start: " + e.message + newer),
+    );
     addEventListener("error", (e) => fail(e.message));
     addEventListener("unhandledrejection", (e) => {
       // winit leaves its start-up call by throwing this. It isn't a failure.

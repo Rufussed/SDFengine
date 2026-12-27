@@ -35,10 +35,7 @@ mod weapons;
 use bevy::{
     asset::AssetMetaCheck,
     prelude::*,
-    render::{
-        RenderPlugin,
-        settings::{WgpuLimits, WgpuSettings},
-    },
+    render::error_handler::{ErrorType, RenderError, RenderErrorHandler, RenderErrorPolicy},
 };
 
 fn main() {
@@ -52,19 +49,6 @@ fn main() {
                         fit_canvas_to_parent: true,
                         ..default()
                     }),
-                    ..default()
-                })
-                .set(RenderPlugin {
-                    render_creation: WgpuSettings {
-                        limits: WgpuLimits {
-                            // The sky is this wide. Every phone with WebGL2 can handle it, but
-                            // Bevy's default for the web is 2048.
-                            max_texture_dimension_2d: 4096,
-                            ..WgpuSettings::default().limits
-                        },
-                        ..default()
-                    }
-                    .into(),
                     ..default()
                 })
                 .set(AssetPlugin {
@@ -83,5 +67,18 @@ fn main() {
             effects::EffectsPlugin,
             water_view::WaterPlugin,
         ))
+        .insert_resource(RenderErrorHandler(stop_drawing))
         .run();
+}
+
+/// Says on the page what went wrong with the graphics, since phones have no console to look in. Bevy
+/// would quit the game without a word.
+fn stop_drawing(error: &RenderError, _: &mut World, _: &mut World) -> RenderErrorPolicy {
+    let problem = match error.ty {
+        ErrorType::DeviceLost => "The graphics chip stopped. Reload the page to go on.",
+        ErrorType::OutOfMemory => "The graphics chip ran out of memory. Reload the page to go on.",
+        _ => "The graphics chip can't do this.",
+    };
+    controls::show_failure(&format!("{problem} {}", error.description));
+    RenderErrorPolicy::StopRendering
 }

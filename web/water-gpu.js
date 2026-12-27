@@ -1,6 +1,5 @@
-// Runs `src/flip/water.wgsl` with WebGPU, for `src/flip/gpu.rs`. The game itself is drawn with WebGL,
-// which can't do this kind of work, so results come back to the processor. There is one body of water
-// at a time.
+// Runs `src/flip/water.wgsl` with WebGPU, for `src/flip/gpu.rs`. The game draws with a device of its own,
+// so results come back to the processor. There is one body of water at a time.
 
 // Each program, and the buffers that it uses, by their binding numbers in the shader.
 const PROGRAMS = {

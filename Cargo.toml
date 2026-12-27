@@ -17,7 +17,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_winit",
     "mouse",
     "touch",
-    "webgl2",
+    "webgpu",
 ] }
 gltf = { version = "1.4", default-features = false, features = ["extras", "names", "utils"] }
 half = "2"

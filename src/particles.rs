@@ -1,5 +1,5 @@
-//! Glass shards, dust and spray. A small simulation on the CPU, because WebGL2 has no compute shaders,
-//! drawn as a single mesh that is rebuilt every frame.
+//! Glass shards, dust and spray. A small simulation on the CPU, drawn as a single mesh that
+//! is rebuilt every frame.
 
 use crate::physics::{Effect, World};
 use bevy::math::{Mat3, Quat, Vec2, Vec3};

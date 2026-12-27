@@ -89,3 +89,18 @@ pub fn show_problems(text: &str) {
         eprintln!("{text}");
     }
 }
+
+/// Tells on the page that the game can't go on, and why.
+pub fn show_failure(text: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_name = showFailure)]
+            fn show_failure(text: &str);
+        }
+        show_failure(text);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{text}");
+}

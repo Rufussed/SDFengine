@@ -4,6 +4,8 @@ An experiment to create destructible environments using signed distance fields i
 
 Play it at https://rufussed.github.io/SDFengine/ (phones, laptops and desktops).
 
+It needs a browser with [WebGPU](https://caniuse.com/webgpu): Chrome on most Android phones and computers, or Safari on iOS 26, macOS 26 or newer. Elsewhere the page says so.
+
 On a phone:
 
 - **Drag** to look around.
@@ -89,13 +91,13 @@ There are two kinds of water, and each scene has one of them. The fourth has `wa
 
 **Complex water** is simulated with a method called FLIP: particles carry the water and its momentum, and a grid works out the pressure that keeps it from being squeezed. Jets, waves and levelling follow from that without any rules. It comes to rest and then costs nothing. Only the parts of the grid close to water are worked on, including the walls there, so a scene costs as much as the water in it and not as its size. That grid can have 1.3 million cells. Floods run off a little past the buildings.
 
-The graphics chip does the work where the browser has WebGPU. The game is still drawn with WebGL2, which can't do that, so WebGPU runs beside it: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a few frames later. The next steps don't wait for that, or the water would play in slow motion. In other browsers the processor does it, and the game says so on screen. `src/flip/water.wgsl` repeats the steps in `src/flip.rs` one by one, so change both together. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each. It also names the graphics chip, in case a computer has two and the browser picked the slow one. When there is too much water for the processor, the water slows down, and not everything else.
+The graphics chip does the work where the browser has WebGPU. It has a WebGPU device of its own there, apart from the one that draws the game: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a few frames later. The next steps don't wait for that, or the water would play in slow motion. In other browsers the processor does it, and the game says so on screen. `src/flip/water.wgsl` repeats the steps in `src/flip.rs` one by one, so change both together. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each. It also names the graphics chip, in case a computer has two and the browser picked the slow one. When there is too much water for the processor, the water slows down, and not everything else.
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 
 Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `src/physics.rs`.
 
-The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU because WebGL2 has no compute shaders. Particles bounce off the same grids as everything else.
+The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU. Particles bounce off the same grids as everything else.
 
 Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `HOLE_RADIUS` in `src/bullets.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 
