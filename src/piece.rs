@@ -12,7 +12,7 @@ pub const CELL: f32 = 0.5;
 /// Distances are only tracked this close to a hole. Uncut material holds `-BAND`.
 pub const BAND: f32 = 4.0;
 /// Severed bits smaller than this many grid cells are discarded as dust.
-const LEAST_CELLS: f32 = 64.0;
+const LEAST_CELLS: f32 = 32.0;
 /// Material has to be this deep, in grid cells, to join what is on either side of it. Grid nodes on the
 /// very surface are solid too, but a string of them is drawn so thin that it can't be seen.
 const VISIBLE_DEPTH: f32 = 0.2;
@@ -39,7 +39,7 @@ pub struct Burden {
 }
 
 impl Burden {
-    fn mass_above(&self, y: f32) -> f32 {
+    pub fn mass_above(&self, y: f32) -> f32 {
         let height = (self.top - self.bottom).max(CELL);
         self.mass * ((self.top - y) / height).clamp(0.0, 1.0)
     }
@@ -365,6 +365,22 @@ impl Piece {
     fn to_faces(&self, p: Vec3) -> f32 {
         let out = (p - self.box_centre()).abs() - self.size() * 0.5;
         out.max(Vec3::ZERO).length() + out.max_element().min(0.0)
+    }
+
+    /// Calls `visit` with every solid node in the layer nearest to a height, and the area it stands
+    /// for.
+    pub fn each_in_layer(&self, y: f32, mut visit: impl FnMut(Vec3, f32)) {
+        let layer = ((y - self.min.y) / self.cell).round().max(0.0) as u32;
+        let layer = layer.min(self.dims.y - 1);
+        for z in 0..self.dims.z {
+            for x in 0..self.dims.x {
+                let n = UVec3::new(x, layer, z);
+                if self.grid[self.index(n)] <= 0.0 {
+                    let area = self.cell.powi(2) * share(x, self.dims.x) * share(z, self.dims.z);
+                    visit(self.position(n), area);
+                }
+            }
+        }
     }
 
     /// Whether there is material right beside a point on the surface, enough to hold on to.

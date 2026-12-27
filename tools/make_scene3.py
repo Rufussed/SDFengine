@@ -29,6 +29,9 @@ CORE_WIDTH = 20         # The concrete core, measured on the outside.
 CORE_DEPTH = 20
 CORE_WALL = 2           # Also the thickness of the core's top and bottom.
 
+PILLAR_WIDTH = 3        # Square concrete pillars, at the corners of every floor...
+PILLAR_SPACING = 20     # ...and this far apart across it, counted from the middle.
+
 # ---------------------------------------------------------------------------------------------
 
 HEIGHT = STOREYS * STOREY_HEIGHT
@@ -53,6 +56,8 @@ def check():
         raise SystemExit("CORE_WALL is so thick that the core has no space inside")
     if CORE_WIDTH >= BUILDING_WIDTH or CORE_DEPTH >= BUILDING_DEPTH:
         raise SystemExit("The core must be narrower than the building")
+    if PILLAR_SPACING < 2 * PILLAR_WIDTH:
+        raise SystemExit("PILLAR_SPACING must be at least twice PILLAR_WIDTH")
     if FLOOR_THICKNESS >= STOREY_HEIGHT:
         raise SystemExit("FLOOR_THICKNESS must be less than STOREY_HEIGHT")
 
@@ -66,6 +71,7 @@ def build():
         width=BUILDING_WIDTH, depth=BUILDING_DEPTH,
         floor_thickness=FLOOR_THICKNESS, glass_thickness=GLASS_THICKNESS,
         core_width=CORE_WIDTH, core_depth=CORE_DEPTH, core_wall=CORE_WALL,
+        pillar_width=PILLAR_WIDTH, pillar_spacing=PILLAR_SPACING,
     )
 
     # Where the player starts: off one corner, far enough away to see most of the building.
