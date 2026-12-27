@@ -15,10 +15,12 @@ On a phone:
 On a laptop or desktop, click the game to take control:
 
 - **Move the mouse** to look around, and **click** to fire at the crosshair.
-- **WASD** or the **arrow keys** fly.
+- **WASD** or the **arrow keys** fly. **R** goes straight up and **F** straight down, wherever you look.
 - **1** to **8** go straight to that scene. The number of the scene you are in starts it afresh.
 - **Shift** swaps weapons.
 - **Esc** lets go of the mouse.
+
+The Linux app has the same mouse and keyboard controls. Start it with `cargo run --release`. It has no on-screen buttons or messages: those are part of the web page.
 
 The button at the bottom right with a weapon's name on it swaps weapons:
 
@@ -74,6 +76,7 @@ The game, at the top of the repository:
 | `src/lobber.rs` | The icecreamLobber: firing and drawing its scoops. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
+| `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
 | `src/effects.rs`, `src/particle.wesl` | Draws the glass shards and dust as one mesh. |
 | `src/main.rs` | Puts the parts together. |

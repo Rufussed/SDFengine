@@ -1,0 +1,112 @@
+//! Capturing the mouse in the desktop app, and the crosshair it then aims with. On the web, the page
+//! does both: see `index.html`.
+
+use crate::controls;
+use bevy::{
+    input::InputSystems,
+    light::NotShadowCaster,
+    prelude::*,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
+};
+
+/// How far in front of the camera the crosshair floats, in metres. Nothing solid gets this close,
+/// because the camera keeps a larger distance from walls.
+const CROSSHAIR_DISTANCE: f32 = 0.5;
+/// Metres per pixel at that distance, in a window 1080 pixels high.
+const PIXEL: f32 = 0.000536;
+/// Where the arms of the crosshair start and end, in pixels from its centre, and how wide they are.
+const ARM: (f32, f32) = (4.0, 11.0);
+const ARM_WIDTH: f32 = 2.0;
+/// The dark edge that keeps the crosshair visible against bright things, in pixels.
+const EDGE: f32 = 1.0;
+
+pub struct MousePlugin;
+
+impl Plugin for MousePlugin {
+    fn build(&self, app: &mut App) {
+        // Before anything in `Update` asks whether the mouse is captured.
+        app.add_systems(PreUpdate, capture.after(InputSystems))
+            .add_observer(add_crosshair)
+            .add_systems(Update, show_crosshair);
+    }
+}
+
+/// A click captures the mouse. Esc, or switching to another window, lets go of it.
+fn capture(
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut focus: MessageReader<WindowFocused>,
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    let left = focus.read().any(|change| !change.focused);
+    let captured = controls::mouse_captured();
+    let wanted = if left || keys.just_pressed(KeyCode::Escape) {
+        false
+    } else {
+        captured || buttons.just_pressed(MouseButton::Left)
+    };
+    if wanted == captured {
+        return;
+    }
+    controls::capture_mouse(wanted);
+    cursor.visible = !wanted;
+    // X11 can't lock the pointer. Bevy then keeps it inside the window, which does as well, since
+    // looking around goes by the movements of the mouse and not by where the pointer is.
+    cursor.grab_mode = if wanted {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
+}
+
+#[derive(Component)]
+struct Crosshair;
+
+/// Hangs a crosshair in front of the camera. It is made of plain meshes, so that the game needs
+/// nothing for drawing user interfaces.
+fn add_crosshair(
+    camera: On<Add<Camera3d>>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let crosshair = commands
+        .spawn((
+            Crosshair,
+            Transform::from_xyz(0.0, 0.0, -CROSSHAIR_DISTANCE).with_scale(Vec3::splat(PIXEL)),
+            Visibility::Hidden,
+            ChildOf(camera.entity),
+        ))
+        .id();
+    let length = ARM.1 - ARM.0;
+    // The dark edge is a slightly larger copy, a little further back.
+    for (color, edge, z) in [(Color::BLACK, EDGE, -1.0), (Color::WHITE, 0.0, 0.0)] {
+        let mesh = meshes.add(Rectangle::new(length + 2.0 * edge, ARM_WIDTH + 2.0 * edge));
+        let material = materials.add(StandardMaterial {
+            base_color: color,
+            unlit: true,
+            fog_enabled: false,
+            ..default()
+        });
+        for direction in [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y] {
+            let centre = direction * (ARM.0 + length * 0.5);
+            commands.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(centre.extend(z))
+                    .with_rotation(Quat::from_rotation_z(direction.to_angle())),
+                NotShadowCaster,
+                ChildOf(crosshair),
+            ));
+        }
+    }
+}
+
+/// The crosshair only shows while the mouse is captured, because that is when clicks fire at it.
+fn show_crosshair(mut crosshair: Single<&mut Visibility, With<Crosshair>>) {
+    crosshair.set_if_neq(if controls::mouse_captured() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+}

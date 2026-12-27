@@ -26,7 +26,7 @@ const TAP_SLOP: f32 = 12.0;
 const TAP_TIME: f32 = 0.4;
 /// Radians turned by dragging across the full height of the screen.
 const TURN_PER_SCREEN: f32 = 1.6;
-/// Radians turned per pixel of mouse movement.
+/// Radians turned per pixel of mouse movement, or per step of the mouse in the desktop app.
 const TURN_PER_MOUSE_PIXEL: f32 = 0.0025;
 
 pub struct CameraPlugin;
@@ -169,8 +169,8 @@ fn follow_touch(
     }
 }
 
-/// While the page has captured the mouse, moving it turns the camera and a click fires at the
-/// crosshair in the middle of the screen.
+/// While the page or the desktop app has captured the mouse, moving it turns the camera and a click
+/// fires at the crosshair in the middle of the screen.
 fn follow_mouse(
     mut was_captured: Local<bool>,
     motion: Res<AccumulatedMouseMotion>,
@@ -183,7 +183,14 @@ fn follow_mouse(
     // The click that captures the mouse shouldn't fire as well.
     if captured && *was_captured {
         // The view follows the mouse, so the scene moves the other way.
-        pov.turn(-motion.delta / window.scale_factor() * TURN_PER_MOUSE_PIXEL);
+        // Browsers count in pixels of the screen. The desktop app gets the mouse's own steps, which
+        // have nothing to do with the screen.
+        let per_pixel = if cfg!(target_arch = "wasm32") {
+            window.scale_factor()
+        } else {
+            1.0
+        };
+        pov.turn(-motion.delta / per_pixel * TURN_PER_MOUSE_PIXEL);
         if buttons.just_pressed(MouseButton::Left) {
             taps.write(Tap(window.size() * 0.5));
         }
@@ -191,17 +198,18 @@ fn follow_mouse(
     *was_captured = captured;
 }
 
-/// Which way the held keys point: right and forward, each -1, 0 or 1.
-fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
+/// Which way the held keys point: right, up and forward, each -1, 0 or 1.
+fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec3 {
     let axis = |plus: [KeyCode; 2], minus: [KeyCode; 2]| {
         f32::from(keys.any_pressed(plus)) - f32::from(keys.any_pressed(minus))
     };
     // These are positions on the keyboard, so they also work on layouts other than QWERTY.
-    Vec2::new(
+    Vec3::new(
         axis(
             [KeyCode::KeyD, KeyCode::ArrowRight],
             [KeyCode::KeyA, KeyCode::ArrowLeft],
         ),
+        f32::from(keys.pressed(KeyCode::KeyR)) - f32::from(keys.pressed(KeyCode::KeyF)),
         axis(
             [KeyCode::KeyW, KeyCode::ArrowUp],
             [KeyCode::KeyS, KeyCode::ArrowDown],
@@ -209,7 +217,8 @@ fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
     )
 }
 
-/// Flies the camera while the on-screen buttons or keys are held. Forward is wherever it looks.
+/// Flies the camera while the on-screen buttons or keys are held. Forward is wherever it looks, but
+/// up is always straight up.
 pub fn fly(
     camera: Single<(&mut Pov, &mut Transform)>,
     simulation: Res<Simulation>,
@@ -217,12 +226,33 @@ pub fn fly(
     time: Res<Time>,
 ) {
     let (mut pov, mut transform) = camera.into_inner();
-    let held = (controls::direction() + key_direction(&keys)).normalize_or_zero();
-    let heading = pov.transform().rotation * Vec3::new(held.x, 0.0, -held.y);
+    let buttons = controls::direction();
+    let held = key_direction(&keys) + Vec3::new(buttons.x, 0.0, buttons.y);
+    // Limited to 1 before `up` joins in, and again after, so that no mix of keys is faster.
+    let level = Vec2::new(held.x, held.z).normalize_or_zero();
+    let ahead = pov.transform().rotation * Vec3::new(level.x, 0.0, -level.y);
+    let heading = (ahead + Vec3::Y * held.y).clamp_length_max(1.0);
     // Capped so that a slow frame can't step through a wall.
     let step = heading * MOVE_SPEED * time.delta_secs().min(0.05);
     // Checked even when standing still, because towers can fall on the camera.
     pov.pivot = simulation.0.push_out(pov.pivot + step, CAMERA_RADIUS);
     pov.pivot.y = pov.pivot.y.min(CEILING);
     *transform = pov.transform();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_point_the_camera() {
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyR);
+        assert_eq!(key_direction(&keys), Vec3::Y);
+        keys.press(KeyCode::KeyW);
+        assert_eq!(key_direction(&keys), Vec3::new(0.0, 1.0, 1.0));
+        // Opposite keys cancel out.
+        keys.press(KeyCode::KeyF);
+        assert_eq!(key_direction(&keys), Vec3::Z);
+    }
 }
