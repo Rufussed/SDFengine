@@ -211,6 +211,23 @@ mod tests {
     }
 
     #[test]
+    fn glass_that_lands_hard_breaks_but_stays() {
+        let mut world = skyscraper();
+        let before: Vec<u32> = world.bodies.iter().map(|b| b.id).collect();
+        cut_out(&mut world, Vec2::new(20.0, 90.5), 9.0, 0.35);
+        let pieces = |world: &World| -> Vec<f32> {
+            let new = world.bodies.iter().filter(|b| !before.contains(&b.id));
+            new.map(|b| b.piece.mass).collect()
+        };
+        let whole: f32 = pieces(&world).iter().sum();
+        run(&mut world, 9.0);
+        let left = pieces(&world);
+        println!("{whole} m3 became {left:.0?}");
+        assert!(left.len() > 3);
+        assert!(left.iter().sum::<f32>() > 0.85 * whole);
+    }
+
+    #[test]
     fn many_cut_outs_can_fall_at_once() {
         let mut world = skyscraper();
         for x in -6..6 {

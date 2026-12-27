@@ -37,10 +37,10 @@ const MIN_STUB: f32 = 4.0;
 /// Speed kept by the halves. The rest goes into the crack.
 const CRACK_KEEPS: f32 = 0.95;
 /// Seconds before a freshly broken piece can crack again.
-const CRACK_PAUSE: f32 = 0.3;
+pub const CRACK_PAUSE: f32 = 0.3;
 /// Cracking stops at this many moving things, to keep phones fast. Each crack also costs some time, so
 /// only the hardest hits in a step count.
-const MAX_LOOSE: usize = 40;
+const MAX_LOOSE: usize = 60;
 const MAX_CRACKS_PER_STEP: usize = 2;
 /// Grid nodes that may be cracked per step, on average.
 const CRACK_BUDGET: f32 = 20_000.0;
@@ -87,7 +87,7 @@ pub struct Body {
     /// Seconds for which it has hardly moved. Matters for the tops of buildings.
     pub stalled_for: f32,
     last_spin: f32,
-    crack_pause: f32,
+    pub crack_pause: f32,
 }
 
 impl Body {
@@ -423,6 +423,8 @@ pub struct World {
     /// time that was worked out. See `structure.rs`.
     pub welds: Vec<Weld>,
     pub disturbed: Vec<u32>,
+    /// Heights between which standing buildings were damaged since then.
+    pub damaged: Vec<(f32, f32)>,
     /// Grid nodes that recent cracks had to go through. More cracks have to wait until they are
     /// paid off, so that a phone isn't asked to break a whole building at once.
     pub crack_cost: f32,
@@ -439,6 +441,7 @@ impl Default for World {
             changed: Vec::new(),
             welds: Vec::new(),
             disturbed: Vec::new(),
+            damaged: Vec::new(),
             crack_cost: 0.0,
             next_id: 0,
         }
@@ -613,6 +616,11 @@ impl World {
             return false;
         }
         self.changed.push(area);
+        let body = &self.bodies[index];
+        if body.part.is_some() && body.anchored {
+            let (lo, hi) = body.bounds();
+            self.damaged.push((area.0.y.max(lo.y), area.1.y.min(hi.y)));
+        }
 
         let mut old = self.bodies.swap_remove(index);
         let upright = (old.rotation * Vec3::Y).y > 0.98 && old.spin.length() < 0.05;
@@ -802,7 +810,7 @@ impl World {
         let mut cracked = false;
         for (n, crack) in self.find_cracks(&contacts[..hard]).into_iter().enumerate() {
             let busy = self.crack_cost > 0.0;
-            if busy || n >= MAX_CRACKS_PER_STEP || self.count_loose() >= MAX_LOOSE {
+            if busy || n >= MAX_CRACKS_PER_STEP || self.too_much_rubble() {
                 // Too much to break it all, but the parts of a building still come off.
                 let loosened = self.bodies.iter().find(|b| b.id == crack.body);
                 if loosened.is_some_and(|b| b.part > Some(Part::Column) && !b.anchored) {
@@ -940,6 +948,11 @@ impl World {
             contact.depth = contact.depth.min(SLOP);
         }
         hard
+    }
+
+    /// Whether breaking things up any further would make it too much for a phone.
+    pub fn too_much_rubble(&self) -> bool {
+        self.count_loose() >= MAX_LOOSE
     }
 
     pub fn find_contacts(&self) -> Vec<Contact> {

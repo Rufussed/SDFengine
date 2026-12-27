@@ -19,11 +19,11 @@ An object's name says what the game does with it. Put one of these endings in th
 
 Carvable objects that touch are joined, and hold each other up. `tools/make_scene3.py` builds a skyscraper this way.
 
-- **Columns** are concrete objects at least as tall as they are wide. They carry everything else.
-- **Slabs** are flatter concrete objects, such as floors. They hang on the columns.
-- **Glass** is any carvable object that isn't concrete. It hangs on the other two and carries nothing. If it is at least 4 m thick every way, it is a solid tower instead, and carries things like a column.
+- **Columns** are concrete objects at least as tall as they are wide. They carry the building, together with the glass.
+- **Slabs** are flatter concrete objects, such as floors. They tie the columns together.
+- **Glass** is any carvable object that isn't concrete. It carries a little too: a building whose columns are all cut through can hang on its glass near the top, but not lower down. If it is at least 4 m thick every way, it is a solid tower instead, and carries things like a column.
 
-Cut through the columns and what is above them falls, as one piece until it lands. Where two objects overlap, the bigger one takes up the space.
+All of them act as one structure until carving separates them. Whatever is cut off falls, as one piece until it lands. The building also gives way once too little is left at some height to carry what is above it. Where two objects overlap, columns go before anything flatter, and otherwise the bigger one takes up the space.
 
 ## Holes
 

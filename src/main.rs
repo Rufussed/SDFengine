@@ -7,6 +7,7 @@ mod controls;
 mod effects;
 mod flip;
 mod fluid;
+mod frame;
 mod glazing;
 mod level;
 mod lobber;

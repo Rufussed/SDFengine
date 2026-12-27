@@ -20,9 +20,19 @@ def add_ground(scene, looks):
     scene.box("ground-colvis", (4000, 2, 4000), (0, -1, 0), looks["ground"])
 
 
+def pillar_lines(length, pillar, spacing):
+    """Where rows of pillars stand along one side: at both ends, and every `spacing` metres from the
+    middle, except where that is closer to an end than half the spacing."""
+    end = (length - pillar) / 2
+    count = int((end - spacing / 2) // spacing) if end > spacing / 2 else -1
+    return [-end, *(n * spacing for n in range(-count, count + 1)), end]
+
+
 def add_skyscraper(scene, looks, *, x=0, z=0, prefix="", storeys, storey_height, width, depth,
-                   floor_thickness, glass_thickness, core_width, core_depth, core_wall):
-    """A hollow core, floors, a roof and glass walls. Returns the height of the top of the roof."""
+                   floor_thickness, glass_thickness, core_width, core_depth, core_wall,
+                   pillar_width=0, pillar_spacing=20):
+    """A hollow core, floors, a roof, glass walls and, if they have a width, square pillars. Returns
+    the height of the top of the roof."""
     concrete, glass = looks["concrete"], looks["glass"]
     height = storeys * storey_height
 
@@ -34,6 +44,18 @@ def add_skyscraper(scene, looks, *, x=0, z=0, prefix="", storeys, storey_height,
     cuboid("core-cuboid-sdf", (core_width, height, core_depth), 0, concrete)
     inside = [side - 2 * core_wall for side in (core_width, height, core_depth)]
     cuboid("core-inside-cuboid-sdf-sub", inside, core_wall, concrete)
+
+    # The pillars run through all the floors, so there is one per spot and not one per storey.
+    if pillar_width:
+        rows = pillar_lines(depth, pillar_width, pillar_spacing)
+        columns = pillar_lines(width, pillar_width, pillar_spacing)
+        spots = [
+            (dx, dz) for dz in rows for dx in columns
+            if abs(dx) >= (core_width + pillar_width) / 2 or abs(dz) >= (core_depth + pillar_width) / 2
+        ]
+        for number, (dx, dz) in enumerate(spots):
+            size = (pillar_width, height, pillar_width)
+            cuboid(f"pillar-{number}-cuboid-sdf", size, 0, concrete, dx, dz)
 
     # The floors. The roof is one more, resting on top of the core.
     floor = (width, floor_thickness, depth)
