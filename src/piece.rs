@@ -69,8 +69,10 @@ pub struct Piece {
     /// The same corner, relative to the corner of the tower this was cut from. Keeps surface
     /// patterns in place when a tower breaks up.
     pub tower_corner: Vec3,
-    /// Solid volume in cubic metres. Density is 1, so this is also the mass.
+    /// Mass, where 1 is a cubic metre of concrete.
     pub mass: f32,
+    /// Mass of a cubic metre of it.
+    pub density: f32,
     pub inv_inertia: Mat3,
     /// Points on the surface used to detect contacts, relative to the centre of mass.
     pub shell: Vec<Vec3>,
@@ -103,10 +105,20 @@ impl Piece {
             min: Vec3::ZERO,
             tower_corner: Vec3::ZERO,
             mass: 0.0,
+            density: 1.0,
             inv_inertia: Mat3::ZERO,
             shell: Vec::new(),
             substance: Substance::default(),
         };
+        piece.recentre();
+        piece
+    }
+
+    /// A solid sphere, in a box that leaves a margin of this width around it.
+    pub fn ball(radius: f32, margin: f32, cell: f32, density: f32) -> Self {
+        let mut piece = Self::with_cell(Vec3::splat((radius + margin) * 2.0), cell);
+        piece.density = density;
+        piece.carve_shape(|p| radius - p.length());
         piece.recentre();
         piece
     }
@@ -658,6 +670,7 @@ impl Piece {
                     min: self.position(lo),
                     tower_corner: self.tower_corner + lo.as_vec3() * self.cell,
                     mass: 0.0,
+                    density: self.density,
                     inv_inertia: Mat3::ZERO,
                     shell: Vec::new(),
                     substance: self.substance,
@@ -748,8 +761,9 @@ impl Piece {
             }
             let volume = self.cell.powi(3) * share(y, self.dims.y) * share(z, self.dims.z);
             let start = self.position(UVec3::new(0, y, z)) - middle;
-            let (m, mx) = (volume * count, volume * (sum_x + start.x * count));
-            let mxx = volume * (sum_xx + 2.0 * start.x * sum_x + start.x * start.x * count);
+            let weight = volume * self.density;
+            let (m, mx) = (weight * count, weight * (sum_x + start.x * count));
+            let mxx = weight * (sum_xx + 2.0 * start.x * sum_x + start.x * start.x * count);
             mass += m;
             moment += Vec3::new(mx, m * start.y, m * start.z);
             let (xy, xz, yz) = (mx * start.y, mx * start.z, m * start.y * start.z);

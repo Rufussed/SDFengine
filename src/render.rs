@@ -40,7 +40,8 @@ pub struct MirroredBox {
 
 #[derive(Clone, Copy, ShaderType)]
 pub struct PieceUniform {
-    /// As for [`MirroredBox`], except that the plain colour is that of concrete.
+    /// As for [`MirroredBox`], except that the plain colour is that of concrete. With 0.25 as the last
+    /// part it really is plain.
     color: Vec4,
     half_size: Vec3,
     cell: f32,

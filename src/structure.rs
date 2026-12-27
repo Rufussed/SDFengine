@@ -84,6 +84,8 @@ pub enum Part {
     Column,
     Slab,
     Cladding,
+    /// Ice cream, which sticks to anything and holds up nothing. See `scoops.rs`.
+    Scoop,
 }
 
 /// A carvable box or cylinder to build with.
@@ -102,6 +104,18 @@ pub struct Weld {
     pub ids: [u32; 2],
     /// Points on the contact, relative to the centre of mass of each of the two.
     points: Vec<[Vec3; 2]>,
+}
+
+impl Weld {
+    /// Joins two bodies at these points, each given relative to both centres of mass.
+    pub fn new(ids: [u32; 2], points: Vec<[Vec3; 2]>) -> Self {
+        Self { ids, points }
+    }
+
+    /// The number of points that hold.
+    pub fn strength(&self) -> usize {
+        self.points.len()
+    }
 }
 
 /// A sheet of glass that hangs on two parts which are no longer joined, and where it gives way.
@@ -287,9 +301,11 @@ impl World {
     /// Works out which bodies still hang together, and lets go of the ones nothing holds up.
     pub fn regroup(&mut self) {
         let mut changed = std::mem::take(&mut self.disturbed);
+        self.renew_grips();
         // Every round breaks something, so this ends. The limit only bounds the time it can take.
         for _ in 0..12 {
-            let (owners, tears) = self.hang();
+            let (mut owners, tears) = self.hang();
+            self.hang_scoops(&mut owners);
             for (body, owner) in self.bodies.iter_mut().zip(&owners) {
                 if body.part.is_some() {
                     body.cluster = *owner;
@@ -320,6 +336,7 @@ impl World {
                 body.wake();
             }
         }
+        self.rest_scoops();
         // Parts that let go of each other don't get stuck together again.
         let clusters: HashMap<u32, u32> = self.bodies.iter().map(|b| (b.id, b.cluster)).collect();
         self.welds.retain(|weld| {
@@ -331,9 +348,13 @@ impl World {
         });
     }
 
-    /// The clusters that contain something concrete standing on the ground.
+    /// The clusters that contain something standing on the ground that can hold them up.
     fn anchored_clusters(&self) -> Vec<u32> {
-        let founded = self.bodies.iter().filter(|b| b.founded);
+        // Scoops only keep themselves on the ground, and not what they are stuck to.
+        let founded = self
+            .bodies
+            .iter()
+            .filter(|b| b.founded && (!b.is_scoop() || b.cluster == b.id));
         let mut clusters: Vec<u32> = founded.map(|b| b.cluster).collect();
         clusters.sort_unstable();
         clusters.dedup();

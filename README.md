@@ -15,12 +15,14 @@ On a laptop or desktop, click the game to take control:
 - **Move the mouse** to look around, and **click** to fire at the crosshair.
 - **WASD** or the **arrow keys** fly.
 - **1** to **8** go straight to that scene. The number of the scene you are in starts it afresh.
+- **Shift** swaps weapons.
 - **Esc** lets go of the mouse.
 
 The button at the bottom right with a weapon's name on it swaps weapons:
 
 - **ultraCanon** launches a ball that flies 1000 m and cuts through everything on the way.
 - **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
+- **icecreamLobber** lobs a white scoop, 2 m across, that flies in an arc and sticks to what it hits. Aimed up at 45 degrees it gets 50 m higher than you are. Scoops stick to each other too, so they pile up.
 
 **Next**, below it, goes to the next scene. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -52,6 +54,7 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 | `src/weapons.rs` | Which weapon a tap fires. |
 | `src/shots.rs` | The ultraCanon and its balls. |
 | `src/rifle.rs`, `src/bullets.rs` | The autoRifle: firing and drawing its rounds, and the holes they bore. |
+| `src/lobber.rs`, `src/scoops.rs` | The icecreamLobber: firing and drawing its scoops, and how they fly, stick and hang on. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
 | `src/particles.rs` | How glass shards and dust move. |
@@ -64,6 +67,8 @@ The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky
 Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`. Rendering and collision both read it, so what you see is what things bump into.
 
 Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
+
+A scoop of ice cream weighs 200 kg. While it flies, about 250 points spread through it are tested against everything near, and once 30% of them are inside something it stops there and becomes a carvable sphere, welded to what it hit. It then moves along with that, and drops when its hold is shot away. Scoops never hold anything up, and heavy things that land on them squash them. There can be 300 of them, after which the oldest disappear.
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 

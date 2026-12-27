@@ -4,8 +4,10 @@ use crate::{
     camera,
     physics::{Body, World as Physics},
     render::{MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image},
+    scoops,
     sky::{SkyImage, sun_direction},
     structure::Part,
+    substance::Substance,
 };
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use std::{sync::Arc, time::Duration};
@@ -23,6 +25,9 @@ impl Plugin for CityPlugin {
             .add_systems(Update, draw_pieces.after(camera::fly));
     }
 }
+
+/// The alpha tells the shader that this is a plain colour.
+pub const ICE_CREAM: Color = Color::linear_rgba(0.62, 0.62, 0.62, 0.25);
 
 /// The physics of every tower and fragment.
 #[derive(Resource, Default)]
@@ -47,6 +52,9 @@ pub struct SceneLook {
 impl SceneLook {
     /// The glass tint of a tower, by its number, or `None` if it is invisible.
     pub fn glass_tint(&self, tower: u32) -> Option<Color> {
+        if tower == scoops::TOWER {
+            return Some(ICE_CREAM);
+        }
         self.tints.get(tower as usize).copied().flatten()
     }
 
@@ -72,6 +80,7 @@ pub struct Drawn {
     /// Whether nothing was ever cut from it.
     whole: bool,
     transform: Transform,
+    mesh: Handle<Mesh>,
     material: Handle<PieceMaterial>,
     /// The grid on the graphics card, and the one it was made from. Copies of a piece share both.
     image: Handle<Image>,
@@ -132,26 +141,37 @@ pub fn draw_pieces(
         }
 
         changed = true;
-        let shared = drawn
+        let same = drawn
             .values()
-            .find(|drawn| Arc::ptr_eq(&drawn.grid, &body.piece.grid))
-            .map(|drawn| drawn.image.clone());
+            .find(|drawn| Arc::ptr_eq(&drawn.grid, &body.piece.grid));
         let whole = body.piece.is_whole();
-        let image = shared.unwrap_or_else(|| images.add(grid_image(&body.piece)));
-        let material = materials.add(PieceMaterial::new(
-            &body.piece,
-            image.clone(),
-            sky.0.clone(),
-            tint,
-            sun_direction(),
-            tube,
-            filled || whole,
-        ));
+        let image = same.map_or_else(
+            || images.add(grid_image(&body.piece)),
+            |same| same.image.clone(),
+        );
+        // Scoops that were never cut are all alike, and can be drawn together.
+        let twin = same.filter(|_| body.is_scoop());
+        let (mesh, material) = twin.map_or_else(
+            || {
+                let material = PieceMaterial::new(
+                    &body.piece,
+                    image.clone(),
+                    sky.0.clone(),
+                    tint,
+                    sun_direction(),
+                    tube,
+                    filled || whole,
+                );
+                let mesh = Cuboid::from_size(body.piece.size());
+                (meshes.add(mesh), materials.add(material))
+            },
+            |twin| (twin.mesh.clone(), twin.material.clone()),
+        );
         let entity = drawn
             .get(&body.id)
             .map_or_else(|| commands.spawn_empty().id(), |drawn| drawn.entity);
         commands.entity(entity).insert((
-            Mesh3d(meshes.add(Cuboid::from_size(body.piece.size()))),
+            Mesh3d(mesh.clone()),
             MeshMaterial3d(material.clone()),
             transform,
             SceneObject,
@@ -171,6 +191,7 @@ pub fn draw_pieces(
                 plain: filled || whole,
                 whole,
                 transform,
+                mesh,
                 material,
                 image,
                 grid: body.piece.grid.clone(),
@@ -188,6 +209,7 @@ pub fn draw_pieces(
         let shows = |body: &&Body| match body.part {
             None => true,
             Some(Part::Cladding) => several || !body.anchored,
+            Some(Part::Scoop) => false,
             Some(Part::Column) if !body.is_concrete() => true,
             Some(_) => !body.anchored && body.cluster == body.id,
         };
@@ -208,7 +230,9 @@ pub fn draw_pieces(
             .chain(pieces)
             .take(MAX_MIRRORED)
             .collect();
-        let glass = bodies.iter().filter(|body| !body.is_concrete());
+        let glass = bodies
+            .iter()
+            .filter(|body| body.piece.substance == Substance::Glass);
         for drawn in glass.filter_map(|body| drawn.get(&body.id)) {
             if let Some(mut material) = materials.get_mut(&drawn.material) {
                 material.reflect(&boxes);

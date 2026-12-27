@@ -92,7 +92,8 @@ impl World {
         let bodies = &self.bodies;
         let is_glass = |id| {
             let body = bodies.iter().find(|b| b.id == id);
-            body.is_some_and(|b| b.part == Some(Part::Cladding))
+            // Scoops of ice cream just come along.
+            body.is_some_and(|b| b.part >= Some(Part::Cladding))
         };
         self.welds
             .retain(|weld| !weld.ids.contains(&id) || weld.ids.iter().all(|&id| is_glass(id)));

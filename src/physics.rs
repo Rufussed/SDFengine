@@ -671,7 +671,12 @@ impl World {
                 last_spin: 0.0,
                 crack_pause: old.crack_pause,
             };
-            body.founded = body.founded && self.is_grounded(&body);
+            body.founded = body.founded
+                && if body.is_scoop() {
+                    self.sticks_to_fixed(&body)
+                } else {
+                    self.is_grounded(&body)
+                };
             if n == 0 {
                 // The biggest chunk carries on as the original body.
                 self.bodies.push(body);
@@ -685,7 +690,7 @@ impl World {
                 placed.push((id, com));
             }
         }
-        if old.part.is_some() {
+        if old.part.is_some() || self.welds.iter().any(|w| w.ids.contains(&old.id)) {
             let cut_from = (old.part == Some(Part::Cladding) && old.anchored && placed.len() > 1)
                 .then(|| self.away_from_building(&old, Vec3::ZERO))
                 .flatten();
@@ -769,7 +774,9 @@ impl World {
         }
 
         let mut contacts = self.find_contacts();
-        for c in &contacts {
+        // Ice cream is too soft to break anything.
+        let hard = self.sort_contacts(&mut contacts);
+        for c in &contacts[..hard] {
             let speed = self.closing_speed(c);
             if speed > DUST_SPEED {
                 self.effects.push(Effect::Slam {
@@ -782,13 +789,18 @@ impl World {
         }
 
         // What gets crushed doesn't push back, so this comes before the contacts are resolved.
-        if self.shock(&contacts) || self.crush(&contacts) {
+        let mut hard = hard;
+        if self.squash(&contacts[hard..])
+            || self.shock(&contacts[..hard])
+            || self.crush(&contacts[..hard])
+        {
             self.regroup();
             contacts = self.find_contacts();
+            hard = self.sort_contacts(&mut contacts);
         }
 
         let mut cracked = false;
-        for (n, crack) in self.find_cracks(&contacts).into_iter().enumerate() {
+        for (n, crack) in self.find_cracks(&contacts[..hard]).into_iter().enumerate() {
             let busy = self.crack_cost > 0.0;
             if busy || n >= MAX_CRACKS_PER_STEP || self.count_loose() >= MAX_LOOSE {
                 // Too much to break it all, but the parts of a building still come off.
@@ -828,6 +840,7 @@ impl World {
                 self.regroup();
             }
             contacts = self.find_contacts();
+            self.sort_contacts(&mut contacts);
         }
         for c in &contacts {
             let Some(b) = c.b else { continue };
@@ -911,6 +924,22 @@ impl World {
         let loose = self.bodies.iter().filter(|b| !b.anchored);
         // Each cluster is named after one of its members.
         loose.filter(|b| b.id == b.cluster).count()
+    }
+
+    /// Puts the contacts that involve scoops last, and returns how many come before them.
+    fn sort_contacts(&self, contacts: &mut [Contact]) -> usize {
+        let soft = |c: &Contact| {
+            let sides = [Some(c.a), c.b].into_iter().flatten();
+            sides.into_iter().any(|i| self.bodies[i].is_scoop())
+        };
+        // This keeps the contacts between the same two things together.
+        contacts.sort_by_key(soft);
+        let hard = contacts.partition_point(|c| !soft(c));
+        for contact in &mut contacts[hard..] {
+            // Scoops stay as deep in things as they are, instead of being pushed out.
+            contact.depth = contact.depth.min(SLOP);
+        }
+        hard
     }
 
     pub fn find_contacts(&self) -> Vec<Contact> {

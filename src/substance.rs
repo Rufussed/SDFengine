@@ -13,6 +13,8 @@ pub enum Substance {
     #[default]
     Glass,
     Concrete,
+    /// Soft, so cuts come out smooth.
+    IceCream,
 }
 
 /// No cut reaches further than this past its smooth shape, in metres.
@@ -32,6 +34,7 @@ impl Substance {
         let most = match self {
             Self::Glass => MAX_ROUGHNESS,
             Self::Concrete => 0.9,
+            Self::IceCream => return 0.0,
         };
         most * scale_of(radius) * (radius / (6.0 * cell)).min(1.0)
     }
@@ -51,6 +54,7 @@ impl Substance {
         let bump = match self {
             Self::Concrete => lumps(p / scale),
             Self::Glass => teeth(p, centre, axis, radius),
+            Self::IceCream => 0.0,
         };
         let roughness = self.roughness(radius, cell);
         let safety = 1.0 - (1.0 - SAFETY) * roughness / (MAX_ROUGHNESS * scale);
@@ -70,6 +74,7 @@ impl Substance {
         let p = p / scale;
         let bump = match self {
             Self::Concrete => 0.6 * lumps(p),
+            Self::IceCream => 0.0,
             Self::Glass => {
                 let (u, v) = (p.dot(across), p.dot(along));
                 0.45 * zigzag((1.1 * u + 0.6 * v) / TAU) + 0.3 * zigzag((1.9 * v - 0.8 * u) / TAU)

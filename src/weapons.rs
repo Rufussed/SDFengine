@@ -1,4 +1,5 @@
-//! Which weapon a tap fires. The weapons themselves are in `shots.rs` and `rifle.rs`.
+//! Which weapon a tap fires. The weapons themselves are in `shots.rs`, `rifle.rs`
+//! and `lobber.rs`.
 
 use crate::controls;
 use bevy::prelude::*;
@@ -16,6 +17,7 @@ pub enum Weapon {
     #[default]
     UltraCanon,
     AutoRifle,
+    IcecreamLobber,
 }
 
 impl Weapon {
@@ -24,20 +26,23 @@ impl Weapon {
         match self {
             Self::UltraCanon => "ultraCanon",
             Self::AutoRifle => "autoRifle",
+            Self::IcecreamLobber => "icecreamLobber",
         }
     }
 
     fn next(self) -> Self {
         match self {
             Self::UltraCanon => Self::AutoRifle,
-            Self::AutoRifle => Self::UltraCanon,
+            Self::AutoRifle => Self::IcecreamLobber,
+            Self::IcecreamLobber => Self::UltraCanon,
         }
     }
 }
 
-/// Goes to the next weapon when the page asks for it, and keeps the button's label right.
-pub fn swap(mut weapon: ResMut<Weapon>) {
-    if controls::take_swap_weapon() {
+/// Goes to the next weapon when its button or Shift is pressed, and keeps the button's label right.
+pub fn swap(mut weapon: ResMut<Weapon>, keys: Res<ButtonInput<KeyCode>>) {
+    let shift = keys.any_just_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if controls::take_swap_weapon() || shift {
         *weapon = weapon.next();
     }
     // Also true the first time, which gives the button its first label.

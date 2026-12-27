@@ -24,7 +24,8 @@ struct MirroredBox {
 }
 
 struct Piece {
-    // As above, except that the plain colour is that of concrete.
+    // As above, except that the plain colour is that of concrete. With 0.25 as the last part it is
+    // plain all over.
     color: vec4<f32>,
     half_size: vec3<f32>,
     cell: f32,
@@ -365,7 +366,11 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         // Undersides and the inside of the building get less of the sky.
         let ambient = vec3(0.75, 0.85, 1.0) * mix(0.22, 0.55, 0.5 + 0.5 * world_normal.y);
         let light = ambient + vec3(1.0, 0.95, 0.85) * direct * 1.5;
-        color = to_screen(concrete(pattern, normal, hit.carved, blur) * light * 1.6);
+        var surface = piece.color.rgb;
+        if piece.color.a < 0.1 {
+            surface = concrete(pattern, normal, hit.carved, blur);
+        }
+        color = to_screen(surface * light * 1.6);
     } else if hit.carved {
         let normal = carved_normal(p);
         let sun = to_local_dir(m, piece.sun);

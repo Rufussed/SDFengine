@@ -9,6 +9,7 @@ mod flip;
 mod fluid;
 mod glazing;
 mod level;
+mod lobber;
 mod movers;
 mod names;
 mod particles;
@@ -18,6 +19,7 @@ mod properties;
 mod render;
 mod rifle;
 mod scenes;
+mod scoops;
 mod shots;
 mod sky;
 mod solid;
@@ -76,6 +78,7 @@ fn main() {
             weapons::WeaponsPlugin,
             shots::ShotsPlugin,
             rifle::RiflePlugin,
+            lobber::LobberPlugin,
             effects::EffectsPlugin,
             water_view::WaterPlugin,
         ))
