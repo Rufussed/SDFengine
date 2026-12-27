@@ -2,7 +2,7 @@
 //! close to the hole they merge into one jet, and further on that breaks up.
 
 use crate::{flip::RATE, water_surface::Surface};
-use bevy::math::Vec3;
+use glam::Vec3;
 
 /// Corners around a streak.
 const AROUND: usize = 6;

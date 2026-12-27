@@ -18,15 +18,13 @@ mod pressure;
 mod tiles;
 mod walls;
 
+use crate::collections::HashMap;
 use crate::{
     physics::World,
     solid::Solid,
     water_surface::{SIDE, Sample},
 };
-use bevy::{
-    math::{IVec3, UVec3, Vec2, Vec3},
-    platform::collections::HashMap,
-};
+use glam::{IVec3, UVec3, Vec2, Vec3};
 pub use gpu::chip_name;
 use gpu::{Gpu, State};
 use grid::{Face, corners};
@@ -522,10 +520,10 @@ pub mod tests {
         solid::tests::box_triangles,
         structure::tests::{from_glb, run, shoot},
     };
-    use bevy::math::Quat;
+    use glam::Quat;
 
     fn scene() -> (World, Flip) {
-        let (world, level) = from_glb(include_bytes!("../assets/scenes/scene5.glb"));
+        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene5.glb"));
         let flip = Flip::new(&level.water, &world, 1.0).unwrap();
         (world, flip)
     }
@@ -604,7 +602,7 @@ pub mod tests {
 
     /// Five small tanks on blocks, with cells of half a metre.
     fn small_tanks() -> (World, Flip) {
-        let (world, level) = from_glb(include_bytes!("../assets/scenes/scene7.glb"));
+        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene7.glb"));
         let flip = Flip::new(&level.water, &world, level.water_cell).unwrap();
         (world, flip)
     }
@@ -854,7 +852,7 @@ pub mod tests {
     /// Three buildings with a round tank on each, the middle one narrower and behind the others. The
     /// scene has simple water, but its size makes it a good test for this kind too.
     fn big_tanks() -> (World, Flip) {
-        let (world, level) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
+        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
         let flip = Flip::new(&level.water, &world, 2.0).unwrap();
         (world, flip)
     }

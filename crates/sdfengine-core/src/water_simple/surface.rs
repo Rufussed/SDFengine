@@ -2,7 +2,7 @@
 
 use super::{Look, Water};
 use crate::water_surface::{self, RIM, SIDE, Sample, Surface};
-use bevy::math::IVec3;
+use glam::IVec3;
 
 /// Water that isn't falling is drawn at least this deep, in metres.
 const SHALLOWEST: f32 = 0.04;
@@ -120,11 +120,11 @@ mod tests {
         structure::tests::{from_glb, shoot},
         water_surface::tests::check,
     };
-    use bevy::math::Vec3;
+    use glam::Vec3;
 
     #[test]
     fn still_water_is_flat_and_flowing_water_has_no_wrong_sides() {
-        let (mut world, level) = from_glb(include_bytes!("../../assets/scenes/scene4.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../../../../assets/scenes/scene4.glb"));
         let mut water = Water::new(&level.water, &world).unwrap();
         let surfaces = |water: &mut Water| -> Vec<Surface> {
             let chunks = water.take_dirty(usize::MAX);

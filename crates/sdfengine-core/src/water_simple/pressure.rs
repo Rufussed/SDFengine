@@ -7,7 +7,7 @@
 //! takes water off the high ones to put it on the low ones.
 
 use super::{GRAVITY, RATE, Surroundings, Water};
-use bevy::platform::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 /// Moves of the water between one look at the pressure and the next.
 pub const EVERY: u32 = 4;
@@ -294,7 +294,7 @@ mod tests {
     use super::super::tests::{flow, wet_in};
     use super::*;
     use crate::structure::tests::{from_glb, shoot};
-    use bevy::math::Vec3;
+    use glam::Vec3;
 
     /// How deep the water stands on average in the two left chambers of scene 5.
     fn depths(water: &mut Water) -> [f32; 2] {
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn connected_chambers_level_out_and_then_rest() {
-        let (mut world, level) = from_glb(include_bytes!("../../assets/scenes/scene5.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../../../../assets/scenes/scene5.glb"));
         let mut water = Water::new(&level.water, &world).unwrap();
         let volume = water.volume();
         assert_eq!(depths(&mut water), [17.0, 0.0]);

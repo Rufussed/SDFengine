@@ -9,7 +9,7 @@ use crate::{
     piece::Piece,
     structure::Part,
 };
-use bevy::math::Vec3;
+use glam::Vec3;
 
 /// Smallest piece of glass that falls as a body of its own, in cubic metres. Walls are 1 m thick, so
 /// the usual limit would lose pieces that are nearly 3 m wide.
@@ -128,7 +128,7 @@ mod tests {
         physics::Shot,
         structure::tests::{run, skyscraper},
     };
-    use bevy::math::Vec2;
+    use glam::Vec2;
 
     /// Cuts the outline of a square out of the front wall, with balls that go no further. Returns
     /// the ids of the bodies that came off.

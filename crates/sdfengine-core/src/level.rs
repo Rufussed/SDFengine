@@ -8,7 +8,7 @@ use crate::{
     properties::Properties,
     solid::Solid,
 };
-use bevy::math::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use std::f32::consts::FRAC_PI_4;
 
 /// Longest side of a carvable shape, in metres. Longer ones would take too much memory.
@@ -596,7 +596,7 @@ mod tests {
 
     #[test]
     fn the_sample_scene_has_ground_a_block_and_a_tower() {
-        let glb = include_bytes!("../assets/scenes/scene2.glb");
+        let glb = include_bytes!("../../../assets/scenes/scene2.glb");
         let level = Level::from_glb(glb).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
         assert_eq!((level.solids.len(), level.visuals.len()), (2, 2));
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn the_tanks_are_round_and_full() {
-        let glb = include_bytes!("../assets/scenes/scene4.glb");
+        let glb = include_bytes!("../../../assets/scenes/scene4.glb");
         let level = Level::from_glb(glb).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
         assert_eq!((level.water.len(), level.simple_water), (3, true));

@@ -3,7 +3,6 @@
 use crate::{
     camera::Pov,
     city::{self, SceneLook, Simulation},
-    particles::{Particles, Vertices},
     sky::{SkyImage, sun_direction},
 };
 use bevy::{
@@ -17,6 +16,7 @@ use bevy::{
     },
     shader::ShaderRef,
 };
+use sdfengine_core::particles::{Particles, Vertices};
 
 const SHADER: &str = "embedded://sdfengine/particle.wesl";
 

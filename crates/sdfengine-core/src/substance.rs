@@ -5,7 +5,7 @@
 //! it, never narrower, because nothing can stay where that went through. Positions are relative to the corner of the
 //! tower, so a cut has the same shape whichever way a tower has broken up.
 
-use bevy::math::{IVec3, Vec3};
+use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]

@@ -30,13 +30,15 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 
 ## How it works
 
+The code is in two parts. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. The game on top of it does the drawing, the camera and the controls with Bevy.
+
+The engine, in `crates/sdfengine-core`:
+
 | File | What it does |
 | --- | --- |
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
 | `src/substance.rs` | What concrete and glass do to the shape of a cut. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
-| `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
-| `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next or to one by its number key. |
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/frame.rs` | Whether the columns and walls left in a damaged building can still carry it. |
@@ -45,21 +47,32 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 | `src/water_simple.rs`, `src/water_simple/` | Simple water: how it flows, falls and comes to rest, its jets, and how connected waters push each other up until they are level. |
 | `src/flip.rs`, `src/flip/` | Complex water: a simulation with particles and a grid (FLIP). |
 | `src/flip/gpu.rs`, `src/flip/water.wgsl`, `web/water-gpu.js` | That simulation on the graphics chip, with WebGPU. |
-| `web/webgpu-check.html` | A page that shows whether a phone can do that, and how fast. |
 | `src/water_jets.rs` | The mesh of water that flies through the air. |
-| `src/water_surface.rs`, `src/water_view.rs`, `src/water.wesl` | Turning the water into a mesh, and drawing it. |
+| `src/water_surface.rs` | Turning the water into a mesh. |
 | `src/movers.rs` | Lets joined pieces move as one. |
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
+| `src/bullets.rs` | The rounds of the autoRifle, and the holes they bore. |
+| `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
+| `src/particles.rs` | How glass shards and dust move. |
+| `src/collections.rs` | Hash maps that keep the simulation repeatable. |
+
+The game, at the top of the repository:
+
+| File | What it does |
+| --- | --- |
+| `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
+| `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next or to one by its number key. |
+| `web/webgpu-check.html` | A page that shows whether a phone can run the water on its graphics chip, and how fast. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
+| `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
 | `src/weapons.rs` | Which weapon a tap fires. |
 | `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
+| `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |
+| `src/lobber.rs` | The icecreamLobber: firing and drawing its scoops. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
-| `src/rifle.rs`, `src/bullets.rs` | The autoRifle: firing and drawing its rounds, and the holes they bore. |
-| `src/lobber.rs`, `src/scoops.rs` | The icecreamLobber: firing and drawing its scoops, and how they fly, stick and hang on. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
-| `src/particles.rs` | How glass shards and dust move. |
-| `src/effects.rs`, `src/particle.wesl` | Draws those particles as one mesh. |
+| `src/effects.rs`, `src/particle.wesl` | Draws the glass shards and dust as one mesh. |
 | `src/main.rs` | Puts the parts together. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
@@ -73,7 +86,7 @@ A scoop of ice cream weighs 200 kg. While it flies, about 250 points spread thro
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 
-The third scene is a skyscraper with a hollow concrete core, 3 m wide pillars every 20 m and at the corners, 42 floors, a roof and glass walls: about 160 pieces, each with a grid of its own. Its sizes and number of floors are at the top of `tools/make_scene3.py`. Change them there and run `python3 tools/make_scene3.py`, or just push: every publish runs the script. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. The constants at the top of `src/structure.rs` decide how strong everything is. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. When a collapse is too much for a phone, it plays in slow motion.
+The third scene is a skyscraper with a hollow concrete core, 3 m wide pillars every 20 m and at the corners, 42 floors, a roof and glass walls: about 160 pieces, each with a grid of its own. Its sizes and number of floors are at the top of `tools/make_scene3.py`. Change them there and run `python3 tools/make_scene3.py`, or just push: every publish runs the script. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. The constants at the top of `crates/sdfengine-core/src/structure.rs` decide how strong everything is. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. When a collapse is too much for a phone, it plays in slow motion.
 
 The fourth scene has three buildings, each with a round tank of water on its roof: two skyscrapers of 50 x 50 x 100 m like that of the third scene, and a smaller tower of solid mirror glass like those of the first. Its sizes are at the top of `tools/make_scene4.py`, which works in the same way.
 
@@ -89,15 +102,15 @@ There are two kinds of water, and each scene has one of them. The fourth has `wa
 
 **Complex water** is simulated with a method called FLIP: particles carry the water and its momentum, and a grid works out the pressure that keeps it from being squeezed. Jets, waves and levelling follow from that without any rules. It comes to rest and then costs nothing. Only the parts of the grid close to water are worked on, including the walls there, so a scene costs as much as the water in it and not as its size. That grid can have 1.3 million cells. Floods run off a little past the buildings.
 
-The graphics chip does the work where the browser has WebGPU. The game is still drawn with WebGL2, which can't do that, so WebGPU runs beside it: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a few frames later. The next steps don't wait for that, or the water would play in slow motion. In other browsers the processor does it, and the game says so on screen. `src/flip/water.wgsl` repeats the steps in `src/flip.rs` one by one, so change both together. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each. It also names the graphics chip, in case a computer has two and the browser picked the slow one. When there is too much water for the processor, the water slows down, and not everything else.
+The graphics chip does the work where the browser has WebGPU. The game is still drawn with WebGL2, which can't do that, so WebGPU runs beside it: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a few frames later. The next steps don't wait for that, or the water would play in slow motion. In other browsers the processor does it, and the game says so on screen. `crates/sdfengine-core/src/flip/water.wgsl` repeats the steps in `crates/sdfengine-core/src/flip.rs` one by one, so change both together. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each. It also names the graphics chip, in case a computer has two and the browser picked the slow one. When there is too much water for the processor, the water slows down, and not everything else.
 
 The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
 
-Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `src/physics.rs`.
+Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `crates/sdfengine-core/src/physics.rs`.
 
 The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU because WebGL2 has no compute shaders. Particles bounce off the same grids as everything else.
 
-Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `HOLE_RADIUS` in `src/bullets.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
+Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `HOLE_RADIUS` in `crates/sdfengine-core/src/bullets.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `crates/sdfengine-core/src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 
 ## Building
 
@@ -105,5 +118,7 @@ Things worth tuning are constants at the top of each file, such as `BALL_RADIUS`
 cargo test
 trunk serve
 ```
+
+`cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start.
 
 GitHub Actions tests and builds every pull request, and publishes `main` to GitHub Pages. This needs Settings > Pages > Source set to "GitHub Actions".

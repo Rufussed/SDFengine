@@ -1,12 +1,12 @@
 //! The autoRifle: each tap fires one round. How it bores into things is in `bullets.rs`.
 
 use crate::{
-    bullets::Bullet,
     camera::{self, Pov, Tap},
     city::{self, SceneObject, Simulation},
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
+use sdfengine_core::bullets::Bullet;
 
 /// Slower than the singularityLauncher's balls, so that rounds can be seen flying.
 const BULLET_SPEED: f32 = 150.0;

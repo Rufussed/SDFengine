@@ -2,14 +2,16 @@
 
 use crate::{
     camera,
-    physics::{Body, World as Physics},
     render::{MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image},
-    scoops,
     sky::{SkyImage, sun_direction},
+};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use sdfengine_core::{
+    physics::{Body, World as Physics},
+    scoops,
     structure::Part,
     substance::Substance,
 };
-use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use std::{sync::Arc, time::Duration};
 
 pub struct CityPlugin;

@@ -5,7 +5,7 @@
 //! corners. The method is known as surface nets: every group of 2 x 2 x 2 cells that the surface
 //! passes through gets one vertex, in the middle of the spots where it crosses.
 
-use bevy::math::{UVec3, Vec3};
+use glam::{UVec3, Vec3};
 
 /// How far the surface reaches into the walls around it. Cells don't follow round walls exactly, and
 /// this hides the gaps.
@@ -210,7 +210,7 @@ pub mod tests {
 
     #[test]
     fn still_water_is_flat_and_flowing_water_has_no_wrong_sides() {
-        let (mut world, level) = from_glb(include_bytes!("../assets/scenes/scene5.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../../../assets/scenes/scene5.glb"));
         let mut water = Flip::new(&level.water, &world, level.water_cell).unwrap();
         let still = surfaces(&water);
         assert!(check(&still) > 100);

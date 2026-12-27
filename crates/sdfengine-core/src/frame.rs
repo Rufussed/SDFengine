@@ -9,7 +9,7 @@ use crate::{
     piece::Burden,
     structure::{COLUMN_STRENGTH, GLASS_STRENGTH, Part},
 };
-use bevy::math::{Quat, Vec2, Vec3, Vec3Swizzles};
+use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 
 /// Height of the strip that is lost all the way across where a building gives way, in metres...
 const GAP: f32 = 1.0;

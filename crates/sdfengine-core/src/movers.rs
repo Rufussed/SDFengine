@@ -1,11 +1,9 @@
 //! What the physics solver pushes around: a single loose body, or a group of joined bodies that move
 //! as one. They are worked out afresh each step from the bodies, which remain the only record.
 
+use crate::collections::HashMap;
 use crate::physics::Body;
-use bevy::{
-    math::{Mat3, Quat, Vec3},
-    platform::collections::HashMap,
-};
+use glam::{Mat3, Quat, Vec3};
 
 pub struct Mover {
     /// Indices of the bodies that move together.
@@ -78,7 +76,7 @@ impl Mover {
 
 /// Sorts the bodies into movers. Also returns which mover each body belongs to.
 pub fn gather(bodies: &[Body]) -> (Vec<Mover>, Vec<usize>) {
-    let mut seen: HashMap<u32, usize> = HashMap::new();
+    let mut seen: HashMap<u32, usize> = HashMap::default();
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut mover_of = Vec::with_capacity(bodies.len());
     for (i, body) in bodies.iter().enumerate() {

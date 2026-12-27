@@ -2,7 +2,7 @@
 //! drawn as a single mesh that is rebuilt every frame.
 
 use crate::physics::{Effect, World};
-use bevy::math::{Mat3, Quat, Vec2, Vec3};
+use glam::{Mat3, Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
 
 const MAX_SHARDS: usize = 1500;

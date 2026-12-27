@@ -1,7 +1,7 @@
 //! Indestructible colliders that never move: any convex mesh, or a flat one such as a ground plane.
 
-use bevy::math::{IVec3, Vec3};
-use bevy::platform::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
+use glam::{IVec3, Vec3};
 
 /// A flat mesh has no inside, so it is treated as being this thick, in metres, behind its front.
 const FLAT_THICKNESS: f32 = 4.0;
@@ -155,7 +155,7 @@ fn key(p: Vec3, tolerance: f32) -> IVec3 {
 
 /// The edges that belong to only one triangle.
 fn outline(triangles: &[[Vec3; 3]], tolerance: f32) -> Vec<(Vec3, Vec3)> {
-    let mut edges = HashMap::new();
+    let mut edges = HashMap::default();
     for [a, b, c] in triangles {
         for (from, to) in [(a, b), (b, c), (c, a)] {
             // The neighbouring triangle has the same edge, running the other way.
@@ -169,7 +169,7 @@ fn outline(triangles: &[[Vec3; 3]], tolerance: f32) -> Vec<(Vec3, Vec3)> {
 }
 
 fn points_along_edges(triangles: &[[Vec3; 3]], tolerance: f32) -> Vec<Vec3> {
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut points = Vec::new();
     for [a, b, c] in triangles {
         for (from, to) in [(a, b), (b, c), (c, a)] {

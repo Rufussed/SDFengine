@@ -4,7 +4,7 @@
 //! and negative in solid. Rendering and collision both read this one grid, so they always agree.
 
 use crate::substance::Substance;
-use bevy::math::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
+use glam::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
 
 /// Distance between grid nodes, in metres, for objects that don't ask for another.

@@ -1,7 +1,7 @@
 //! Carrying speeds from the particles to the grid and back.
 
 use super::Flip;
-use bevy::math::{UVec3, Vec3};
+use glam::{UVec3, Vec3};
 
 /// The speed of the water across the face between two cells.
 #[derive(Clone, Copy, Default)]
