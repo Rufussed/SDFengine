@@ -292,8 +292,6 @@ pub enum Effect {
     },
     /// The ball shattered against something indestructible.
     Thud { point: Vec3, normal: Vec3 },
-    /// Water shoots out of a hole, or splashes up.
-    Spray { point: Vec3, velocity: Vec3 },
     /// A rifle round hit something.
     Chip {
         /// `None` if it is indestructible.
@@ -314,7 +312,7 @@ impl Effect {
                 Some(tower)
             }
             Self::Chip { tower, .. } => tower,
-            Self::Thud { .. } | Self::Spray { .. } => None,
+            Self::Thud { .. } => None,
         }
     }
 }

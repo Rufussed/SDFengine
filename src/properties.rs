@@ -19,8 +19,6 @@ pub struct Properties {
     /// `strength`: how much a column can carry, as the height in metres of a pillar of the same
     /// stuff that would crush its own base. See `structure.rs`.
     pub strength: Option<f32>,
-    /// `simulated`: for water, whether it is really simulated. See `flip.rs`.
-    pub simulated: bool,
     /// `fluid`, `viscosity` and `density`: what a space is full of. The first names one of the usual
     /// fluids, and the other two replace its numbers. `None` if none of them is there.
     pub fluid: Option<Fluid>,
@@ -45,12 +43,6 @@ impl Properties {
             properties.strength = Some(strength as f32);
         }
         properties.fluid = read_fluid(&all)?;
-        // Blender has both real yes-or-no properties and plain numbers.
-        properties.simulated = match all.get("simulated") {
-            Some(Value::Bool(yes)) => *yes,
-            Some(Value::Number(number)) => number.as_f64() != Some(0.0),
-            _ => false,
-        };
         Ok(properties)
     }
 }
@@ -91,9 +83,6 @@ mod tests {
         assert_eq!(Properties::read(&None), Ok(Properties::default()));
         let fine = read(r#"{"cell_size": 0.1, "someone_elses": [1, 2]}"#).unwrap();
         assert_eq!(fine.cell_size, Some(0.1));
-        assert!(!fine.simulated);
-        assert!(read(r#"{"simulated": 1}"#).unwrap().simulated);
-        assert!(read(r#"{"simulated": true}"#).unwrap().simulated);
         assert_eq!(read(r#"{"strength": 500}"#).unwrap().strength, Some(500.0));
         assert!(read(r#"{"strength": -1}"#).is_err());
         assert!(read(r#"{"cell_size": 0}"#).is_err());
@@ -104,7 +93,7 @@ mod tests {
     fn fluids_have_a_name_and_numbers_of_their_own() {
         let fluid = |text| read(text).unwrap().fluid;
         let honey = Fluid::named("honey").unwrap();
-        assert_eq!(fluid(r#"{"simulated": 1}"#), None);
+        assert_eq!(fluid(r#"{"strength": 1}"#), None);
         assert_eq!(fluid(r#"{"fluid": "water"}"#), Some(Fluid::WATER));
         assert_eq!(fluid(r#"{"fluid": "Honey"}"#), Some(honey));
         // A number replaces the one that comes with the name, and leaves the other.

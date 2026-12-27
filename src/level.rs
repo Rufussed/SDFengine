@@ -13,21 +13,22 @@ use std::f32::consts::FRAC_PI_4;
 
 /// Longest side of a carvable shape, in metres. Longer ones would take too much memory.
 const MAX_SIDE: f32 = 500.0;
+/// Size of the cells of water that doesn't ask for another, in metres.
+const WATER_CELL: f32 = 1.0;
 /// No carvable shape gets more grid nodes than this for asking for small cells.
 const MAX_NODES: f32 = 4_000_000.0;
 /// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
 const VOLUME_TOLERANCE: f32 = 0.1;
 
 /// Everything in a level, in world space and in metres.
-#[derive(Default)]
 pub struct Level {
     pub carvables: Vec<Carvable>,
     /// Shapes that are cut out of every carvable one they overlap.
     pub cuts: Vec<BoxShape>,
     /// Spaces that are full of water when the level starts. Only where nothing else is, though.
     pub water: Vec<Solid>,
-    /// Set if the water is to be really simulated, to the size of its cells in metres.
-    pub simulated: Option<f32>,
+    /// Size of the cells that the water is simulated in, in metres.
+    pub water_cell: f32,
     /// What those spaces are full of, if an object says so. There is one fluid in a level.
     pub fluid: Option<Fluid>,
     pub solids: Vec<Solid>,
@@ -36,6 +37,22 @@ pub struct Level {
     pub problems: Vec<String>,
     /// Where the player starts, and the direction they look in, if the level has a camera.
     pub start: Option<(Vec3, Vec3)>,
+}
+
+impl Default for Level {
+    fn default() -> Self {
+        Self {
+            carvables: Vec::new(),
+            cuts: Vec::new(),
+            water: Vec::new(),
+            water_cell: WATER_CELL,
+            fluid: None,
+            solids: Vec::new(),
+            visuals: Vec::new(),
+            problems: Vec::new(),
+            start: None,
+        }
+    }
 }
 
 /// A carvable box or cylinder.
@@ -240,9 +257,7 @@ impl Level {
                 match Solid::from_triangles(&triangles(&local, matrix)) {
                     Ok(space) => {
                         self.water.push(space);
-                        if properties.simulated {
-                            self.simulated = Some(properties.cell_size.unwrap_or(1.0));
-                        }
+                        self.water_cell = properties.cell_size.unwrap_or(self.water_cell);
                         if let Some(fluid) = properties.fluid {
                             self.fill_with(name, fluid);
                         }
@@ -581,7 +596,7 @@ mod tests {
         let glb = include_bytes!("../assets/scenes/scene4.glb");
         let level = Level::from_glb(glb).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
-        assert_eq!(level.water.len(), 3);
+        assert_eq!((level.water.len(), level.water_cell), (3, 1.5));
         let tanks: Vec<_> = level.carvables.iter().filter(|c| c.shape.round).collect();
         assert_eq!(tanks.len(), 3);
         for tank in tanks {

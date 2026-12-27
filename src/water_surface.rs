@@ -5,14 +5,13 @@
 //! corners. The method is known as surface nets: every group of 2 x 2 x 2 cells that the surface
 //! passes through gets one vertex, in the middle of the spots where it crosses.
 
-use crate::water::{CHUNK, Look, Water};
-use bevy::math::{IVec3, UVec3, Vec3};
+use bevy::math::{UVec3, Vec3};
 
 /// How far the surface reaches into the walls around it. Cells don't follow round walls exactly, and
 /// this hides the gaps.
 const OVERLAP: f32 = 0.3;
-/// Water that isn't falling is drawn at least this deep, in metres.
-const SHALLOWEST: f32 = 0.04;
+/// Cells along the side of a chunk, which is what gets drawn as one mesh.
+pub const CHUNK: u32 = 16;
 /// Cells on each side of a chunk that its surface depends on.
 pub const RIM: i32 = 1;
 pub const SIDE: usize = CHUNK as usize + 2 * RIM as usize;
@@ -50,91 +49,6 @@ struct Vertex {
     uv: [f32; 2],
 }
 
-/// The density that puts the surface at this height in a cell, from 0 to 1, if the cell below is all
-/// water and the one above all air.
-fn density_at(level: f32) -> f32 {
-    if level > 0.5 {
-        0.5 / (1.5 - level)
-    } else {
-        level / (level + 0.5)
-    }
-}
-
-/// Whether the water in a cell is on its way down, because there is room for it below.
-fn falls(water: &Water, cell: IVec3) -> bool {
-    match water.look(cell - IVec3::Y) {
-        Look::Wall => false,
-        Look::Dry => true,
-        Look::Wet { level, .. } => level < 0.9,
-    }
-}
-
-/// The density of falling water. The less there is, the thinner the stream.
-fn stream(level: f32) -> f32 {
-    0.55 + 0.9 * level.sqrt()
-}
-
-/// The density of a wet cell.
-fn wet_density(water: &Water, cell: IVec3, level: f32) -> f32 {
-    if falls(water, cell) {
-        stream(level)
-    } else if water.look(cell + IVec3::Y).is_wet() {
-        1.0
-    } else {
-        density_at(level.max(SHALLOWEST))
-    }
-}
-
-fn sample(water: &Water, cell: IVec3) -> Sample {
-    match water.look(cell) {
-        Look::Wet { level, stir } => Sample {
-            density: wet_density(water, cell, level),
-            wall: false,
-            wet: true,
-            foam: if falls(water, cell) { 1.0 } else { stir },
-            depth: if water.look(cell - IVec3::Y).is_wet() {
-                1.0
-            } else {
-                level
-            },
-        },
-        // Falling water leaves gaps, which would make it look like a string of beads.
-        Look::Dry => match water.look(cell + IVec3::Y) {
-            Look::Wet { level, .. } => Sample {
-                density: 0.95 * stream(level),
-                wet: true,
-                foam: 1.0,
-                depth: 1.0,
-                ..Sample::default()
-            },
-            _ => Sample::default(),
-        },
-        Look::Wall => Sample {
-            density: wall_density(water, cell),
-            wall: true,
-            ..Sample::default()
-        },
-    }
-}
-
-/// Walls go on where the water leaves off, so that the surface runs straight up to them.
-fn wall_density(water: &Water, cell: IVec3) -> f32 {
-    if water.look(cell + IVec3::Y).is_wet() {
-        return 1.0;
-    }
-    let (mut sum, mut count) = (0.0, 0.0);
-    for z in -1..=1 {
-        for x in -1..=1 {
-            let near = cell + IVec3::new(x, 0, z);
-            if let Look::Wet { level, .. } = water.look(near) {
-                sum += wet_density(water, near, level);
-                count += 1.0;
-            }
-        }
-    }
-    if count > 0.0 { sum / count } else { 0.0 }
-}
-
 /// The cells of a chunk and those around it.
 struct Block {
     samples: Vec<Sample>,
@@ -145,28 +59,6 @@ struct Block {
 }
 
 impl Block {
-    /// `None` if there is no water in it.
-    fn new(water: &Water, chunk: usize) -> Option<Self> {
-        let start = water.chunk_start(chunk).as_ivec3() - RIM;
-        let cells = || {
-            let side = 0..SIDE as i32;
-            let rows = side
-                .clone()
-                .flat_map(move |y| (0..SIDE as i32).map(move |z| (y, z)));
-            rows.flat_map(move |(y, z)| side.clone().map(move |x| start + IVec3::new(x, y, z)))
-        };
-        // One layer more on top, because water there falls into this chunk.
-        let above = IVec3::Y;
-        if !cells().any(|cell| water.look(cell).is_wet() || water.look(cell + above).is_wet()) {
-            return None;
-        }
-        Some(Self {
-            samples: cells().map(|cell| sample(water, cell)).collect(),
-            first: water.origin + start.as_vec3() + 0.5,
-            size: 1.0,
-        })
-    }
-
     fn at(&self, n: UVec3) -> &Sample {
         &self.samples[n.x as usize + SIDE * (n.z as usize + SIDE * n.y as usize)]
     }
@@ -219,14 +111,9 @@ fn shows(inside: &Sample, outside: &Sample, upwards: bool) -> bool {
     shallow || !inside.wall && !outside.wall
 }
 
-/// Builds the surface of the water in one chunk, in world space.
-pub fn build(water: &Water, chunk: usize) -> Surface {
-    Block::new(water, chunk).map_or_else(Surface::default, |block| block.surface())
-}
-
-/// The same for any other water. `samples` are for the cells of the chunk and `RIM` more on each side,
-/// x varying fastest, then z, then y, `first` is the middle of the first of them, and `size` that of a cell in metres.
-pub fn build_from(samples: Vec<Sample>, first: Vec3, size: f32) -> Surface {
+/// Builds the surface of the water in one chunk, in world space. `samples` are for the cells of the
+/// chunk and `RIM` more on each side, x varying fastest, then z, then y, `first` is the middle of the first of them, and `size` that of a cell in metres.
+pub fn build(samples: Vec<Sample>, first: Vec3, size: f32) -> Surface {
     let block = Block {
         samples,
         first,
@@ -281,14 +168,33 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::tests::{from_glb, shoot};
+    use crate::{
+        flip::{Flip, tests::flow},
+        structure::tests::{from_glb, shoot},
+    };
+
+    fn surfaces(water: &Flip) -> Vec<Surface> {
+        let chunks = water.dims.map(|n| n.div_ceil(CHUNK));
+        let mut surfaces = Vec::new();
+        for n in 0..chunks.element_product() {
+            let at = UVec3::new(
+                n % chunks.x,
+                n / (chunks.x * chunks.z),
+                n / chunks.x % chunks.z,
+            );
+            let start = (at * CHUNK).as_ivec3() - RIM;
+            let first = water.origin + (start.as_vec3() + 0.5) * water.cell;
+            let samples = water.samples(start);
+            surfaces.extend(samples.map(|samples| build(samples, first, water.cell)));
+        }
+        surfaces
+    }
 
     /// Triangles have to face the way their normals point, or they would be invisible. The odd one
     /// may be folded over where thin streams meet.
-    fn check(water: &Water, chunks: &[usize]) -> usize {
+    fn check(surfaces: &[Surface]) -> usize {
         let (mut count, mut wrong) = (0, 0);
-        for &chunk in chunks {
-            let surface = build(water, chunk);
+        for surface in surfaces {
             let corners = surface.positions.chunks_exact(3);
             for (corners, normals) in corners.zip(surface.normals.chunks_exact(3)) {
                 let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(corners[k]));
@@ -304,23 +210,18 @@ mod tests {
 
     #[test]
     fn still_water_is_flat_and_flowing_water_has_no_wrong_sides() {
-        let (mut world, level) = from_glb(include_bytes!("../assets/scenes/scene4.glb"));
-        let mut water = Water::new(&level.water, &world).unwrap();
-        let chunks = water.take_dirty(usize::MAX);
-        check(&water, &chunks);
-        for chunk in chunks {
-            for [_, y, _] in build(&water, chunk).positions {
-                // The glass tower is a little lower than the skyscrapers.
-                assert!((y - 108.5).abs() < 1e-3 || (y - 103.5).abs() < 1e-3, "{y}");
-            }
+        let (mut world, level) = from_glb(include_bytes!("../assets/scenes/scene5.glb"));
+        let mut water = Flip::new(&level.water, &world, level.water_cell).unwrap();
+        let still = surfaces(&water);
+        assert!(check(&still) > 100);
+        for [_, y, _] in still.iter().flat_map(|surface| &surface.positions) {
+            // It is 17 m deep.
+            assert!((y - 17.0).abs() < 0.3, "{y}");
         }
 
-        shoot(&mut world, Vec3::new(45.0, 106.0, 100.0), Vec3::NEG_Z);
-        for _ in 0..90 {
-            let changed = std::mem::take(&mut world.changed);
-            water.step(&world, &changed);
-        }
-        let chunks = water.take_dirty(usize::MAX);
-        assert!(check(&water, &chunks) > 100);
+        let down = Vec3::new(1.0, -1.0, 0.0).normalize();
+        shoot(&mut world, Vec3::new(-15.0, 14.0, 0.0), down);
+        flow(&mut world, &mut water, 2.0);
+        assert!(check(&surfaces(&water)) > 100);
     }
 }

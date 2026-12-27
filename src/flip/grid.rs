@@ -59,7 +59,7 @@ impl Flip {
     /// Averages the speeds of the particles around each face.
     pub(super) fn to_grid(&mut self) {
         for (axis, faces) in self.faces.iter_mut().enumerate() {
-            for row in self.busy.iter() {
+            for row in self.busy.rows() {
                 faces[row].fill(Face::default());
             }
             for (&p, velocity) in self.positions.iter().zip(&self.velocities) {
@@ -68,7 +68,7 @@ impl Flip {
                     faces[i].weight += weight;
                 }
             }
-            for row in self.busy.iter() {
+            for row in self.busy.rows() {
                 for face in faces[row].iter_mut().filter(|face| face.weight > 0.0) {
                     face.speed /= face.weight;
                     face.before = face.speed;

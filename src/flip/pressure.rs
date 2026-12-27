@@ -34,7 +34,7 @@ impl Flip {
         self.stop_at_walls(steps);
 
         let mut wet: [Vec<Wet>; 2] = [Vec::new(), Vec::new()];
-        for i in self.busy.iter().flatten() {
+        for i in self.busy.cells() {
             if self.cells[i] != Cell::Water {
                 self.pressure[i] = 0.0;
                 continue;
@@ -120,7 +120,7 @@ impl Flip {
         self.pushes.clear();
         // The pressure is a change in speed, in cells per second, of the water in one cell.
         let unit = super::DENSITY * self.cell.powi(4);
-        for i in self.busy.iter().flatten() {
+        for i in self.busy.cells() {
             // A few drops that hit a wall don't weigh as much as a full cell.
             let pressure = self.pressure[i] * self.density[i].min(1.0) * unit;
             if pressure == 0.0 || !self.walls.is_near(i) {
@@ -155,7 +155,7 @@ impl Flip {
     /// Nothing flows through walls. Water next to one that moves goes along.
     fn stop_at_walls(&mut self, steps: [usize; 3]) {
         for (axis, faces) in self.faces.iter_mut().enumerate() {
-            for i in self.busy.iter().flatten() {
+            for i in self.busy.cells() {
                 if self.walls.opening(axis, i) == 0.0 {
                     faces[i].speed = self.walls.push(axis, i, i.saturating_sub(steps[axis]));
                 }

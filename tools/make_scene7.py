@@ -5,7 +5,7 @@ It needs only Python. On a phone, edit this file on github.com and commit it to 
 runs this script every time it is published.
 
 Everything here is much smaller than the buildings, so it gets finer grids: CELL_SIZE for what can be
-carved, and WATER_CELL_SIZE for the water, which is really simulated.
+carved, and WATER_CELL_SIZE for the water.
 """
 
 from pathlib import Path
@@ -57,7 +57,7 @@ for number, (x, z, width, height, look) in enumerate(STANDS):
     # Reaches past the rim, so that the tank is open at the top.
     box("inside-cuboid-sdf-sub", (inside, HEIGHT, inside), floor, "concrete")
     box("water", (inside, HEIGHT - WALL - WATER_GAP, inside), floor, "water",
-        simulated=True, cell_size=WATER_CELL_SIZE)
+        cell_size=WATER_CELL_SIZE)
 
 scene.camera("start", (0, 19, 37), (0, 6, 3))
 scene.save(OUTPUT)

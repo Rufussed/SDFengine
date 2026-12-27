@@ -55,16 +55,19 @@ def add_skyscraper(scene, looks, *, x=0, z=0, prefix="", storeys, storey_height,
     return top
 
 
-def add_tank(scene, looks, *, x=0, z=0, bottom, prefix="", diameter, height, wall, floor, gap):
-    """A round concrete tank without a lid, filled with water to `gap` below its rim."""
+def add_tank(scene, looks, *, x=0, z=0, bottom, prefix="", diameter, height, wall, floor, gap, water_cell):
+    """A round concrete tank without a lid, filled with water to `gap` below its rim, which
+    is simulated in cells of `water_cell`."""
     concrete = looks["concrete"]
 
-    def cylinder(name, width, low, high, look):
-        scene.cylinder(prefix + name, (width, high - low, width), (x, (low + high) / 2, z), look)
+    def cylinder(name, width, low, high, look, **properties):
+        size, centre = (width, high - low, width), (x, (low + high) / 2, z)
+        scene.cylinder(prefix + name, size, centre, look, **properties)
 
     rim = bottom + height
     cylinder("tank-cylinder-sdf", diameter, bottom, rim, concrete)
     # Reaches past the rim, so that the tank is open at the top.
     cylinder("tank-inside-cylinder-sdf-sub", diameter - 2 * wall, bottom + floor, rim + 1, concrete)
     # Water only fills the space that is left, so this may reach into the wall.
-    cylinder("tank-water", diameter - wall, bottom + floor, rim - gap, looks["water"])
+    cylinder("tank-water", diameter - wall, bottom + floor, rim - gap, looks["water"],
+        cell_size=water_cell)

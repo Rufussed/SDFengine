@@ -30,9 +30,7 @@ Add `sub` to the name of a cuboid or cylinder, such as `shaft-cuboid-sdf-sub`, t
 
 ## Water
 
-An object with `water` in its name is a space that is full of water when the scene starts. The mesh can be any convex shape. Water only fills what is left open, so let it reach a little into the walls around it. Put it in something, or it runs off at once. It moves in cells of 1 m, so walls on whole metres that are at least 1 m thick hold it best. `tools/make_scene4.py` makes tanks this way.
-
-To have it really simulated, give it the custom property `simulated` (see below). This suits small scenes: the water and everything carvable around it have to fit into 400,000 cells.
+An object with `water` in its name is a space that is full of water when the scene starts. The mesh can be any convex shape. Water only fills what is left open, so let it reach a little into the walls around it. Put it in something, or it runs off at once. It is simulated in cells of 1 m, or as the custom property `cell_size` says, and walls at least one cell thick hold it best. The water and everything carvable around it have to fit into 1.3 million cells, so big scenes need bigger cells. `tools/make_scene4.py` makes tanks this way.
 
 ## Other fluids
 
@@ -50,7 +48,7 @@ To have it really simulated, give it the custom property `simulated` (see below)
 - **To make your own**, start from the closest name and add `viscosity` or `density`. They replace the numbers in the table. Without a name, they start from water.
 - **One fluid per scene.** If objects ask for different ones, the first counts and the game says so. Objects that ask for none get the same fluid.
 
-**Not working yet:** the game reads and checks these three, but every fluid still flows, weighs and looks like water. It says so when a scene asks for another one. They are meant for simulated fluids, so set `simulated` too.
+**Not working yet:** the game reads and checks these three, but every fluid still flows, weighs and looks like water. It says so when a scene asks for another one.
 
 ## Custom properties
 
@@ -59,9 +57,8 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | Property | On | Type | Means |
 | --- | --- | --- | --- |
 | `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. 0.5 if left out. |
-| `cell_size` | simulated water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
+| `cell_size` | water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects that carry something | Float | How much a column can carry, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
-| `simulated` | water | Boolean | The water of the scene is a real simulation. |
 | `fluid` | water | String | What it is: `water`, `oil`, `honey` or `lava`. Water if left out. No effect yet. |
 | `viscosity` | water | Float | How many times thicker than water. That of the `fluid` if left out. No effect yet. |
 | `density` | water | Float | How many times heavier than water. That of the `fluid` if left out. No effect yet. |
@@ -71,7 +68,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Water** needs walls at least one of its cells thick, on whole cells. All the water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
-`tools/make_scene7.py` uses the first four.
+`tools/make_scene7.py` uses the first three.
 
 ## Where the player starts
 

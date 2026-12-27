@@ -286,13 +286,6 @@ impl Piece {
         removed
     }
 
-    /// Whether a point is inside solid material that water can't get through. Leaves out what is too
-    /// thin to see.
-    pub fn holds_water(&self, p: Vec3) -> bool {
-        let inside = p.cmpgt(self.min).all() && p.cmplt(self.min + self.size()).all();
-        inside && self.sample_grid(p) < -self.visible_depth()
-    }
-
     /// Whether nothing was ever cut from it.
     pub fn is_whole(&self) -> bool {
         self.grid.iter().all(|&d| d == -BAND)
