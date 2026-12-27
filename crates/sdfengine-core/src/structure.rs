@@ -55,8 +55,9 @@ const HOPELESS_WEIGHT: f32 = 20.0;
 /// Rubble under a building and glass that lands hard break into quarters, until they are down to this
 /// many cubic metres.
 const RUBBLE: f32 = 12.0;
-/// Bits this small are ground to dust under a building.
+/// Bits this small are ground to dust under a building, or to shards if they are panes of glass.
 const DUST: f32 = 4.0;
+const PANE_DUST: f32 = 2.0;
 /// How much of a column, or of a sheet of glass, goes at a time, in metres.
 const COLUMN_CRUSH_DEPTH: f32 = 6.0;
 const GLASS_CRUSH_DEPTH: f32 = 3.0;
@@ -463,11 +464,12 @@ impl World {
         owners
     }
 
-    /// Grinds away the ends of columns and the edges of glass that are being driven into something,
+    /// Grinds away the ends of columns that are being driven into something, bursts the edges of glass,
     /// and shears off floors that can't take what lands on them. Returns whether it did any of it.
     pub fn crush(&mut self, contacts: &[Contact]) -> bool {
-        // The body, the contact point, and the direction into the body in its own space.
-        let mut hits: Vec<(u32, Vec3, Vec3)> = Vec::new();
+        // The body, the contact point, the direction into the body in its own space, and where the middle
+        // of what it hit is.
+        let mut hits: Vec<(u32, Vec3, Vec3, Vec3)> = Vec::new();
         let mut sheared: Vec<u32> = Vec::new();
         let mut ground_up: Vec<u32> = Vec::new();
         let mut weights: HashMap<u32, f32> = HashMap::default();
@@ -486,11 +488,20 @@ impl World {
                 .flatten()
                 .filter_map(|i| weights.get(&self.bodies[i].cluster))
                 .fold(0.0, |a: f32, b| a.max(*b));
+            // Loose panes are too light to break the glass of a building. If they did, the ones that burst
+            // out of it would go on breaking it for as long as it lies on them.
+            let is_pane = |i: Option<usize>| {
+                i.map(|i| &self.bodies[i]).is_some_and(|b| {
+                    b.part == Some(Part::Cladding)
+                        && !b.anchored
+                        && glazing::withstands(weights.get(&b.cluster).copied().unwrap_or(0.0))
+                })
+            };
             let sides = [
-                (Some(contact.a), contact.normal),
-                (contact.b, -contact.normal),
+                (Some(contact.a), contact.b, contact.normal),
+                (contact.b, Some(contact.a), -contact.normal),
             ];
-            for (index, inwards) in sides {
+            for (index, other, inwards) in sides {
                 let Some(body) = index.map(|i| &self.bodies[i]) else {
                     continue;
                 };
@@ -517,7 +528,7 @@ impl World {
                     // Solid all through, so it tips over its broken edge instead of sinking in.
                     Some(Part::Column) if !body.is_concrete() => None,
                     Some(Part::Column) => Some((COLUMN_CRUSH_SPEED, true)),
-                    Some(Part::Cladding) if glazing::withstands(heaviest) => None,
+                    Some(Part::Cladding) if glazing::withstands(heaviest) || is_pane(other) => None,
                     Some(Part::Cladding) if hopeless => Some((0.0, false)),
                     Some(Part::Cladding) => Some((GLASS_CRUSH_SPEED, false)),
                     _ => None,
@@ -527,7 +538,7 @@ impl World {
                 let point = body.to_local(contact.point);
                 let known = hits
                     .iter()
-                    .any(|(id, p, _)| *id == body.id && p.distance(point) < CRUSH_REACH);
+                    .any(|(id, p, ..)| *id == body.id && p.distance(point) < CRUSH_REACH);
                 // Small debris can wait until there is time for it.
                 let sides = [Some(contact.a), contact.b].into_iter().flatten();
                 let urgent = sides
@@ -551,14 +562,19 @@ impl World {
                 if fits {
                     let mut along = Vec3::ZERO;
                     along[axis] = inwards[axis].signum();
-                    hits.push((body.id, contact.point, along));
+                    let hitter = other.map_or(contact.point, |i| self.bodies[i].position);
+                    hits.push((body.id, contact.point, along, hitter));
                 }
             }
         }
 
         let mut crushed = false;
         for id in ground_up {
-            let small = |b: &Body| b.id == id && b.piece.mass <= DUST;
+            let least = |b: &Body| match b.part {
+                Some(Part::Cladding) => PANE_DUST,
+                _ => DUST,
+            };
+            let small = |b: &Body| b.id == id && b.piece.mass <= least(b);
             if self.bodies.iter().any(small) {
                 self.grind(id);
                 crushed = true;
@@ -572,7 +588,7 @@ impl World {
                 crushed = true;
             }
         }
-        for (id, point, along) in hits {
+        for (id, point, along, hitter) in hits {
             let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
                 continue;
             };
@@ -587,6 +603,11 @@ impl World {
             };
             let half = Vec3::splat(CRUSH_REACH).min(body.piece.size());
             let half = Vec3::select(along.cmpeq(Vec3::ZERO), half, Vec3::splat(depth));
+            if body.part == Some(Part::Cladding) {
+                self.crack_cost += body.piece.grid.len() as f32;
+                crushed |= self.burst(id, &[(point, half)], hitter);
+                continue;
+            }
             self.effects.push(Effect::Slam {
                 tower: body.tower,
                 point: body.to_world(point),
@@ -746,9 +767,15 @@ impl World {
             let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
                 continue;
             };
-            let area = self.bodies[i].bounds();
+            let half = Vec3::new(CRUSH_REACH, COLUMN_CRUSH_DEPTH, CRUSH_REACH);
+            let body = &self.bodies[i];
+            if body.part == Some(Part::Cladding) {
+                let boxes: Vec<_> = points.iter().map(|&p| (body.to_local(p), half)).collect();
+                broke |= self.burst(id, &boxes, centre);
+                continue;
+            }
+            let area = body.bounds();
             broke |= self.carve(i, area, &mut Vec::new(), |body| {
-                let half = Vec3::new(CRUSH_REACH, COLUMN_CRUSH_DEPTH, CRUSH_REACH);
                 let mut removed = false;
                 for point in points {
                     let point = body.to_local(point);
@@ -844,11 +871,16 @@ impl World {
         let (lo, hi) = body.bounds();
         self.wake_near(lo, hi);
         self.pass_on_welds(id, &[]);
-        self.effects.push(Effect::Slam {
-            tower: body.tower,
-            point: body.to_world(body.piece.box_centre()),
-            normal: Vec3::Y,
-            speed: 25.0,
+        let (tower, point) = (body.tower, body.to_world(body.piece.box_centre()));
+        self.effects.push(if body.is_concrete() {
+            Effect::Slam {
+                tower,
+                point,
+                normal: Vec3::Y,
+                speed: 25.0,
+            }
+        } else {
+            glazing::shards(tower, point, Vec3::Y, body.piece.mass)
         });
     }
 

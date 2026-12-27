@@ -12,6 +12,7 @@ const CELLS: u32 = 8;
 const LEAST: f32 = 0.5;
 
 /// The solid in one part of a piece.
+#[derive(Clone)]
 pub struct Block {
     pub mass: f32,
     /// Its centre of mass, relative to that of the piece.
@@ -21,6 +22,7 @@ pub struct Block {
 }
 
 /// What joins two blocks: the thinnest cross-section between their middles.
+#[derive(Clone)]
 pub struct Joint {
     pub blocks: [usize; 2],
     /// The direction from the first to the second: 0, 1 or 2 for the x, y or z axis.
@@ -41,6 +43,7 @@ pub struct Patch {
     pub half: Vec3,
 }
 
+#[derive(Clone)]
 pub struct Blocks {
     pub blocks: Vec<Block>,
     pub joints: Vec<Joint>,

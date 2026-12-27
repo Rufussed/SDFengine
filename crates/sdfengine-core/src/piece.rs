@@ -304,6 +304,18 @@ impl Piece {
         })
     }
 
+    /// Subtracts everything that isn't in at least one of these boxes, which are upright in the piece's
+    /// own space and given by their centres and half sizes. The opposite of cutting them all out.
+    pub fn keep_boxes(&mut self, boxes: &[(Vec3, Vec3)]) {
+        self.carve_shape(EVERYWHERE, |p| {
+            let outside = boxes.iter().map(|&(centre, half_size)| {
+                let to_face = (p - centre).abs() - half_size;
+                to_face.max(Vec3::ZERO).length() + to_face.max_element().min(0.0)
+            });
+            -outside.fold(BAND, f32::min)
+        });
+    }
+
     /// Subtracts an upright cylinder, as wide as `half_size.x` is long. Otherwise as for
     /// [`Self::carve_box`].
     pub fn carve_round(&mut self, centre: Vec3, rotation: Quat, half_size: Vec3) -> bool {

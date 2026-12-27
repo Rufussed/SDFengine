@@ -3,13 +3,16 @@
 //! A sheet of glass touches a floor every few metres, so a piece cut out of it nearly always still
 //! touches one. That contact holds up the sheet, but it must not hold up a cut-out: once the cut
 //! goes all the way round, the piece drops away from the building.
+//!
+//! Glass that is squeezed, between a falling building and what is under it, bursts out of the wall as
+//! loose panes. They land beside the building instead of vanishing under it.
 
 use crate::{
-    physics::{Body, Effect, World},
+    physics::{Body, CRACK_PAUSE, Effect, World},
     piece::Piece,
     structure::Part,
 };
-use glam::Vec3;
+use glam::{Quat, Vec3};
 
 /// Smallest piece of glass that falls as a body of its own, in cubic metres. Walls are 1 m thick, so
 /// the usual limit would lose pieces that are nearly 3 m wide.
@@ -25,6 +28,25 @@ const LIGHT: f32 = 2.0 * MAX_CUT_OUT;
 const PEEL_SPEED: f32 = 4.0;
 /// ...and how fast its top tips outwards, in radians per second.
 const PEEL_SPIN: f32 = 0.25;
+
+/// Speed at which squeezed glass bursts out of the wall, at most and at least.
+const BURST_SPEED: (f32, f32) = (8.0, 3.0);
+/// Panes that burst out are broken up until they have at most this many cubic metres, as long as
+/// there aren't too many loose things already.
+const PANE: f32 = 60.0;
+/// How many panes one sheet can burst into at a time.
+const MAX_PANES: usize = 2;
+
+/// What it looks like when this many cubic metres of glass turn to shards.
+pub fn shards(tower: u32, point: Vec3, out: Vec3, volume: f32) -> Effect {
+    Effect::Glass {
+        tower,
+        point,
+        out,
+        radius: volume.sqrt() * 0.5,
+        speed: PEEL_SPEED,
+    }
+}
 
 /// Whether glass survives being touched by loose things, the heaviest of which has this mass.
 pub fn withstands(heaviest: f32) -> bool {
@@ -44,16 +66,113 @@ impl World {
             .split(MIN_GLASS.min(body.piece.least_volume()));
         for (centre, volume) in split.crumbs {
             if volume >= MIN_SHARDS {
-                self.effects.push(Effect::Glass {
-                    tower: body.tower,
-                    point: body.to_world(centre),
-                    out: self.away_from_building(body, centre).unwrap_or(Vec3::Y),
-                    radius: volume.sqrt() * 0.5,
-                    speed: PEEL_SPEED,
-                });
+                let out = self.away_from_building(body, centre).unwrap_or(Vec3::Y);
+                let point = body.to_world(centre);
+                self.effects.push(shards(body.tower, point, out, volume));
             }
         }
         split.chunks
+    }
+
+    /// Bursts part of a sheet of glass out of the wall, as loose panes that fly away from the building.
+    /// The part is what lies in any of the boxes, given by their centres and half sizes in the sheet's
+    /// own space. If `hitter`, the middle of what squeezes it, is outside the building, they only come
+    /// loose, or they would fly right into that. Returns whether there was any glass in the boxes.
+    pub fn burst(&mut self, id: u32, boxes: &[(Vec3, Vec3)], hitter: Vec3) -> bool {
+        let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
+            return false;
+        };
+        let sheet = &self.bodies[i];
+        let out = self.way_out(sheet);
+        let thickness = sheet.piece.size().min_element();
+        let blocked = (hitter - sheet.position).dot(out) > thickness;
+        let mut squeezed = sheet.clone();
+        let area = sheet.bounds();
+        let removed = self.carve(i, area, &mut Vec::new(), |sheet| {
+            // All of them have to be cut, so this can't stop at the first.
+            boxes.iter().fold(false, |removed, &(centre, half)| {
+                removed | sheet.piece.carve_box(centre, Quat::IDENTITY, half)
+            })
+        });
+        if !removed {
+            return false;
+        }
+
+        // Slightly smaller, so that what lies right on the edge doesn't end up in both.
+        let boxes: Vec<_> = boxes.iter().map(|&(at, half)| (at, half - 0.01)).collect();
+        squeezed.piece.keep_boxes(&boxes);
+        squeezed.anchored = false;
+        squeezed.founded = false;
+        squeezed.asleep = false;
+        squeezed.crack_pause = CRACK_PAUSE;
+        let mut panes = self.split_up(&squeezed);
+        self.break_into_panes(&mut panes);
+        for (n, pane) in panes.into_iter().enumerate() {
+            // It is a body of its own from now on, and no longer in between what squeezed it.
+            let mut body = squeezed.clone();
+            let id = self.next_id();
+            let vary = ((id as f32 + n as f32) * 0.618).fract();
+            let speed = BURST_SPEED.1 + (BURST_SPEED.0 - BURST_SPEED.1) * vary;
+            (body.id, body.cluster) = (id, id);
+            if !blocked {
+                body.position += out * thickness;
+                body.velocity += out * speed;
+                body.spin += Vec3::Y.cross(out) * (PEEL_SPIN * 4.0 * (vary - 0.3));
+            }
+            let (point, volume) = (body.to_world(pane.1), pane.0.mass);
+            self.effects.push(shards(body.tower, point, out, volume));
+            self.replace(body, vec![pane], &mut Vec::new());
+        }
+        true
+    }
+
+    /// Breaks the biggest pane in two, again and again, until they are all small enough or there are
+    /// too many. Each comes with its position, as for [`Piece::crack`].
+    fn break_into_panes(&self, panes: &mut Vec<(Piece, Vec3)>) {
+        let most = MAX_PANES.min(self.room_for_rubble());
+        while panes.len() < most {
+            let sizes = panes.iter().map(|(piece, _)| piece.mass).enumerate();
+            let Some((i, _)) = sizes
+                .filter(|&(_, mass)| mass > PANE)
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+            else {
+                break;
+            };
+            let (piece, at) = panes.swap_remove(i);
+            let size = piece.size();
+            let mut normal = Vec3::ZERO;
+            normal[size.max_position()] = 1.0;
+            // Neither straight nor quite in the middle.
+            let vary = (piece.mass * 0.618).fract() - 0.5;
+            let mut tilted = normal;
+            tilted[(0..3)
+                .find(|&n| normal[n] == 0.0 && n != size.min_position())
+                .unwrap()] = vary;
+            let middle = piece.box_centre() + normal * (vary * 0.3 * size.max_element());
+            let halves = piece.crack(middle, tilted.normalize()).into_iter();
+            panes.extend(halves.map(|(half, shift)| (half, at + shift)));
+        }
+    }
+
+    /// The way through a sheet of glass that leads away from the rest of the building, or upwards if it
+    /// lies flat.
+    fn way_out(&self, glass: &Body) -> Vec3 {
+        if let Some(out) = self.away_from_building(glass, Vec3::ZERO) {
+            return out;
+        }
+        let mut across = Vec3::ZERO;
+        across[glass.piece.size().min_position()] = 1.0;
+        let across = glass.rotation * across;
+        if across.y.abs() > 0.7 {
+            return across * across.y.signum();
+        }
+        // It has come off, so go by where the concrete is.
+        let concrete = self.bodies.iter().filter(|b| b.is_concrete());
+        let (mass, moment) = concrete.fold((0.0, Vec3::ZERO), |(mass, moment), b| {
+            (mass + b.piece.mass, moment + b.position * b.piece.mass)
+        });
+        let from_middle = glass.position - moment / f32::max(mass, 1e-3);
+        across * across.dot(from_middle).signum()
     }
 
     /// The way out of the building through a sheet of glass, at a point relative to its centre of
@@ -225,6 +344,34 @@ mod tests {
         println!("{whole} m3 became {left:.0?}");
         assert!(left.len() > 3);
         assert!(left.iter().sum::<f32>() > 0.85 * whole);
+    }
+
+    #[test]
+    fn squeezed_glass_bursts_out_instead_of_vanishing() {
+        let mut world = skyscraper();
+        // Through the core and on, so that the top comes down on its stump.
+        for x in -10..=10 {
+            let from = Vec3::new(x as f32 * 5.0, 60.0, 200.0);
+            let mut shot = world.launch(from, Vec3::NEG_Z, 3.0, 1000.0);
+            while !shot.finished() {
+                world.advance_shot(&mut shot, 5.0);
+            }
+        }
+        let glass = |world: &World| -> f32 {
+            let sheets = world
+                .bodies
+                .iter()
+                .filter(|b| b.part == Some(Part::Cladding));
+            sheets.map(|b| b.piece.mass).sum()
+        };
+        let before = glass(&world);
+        run(&mut world, 15.0);
+        let after = glass(&world);
+        println!(
+            "{before} m3 of glass became {after}, in {} bodies",
+            world.bodies.len()
+        );
+        assert!(after > 0.98 * before && after < 1.001 * before);
     }
 
     #[test]

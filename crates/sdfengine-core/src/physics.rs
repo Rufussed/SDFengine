@@ -75,6 +75,7 @@ const RECHECK: f32 = 0.3;
 const STALL_SPEED: f32 = 1.2;
 const STALL_DELAY: f32 = 0.9;
 
+#[derive(Clone)]
 pub struct Body {
     pub id: u32,
     /// Bumped whenever the shape changes, so the renderer knows to upload it again.
@@ -563,9 +564,14 @@ impl World {
     }
 
     fn add(&mut self, mut body: Body) -> u32 {
-        body.id = self.next_id;
-        self.next_id += 1;
+        body.id = self.next_id();
         self.bodies.push(body);
+        self.next_id - 1
+    }
+
+    /// An id for a new body.
+    pub fn next_id(&mut self) -> u32 {
+        self.next_id += 1;
         self.next_id - 1
     }
 
