@@ -16,7 +16,7 @@ use bevy::{
 };
 use sdfengine_core::{
     flip::Flip,
-    level::{BoxShape, Cut, Finish, Level, Visual},
+    level::{BoxShape, Cut, Finish, Inside, Level, Visual},
     physics::World as Physics,
     water_simple::Water,
 };
@@ -247,8 +247,12 @@ fn build_level(mut level: Level) -> (Physics, SceneLook) {
         });
         let tint = coded_color(carvable.color, carvable.finish);
         look.tints.push(carvable.visible.then_some(tint));
-        look.insides.push(carvable.inside.map(|inside| {
-            // There is no mirror on the inside.
+        // Glass is glass all the way through, unless something else is asked for.
+        let glass_in_glass =
+            |inside: &Inside| (carvable.finish, inside.finish) == (Finish::Glass, Finish::Glass);
+        let inside = carvable.inside.filter(|inside| !glass_in_glass(inside));
+        look.insides.push(inside.map(|inside| {
+            // Other things have no mirror on the inside.
             let finish = match inside.finish {
                 Finish::Glass => Finish::Plain,
                 other => other,

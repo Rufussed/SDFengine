@@ -24,8 +24,17 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 - **To move or turn it**, use the arrows at its foot, called `skyscraper`. Everything else is parented to them.
 - **Sizes** are rounded to half metres, which is the size of the game's cells, and the height to whole storeys. The glass is added outside the width and depth.
 - **Core** is a share of the width and depth, but never less than its walls and a shaft of 2 m.
+- **Materials** are the game's concrete and glass, for the outside and as Inside Material. See [below](#materials).
 - **Ground and Camera** adds ground if there is none under the tower, and a camera if the scene has none. A camera inside the tower is moved outside, because the player starts there.
 - **From a script:** `bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80)`. Move the 3D cursor first to choose the place.
+
+## Materials
+
+`materials.py` makes concrete, glass and stone that look nearly the same in Blender as in the game: joints and stains in concrete, framed panes you can see through, and worn edges on stone. Each has a second material for the inside, such as `concrete inside`. A tower comes with them.
+
+- **To see them**, switch the 3D view to Material Preview, the third of the four round buttons at the top right. Solid view has no patterns, but its glass is see-through.
+- **To change a colour**, open the material's Base Color and set the Color in it. That is all the game takes from a material besides its name. It draws the patterns itself, so changes to other nodes only show in Blender.
+- **Inside Material doesn't show in Blender**, because nothing is broken there yet.
 
 ## Settings
 

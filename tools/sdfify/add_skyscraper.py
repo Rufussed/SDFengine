@@ -4,14 +4,9 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty
 from mathutils import Matrix, Vector
 
-from . import holes, names, settings, skyscraper
+from . import holes, materials, names, settings, skyscraper
 
-# Base Color and roughness, as in tools/building.py.
-LOOKS = {
-    "concrete": ((0.42, 0.41, 0.39), 0.9),
-    "glass": ((0.42, 0.66, 0.80), 0.1),
-    "ground": ((0.214, 0.274, 0.196), 1.0),
-}
+GROUND_COLOR = (0.214, 0.274, 0.196)
 GROUND_SIZE = (4000.0, 4000.0, 2.0)
 
 
@@ -21,18 +16,15 @@ def z_up(vector):
     return Vector((x, -z, y))
 
 
-def look(name):
-    """The material of this name. One that is there already stays as it is."""
-    found = bpy.data.materials.get(name)
-    if found:
-        return found
-    made = bpy.data.materials.new(name)
-    color, roughness = LOOKS[name]
-    made.diffuse_color = (*color, 1.0)
-    shader = next(node for node in made.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
-    shader.inputs["Base Color"].default_value = (*color, 1.0)
-    shader.inputs["Roughness"].default_value = roughness
-    return made
+def ground_material():
+    found = bpy.data.materials.get("ground")
+    if not found:
+        found = bpy.data.materials.new("ground")
+        found.diffuse_color = (*GROUND_COLOR, 1.0)
+        shader = materials.shader_of(found)
+        shader.inputs["Base Color"].default_value = found.diffuse_color
+        shader.inputs["Roughness"].default_value = 1.0
+    return found
 
 
 def box_mesh(name, size, material):
@@ -58,15 +50,18 @@ def build(plan, collection, place):
     for part in skyscraper.parts(**plan):
         size = tuple(abs(side) for side in z_up(part.size))
         if (size, part.look) not in meshes:
-            meshes[size, part.look] = box_mesh(part.name.split("-")[0], size, look(part.look))
+            meshes[size, part.look] = box_mesh(part.name.split("-")[0], size, materials.get(part.look))
         thing = bpy.data.objects.new(f"skyscraper-{part.name}", meshes[size, part.look])
         thing.location = z_up(part.middle)
         thing.parent = foot
         collection.objects.link(thing)
-        if names.use(thing.name) == "hole":
+        hole = names.use(thing.name) == "hole"
+        if hole:
             thing.display_type = "WIRE"
+        # A hole has nothing inside.
+        inside = None if hole else materials.get(part.look, inside=True)
         # These are plain boxes, which the game draws exactly, so there is no need for the preview.
-        settings.add_modifier(thing, part.cell_size or skyscraper.CELL, preview=False)
+        settings.add_modifier(thing, part.cell_size or skyscraper.CELL, preview=False, inside=inside)
         settings.write(thing)
     holes.sync()
     return foot
@@ -87,7 +82,7 @@ def has_ground(scene, place):
 
 
 def add_ground(scene, place):
-    thing = bpy.data.objects.new("ground-colvis", box_mesh("ground", GROUND_SIZE, look("ground")))
+    thing = bpy.data.objects.new("ground-colvis", box_mesh("ground", GROUND_SIZE, ground_material()))
     thing.location = place.translation - Vector((0, 0, GROUND_SIZE[2] / 2))
     scene.collection.objects.link(thing)
 

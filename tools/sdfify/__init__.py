@@ -4,6 +4,7 @@
 - settings.py: copies the modifier's settings into the custom properties that the game reads
 - holes.py: objects that are cut out of others, or set into them
 - names.py: the endings that the game looks for in the names of objects
+- materials.py: concrete, glass and stone that look as in the game
 - checks.py: finds gaps, thin parts and grids that are too big
 - skyscraper.py: works out the parts of a skyscraper, without needing Blender
 - add_skyscraper.py: the button that adds one to the scene
@@ -16,7 +17,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 2, 0),
+    "version": (1, 3, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -28,6 +29,8 @@ import bpy
 from bpy.app.handlers import persistent
 
 from . import add_skyscraper, panel, settings
+# Blender's glTF exporter looks for this here.
+from .materials import glTF2ExportUserExtension  # noqa: F401
 
 # Modifiers that were hidden for an export.
 _hidden = []
