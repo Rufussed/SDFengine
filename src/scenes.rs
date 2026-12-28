@@ -17,6 +17,7 @@ use bevy::{
     prelude::*,
 };
 use sdfengine_core::{
+    fade::FadeRule,
     flip::Flip,
     level::{BoxShape, Cut, Finish, Level, Visual},
     physics::World as Physics,
@@ -31,19 +32,51 @@ enum Scene {
     Glb(&'static [u8]),
 }
 
+/// In the castles, debris fades if it is less than half a block of 4 x 2 x 2 m, which is 16 cubic metres.
+const CASTLES: FadeRule = FadeRule::under(8.0);
+/// Whatever falls off a skyscraper is bigger. This still leaves the biggest lumps of rubble.
+const SKYSCRAPERS: FadeRule = FadeRule::under(12.0);
+
 /// The Next button goes through these in order, and then starts again. The number keys go straight
-/// to one: 1 is the first.
-const SCENES: [Scene; 10] = [
-    Scene::Towers,
-    Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene6.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene8.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene9.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene10.glb")),
+/// to one: 1 is the first. Each comes with its fade rule, which counts if its file has none of its own.
+const SCENES: [(Scene, FadeRule); 10] = [
+    (Scene::Towers, SKYSCRAPERS),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
+        FadeRule::USUAL,
+    ),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
+        SKYSCRAPERS,
+    ),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
+        SKYSCRAPERS,
+    ),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
+        FadeRule::USUAL,
+    ),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene6.glb")),
+        FadeRule::USUAL,
+    ),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
+        CASTLES,
+    ),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene8.glb")),
+        FadeRule::USUAL,
+    ),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene9.glb")),
+        CASTLES,
+    ),
+    (
+        Scene::Glb(include_bytes!("../assets/scenes/scene10.glb")),
+        FadeRule::USUAL,
+    ),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -175,7 +208,9 @@ fn change_scene(
 
     let mut problems = Vec::new();
     *flood = Flood::default();
-    (simulation.0, *look) = match SCENES[next] {
+    let (scene, fade_rule) = &SCENES[next];
+    let mut fade_rule = *fade_rule;
+    (simulation.0, *look) = match scene {
         Scene::Towers => {
             commands.spawn((
                 Mesh3d(meshes.add(Plane3d::default().mesh().size(20000.0, 20000.0))),
@@ -196,6 +231,7 @@ fn change_scene(
                 empty.problems.push(problem);
                 empty
             });
+            fade_rule = level.fade_rule.unwrap_or(fade_rule);
             let mut pictures = Pictures::of(&mut level);
             if level.visuals.iter().any(|visual| mirrors(&visual.surface)) {
                 commands.entity(camera).insert(shine.light());
@@ -235,6 +271,8 @@ fn change_scene(
             (physics, look)
         }
     };
+    // What the page's address says counts for more than either.
+    simulation.0.fade_rule = controls::fade_rule().unwrap_or(fade_rule);
     controls::show_problems(&problems.join("\n"));
 }
 

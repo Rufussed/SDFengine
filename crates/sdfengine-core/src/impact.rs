@@ -4,7 +4,7 @@
 //! the shot: two planes that cross on it, and a ring around it. Where the object is thinner than the
 //! pattern is deep, the ring is knocked out in up to four wedges, which take on the stone's momentum.
 //! Anything thicker only gets cracks at first. The next hit on the same spot breaks those bits out, which
-//! leaves a crater.
+//! leaves a crater. Scoops of the icecreamLobber always break; that is in `scoops.rs`.
 
 use crate::{
     masonry::Strike,
@@ -21,7 +21,7 @@ pub const REACH: f32 = 5.0;
 /// Radius of the ring, in metres.
 pub const RING: f32 = 4.0;
 /// The angle between the two planes is at least this, in radians.
-const LEAST_ANGLE: f32 = 0.2 * PI;
+pub(crate) const LEAST_ANGLE: f32 = 0.2 * PI;
 /// Hits slower than this don't break anything.
 const LEAST_SPEED: f32 = 10.0;
 /// Nor do they break anything smaller than this, in units of the smallest piece there can be.
@@ -56,9 +56,12 @@ impl World {
         };
         let body = &self.bodies[i];
         let least = LEAST_PIECES * body.piece.least_volume() * body.piece.density;
-        let is_soft = body.is_scoop() || body.is_stone() || body.unbreakable;
-        if strike.speed < LEAST_SPEED || is_soft || body.crack_pause > 0.0 {
+        let is_hard = body.is_stone() || body.unbreakable;
+        if strike.speed < LEAST_SPEED || is_hard || body.crack_pause > 0.0 {
             return 0.0;
+        }
+        if body.is_scoop() {
+            return self.smash_scoop(i, strike);
         }
         if body.piece.mass < least {
             return self.knock_over(i, strike);
@@ -208,7 +211,7 @@ impl World {
 }
 
 /// A number from 0 to 1 that is different for every hit, but the same whenever that is repeated.
-fn random(id: u32, n: u32) -> f32 {
+pub(crate) fn random(id: u32, n: u32) -> f32 {
     let mut h = id.wrapping_mul(0x9E37_79B1) ^ n.wrapping_mul(0x85EB_CA77) ^ 0x1656_67b1;
     h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
     h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);

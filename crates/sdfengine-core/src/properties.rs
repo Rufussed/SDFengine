@@ -3,6 +3,7 @@
 
 use crate::{
     bonds::{Bonds, SIDES},
+    fade::FadeRule,
     fluid::Fluid,
     hinges::{Hanging, Side},
     level::Inside,
@@ -18,6 +19,9 @@ const TEXTURE_SIZES: std::ops::RangeInclusive<f64> = 0.01..=1000.0;
 const FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=5.0;
 /// Cells can't be smaller or bigger than this, in metres.
 const CELL_SIZES: std::ops::RangeInclusive<f64> = 0.01..=2.0;
+/// Limits for debris that fades, in cubic metres, and how long that can take, in seconds.
+const FADE_VOLUMES: std::ops::RangeInclusive<f64> = 0.0..=1e6;
+const FADE_SECONDS: std::ops::RangeInclusive<f64> = 0.1..=3600.0;
 const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
@@ -104,6 +108,31 @@ impl Properties {
     }
 }
 
+/// Reads the properties of the scene itself: `fade_volume`, below which debris fades, and `fade_seconds`,
+/// how long that takes. `None` if neither is there. See `fade.rs`.
+pub fn read_fade(extras: &gltf::json::Extras) -> Result<Option<FadeRule>, String> {
+    let Some(raw) = extras else {
+        return Ok(None);
+    };
+    let all: Value = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+    let [volume, seconds] = ["fade_volume", "fade_seconds"].map(|key| all.get(key));
+    if volume.or(seconds).is_none() {
+        return Ok(None);
+    }
+    let mut rule = FadeRule::USUAL;
+    if let Some(volume) = volume {
+        let volume = volume.as_f64().filter(|v| FADE_VOLUMES.contains(v));
+        let volume = volume.ok_or("needs a fade_volume between 0 and 1000000 cubic metres")?;
+        rule = FadeRule::under(volume as f32);
+    }
+    if let Some(seconds) = seconds {
+        let seconds = seconds.as_f64().filter(|s| FADE_SECONDS.contains(s));
+        let seconds = seconds.ok_or("needs a fade_seconds between 0.1 and 3600")?;
+        rule.seconds = seconds as f32;
+    }
+    Ok(Some(rule))
+}
+
 /// The name of a material says what kind it is, as for the outside. The colour is linear.
 fn read_inside(all: &Value) -> Result<Option<Inside>, String> {
     let [name, color] = ["inside_material", "inside_color"].map(|key| all.get(key));
@@ -174,6 +203,23 @@ fn read_fluid(all: &Value) -> Result<Option<Fluid>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scene_can_have_its_own_fade_rule() {
+        let read = |text: &str| {
+            let raw = serde_json::value::RawValue::from_string(text.into()).unwrap();
+            read_fade(&Some(raw))
+        };
+        assert_eq!(read(r#"{"something": 1}"#), Ok(None));
+        let rule = read(r#"{"fade_volume": 8, "fade_seconds": 3.5}"#).unwrap();
+        let expected = FadeRule {
+            seconds: 3.5,
+            ..FadeRule::under(8.0)
+        };
+        assert_eq!(rule, Some(expected));
+        assert!(read(r#"{"fade_volume": -1}"#).is_err());
+        assert!(read(r#"{"fade_seconds": "fast"}"#).is_err());
+    }
 
     fn read(text: &str) -> Result<Properties, String> {
         let raw = serde_json::value::RawValue::from_string(text.into()).unwrap();

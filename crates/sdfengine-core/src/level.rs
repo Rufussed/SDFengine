@@ -3,12 +3,13 @@
 
 use crate::{
     bonds::Bonds,
+    fade::FadeRule,
     fluid::Fluid,
     hinges::Hanging,
     mesh::{self, Copies},
     names::{Role, Shape, role},
     piece::{CELL, Piece},
-    properties::Properties,
+    properties::{Properties, read_fade},
     solid::Solid,
     substance::Substance,
     surface::{self, Surface},
@@ -51,6 +52,8 @@ pub struct Level {
     pub problems: Vec<String>,
     /// Where the player starts, and the direction they look in, if the level has a camera.
     pub start: Option<(Vec3, Vec3)>,
+    /// Which debris fades, if the scene says so.
+    pub fade_rule: Option<FadeRule>,
 }
 
 impl Default for Level {
@@ -68,6 +71,7 @@ impl Default for Level {
             materials: Vec::new(),
             problems: Vec::new(),
             start: None,
+            fade_rule: None,
         }
     }
 }
@@ -219,6 +223,10 @@ impl Level {
             materials: document.materials().map(named).collect(),
             ..Default::default()
         };
+        level.fade_rule = read_fade(scene.extras()).unwrap_or_else(|problem| {
+            level.report("The scene", &problem);
+            None
+        });
         let mut copies = Copies::default();
         for node in scene.nodes() {
             level.add_node(&node, Mat4::IDENTITY, &blob, &mut copies);

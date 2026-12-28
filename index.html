@@ -64,8 +64,10 @@
       // An address that ends in ?scene=7 opens the seventh scene.
       const address = new URLSearchParams(location.search);
       rust.go_to_scene(Number(address.get("scene")) || 0);
-      // One with ?fade=2,4,6 makes debris of up to 2 x 2 x 4 m fade, in 6 seconds. See fade.rs.
+      // One with ?fade=8,6 makes debris under 8 cubic metres fade, in 6 seconds, and one with ?fade=2,4,6
+      // debris under 2 x 2 x 4 m. See fade.rs.
       const fade = (address.get("fade") ?? "").split(",").map(Number);
+      if (fade.length === 2) rust.set_fade_volume(...fade);
       if (fade.length === 3) rust.set_fade_rule(...fade);
       document.getElementById("pad").hidden = false;
       document.getElementById("actions").hidden = false;

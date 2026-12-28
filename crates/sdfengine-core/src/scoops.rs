@@ -3,23 +3,24 @@
 //! While it flies, a scoop is only a point with a speed. Once enough of it is inside something it
 //! becomes a body like any other, a carvable sphere, which is welded to whatever it went into. From
 //! then on it moves along with that, and falls when what it hangs on is gone. Scoops hold on to
-//! each other too, so they pile up. Drawing and firing them is up to `lobber.rs`.
+//! each other too, so they pile up. They are made of white stone: a hard hit breaks them into a few pieces
+//! of ordinary rubble. Drawing and firing them is up to `lobber.rs`.
 
 use crate::collections::HashMap;
 use crate::{
-    physics::{Body, Contact, Effect, World},
-    piece::Piece,
+    impact::{LEAST_ANGLE, random},
+    masonry::Strike,
+    physics::{BOUNCE, Body, CRACK_PAUSE, CRACK_SPEED, Contact, Effect, World},
+    piece::{EVERYWHERE, Piece},
     structure::{Part, Weld},
     substance::Substance,
 };
 use glam::{Quat, Vec3};
-use std::sync::OnceLock;
+use std::{f32::consts::PI, sync::OnceLock};
 
 pub const RADIUS: f32 = 1.0;
-/// In kilograms.
-const WEIGHT: f32 = 200.0;
-/// The unit of mass is a cubic metre of concrete, which weighs this many kilograms.
-const CONCRETE: f32 = 2400.0;
+/// As heavy as the blocks of a wall, where 1 is concrete. It doesn't change how scoops fly.
+const DENSITY: f32 = 1.0;
 /// How far above the camera a scoop gets when it is aimed up at 45 degrees, in metres.
 const PEAK: f32 = 50.0;
 const GRAVITY: f32 = 9.81;
@@ -35,9 +36,11 @@ const CELL: f32 = 0.25;
 const MARGIN: f32 = 0.25;
 /// When there are more scoops than this, the oldest one disappears, to keep phones fast.
 const MAX_SCOOPS: usize = 300;
-/// Whatever is at least this heavy squashes a scoop that it falls on, faster than this.
+/// Whatever is at least this heavy breaks a scoop that it falls on, faster than this.
 const SQUASHING_MASS: f32 = 2.0;
 const SQUASHING_SPEED: f32 = 1.0;
+/// How fast the bits of a broken scoop fly apart, in metres per second.
+const BURST: f32 = 4.0;
 /// Scoops that fell into nothing are gone below this height.
 const ABYSS: f32 = -300.0;
 /// The tower number of all scoops, which decides their colour.
@@ -84,9 +87,9 @@ pub(crate) fn fall(position: &mut Vec3, velocity: &mut Vec3, dt: f32) {
 pub fn template() -> &'static Piece {
     static TEMPLATE: OnceLock<Piece> = OnceLock::new();
     TEMPLATE.get_or_init(|| {
-        let density = WEIGHT / CONCRETE / (std::f32::consts::PI * 4.0 / 3.0 * RADIUS.powi(3));
-        let mut piece = Piece::ball(RADIUS, MARGIN, CELL, density);
-        piece.substance = Substance::IceCream;
+        let mut piece = Piece::ball(RADIUS, MARGIN, CELL, DENSITY);
+        // White, but in every other way the same stone as a wall.
+        piece.substance = Substance::Concrete;
         piece
     })
 }
@@ -315,14 +318,103 @@ impl World {
         }
     }
 
-    /// Squashes scoops between something heavy and whatever that is falling on, or they would prop it
-    /// up. `contacts` are those that involve scoops. Returns whether there were any.
-    pub fn squash(&mut self, contacts: &[Contact]) -> bool {
+    /// Breaks a scoop that is hit by a trebuchet stone. Returns how much momentum that took.
+    pub(crate) fn smash_scoop(&mut self, index: usize, strike: &Strike) -> f32 {
+        let scoop = &self.bodies[index];
+        let mass = scoop.piece.mass;
+        let is_held = scoop.anchored || scoop.cluster != scoop.id;
+        let (passed, velocity) = if is_held {
+            // It takes the whole blow for what it is stuck to. The stone bounces off and the bits jump
+            // out behind it. If it went on, it would ram them into the wall, which breaks a lot more than
+            // the stone does without a scoop in its way.
+            let passed = strike.mass * strike.speed * (1.0 + BOUNCE);
+            (passed, strike.dir * -0.5 * BURST)
+        } else {
+            let passed = strike.mass * strike.speed * mass / (mass + strike.mass);
+            (passed, scoop.velocity + strike.dir * passed / mass)
+        };
+        self.shatter(index, strike.point, strike.dir, velocity);
+        passed
+    }
+
+    /// Breaks a scoop as stone breaks: along two planes that cross on a line through it. The bits are
+    /// ordinary rubble, which doesn't stick to anything any more. They fly apart on top of `velocity`.
+    fn shatter(&mut self, index: usize, point: Vec3, dir: Vec3, velocity: Vec3) {
+        let mut old = self.bodies.swap_remove(index);
+        let id = old.id;
+        // What was stuck to it has to find a new hold, or fall.
+        self.pass_on_welds(id, &[]);
+
+        let roll = random(id, old.version) * PI;
+        let between = LEAST_ANGLE + random(id, old.version + 1000) * (PI - 2.0 * LEAST_ANGLE);
+        let (u, v) = dir.any_orthonormal_pair();
+        let normals = [roll, roll + between].map(|a| u * a.cos() + v * a.sin());
+        self.effects.push(Effect::Crack {
+            tower: old.tower,
+            point,
+            normal: normals[0],
+            reach: RADIUS * 0.5,
+        });
+        // A grazing hit would only chip off dust, so the line runs closer to the middle.
+        let back = old.rotation.inverse();
+        let (at, grain) = (old.to_local(point) * 0.3, back * dir);
+        let mut whole = old.piece.clone();
+        whole.carve_shape(EVERYWHERE, self.surroundings(&old));
+        let mut chunks = vec![(whole, Vec3::ZERO)];
+        for normal in normals {
+            let halve = |(piece, com): (Piece, Vec3)| {
+                let halves = piece.crack_along(at - com, back * normal, grain);
+                let halves = halves.into_iter();
+                halves.map(move |(half, shift)| (half, com + shift))
+            };
+            chunks = chunks.into_iter().flat_map(halve).collect();
+        }
+        if chunks.is_empty() {
+            // Too small to break, so it only comes loose.
+            chunks.push((old.piece.clone(), Vec3::ZERO));
+        }
+
+        old.part = None;
+        old.cluster = id;
+        old.anchored = false;
+        old.founded = false;
+        old.velocity = velocity;
+        old.spin = Vec3::ZERO;
+        old.crack_pause = CRACK_PAUSE;
+        let middle = old.position;
+        let mut bits = vec![id];
+        self.replace(old, chunks, &mut bits);
+        for bit in self.bodies.iter_mut().filter(|b| bits.contains(&b.id)) {
+            let aside = (bit.position - middle).reject_from_normalized(dir);
+            bit.velocity += aside.normalize_or_zero() * BURST;
+        }
+    }
+
+    /// The distance to everything that a scoop is stuck in, for points in its own space. What was
+    /// inside that is crushed when the scoop breaks, or the bits would stay wedged in there.
+    fn surroundings(&self, scoop: &Body) -> impl Fn(Vec3) -> f32 {
+        const GAP: f32 = 0.02;
+        let near = |b: &&Body| b.piece.distance(b.to_local(scoop.position)) < 2.0 * RADIUS;
+        let near: Vec<&Body> = self.bodies.iter().filter(near).collect();
+        let ground = if self.ground { 0.0 } else { f32::NEG_INFINITY };
+        move |p| {
+            let p = scoop.to_world(p);
+            let bodies = near.iter().map(|b| b.piece.distance(b.to_local(p)));
+            let solids = self.solids.iter().map(|s| s.surface(p).0);
+            bodies.chain(solids).fold(p.y - ground, f32::min) - GAP
+        }
+    }
+
+    /// Breaks scoops that fall as hard as would crack stone, and those between something heavy and
+    /// whatever that is falling on, or they would prop it up. `contacts` are those that involve scoops.
+    /// Returns whether there were any. Stones are left to `impact.rs`.
+    pub fn break_scoops(&mut self, contacts: &[Contact]) -> bool {
         if contacts.is_empty() {
             return false;
         }
+        // Scoops don't weigh on each other, or a pile would crush itself.
         let mut masses: HashMap<u32, f32> = HashMap::default();
-        for body in self.bodies.iter().filter(|b| !b.asleep) {
+        for body in self.bodies.iter().filter(|b| !b.asleep && !b.is_scoop()) {
             *masses.entry(body.cluster).or_default() += body.piece.mass;
         }
         // Whether a body is pressing in this direction with enough weight behind it.
@@ -330,31 +422,45 @@ impl World {
             let mass = masses.get(&body.cluster).copied().unwrap_or(0.0);
             mass > SQUASHING_MASS && body.velocity_at(point).dot(dir) > SQUASHING_SPEED
         };
-        let mut squashed: Vec<u32> = Vec::new();
+        // Each with the hardest hit on it, and how hard that was.
+        let mut broken: Vec<(u32, Vec3, Vec3, f32)> = Vec::new();
         for contact in contacts {
             let a = &self.bodies[contact.a];
             let b = contact.b.map(|b| &self.bodies[b]);
+            if a.is_stone() || b.is_some_and(Body::is_stone) {
+                continue;
+            }
+            let speed = self.closing_speed(contact);
             let pressed = presses(a, -contact.normal, contact.point)
                 || b.is_some_and(|b| presses(b, contact.normal, contact.point));
-            if pressed && self.closing_speed(contact) > SQUASHING_SPEED {
-                let scoops = [Some(a), b].into_iter().flatten().filter(|b| b.is_scoop());
-                squashed.extend(scoops.map(|b| b.id));
+            if speed < CRACK_SPEED && !(pressed && speed > SQUASHING_SPEED) {
+                continue;
+            }
+            for scoop in [Some(a), b].into_iter().flatten().filter(|b| b.is_scoop()) {
+                match broken.iter_mut().find(|(id, ..)| *id == scoop.id) {
+                    Some(known) if known.3 >= speed => {}
+                    Some(known) => *known = (scoop.id, contact.point, contact.normal, speed),
+                    None => broken.push((scoop.id, contact.point, contact.normal, speed)),
+                }
             }
         }
-        squashed.sort_unstable();
-        squashed.dedup();
-        for &id in &squashed {
-            if let Some(body) = self.bodies.iter().find(|b| b.id == id) {
-                self.effects.push(Effect::Chip {
-                    tower: Some(TOWER),
-                    point: body.position,
-                    out: Vec3::Y,
-                    glass: true,
+        for &(id, point, normal, _) in &broken {
+            if self.too_much_rubble() {
+                // Only dust, to keep phones fast.
+                self.effects.push(Effect::Crack {
+                    tower: TOWER,
+                    point,
+                    normal,
+                    reach: RADIUS * 0.5,
                 });
+                self.remove(id);
+            } else if let Some(i) = self.bodies.iter().position(|b| b.id == id) {
+                // It keeps going, except in the direction of the hit.
+                let velocity = self.bodies[i].velocity.reject_from_normalized(normal);
+                self.shatter(i, point, normal, velocity);
             }
-            self.remove(id);
         }
-        !squashed.is_empty()
+        !broken.is_empty()
     }
 }
 
@@ -364,6 +470,7 @@ mod tests {
     use crate::{
         solid::{Solid, tests::box_triangles},
         structure::tests::{run, shoot, skyscraper},
+        trebuchet::Stone,
     };
 
     const DT: f32 = 1.0 / 60.0;
@@ -392,9 +499,10 @@ mod tests {
     }
 
     #[test]
-    fn a_scoop_is_a_round_ball_of_200_kg() {
+    fn a_scoop_is_a_round_ball_that_weighs_as_much_as_stone() {
         let piece = template();
-        assert!((piece.mass * CONCRETE / WEIGHT - 1.0).abs() < 0.05);
+        let volume = PI * 4.0 / 3.0 * RADIUS.powi(3);
+        assert!((piece.mass / volume - 1.0).abs() < 0.05);
         let dir = Vec3::new(0.3, -0.7, 0.5).normalize();
         assert!((piece.distance(dir * 1.0)).abs() < 0.03);
     }
@@ -469,9 +577,12 @@ mod tests {
             .fold(0.0, f32::max);
         shoot(&mut world, Vec3::new(40.0, y, 5.0), Vec3::NEG_X);
         run(&mut world, 6.0);
-        for scoop in scoops(&world) {
-            assert!(scoop.position.y < 5.0, "still up at {}", scoop.position);
-            assert!(scoop.position.y > -1.1, "sank to {}", scoop.position);
+        // Some break when they land.
+        let fallen: Vec<&Body> = scoops(&world).into_iter().chain(bits(&world)).collect();
+        assert!(!fallen.is_empty());
+        for body in fallen {
+            assert!(body.position.y < 5.0, "still up at {}", body.position);
+            assert!(body.position.y > -1.1, "sank to {}", body.position);
         }
     }
 
@@ -518,6 +629,75 @@ mod tests {
         lob(&mut world, Vec3::new(0.0, 30.0, 20.0), Vec3::NEG_Z);
         run(&mut world, 1.0);
         assert!(scoops(&world)[0].anchored && scoops(&world)[0].position.y > 25.0);
+    }
+
+    /// What is left of broken scoops.
+    fn bits(world: &World) -> Vec<&Body> {
+        let is_bit = |b: &&Body| b.tower == TOWER && !b.is_scoop();
+        world.bodies.iter().filter(is_bit).collect()
+    }
+
+    #[test]
+    fn a_trebuchet_stone_breaks_a_scoop_into_pieces() {
+        // Stuck to a tower, to a wall of a building, and to the ground.
+        let mut on_ground = World::default();
+        on_ground.add_scoop(Vec3::new(0.0, 0.3, 0.0), Vec3::ZERO);
+        let mut on_tower = world();
+        lob(&mut on_tower, Vec3::new(0.0, 30.0, 20.0), Vec3::NEG_Z);
+        let mut on_building = skyscraper();
+        lob(&mut on_building, Vec3::new(3.0, 60.0, 90.0), Vec3::NEG_Z);
+        for mut world in [on_ground, on_tower, on_building] {
+            run(&mut world, 0.5);
+            let at = scoops(&world)[0].position;
+            // Up to 40% of it was stuck in something. Small splinters are only dust.
+            let volume = 0.6 * scoops(&world)[0].piece.mass;
+            let from = at + Vec3::new(0.0, 2.0, 25.0);
+            let mut stone = Stone::lob(from, (at + Vec3::Y * 2.4 - from).normalize());
+            while !stone.finished() {
+                world.advance_stone(&mut stone, DT);
+            }
+            assert!(scoops(&world).is_empty());
+            let pieces = bits(&world);
+            assert!((2..=5).contains(&pieces.len()), "{} pieces", pieces.len());
+            let left: f32 = pieces.iter().map(|b| b.piece.mass).sum();
+            assert!(left > 0.6 * volume, "{left} of {volume}");
+            // What it was stuck to is none the worse for it.
+            let others = world.bodies.iter().filter(|b| b.tower != TOWER);
+            assert!(others.filter(|b| !b.is_stone()).all(|b| b.version == 0));
+            // They come loose and end up lying somewhere, where the small ones fade.
+            run(&mut world, 12.0);
+            for bit in bits(&world) {
+                assert!(bit.position.y < 5.0, "still up at {}", bit.position);
+                assert!(bit.position.y > -0.5, "sank to {}", bit.position);
+            }
+        }
+    }
+
+    #[test]
+    fn a_stone_that_was_already_lying_there_breaks_nothing() {
+        let mut world = World::default();
+        world.add_scoop(Vec3::new(0.0, 0.3, 0.0), Vec3::ZERO);
+        let mut stone = Stone::lob(Vec3::new(0.0, 1.5, 8.0), Vec3::NEG_Z);
+        // Rolling, not flying.
+        stone.velocity = Vec3::NEG_Z * 5.0;
+        while !stone.finished() {
+            world.advance_stone(&mut stone, DT);
+        }
+        run(&mut world, 5.0);
+        assert_eq!(scoops(&world).len(), 1);
+        assert!(bits(&world).is_empty());
+    }
+
+    #[test]
+    fn a_hard_landing_breaks_a_scoop_and_a_soft_one_does_not() {
+        for (height, breaks) in [(3.0, false), (30.0, true)] {
+            let mut world = World::default();
+            // Nothing holds it.
+            world.add_scoop(Vec3::Y * height, Vec3::ZERO);
+            run(&mut world, 6.0);
+            assert_eq!(scoops(&world).is_empty(), breaks, "from {height} m");
+            assert_eq!(bits(&world).len() >= 2, breaks, "from {height} m");
+        }
     }
 
     #[test]

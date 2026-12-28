@@ -132,6 +132,17 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 
 `tools/make_scene6.py` uses the first three, and `assets/blender/scene7.blend` uses `friction`.
 
+## Small debris
+
+Loose bits that broke off something shrink to nothing and are gone if they are small enough. To choose the limit for a level, add custom properties to the scene itself, not to an object: Scene Properties (cone and spheres) > Custom Properties > New. Tick Custom Properties under Include when you export.
+
+| Property | Type | Means |
+| --- | --- | --- |
+| `fade_volume` | Float | Bits with less material than this fade, in cubic metres, whatever their shape. 0 keeps them all. |
+| `fade_seconds` | Float | How long that takes, from 0.1 to 3600. 6 if left out. |
+
+If both are left out, bits under 1 x 1 x 2 m fade, unless the game has a limit for that scene, as it has for the castles and skyscrapers.
+
 ## Where the player starts
 
 If the scene has a camera, the player starts there, looking the same way. Tick Cameras under Include when you export.

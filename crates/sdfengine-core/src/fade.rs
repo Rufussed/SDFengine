@@ -2,7 +2,8 @@
 //! its physics takes.
 //!
 //! It is for loose bits that broke off something. Whatever still stands, hangs on something else or was
-//! never broken stays, however small it is, and so do trebuchet stones. Broken bits of scoops go as well.
+//! never broken stays, however small it is, and so do trebuchet stones. A scoop that is only nicked stays as
+//! well, but the bits of one that was smashed are ordinary rubble, see `scoops.rs`.
 
 use crate::{
     physics::{Body, Contact, World},
@@ -11,24 +12,54 @@ use crate::{
 use glam::Vec3;
 use std::sync::Arc;
 
-/// Which debris fades, and how fast. Change the numbers here, or set [`World::fade_rule`] for one world.
-#[derive(Clone, Copy, Debug)]
+/// Which debris fades, and how fast. All limits count together, and those that are infinite never matter.
+/// Every world has its own, see [`World::fade_rule`].
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FadeRule {
     /// The two shorter sides both have to be less than this, in metres...
     pub thickness: f32,
     /// ...and the longest side less than this. All are measured along the axes of the piece itself.
     pub length: f32,
+    /// It has to have less material than this, in cubic metres.
+    pub volume: f32,
     /// How many seconds it takes to disappear.
     pub seconds: f32,
 }
 
+impl FadeRule {
+    /// The rule for scenes that don't have their own.
+    pub const USUAL: Self = Self {
+        thickness: 1.0,
+        length: 2.0,
+        volume: f32::INFINITY,
+        seconds: 6.0,
+    };
+
+    /// Covers everything with less material than this, in cubic metres, whatever its shape.
+    pub const fn under(volume: f32) -> Self {
+        Self {
+            thickness: f32::INFINITY,
+            length: f32::INFINITY,
+            volume,
+            ..Self::USUAL
+        }
+    }
+
+    /// The same, but it takes this many seconds.
+    pub const fn lasting(self, seconds: f32) -> Self {
+        Self { seconds, ..self }
+    }
+
+    /// Whether a world can work with these numbers.
+    pub fn is_sensible(&self) -> bool {
+        let limits = [self.thickness, self.length, self.volume];
+        !limits.iter().any(|limit| limit.is_nan()) && self.seconds.is_finite() && self.seconds > 0.0
+    }
+}
+
 impl Default for FadeRule {
     fn default() -> Self {
-        Self {
-            thickness: 1.0,
-            length: 2.0,
-            seconds: 6.0,
-        }
+        Self::USUAL
     }
 }
 
@@ -46,16 +77,18 @@ impl FadeRule {
             sides.sort_by(f32::total_cmp);
             sides[1] < self.thickness && sides[2] < self.length
         };
+        if piece.mass >= self.volume * piece.density {
+            return false;
+        }
         // The box has up to one empty cell on each side. This settles it for nearly everything.
         fits(piece.size() - 2.0 * piece.cell) && fits(piece.extent())
     }
 }
 
 impl Body {
-    /// Whether it broke off something and holds nothing up. Bits of scoops never do, even if they are
-    /// stuck in the ground.
+    /// Whether it broke off something and holds nothing up.
     fn is_debris(&self) -> bool {
-        self.version > 0 && !self.is_stone() && (!self.anchored || self.is_scoop())
+        self.version > 0 && !self.anchored && !self.is_scoop() && !self.is_stone()
     }
 
     /// Whether the fade rule has started to shrink it.
@@ -158,7 +191,7 @@ impl Piece {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::Part;
+    use crate::{scoops, structure::Part};
     use glam::Quat;
 
     const DT: f32 = 1.0 / 60.0;
@@ -205,6 +238,15 @@ mod tests {
     }
 
     #[test]
+    fn a_volume_can_be_the_only_limit() {
+        // Half a castle block of 4 x 2 x 2 m, which stays, and a bit less than that.
+        let rule = FadeRule::under(8.0);
+        let covers = |x, y, z| rule.covers(&Piece::with_cell(Vec3::new(x, y, z), 0.25));
+        assert!(!covers(2.0, 2.0, 2.0) && !covers(4.0, 2.0, 1.0));
+        assert!(covers(2.0, 2.0, 1.75) && covers(3.75, 2.0, 1.0));
+    }
+
+    #[test]
     fn only_the_material_is_measured() {
         // A bit of 0.8 m in a box of 3 m.
         let mut piece = Piece::with_cell(Vec3::splat(3.0), 0.1);
@@ -229,15 +271,16 @@ mod tests {
     }
 
     #[test]
-    fn bits_of_scoops_fade_even_if_stuck_in_the_ground() {
-        for anchored in [false, true] {
-            let mut world = debris(Vec3::splat(0.8));
-            world.bodies[0].part = Some(Part::Scoop);
-            world.bodies[0].founded = anchored;
-            world.bodies[0].anchored = anchored;
+    fn a_nicked_scoop_stays_but_bits_of_it_go() {
+        let left = |part| {
+            let mut world = debris(Vec3::splat(1.4));
+            world.fade_rule = FadeRule::under(8.0);
+            world.bodies[0].tower = scoops::TOWER;
+            world.bodies[0].part = part;
             run(&mut world, 6.2);
-            assert!(world.bodies.is_empty(), "anchored: {anchored}");
-        }
+            world.bodies.len()
+        };
+        assert_eq!((left(Some(Part::Scoop)), left(None)), (1, 0));
     }
 
     #[test]
@@ -259,6 +302,7 @@ mod tests {
             thickness: 2.0,
             length: 2.0,
             seconds: 1.0,
+            ..FadeRule::USUAL
         };
         run(&mut world, 1.1);
         assert!(world.bodies.is_empty());
