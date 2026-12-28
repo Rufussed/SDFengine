@@ -73,8 +73,16 @@ impl Masonry {
     /// Takes note that a laid block has a new shape or place, or is gone.
     pub fn note_change(&mut self, id: u32, at: Vec3) {
         self.changed.push(id);
+        self.shake(at);
+    }
+
+    /// Has the blocks around a place checked. A trial that is still running starts over, as it doesn't know
+    /// about the change, but the places that it was started for still have to be checked as well.
+    fn shake(&mut self, at: Vec3) {
         self.shaken.push(at);
-        self.trial = None;
+        if let Some(trial) = self.trial.take() {
+            self.shaken.extend(trial.places);
+        }
     }
 }
 
@@ -154,6 +162,8 @@ pub struct Strike {
 /// rounds, spread over several steps. Speeds are in units of what free fall gains, so they really are
 /// accelerations. Blocks further away count as fixed.
 struct Trial {
+    /// Where the wall was changed, which is what it is for.
+    places: Vec<Vec3>,
     blocks: Vec<Tried>,
     rows: Vec<Row>,
     rounds: usize,
@@ -349,8 +359,7 @@ impl World {
         for (id, share) in touched {
             self.shove(id, strike.dir * passed * share / total, strike.speed, 3);
         }
-        self.masonry.shaken.push(strike.point);
-        self.masonry.trial = None;
+        self.masonry.shake(strike.point);
         passed
     }
 
@@ -515,8 +524,7 @@ impl World {
         self.changed.push((lo, hi));
         self.masonry.slides.retain(|s| s.id != id);
         self.masonry.joints.retain(|j| !j.ids.contains(&id));
-        self.masonry.shaken.push(position);
-        self.masonry.trial = None;
+        self.masonry.shake(position);
     }
 
     fn advance_slides(&mut self, dt: f32) {
@@ -646,6 +654,7 @@ impl World {
         let index: crate::collections::HashMap<u32, usize> =
             blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
         let mut trial = Trial {
+            places: shaken,
             blocks,
             rows: Vec::new(),
             rounds: 0,
@@ -976,6 +985,29 @@ mod tests {
         window.friction = None;
         window.inset = true;
         window
+    }
+
+    #[test]
+    fn a_hit_elsewhere_does_not_leave_blocks_hanging() {
+        // One end of the wall loses its foot, and the other end is hit before that has been checked.
+        let shoot = |world: &mut World, x: f32| {
+            let mut shot = world.launch(Vec3::new(x, 2.0, 30.0), Vec3::NEG_Z, 3.0, 60.0);
+            while !shot.finished() {
+                world.advance_shot(&mut shot, 5.0);
+            }
+        };
+        let mut world = wall(0.6);
+        shoot(&mut world, -14.0);
+        run(&mut world, 2.0 * DT);
+        shoot(&mut world, 14.0);
+        run(&mut world, 3.0);
+        // So checking all of it once more finds nothing that isn't held.
+        let laid = |world: &World| world.bodies.iter().filter(|b| b.is_laid()).count();
+        let standing = laid(&world);
+        let places = world.bodies.iter().filter(|b| b.is_laid());
+        world.masonry.shaken = places.map(|b| b.position).collect();
+        run(&mut world, 3.0);
+        assert_eq!(laid(&world), standing);
     }
 
     #[test]
