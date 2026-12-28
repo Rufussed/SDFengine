@@ -1334,7 +1334,7 @@ pub mod tests {
     /// inside of a tank can be seen.
     #[test]
     fn tanks_have_openings_and_floors_around_a_core_do_not() {
-        let (world, _) = from_glb(include_bytes!("../../../assets/scenes/scene7.glb"));
+        let (world, _) = from_glb(include_bytes!("../../../assets/scenes/scene6.glb"));
         let open = world.bodies.iter().filter(|b| b.has_opening);
         assert_eq!(open.count(), 5);
         let (world, _) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
@@ -1440,7 +1440,7 @@ pub mod tests {
 
     #[test]
     fn odd_shapes_stand_and_break_like_everything_else() {
-        let (mut world, level) = from_glb(include_bytes!("../../../assets/scenes/scene10.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../../../assets/scenes/scene8.glb"));
         assert_eq!(level.problems, Vec::<String>::new());
         let count = world.bodies.len();
         // The boulder rocks to and fro before it finds its place.
