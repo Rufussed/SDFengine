@@ -179,7 +179,7 @@ A `mesh-sdf` has the plain Base Color instead, and is as strong as concrete. If 
 
 ### The inside
 
-Where something is cut or broken, its inside shows. That can be another material, on any carvable object. Give the object the custom properties `inside_material`, the name of the material, and `inside_color`, its Base Color as three numbers. As on the outside, `concrete` or `stone` in the name makes it look like that. Anything else is the plain colour, a little uneven. If both are left out, the inside is up to the outside: rough grey in glass, and a paler or rougher version of the same colour in stone and concrete. SDFify fills these in when you pick a material.
+Where something is cut or broken, its inside shows. That can be another material, on any carvable object. Give the object the custom properties `inside_material`, the name of the material, and `inside_color`, its Base Color as three numbers. As on the outside, `concrete` or `stone` in the name makes it look like that, and so does `glass` if the outside is glass too. Anything else is the plain colour, a little uneven. If both are left out, the inside is up to the outside: rough grey in glass, and a paler or rougher version of the same colour in stone and concrete. SDFify fills these in when you pick a material.
 
 ## How a carvable shape is measured
 

@@ -66,7 +66,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.preferences.addon_install(filepath=str(FOLDER / "sdfify.zip"))
 bpy.ops.preferences.addon_enable(module="sdfify")
 import sdfify  # noqa: E402
-from sdfify import checks, holes, names, nodes, panel, settings  # noqa: E402
+from sdfify import checks, holes, materials, names, nodes, panel, settings  # noqa: E402
 
 assert "sdfify" in bpy.context.preferences.addons
 
@@ -436,6 +436,35 @@ for name, (middle, size, finish, cell) in theirs.items():
     assert near(ours[name][0], middle, 1e-3) and near(ours[name][1], size, 1e-3), (name, ours[name])
     assert ours[name][2:] == (finish, cell), (name, ours[name])
 
+# Its materials have the game's patterns, which the file can't hold, so it gets their plain colours. So
+# does Blender's own exporter.
+bpy.ops.export_scene.gltf(filepath=str(FOLDER / "own.glb"))
+for file in (tower, FOLDER / "own.glb"):
+    data = file.read_bytes()
+    document = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    colors = {m["name"]: m["pbrMetallicRoughness"]["baseColorFactor"] for m in document["materials"]}
+    for kind in ("concrete", "glass"):
+        assert near(colors[kind], (*materials.KINDS[kind].color, 1), 1e-4), colors
+    extras = {node["name"]: node.get("extras", {}) for node in document["nodes"]}
+    for name, inside in (("glass-front-cuboid-sdf", "glass"), ("floor-3-cuboid-sdf", "concrete")):
+        found = extras[f"skyscraper-{name}"]
+        assert found["inside_material"] == f"{inside} inside"
+        assert near(found["inside_color"], materials.KINDS[inside].color, 1e-4), found
+    assert "inside_material" not in extras["skyscraper-core-inside-cuboid-sdf-sub"]
+wall = next(t for t in foot.children if "glass-front" in t.name)
+assert not any(problem for problem, _ in checks.check(wall, bpy.context)), checks.check(wall, bpy.context)
+
+# Plain ones from an older SDFify get the patterns too, but one that somebody changed stays.
+for name, color in (("stone", materials.KINDS["stone"].color), ("stone mine", (0.1, 0.2, 0.3))):
+    material(name, color) if name not in bpy.data.materials else None
+bpy.data.materials["stone"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (
+    *materials.KINDS["stone"].color, 1)
+assert materials.pattern_node(materials.get("stone"))
+assert not materials.pattern_node(materials.get("stone", name="stone mine"))
+blue = materials.get("stone", name="stone blue", color=(0.1, 0.2, 0.5))
+assert near(materials.base_color(blue), (0.1, 0.2, 0.5), 1e-4)
+assert materials.pattern_node(blue).node_tree == materials.pattern_node(materials.get("stone")).node_tree
+
 # The ground is there now, and the camera is outside. A second one elsewhere needs neither.
 bpy.context.scene.cursor.location = (100, 0, 0)
 bpy.ops.mesh.sdfify_skyscraper(width=33.3, depth=20, height=31)
@@ -488,6 +517,9 @@ assert all(abs(t.location.z + 0.5 - walk) < 1e-5 for t in floors)
 assert all(near(t.dimensions, (2, 2, 3), 1e-4) and abs(t.location.z - walk) < 1e-5 for t in frames)
 bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "castle.glb"))
 out = nodes_in(FOLDER / "castle.glb")
+stone, planks = out[stones[0].name]["extras"], out[doors[0].name]["extras"]
+assert stone["inside_material"].startswith("stone-") and planks["inside_material"] == "wood inside"
+assert near(planks["inside_color"], materials.fresh_wood(materials.KINDS["wood"].color), 1e-4)
 assert len(out) > 850 and out[doors[0].name]["extras"]["hinge"] == doors[0]["hinge"]
 before = len(bpy.data.objects)
 try:

@@ -445,7 +445,9 @@ fn wood(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, b
     // The grain runs up the planks.
     let grain = noise(pattern * vec3(9.0, 0.6, 9.0)) * 0.6 + noise(pattern * vec3(31.0, 1.7, 31.0)) * 0.4 * near;
     if broken {
-        return mix(color, vec3(0.55, 0.38, 0.20), 0.5) * (0.55 + 0.8 * grain);
+        // Fresh wood is paler, unless its colour was chosen for it.
+        let pale = select(0.5, 0.0, piece.inside.a >= 0.0);
+        return mix(color, vec3(0.55, 0.38, 0.20), pale) * (0.55 + 0.8 * grain);
     }
     let at = on_face(pattern, normal);
     if abs(normal.y) < 0.5 {

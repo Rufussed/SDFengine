@@ -5,7 +5,7 @@ What is left at its default isn't written, so that the game decides.
 
 import bpy
 
-from . import names, nodes
+from . import materials, names, nodes
 
 NUMBERS = {"strength": ("Own Strength", "Strength"), "crumble": ("Own Crumble", "Crumble"),
            "friction": ("Loose Block", "Friction")}
@@ -21,13 +21,15 @@ def modifier(thing):
     return None
 
 
-def add_modifier(thing, cell_size, preview=True):
+def add_modifier(thing, cell_size, preview=True, inside=None):
     """Gives an object the SDFify modifier. Settings that it had before in its custom properties count."""
     one = thing.modifiers.new("SDFify", "NODES")
     one.node_group = nodes.group()
     setting(one, "Cell Size").value = cell_size
     setting(one, "Preview").value = preview
-    read(thing, one, bpy.data.materials)
+    if inside:
+        setting(one, "Inside Material").value = inside
+    read(thing, one)
     return one
 
 
@@ -37,15 +39,6 @@ def setting(one, name):
         if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.name == name:
             return getattr(one.properties.inputs, item.identifier)
     raise KeyError(name)
-
-
-def base_color(material):
-    """The Base Color of a material, which is what the exporter takes for the outside too."""
-    if material.node_tree:
-        for node in material.node_tree.nodes:
-            if node.type == "BSDF_PRINCIPLED":
-                return tuple(node.inputs["Base Color"].default_value)[:3]
-    return tuple(material.diffuse_color)[:3]
 
 
 def wanted(one):
@@ -60,7 +53,7 @@ def wanted(one):
     inside = value("Inside Material")
     if inside:
         made["inside_material"] = inside.name
-        made["inside_color"] = [round(min(max(c, 0.0), 1.0), 5) for c in base_color(inside)]
+        made["inside_color"] = [round(min(max(c, 0.0), 1.0), 5) for c in materials.base_color(inside)]
     for side in nodes.BONDS:
         if not value(f"Bond {side.title()}"):
             made[f"bond_{side}"] = False
@@ -84,7 +77,7 @@ def write(thing):
             thing[key] = made[key]
 
 
-def read(thing, one, materials):
+def read(thing, one):
     """The other way round, for an object that had these properties before it got the modifier."""
     for key, (switch, name) in NUMBERS.items():
         if key in thing:
@@ -92,7 +85,7 @@ def read(thing, one, materials):
             setting(one, name).value = float(thing[key])
     if "cell_size" in thing:
         setting(one, "Cell Size").value = float(thing["cell_size"])
-    inside = materials.get(str(thing.get("inside_material", "")))
+    inside = bpy.data.materials.get(str(thing.get("inside_material", "")))
     if inside:
         setting(one, "Inside Material").value = inside
     for side in nodes.BONDS:

@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty
 from mathutils import Matrix
 
-from . import castle, scenery, settings
+from . import castle, materials, scenery, settings
 
 # Blocks come in a few shades of the same colour, as in the game's seventh scene.
 STONE = (0.43, 0.39, 0.32)
@@ -14,8 +14,11 @@ SHADES = 6
 
 
 def shade(n):
-    """One of the shades of stone. The game draws everything with "stone" in its material's name as that."""
-    return scenery.look(f"stone-{n}", (tuple(c * (0.84 + 0.06 * n) for c in STONE), 0.9))
+    """One of the shades of stone, and what it looks like inside. The game draws everything with "stone" in
+    its material's name as that."""
+    color = tuple(c * (0.84 + 0.06 * n) for c in STONE)
+    return (materials.get("stone", name=f"stone-{n}", color=color),
+            materials.get("stone", name=f"stone-{n} inside", color=materials.fresh_stone(color), inside=True))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -121,15 +124,15 @@ def build(context, plan, friction, seed):
         name = part.name
         shape = "cuboid" if is_box(part) else "cylinder" if part.look == "floor" else "mesh"
         if part.look == "hole":
-            ending, material = "-sub", shade(0)
+            ending, (material, inside) = "-sub", shade(0)
         elif part.look in ("frame", "floor"):
             # Set into the blocks, which give way to it.
-            ending, material = "-inset", shade(SHADES - 1)
+            ending, (material, inside) = "-inset", shade(SHADES - 1)
         elif part.look == "wood":
             # Or the opening that they are in would cut them away.
-            ending, material = "-inset", scenery.look("wood")
+            ending, (material, inside) = "-inset", (materials.get("wood"), materials.get("wood", inside=True))
         else:
-            ending, material = "", shade(pick.randrange(SHADES))
+            ending, (material, inside) = "", shade(pick.randrange(SHADES))
         rounded = tuple((round(x, 4), round(y, 4)) for x, y in part.outline)
         key = (rounded, part.low, part.high, part.upright, material.name)
         if key not in meshes:
@@ -140,7 +143,9 @@ def build(context, plan, friction, seed):
             blocks += 1
         if part.hinge:
             thing["hinge"] = part.hinge
-        settings.add_modifier(thing, part.cell_size or plan["cell_size"], preview=False)
+        # A hole has nothing inside.
+        settings.add_modifier(thing, part.cell_size or plan["cell_size"], preview=False,
+                              inside=None if part.look == "hole" else inside)
         settings.write(thing)
     made.finish(context)
     return blocks

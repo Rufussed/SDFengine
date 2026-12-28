@@ -1,4 +1,4 @@
-"""What the buttons that add a whole building share: materials, boxes, ground, a camera, and the
+"""What the buttons that add a whole building share: boxes, ground, a camera, and the
 objects of the building itself, parented to an empty at its foot."""
 
 import math
@@ -7,31 +7,21 @@ import bpy
 from bpy.props import FloatProperty
 from mathutils import Matrix, Vector
 
-from . import holes, names, settings
+from . import holes, materials, names
 
-# Base Color and roughness, as in tools/building.py.
-LOOKS = {
-    "concrete": ((0.42, 0.41, 0.39), 0.9),
-    "glass": ((0.42, 0.66, 0.80), 0.1),
-    "wood": ((0.23, 0.13, 0.065), 0.8),
-    "ground": ((0.214, 0.274, 0.196), 1.0),
-}
+GROUND_COLOR = (0.214, 0.274, 0.196)
 GROUND_SIZE = (4000.0, 4000.0, 2.0)
 
 
-def look(name, given=None):
-    """The material of this name. One that is there already stays as it is. A new one has the given colour
-    and roughness, or else those in LOOKS."""
-    found = bpy.data.materials.get(name)
-    if found:
-        return found
-    made = bpy.data.materials.new(name)
-    color, roughness = given or LOOKS[name]
-    made.diffuse_color = (*color, 1.0)
-    shader = next(node for node in made.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
-    shader.inputs["Base Color"].default_value = (*color, 1.0)
-    shader.inputs["Roughness"].default_value = roughness
-    return made
+def ground_material():
+    found = bpy.data.materials.get("ground")
+    if not found:
+        found = bpy.data.materials.new("ground")
+        found.diffuse_color = (*GROUND_COLOR, 1.0)
+        shader = materials.shader_of(found)
+        shader.inputs["Base Color"].default_value = found.diffuse_color
+        shader.inputs["Roughness"].default_value = 1.0
+    return found
 
 
 def unit(x, y):
@@ -100,7 +90,7 @@ def has_ground(scene, place):
 
 
 def add_ground(scene, place):
-    thing = bpy.data.objects.new("ground-colvis", box_mesh("ground", GROUND_SIZE, look("ground")))
+    thing = bpy.data.objects.new("ground-colvis", box_mesh("ground", GROUND_SIZE, ground_material()))
     thing.location = place.translation - Vector((0, 0, GROUND_SIZE[2] / 2))
     scene.collection.objects.link(thing)
 

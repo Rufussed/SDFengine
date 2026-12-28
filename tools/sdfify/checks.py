@@ -6,7 +6,7 @@ import bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import holes, names, settings
+from . import holes, materials, names, settings
 
 # As in crates/sdfengine-core/src/level.rs.
 MAX_POINTS = 4_000_000
@@ -109,7 +109,7 @@ def thin_share(mesh, cell):
 
 def uses_image(thing):
     for slot in thing.material_slots:
-        if slot.material and slot.material.node_tree:
+        if slot.material and slot.material.node_tree and not materials.pattern_node(slot.material):
             for node in slot.material.node_tree.nodes:
                 if node.type == "BSDF_PRINCIPLED" and node.inputs["Base Color"].is_linked:
                     return True

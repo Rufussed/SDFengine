@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty
 from mathutils import Matrix, Vector
 
-from . import scenery, settings, skyscraper
+from . import materials, names, scenery, settings, skyscraper
 
 
 def z_up(vector):
@@ -20,10 +20,12 @@ def build(context, plan):
     for part in skyscraper.parts(**plan):
         size = tuple(abs(side) for side in z_up(part.size))
         if (size, part.look) not in meshes:
-            meshes[size, part.look] = scenery.box_mesh(part.name.split("-")[0], size, scenery.look(part.look))
+            meshes[size, part.look] = scenery.box_mesh(part.name.split("-")[0], size, materials.get(part.look))
         thing = made.add(part.name, meshes[size, part.look], z_up(part.middle))
+        # A hole has nothing inside.
+        inside = None if names.use(thing.name) == "hole" else materials.get(part.look, inside=True)
         # These are plain boxes, which the game draws exactly, so there is no need for the preview.
-        settings.add_modifier(thing, part.cell_size or skyscraper.CELL, preview=False)
+        settings.add_modifier(thing, part.cell_size or skyscraper.CELL, preview=False, inside=inside)
         settings.write(thing)
     made.finish(context)
 
