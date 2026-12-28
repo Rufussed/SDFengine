@@ -60,6 +60,8 @@ const FREE: f32 = 0.1;
 const ENCLOSED: f32 = 0.5;
 /// Sides that came up against something reach this far into it, so that no slit is left.
 const OVERLAP: f32 = 0.15;
+/// The outline of a hole is taken this far in from an open side, where the edges are less worn, in metres.
+const MOUTH: f32 = 0.25;
 /// Anything thinner than this isn't worth keeping, in metres.
 const LEAST_SIZE: f32 = 0.2;
 
@@ -407,13 +409,19 @@ impl World {
         let (mut lo, mut hi) = (cube.lo, cube.hi);
         let space = Space::new(self, lo - WIDEST_GAP, hi + WIDEST_GAP);
         let bulge = (hi - lo) * BULGE;
+        // Where the hole itself ends at the open sides, or rather a bit further in.
+        let mut mouth = (Vec3::NEG_INFINITY, Vec3::INFINITY);
         for axis in 0..3 {
-            let [below, above] = [false, true].map(|upwards| {
-                match space.beyond((cube.lo, cube.hi), axis, upwards) {
-                    Beyond::Open => bulge[axis],
-                    Beyond::Solid | Beyond::Gap => OVERLAP,
-                }
-            });
+            let is_open = [false, true]
+                .map(|upwards| space.beyond((cube.lo, cube.hi), axis, upwards) == Beyond::Open);
+            let inset = MOUTH.min((hi - lo)[axis] * 0.25);
+            if is_open[0] {
+                mouth.0[axis] = lo[axis] + inset;
+            }
+            if is_open[1] {
+                mouth.1[axis] = hi[axis] - inset;
+            }
+            let [below, above] = is_open.map(|open| if open { bulge[axis] } else { OVERLAP });
             lo[axis] -= below;
             hi[axis] += above;
         }
@@ -435,7 +443,14 @@ impl World {
             if to_side < -cell {
                 return to_side;
             }
-            to_side.min(space.distance(middle + p))
+            // What sticks out has the outline of the hole. It would be a thin rim on the wall otherwise.
+            let p = middle + p;
+            let in_mouth = p.clamp(mouth.0, mouth.1);
+            let mut free = space.distance(p);
+            if in_mouth != p {
+                free = free.min(space.distance(in_mouth));
+            }
+            to_side.min(free)
         });
         // Something thin may have cut it in two. The part that it grew from is the one to keep, or else the
         // biggest.
