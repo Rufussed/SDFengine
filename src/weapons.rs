@@ -1,5 +1,5 @@
 //! Which weapon a tap fires. The weapons themselves are in `shots.rs`, `rifle.rs`,
-//! `lobber.rs` and `trebuchet.rs`.
+//! `lobber.rs`, `trebuchet.rs` and `patches.rs`.
 
 use crate::{
     controls,
@@ -22,6 +22,7 @@ pub enum Weapon {
     AutoRifle,
     IcecreamLobber,
     Trebuchet,
+    PatchGun,
 }
 
 impl Weapon {
@@ -32,6 +33,7 @@ impl Weapon {
             Self::AutoRifle => "autoRifle",
             Self::IcecreamLobber => "icecreamLobber",
             Self::Trebuchet => "trebuchet",
+            Self::PatchGun => "patchGun",
         }
     }
 
@@ -40,7 +42,8 @@ impl Weapon {
             Self::SingularityLauncher => Self::AutoRifle,
             Self::AutoRifle => Self::IcecreamLobber,
             Self::IcecreamLobber => Self::Trebuchet,
-            Self::Trebuchet => Self::SingularityLauncher,
+            Self::Trebuchet => Self::PatchGun,
+            Self::PatchGun => Self::SingularityLauncher,
         }
     }
 }

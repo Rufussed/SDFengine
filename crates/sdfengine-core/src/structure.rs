@@ -1219,7 +1219,7 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
 
 /// Joins something that is set into something else, like a window, to the sides of the hole for it. Its
 /// own surface tells where those are, whatever its shape.
-fn weld_inset(inset: &Body, around: &Body) -> Option<Weld> {
+pub(crate) fn weld_inset(inset: &Body, around: &Body) -> Option<Weld> {
     let piece = &inset.piece;
     // Points on a cut can be this far off.
     let near = (0.6 * piece.cell.max(around.piece.cell)).clamp(0.1, 0.3);

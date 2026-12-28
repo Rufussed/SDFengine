@@ -165,6 +165,11 @@ impl World {
         true
     }
 
+    /// Whether a body hangs on hinges.
+    pub(crate) fn is_door(&self, id: u32) -> bool {
+        self.hinges.iter().any(|hinge| hinge.door == id)
+    }
+
     /// Whether two bodies are a door and what it hangs on. Those never touch, as the pins keep them apart.
     pub(crate) fn are_hinged(&self, a: u32, b: u32) -> bool {
         let both = |h: &Hinge| [h.door, h.holder.unwrap_or(u32::MAX)];

@@ -50,6 +50,7 @@ pub mod structure;
 
 // What weapons shoot besides the plain cut of `physics::Shot`.
 pub mod bullets;
+pub mod patch_gun;
 pub mod scoops;
 mod touch;
 pub mod trebuchet;

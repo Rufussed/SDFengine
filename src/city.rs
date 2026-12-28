@@ -12,6 +12,7 @@ use bevy::{
     prelude::*,
 };
 use sdfengine_core::{
+    patch_gun,
     physics::{Body, World as Physics},
     piece::Skin,
     scoops,
@@ -34,7 +35,7 @@ impl Plugin for CityPlugin {
     }
 }
 
-/// The alpha tells the shader that this is a plain colour.
+/// The colour of scoops and patches. The alpha tells the shader that this is a plain colour.
 pub const ICE_CREAM: Color = Color::linear_rgba(0.62, 0.62, 0.62, 0.25);
 
 /// The alpha that tells the shader to draw cut stone.
@@ -80,7 +81,7 @@ pub struct SceneLook {
 impl SceneLook {
     /// The glass tint of a tower, by its number, or `None` if it is invisible.
     pub fn glass_tint(&self, tower: u32) -> Option<Color> {
-        if tower == scoops::TOWER {
+        if tower == scoops::TOWER || patch_gun::is_patch(tower) {
             return Some(ICE_CREAM);
         }
         self.tints.get(tower as usize).copied().flatten()

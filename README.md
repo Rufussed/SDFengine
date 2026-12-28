@@ -29,6 +29,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
 - **icecreamLobber** lobs a white scoop, 2 m across, that flies in an arc and sticks to what it hits. Aimed up at 45 degrees it gets 50 m higher than you are. Scoops stick to each other too, so they pile up.
 - **trebuchet** throws a 2 m ball along the same arc, twice as heavy as stone of that size. It hands its momentum to what it hits, and bounces back a little. In glass and concrete it leaves the pattern of a bullet in thick glass: two planes that cross on the line of the shot, 10 m wide, and a ring of 4 m radius, all 5 m deep. Anything thinner is knocked out within the ring, and anything thicker only cracks at first: the next hit on the same spot leaves a crater. Made for the castle of the seventh scene.
+- **patchGun** repairs holes. It fires a small white cube, lined up with the axes of the world, that backs off 1 m from what it hits and grows until it fills the hole. It only grows where there is something solid on two opposite sides, so it stops at the face of a wall and never grows into the sky. There it bulges out by 10%. Aimed right through a hole, it comes back to fill that. The patch is stone: it holds up what is above it, and can be broken again. On open ground or a bare wall, the cube pops.
 
 **Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens the seventh at once. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -69,6 +70,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/bullets.rs` | The rounds of the autoRifle, and the holes they bore. |
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
+| `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/particles.rs` | How glass shards and dust move. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable. |
 
@@ -86,6 +88,7 @@ The game, at the top of the repository:
 | `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |
 | `src/lobber.rs` | The icecreamLobber: firing and drawing its scoops. |
 | `src/trebuchet.rs` | The trebuchet: firing and drawing its stones. |
+| `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |

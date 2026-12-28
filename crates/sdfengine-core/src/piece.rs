@@ -504,6 +504,11 @@ impl Piece {
         removed
     }
 
+    /// The same all over the piece.
+    pub(crate) fn carve_everywhere(&mut self, shape: impl Fn(Vec3) -> f32) -> bool {
+        self.carve_shape(EVERYWHERE, shape)
+    }
+
     /// Subtracts a thin sheet along a plane, as jagged as the substance breaks, but only between
     /// `lo` and `hi`. It is just wide enough for what is on both sides to come apart. Returns whether
     /// any solid was removed.

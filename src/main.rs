@@ -7,6 +7,7 @@ mod effects;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
+mod patches;
 mod render;
 mod rifle;
 mod scenes;
@@ -48,7 +49,11 @@ fn main() {
         weapons::WeaponsPlugin,
         shots::ShotsPlugin,
         rifle::RiflePlugin,
-        (lobber::LobberPlugin, trebuchet::TrebuchetPlugin),
+        (
+            lobber::LobberPlugin,
+            trebuchet::TrebuchetPlugin,
+            patches::PatchesPlugin,
+        ),
         effects::EffectsPlugin,
         water_view::WaterPlugin,
     ))
