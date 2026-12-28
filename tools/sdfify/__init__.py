@@ -5,6 +5,8 @@
 - holes.py: objects that are cut out of others, or set into them
 - names.py: the endings that the game looks for in the names of objects
 - materials.py: concrete, glass, stone and wood that look as in the game
+- bake.py, baking/: turns materials that a GLB can't carry into images during the export. baking/ is a
+  link to the folder of the addon GLB Baker
 - checks.py: finds gaps, thin parts and grids that are too big
 - skyscraper.py: works out the parts of a skyscraper, without needing Blender
 - castle.py: the same for a castle
