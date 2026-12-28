@@ -594,6 +594,40 @@ assert "baseColorTexture" in other["pbrMetallicRoughness"] and "tile_size" not i
 inside = document["materials"][node["extensions"]["SDFENGINE_inside"]["material"]]
 assert inside["name"] == "crystal" and "baseColorTexture" in inside["pbrMetallicRoughness"]
 
+# Scene settings show their defaults, but only what was changed is written and exported.
+from sdfify import scene_settings  # noqa: E402
+
+scene = bpy.context.scene
+for key in scene_settings.SETTINGS:
+    if key in scene:
+        del scene[key]
+
+
+def exported_settings(export, **options):
+    export(filepath=str(FOLDER / "settings.glb"), **options)
+    return contents(FOLDER / "settings.glb")["scenes"][0].get("extras", {})
+
+
+assert near([scene.sdfengine_fade_volume, scene.sdfengine_fade_seconds, scene.sdfengine_patch_radius], (2, 6, 3), 1e-6)
+assert not set(scene_settings.SETTINGS) & set(exported_settings(bpy.ops.export_scene.sdfengine))
+scene.sdfengine_fade_volume = 5.5
+scene.sdfengine_patch_radius = 99  # More than is allowed.
+assert abs(scene["fade_volume"] - 5.5) < 1e-6 and scene["patch_radius"] == 20
+for export in (bpy.ops.export_scene.sdfengine, bpy.ops.export_scene.gltf):
+    found = exported_settings(export)
+    assert found["fade_volume"] == 5.5 and found["patch_radius"] == 20 and "fade_seconds" not in found, found
+# A number that was typed in by hand shows up too.
+scene["fade_seconds"] = 9
+assert scene.sdfengine_fade_seconds == 9
+bpy.ops.scene.sdfify_reset_setting(key="fade_seconds")
+assert "fade_seconds" not in scene and scene.sdfengine_fade_seconds == 6
+# Generators suggest a limit, but never replace one.
+bpy.ops.mesh.sdfify_skyscraper()
+assert scene["fade_volume"] == 5.5
+del scene["fade_volume"]
+bpy.ops.mesh.sdfify_castle()
+assert abs(scene["fade_volume"] - 8) < 1e-6
+
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:
     pack("sdfify", sys.argv[1])

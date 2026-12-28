@@ -118,7 +118,7 @@ Two numbers decide how things break, and objects can have their own (see [custom
 | --- | --- |
 | Skyscrapers (1, 3 and 4) | 12 cubic metres |
 | Castles (7 and 9) | 8 cubic metres, which is half a block |
-| All others | 1 m on its two shorter sides and 2 m on its longest, along its own axes |
+| All others | 2 cubic metres, as much as 1 x 1 x 2 m |
 
 The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#small-debris), which counts for more. To try others without building anything, add them to the address of the page: `?scene=7&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=7&fade=2,4,6` debris under 2 x 2 x 4 m.
 

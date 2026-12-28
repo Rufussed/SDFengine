@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty
 from mathutils import Matrix, Vector
 
-from . import materials, names, scenery, settings, skyscraper
+from . import materials, names, scene_settings, scenery, settings, skyscraper
 
 
 def z_up(vector):
@@ -92,6 +92,8 @@ class SDFIFY_OT_skyscraper(bpy.types.Operator):
             return {"CANCELLED"}
         scene = context.scene
         place = Matrix.Translation(scene.cursor.location)
+        # As in the skyscraper scenes of the game.
+        scene_settings.suggest(scene, "fade_volume", 12.0)
         build(context, plan)
         done = ["{storeys} floors and a roof, {width:g} x {depth:g} m, {height:g} m high".format(
             height=plan["storeys"] * plan["storey_height"], **plan)]

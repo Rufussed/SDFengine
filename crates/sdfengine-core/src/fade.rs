@@ -28,18 +28,18 @@ pub struct FadeRule {
 
 impl FadeRule {
     /// The rule for scenes that don't have their own.
+    /// Two cubic metres are as much as 1 x 1 x 2 m. SDFify shows these numbers as its defaults, so change
+    /// them in `tools/sdfify/scene_settings.py` as well.
     pub const USUAL: Self = Self {
-        thickness: 1.0,
-        length: 2.0,
-        volume: f32::INFINITY,
+        thickness: f32::INFINITY,
+        length: f32::INFINITY,
+        volume: 2.0,
         seconds: 6.0,
     };
 
     /// Covers everything with less material than this, in cubic metres, whatever its shape.
     pub const fn under(volume: f32) -> Self {
         Self {
-            thickness: f32::INFINITY,
-            length: f32::INFINITY,
             volume,
             ..Self::USUAL
         }
@@ -54,6 +54,24 @@ impl FadeRule {
     pub fn is_sensible(&self) -> bool {
         let limits = [self.thickness, self.length, self.volume];
         !limits.iter().any(|limit| limit.is_nan()) && self.seconds.is_finite() && self.seconds > 0.0
+    }
+}
+
+/// What a scene says about its fade rule. Whatever it leaves out is up to the game.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OwnFade {
+    /// In cubic metres.
+    pub volume: Option<f32>,
+    pub seconds: Option<f32>,
+}
+
+impl OwnFade {
+    /// A rule with the changes that the scene wants.
+    pub fn change(self, rule: FadeRule) -> FadeRule {
+        FadeRule {
+            seconds: self.seconds.unwrap_or(rule.seconds),
+            ..self.volume.map_or(rule, FadeRule::under)
+        }
     }
 }
 
@@ -231,7 +249,11 @@ mod tests {
 
     #[test]
     fn any_axis_can_be_the_long_one() {
-        let rule = FadeRule::default();
+        let rule = FadeRule {
+            thickness: 1.0,
+            length: 2.0,
+            ..FadeRule::under(f32::INFINITY)
+        };
         let covers = |x, y, z| rule.covers(&Piece::with_cell(Vec3::new(x, y, z), 0.1));
         assert!(covers(1.9, 0.9, 0.9) && covers(0.9, 1.9, 0.9) && covers(0.9, 0.9, 1.9));
         assert!(!covers(1.1, 1.1, 0.5) && !covers(0.5, 0.5, 2.1));
@@ -256,7 +278,7 @@ mod tests {
 
     #[test]
     fn big_whole_and_joined_things_stay() {
-        let mut big = debris(Vec3::new(1.2, 1.2, 1.2));
+        let mut big = debris(Vec3::splat(1.4));
         let mut whole = debris(Vec3::splat(0.8));
         whole.bodies[0].version = 0;
         let mut joined = debris(Vec3::splat(0.8));
@@ -301,8 +323,8 @@ mod tests {
         world.fade_rule = FadeRule {
             thickness: 2.0,
             length: 2.0,
+            volume: f32::INFINITY,
             seconds: 1.0,
-            ..FadeRule::USUAL
         };
         run(&mut world, 1.1);
         assert!(world.bodies.is_empty());

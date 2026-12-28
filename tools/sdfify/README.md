@@ -80,6 +80,18 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 
 [Naming objects in Blender](../../docs/blender-naming.md) says more about each of them.
 
+## Scene settings
+
+**Scene Settings** in the SDFengine tab are for the whole scene. Grey numbers are defaults. Click one to change it, and use the arrow beside it to go back.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Fade Below | 2 m³ | Loose bits that broke off something and have less material than this shrink away. 0 keeps them all. |
+| Fade Time | 6 s | How long that takes. |
+| Patch Radius | 3 m | How far a patch of the patchGun grows at most, from where it was shot. |
+
+Only what you change is exported, as custom properties of the scene. So a scene that the game has its own number for keeps that, such as the castles with 8 m³. A new skyscraper or castle sets Fade Below to 12 m³ or half a block, unless you have already set it.
+
 ## Holes and windows
 
 The three buttons under the box say what an object does to the carvable objects that it overlaps:

@@ -3,7 +3,7 @@
 
 use crate::{
     bonds::{Bonds, SIDES},
-    fade::FadeRule,
+    fade::OwnFade,
     fluid::Fluid,
     hinges::{Hanging, Side},
     level::Inside,
@@ -109,28 +109,24 @@ impl Properties {
 }
 
 /// Reads the properties of the scene itself: `fade_volume`, below which debris fades, and `fade_seconds`,
-/// how long that takes. `None` if neither is there. See `fade.rs`.
-pub fn read_fade(extras: &gltf::json::Extras) -> Result<Option<FadeRule>, String> {
+/// how long that takes. See `fade.rs`.
+pub fn read_fade(extras: &gltf::json::Extras) -> Result<OwnFade, String> {
     let Some(raw) = extras else {
-        return Ok(None);
+        return Ok(OwnFade::default());
     };
     let all: Value = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
-    let [volume, seconds] = ["fade_volume", "fade_seconds"].map(|key| all.get(key));
-    if volume.or(seconds).is_none() {
-        return Ok(None);
-    }
-    let mut rule = FadeRule::USUAL;
-    if let Some(volume) = volume {
+    let mut own = OwnFade::default();
+    if let Some(volume) = all.get("fade_volume") {
         let volume = volume.as_f64().filter(|v| FADE_VOLUMES.contains(v));
         let volume = volume.ok_or("needs a fade_volume between 0 and 1000000 cubic metres")?;
-        rule = FadeRule::under(volume as f32);
+        own.volume = Some(volume as f32);
     }
-    if let Some(seconds) = seconds {
+    if let Some(seconds) = all.get("fade_seconds") {
         let seconds = seconds.as_f64().filter(|s| FADE_SECONDS.contains(s));
         let seconds = seconds.ok_or("needs a fade_seconds between 0.1 and 3600")?;
-        rule.seconds = seconds as f32;
+        own.seconds = Some(seconds as f32);
     }
-    Ok(Some(rule))
+    Ok(own)
 }
 
 /// The name of a material says what kind it is, as for the outside. The colour is linear.
@@ -203,6 +199,7 @@ fn read_fluid(all: &Value) -> Result<Option<Fluid>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fade::FadeRule;
 
     #[test]
     fn a_scene_can_have_its_own_fade_rule() {
@@ -210,13 +207,14 @@ mod tests {
             let raw = serde_json::value::RawValue::from_string(text.into()).unwrap();
             read_fade(&Some(raw))
         };
-        assert_eq!(read(r#"{"something": 1}"#), Ok(None));
-        let rule = read(r#"{"fade_volume": 8, "fade_seconds": 3.5}"#).unwrap();
-        let expected = FadeRule {
-            seconds: 3.5,
-            ..FadeRule::under(8.0)
-        };
-        assert_eq!(rule, Some(expected));
+        // Castles have a limit of their own in the game, which stays if only the time is changed.
+        let castle = FadeRule::under(8.0);
+        let changed = |text: &str| read(text).unwrap().change(castle);
+        assert_eq!(changed(r#"{"something": 1}"#), castle);
+        let slower = castle.lasting(9.0);
+        assert_eq!(changed(r#"{"fade_seconds": 9}"#), slower);
+        let small = r#"{"fade_volume": 5, "fade_seconds": 3.5}"#;
+        assert_eq!(changed(small), FadeRule::under(5.0).lasting(3.5));
         assert!(read(r#"{"fade_volume": -1}"#).is_err());
         assert!(read(r#"{"fade_seconds": "fast"}"#).is_err());
     }
