@@ -29,19 +29,16 @@ enum Scene {
 }
 
 /// The Next button goes through these in order, and then starts again. The number keys go straight
-/// to one: 1 is the first, and 0 the tenth. The sixth and the eighth are the same as the fifth and the seventh: they are
-/// left over from comparing kinds of water.
-const SCENES: [Scene; 10] = [
+/// to one: 1 is the first.
+const SCENES: [Scene; 8] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene6.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene9.glb")),
-    Scene::Glb(include_bytes!("../assets/scenes/scene10.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene8.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.

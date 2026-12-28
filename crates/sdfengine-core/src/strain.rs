@@ -1317,7 +1317,7 @@ mod tests {
         let scenes: [&[u8]; 3] = [
             include_bytes!("../../../assets/scenes/scene3.glb"),
             include_bytes!("../../../assets/scenes/scene4.glb"),
-            include_bytes!("../../../assets/scenes/scene7.glb"),
+            include_bytes!("../../../assets/scenes/scene6.glb"),
         ];
         for (n, scene) in scenes.into_iter().enumerate() {
             let world = from_glb(scene).0;

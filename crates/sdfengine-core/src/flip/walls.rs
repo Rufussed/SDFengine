@@ -523,7 +523,7 @@ mod tests {
     /// place, and spreads each out like the simulation does.
     #[test]
     fn room_is_what_full_cells_would_count_for() {
-        let (world, _) = from_glb(include_bytes!("../../../../assets/scenes/scene7.glb"));
+        let (world, _) = from_glb(include_bytes!("../../../../assets/scenes/scene6.glb"));
         let mut walls = Walls::new(Vec3::new(-4.1, 8.0, -4.2), UVec3::splat(16), 0.5, &world);
         let mut all_tiles = Set::new(walls.tiling);
         (0..walls.tiling.count()).for_each(|tile| all_tiles.insert(tile));

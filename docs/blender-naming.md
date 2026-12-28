@@ -44,7 +44,7 @@ Sink a carvable object more than half a metre into the ground, and it is planted
 
 ## Dry-stacked walls
 
-Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `assets/blender/scene9.blend` is a castle built this way, from instances of one block.
+Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `assets/blender/scene7.blend` is a castle built this way, from instances of one block.
 
 ## Holes and windows
 
@@ -70,7 +70,7 @@ There are two kinds:
 | Cells | always 1 m | 1 m, or as the custom property `cell_size` says |
 | Good for | big scenes, up to 12 million cells | small scenes, up to 1.3 million cells |
 | Runs on | the processor | the graphics chip, if the browser has WebGPU |
-| Example | `tools/make_scene4.py` | `tools/make_scene7.py` |
+| Example | `tools/make_scene4.py` | `tools/make_scene6.py` |
 
 Those cells have to hold the water and everything carvable around it. `water` alone means `water-complex`. A scene can have one kind: if objects ask for both, the first counts and the game says so.
 
@@ -116,7 +116,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
-`tools/make_scene7.py` uses the first three, and `assets/blender/scene9.blend` uses `friction`.
+`tools/make_scene6.py` uses the first three, and `assets/blender/scene7.blend` uses `friction`.
 
 ## Where the player starts
 
@@ -135,7 +135,7 @@ Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp ed
 
 ## Any mesh
 
-`rock-mesh-sdf` is put in a box of cells, and each corner of a cell gets its distance to the surface. From then on it is carved, breaks and falls like everything else. The [SDFify addon](../tools/sdfify/README.md) sets all of this up in Blender, with a preview. `tools/make_scene10.py` makes a scene of such objects.
+`rock-mesh-sdf` is put in a box of cells, and each corner of a cell gets its distance to the surface. From then on it is carved, breaks and falls like everything else. The [SDFify addon](../tools/sdfify/README.md) sets all of this up in Blender, with a preview. `tools/make_scene8.py` makes a scene of such objects.
 
 - **Close the mesh.** Small gaps are mended, overlapping parts become one, and it doesn't matter if all normals point inwards. If there are many gaps, the game says so, and parts may be missing or filled in.
 - **Avoid thin parts.** Anything thinner than two cells may break up or vanish. Leaves, railings and cloth won't work.

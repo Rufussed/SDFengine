@@ -48,7 +48,7 @@ pub fn take_next_scene() -> bool {
     NEXT_SCENE.swap(false, Ordering::Relaxed)
 }
 
-/// Called by the page if its address names a scene, as in `?scene=9`. The first one is 1.
+/// Called by the page if its address names a scene, as in `?scene=7`. The first one is 1.
 #[wasm_bindgen]
 pub fn go_to_scene(number: usize) {
     SCENE.store(number, Ordering::Relaxed);

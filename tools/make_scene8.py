@@ -1,7 +1,7 @@
-"""Makes assets/scenes/scene10.glb: odd shapes that can be carved, each with a different inside.
+"""Makes assets/scenes/scene8.glb: odd shapes that can be carved, each with a different inside.
 
 They are ordinary meshes with "mesh-sdf" in their names. Needs Blender's Python module:
-pip install bpy, then python tools/make_scene10.py
+pip install bpy, then python tools/make_scene8.py
 """
 
 import math
@@ -10,7 +10,7 @@ from pathlib import Path
 import bpy
 from mathutils import Matrix, Vector, noise
 
-OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene10.glb"
+OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene8.glb"
 
 
 def material(name, color, roughness=0.8):
