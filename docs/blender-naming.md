@@ -162,7 +162,7 @@ Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp ed
 
 ## Colours
 
-The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is mirror glass, tinted with the Base Color. If the name of its material has `concrete` in it, it is concrete of that colour instead. With `stone` in it, it is cut stone, with a dark gap around each block.
+The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is glass, tinted with the Base Color: see-through where it is thin, a mirror where it is many metres thick, and the same inside. If the name of its material has `concrete` in it, it is concrete of that colour instead. With `stone` in it, it is cut stone, with a dark gap around each block.
 
 A `mesh-sdf` has the plain Base Color instead, and is as strong as concrete. If the name of its material has `concrete`, `stone` or `glass` in it, it looks like that, and glass breaks like glass too.
 

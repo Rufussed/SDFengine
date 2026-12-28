@@ -92,7 +92,7 @@ The game, at the top of the repository:
 | `src/main.rs` | Puts the parts together. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
-The outside of a tower is mirror glass in 1 m by 2 m panels. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Cut surfaces show coarse grey noise.
+The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken it is the same glass without the frames, and concrete is coarse there.
 
 Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`. Rendering and collision both read it, so what you see is what things bump into.
 

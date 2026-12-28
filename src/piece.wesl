@@ -61,6 +61,10 @@ const LEAST_STEP: f32 = 0.25;
 // Glass panels are 1 m wide and 2 m tall, in dark grey frames.
 const PANEL: vec2<f32> = vec2<f32>(1.0, 2.0);
 const FRAME_WIDTH: f32 = 0.09;
+// The share of the light that glass mirrors when seen straight on, and how much of the rest it stops per
+// metre. A wall of 1 m is easy to see through, and a tower of 15 m or more is as good as a mirror.
+const MIRROR: f32 = 0.18;
+const MURK: f32 = 0.2;
 // Light coming off the ground.
 const GROUND: vec3<f32> = vec3<f32>(0.170, 0.212, 0.128);
 // Concrete is cast in panels of this size, in metres, with four small holes in each.
@@ -146,6 +150,33 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>, t_min: f32) -> Hit {
         hit.t = t;
     }
     return hit;
+}
+
+// How deep the solid material is straight below a point of the surface, in metres. Measured straight in
+// and not along the ray, so that solid blocks don't fade out towards their edges.
+@if(!PREPASS_PIPELINE)
+fn depth_below(p: vec3<f32>, normal: vec3<f32>) -> f32 {
+    // To where the box ends.
+    let inwards = select(-normal, vec3(-1e-6), abs(normal) < vec3(1e-6));
+    let ends = (sign(inwards) * piece.half_size - p) / inwards;
+    let most = max(min(ends.x, min(ends.y, ends.z)), 0.0);
+    @if(PLAIN) {
+        return most;
+    }
+    // Just past the surface.
+    var depth = piece.cell * 0.5;
+    for (var i = 0; i < 24; i++) {
+        // Nothing shows through 25 m of glass anyway.
+        if depth >= min(most, 25.0) {
+            return most;
+        }
+        let d = distance_at(p - normal * depth);
+        if d >= 0.0 {
+            break;
+        }
+        depth += max(-d * 0.9, piece.cell * 0.25);
+    }
+    return depth;
 }
 
 fn carved_normal(p: vec3<f32>) -> vec3<f32> {
@@ -314,6 +345,19 @@ fn on_skin(pattern: vec3<f32>) -> bool {
     return old > -0.12 * piece.cell;
 }
 
+// Whether a carved point of a sheet of glass is as good as on a side of its box, facing out. Glass that is
+// squeezed out of a wall loses a centimetre from a whole side, which would look broken all over.
+@if(!PREPASS_PIPELINE)
+fn barely_scraped(p: vec3<f32>) -> bool {
+    let to_side = piece.half_size - abs(p);
+    if min(to_side.x, min(to_side.y, to_side.z)) > 0.03 {
+        return false;
+    }
+    let out = step(to_side, vec3(0.03)) * sign(p);
+    let facing_out = out * carved_normal(p);
+    return max(facing_out.x, max(facing_out.y, facing_out.z)) > 0.98;
+}
+
 // Concrete as it was cast, or broken. `blur` is the size of the pixel on the surface.
 @if(!PREPASS_PIPELINE)
 fn concrete(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
@@ -392,8 +436,13 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     // Size of one pixel at a distance of 1 m.
     let pixel = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
     var color: vec3<f32>;
+    // Only glass lets anything through.
+    var opacity = 1.0;
     // Whether this is a surface that wasn't there at first.
-    let fresh = hit.carved && !on_skin(pattern);
+    var fresh = hit.carved && !on_skin(pattern);
+    if fresh && piece.color.a >= 0.5 && barely_scraped(p) {
+        fresh = false;
+    }
     var look = piece.color;
     if fresh && piece.inside.a >= 0.0 {
         look = piece.inside;
@@ -426,20 +475,6 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             surface *= 0.7 + 0.5 * noise(pattern / piece.cell * 0.9);
         }
         color = to_screen(surface * light * 1.6);
-    } else if fresh {
-        let normal = carved_normal(p);
-        let sun = to_local_dir(m, piece.sun);
-        let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
-        // Narrow spaces are darker, and the rest of the piece can block the sun.
-        let open = clamp(0.35 + 0.25 * distance_at(p + normal * 2.0), 0.35, 1.0);
-        var direct = max(dot(normal, sun), 0.0);
-        if direct > 0.0 && trace(p + normal * piece.cell * 0.5, sun, 0.0).found {
-            direct = 0.0;
-        }
-        let grain = 0.6 * noise(pattern * 1.0) + 0.4 * noise(pattern * 3.0 + 17.0);
-        let grey = vec3(mix(0.08, 0.75, smoothstep(0.2, 0.8, grain)));
-        let ambient = mix(0.22, 0.45, 0.5 + 0.5 * dot(normal, up)) * open;
-        color = grey * (direct * 0.9 + ambient);
     } else {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let facing = max(-dot(dir, normal), 0.02);
@@ -450,8 +485,8 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let panel = vec3(floor(at / PANEL + 0.5 * FRAME_WIDTH / PANEL), dot(normal, vec3(1.0, 2.0, 3.0)));
         let tilt = vec3(hash(panel), hash(panel + 7.7), hash(panel + 13.3)) - 0.5;
         let steady = clamp(1.0 - blur.x, 0.0, 1.0);
-        // Glass that isn't a box is one piece, without panels.
-        let panels = piece.skin_dims.x == 0.0 || piece.tube.x > 0.0;
+        // Glass that isn't a box is one piece, without panels. Nor are there any where it broke.
+        let panels = !fresh && (piece.skin_dims.x == 0.0 || piece.tube.x > 0.0);
         let bent = select(vec3(0.0), tilt * 0.012 * steady, panels);
         let mirrored = reflect(dir, normalize(normal + bent));
         let world_dir = (m * vec4(mirrored, 0.0)).xyz;
@@ -459,13 +494,18 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         // Glass is tinted seen straight on, and a clean mirror at a glancing angle.
         let glancing = pow(1.0 - facing, 5.0);
         let tint = mix(glass_tint(piece.color.rgb), vec3(1.0), glancing);
-        let glass = surroundings(world_p, world_dir, pixel) * tint;
+        // From a little in front of the glass, or rounding would let it see the next sheet of the same wall.
+        let in_front = world_p + (m * vec4(normal, 0.0)).xyz * 0.05;
+        let glass = surroundings(in_front, world_dir, pixel) * tint;
         let frame = select(0.0, frame_coverage(at, blur), panels);
         color = mix(to_screen(glass), FRAME_COLOR, frame);
+        // What is behind it shows through, but less the thicker the glass is and the flatter it is seen.
+        let clear = (1.0 - mix(MIRROR, 1.0, glancing)) * exp(-MURK * depth_below(p, normal));
+        opacity = mix(1.0 - clear, 1.0, frame);
     }
 
     var out: ColorOutput;
-    out.color = vec4(min(color, vec3(1.0)), 1.0);
+    out.color = vec4(min(color, vec3(1.0)) * opacity, opacity);
     @if(!PLAIN) {
         let clip = view.clip_from_world * vec4(eye + ray * hit.t, 1.0);
         out.depth = clip.z / clip.w;
