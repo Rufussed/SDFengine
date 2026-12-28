@@ -110,7 +110,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 
 | Property | On | Type | Means |
 | --- | --- | --- | --- |
-| `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. 0.5 if left out. |
+| `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. If left out, that of [the scene](#settings-of-the-whole-scene), or else 0.5. |
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
@@ -132,18 +132,19 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 
 `tools/make_scene6.py` uses the first three, and `assets/blender/scene7.blend` uses `friction`.
 
-## Small debris
+## Settings of the whole scene
 
-Loose bits that broke off something shrink to nothing and are gone if they are small enough. To choose the limit for a level, add custom properties to the scene itself, not to an object: Scene Properties (cone and spheres) > Custom Properties > New. Tick Custom Properties under Include when you export.
+Some settings belong to the scene itself and not to an object. The [SDFify addon](../tools/sdfify/README.md#scene-settings) has them under Scene Settings. Without it, add them as custom properties: Scene Properties (cone and spheres) > Custom Properties > New. Tick Custom Properties under Include when you export.
 
 | Property | Type | Means |
 | --- | --- | --- |
-| `fade_volume` | Float | Bits with less material than this fade, in cubic metres, whatever their shape. 0 keeps them all. |
+| `cell_size` | Float | Distance between the points of the carving grid, in metres, for every carvable object without its own `cell_size`. From 0.01 to 2, and 0.5 if left out. Water doesn't use it. |
+| `fade_volume` | Float | Loose bits that broke off something and have less material than this shrink to nothing, in cubic metres. 2 if left out, and 0 keeps them all. |
 | `fade_seconds` | Float | How long that takes, from 0.1 to 3600. 6 if left out. |
 | `patch_radius` | Float | How far a patch of the patchGun spreads across a hole, in metres, from 0.5 to 20. 3 if left out, so patches are at most 6 m wide. Bigger holes take several shots. |
 | `patch_depth` | Float | How deep a patch goes into a hole at most, in metres, from 0.5 to 20. This includes what sticks out of the wall. 2.2 if left out, which suits walls of 2 m. |
 
-If both of the first two are left out, bits under 1 x 1 x 2 m fade, unless the game has a limit for that scene, as it has for the castles and skyscrapers.
+The game has a bigger `fade_volume` of its own for its castles and skyscrapers. Those count for as long as a scene doesn't set one.
 
 ## Where the player starts
 

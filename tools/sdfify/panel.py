@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import add_castle, add_skyscraper, bake, checks, holes, names, settings
+from . import add_castle, add_skyscraper, bake, checks, holes, names, scene_settings, settings
 from .baking import models
 
 # What the last check found, by the name of the object.
@@ -58,8 +58,17 @@ class SDFIFY_OT_add(NeedsMesh, bpy.types.Operator):
             mesh.free()
         if not settings.modifier(thing):
             # The game draws boxes and cylinders exactly, so for those the original is the better preview.
-            settings.add_modifier(thing, checks.nice_cell_size(size), shape not in ("cuboid", "cylinder"))
+            settings.add_modifier(thing, SDFIFY_OT_add.own_cell_size(size, context.scene),
+                                  shape not in ("cuboid", "cylinder"))
         settings.write(thing)
+
+    @staticmethod
+    def own_cell_size(size, scene):
+        """Small things need cells smaller than the default. A cell size that somebody chose for the
+        scene is for everything, though."""
+        cell = checks.nice_cell_size(size)
+        chosen = scene_settings.is_set(scene, "cell_size")
+        return None if chosen or cell >= scene_settings.value(scene, "cell_size") else cell
 
 
 USES = (
@@ -189,8 +198,7 @@ class SDFIFY_OT_snap(bpy.types.Operator):
         import bmesh
 
         thing = context.object
-        one = settings.modifier(thing)
-        cell = settings.setting(one, "Cell Size").value if one else thing.get("cell_size", 0.5)
+        cell = settings.cell_size(thing, context.scene)
         steps = [cell / max(abs(s), 1e-9) for s in thing.matrix_world.to_scale()]
         editing = thing.mode == "EDIT"
         mesh = bmesh.from_edit_mesh(thing.data) if editing else bmesh.new()
@@ -210,6 +218,21 @@ class SDFIFY_OT_snap(bpy.types.Operator):
             thing.data.update()
         if merged:
             self.report({"WARNING"}, f"{merged} corners landed on the same point as another, and were merged")
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_follow(NeedsMesh, bpy.types.Operator):
+    """Give the selected objects the cell size of the scene, and let them follow when that changes"""
+    bl_idname = "object.sdfify_follow"
+    bl_label = "Use the Scene's Cell Size"
+
+    def execute(self, context):
+        for thing in meshes(context):
+            one = settings.modifier(thing)
+            if one:
+                settings.follow(thing, one, context.scene)
+                settings.write(thing)
+                _found[thing.name] = checks.check(thing, context)
         return {"FINISHED"}
 
 
@@ -332,7 +355,7 @@ class SDFIFY_PT_main(bpy.types.Panel):
             layout.operator(SDFIFY_OT_separate.bl_idname, icon="DUPLICATE")
         column = layout.column()
         column.use_property_split = True
-        self.draw_setting(column, one, "Cell Size")
+        self.draw_cell_size(column, thing, one)
         self.draw_setting(column, one, "Preview")
         self.draw_setting(column, one, "Show Cells")
         self.draw_setting(column, one, "Inside Material")
@@ -344,6 +367,16 @@ class SDFIFY_PT_main(bpy.types.Panel):
     def draw_setting(layout, one, name, text=None):
         socket = settings.setting(one, name)
         layout.prop(socket, "value", text=text or name)
+
+    @staticmethod
+    def draw_cell_size(layout, thing, one):
+        """Grey while it is that of the scene, as in the scene settings. Changing it makes it the object's own."""
+        row = layout.row(align=True)
+        value = row.row(align=True)
+        value.active = not settings.follows(thing, one)
+        SDFIFY_PT_main.draw_setting(value, one, "Cell Size")
+        if value.active:
+            row.operator(SDFIFY_OT_follow.bl_idname, text="", icon="LOOP_BACK")
 
     @staticmethod
     def draw_uses(layout, thing):
@@ -457,7 +490,8 @@ class SDFIFY_PT_export(bpy.types.Panel):
 
 
 CLASSES = (
-    SDFIFY_OT_add, SDFIFY_OT_use, SDFIFY_OT_separate, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap, SDFIFY_OT_check,
+    SDFIFY_OT_add, SDFIFY_OT_use, SDFIFY_OT_separate, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap,
+    SDFIFY_OT_follow, SDFIFY_OT_check,
     SDFIFY_OT_fluid, SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
     SDFIFY_PT_fluid, SDFIFY_PT_generate, SDFIFY_PT_export,
 )

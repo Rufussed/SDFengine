@@ -2,6 +2,7 @@
 
 - nodes.py: the modifier, which previews an object as the game will see it
 - settings.py: copies the modifier's settings into the custom properties that the game reads
+- scene_settings.py: settings of the whole scene, such as which debris fades
 - holes.py: objects that are cut out of others, or set into them
 - names.py: the endings that the game looks for in the names of objects
 - materials.py: concrete, glass, stone and wood that look as in the game
@@ -21,7 +22,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 6, 0),
+    "version": (1, 7, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -32,7 +33,7 @@ bl_info = {
 import bpy
 from bpy.app.handlers import persistent
 
-from . import add_castle, add_skyscraper, panel, settings
+from . import add_castle, add_skyscraper, panel, scene_settings, settings
 # Blender's glTF exporter looks for this here.
 from .materials import glTF2ExportUserExtension  # noqa: F401
 
@@ -47,6 +48,9 @@ def keep_up(_scene, depsgraph):
         thing = update.id.original
         if isinstance(thing, bpy.types.Object):
             settings.write(thing)
+        elif isinstance(thing, bpy.types.Scene):
+            # Its custom properties can be edited without the panel.
+            settings.follow_all(thing)
 
 
 def _show_again():
@@ -60,6 +64,9 @@ def _show_again():
 def glTF2_pre_export_callback(export_settings):
     """Blender's glTF exporter calls this first. The game needs the original mesh, not the preview."""
     _show_again()  # In case the last export failed.
+    if any(scene_settings.is_set(bpy.context.scene, key) for key in scene_settings.SETTINGS):
+        export_settings["gltf_extras"] = True
+    settings.follow_all(bpy.context.scene)
     for thing in bpy.data.objects:
         one = settings.modifier(thing)
         if not one:
@@ -80,6 +87,8 @@ def glTF2_post_export_callback(_export_settings):
 def register():
     add_skyscraper.register()
     add_castle.register()
+    scene_settings.register()
+    settings.register()
     panel.register()
     bpy.app.handlers.depsgraph_update_post.append(keep_up)
 
@@ -87,5 +96,7 @@ def register():
 def unregister():
     bpy.app.handlers.depsgraph_update_post.remove(keep_up)
     panel.unregister()
+    settings.unregister()
+    scene_settings.unregister()
     add_castle.unregister()
     add_skyscraper.unregister()

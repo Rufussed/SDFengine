@@ -56,6 +56,8 @@ fn make_look(
             base_color: ICE_CREAM.with_alpha(1.0),
             perceptual_roughness: 1.0,
             reflectance: 0.0,
+            // It is so small that it would look grey from its dark side.
+            emissive: LinearRgba::rgb(0.45, 0.45, 0.45),
             ..default()
         }),
     ));

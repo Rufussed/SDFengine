@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty
 from mathutils import Matrix
 
-from . import castle, materials, scenery, settings
+from . import castle, materials, scene_settings, scenery, settings
 
 # Blocks come in a few shades of the same colour, as in the game's seventh scene.
 STONE = (0.43, 0.39, 0.32)
@@ -236,6 +236,9 @@ class SDFIFY_OT_castle(bpy.types.Operator):
             return {"CANCELLED"}
         scene = context.scene
         place = Matrix.Translation(scene.cursor.location)
+        # Half a block, as in the castles of the game.
+        half = plan["block_length"] * plan["block_height"] * plan["block_depth"] / 2
+        scene_settings.suggest(scene, "fade_volume", round(half, 3))
         blocks = build(context, plan, self.friction, round(self.hinge_friction, 4), self.seed)
         done = [f"{blocks} blocks"]
         if self.surroundings:

@@ -100,7 +100,7 @@ The game, at the top of the repository:
 
 The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken it is the same glass without the frames, and concrete is coarse there.
 
-Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`. Rendering and collision both read it, so what you see is what things bump into.
+Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`, which can also be set for a whole scene. Rendering and collision both read it, so what you see is what things bump into.
 
 Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
 
@@ -118,7 +118,7 @@ Two numbers decide how things break, and objects can have their own (see [custom
 | --- | --- |
 | Skyscrapers (1, 3 and 4) | 12 cubic metres |
 | Castles (7 and 9) | 8 cubic metres, which is half a block |
-| All others | 1 m on its two shorter sides and 2 m on its longest, along its own axes |
+| All others | 2 cubic metres, as much as 1 x 1 x 2 m |
 
 The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#small-debris), which counts for more. To try others without building anything, add them to the address of the page: `?scene=7&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=7&fade=2,4,6` debris under 2 x 2 x 4 m.
 

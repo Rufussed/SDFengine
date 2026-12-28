@@ -231,7 +231,7 @@ fn change_scene(
                 empty.problems.push(problem);
                 empty
             });
-            fade_rule = level.fade_rule.unwrap_or(fade_rule);
+            fade_rule = level.fade.change(fade_rule);
             let mut pictures = Pictures::of(&mut level);
             if level.visuals.iter().any(|visual| mirrors(&visual.surface)) {
                 commands.entity(camera).insert(shine.light());

@@ -1095,6 +1095,8 @@ mod tests {
     #[test]
     fn a_hit_cracks_only_the_block_it_lands_on_into_wedges() {
         let mut world = wall(0.6);
+        // Splinters would fade before they are counted.
+        world.fade_rule = crate::fade::FadeRule::under(0.0);
         hit(&mut world, 0.2, 7.0);
         let broken: Vec<&Body> = world.bodies.iter().filter(|b| b.version > 0).collect();
         // Up to four wedges. The stone follows them out, and may break some of them again.

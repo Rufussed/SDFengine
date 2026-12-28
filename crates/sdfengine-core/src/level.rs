@@ -3,14 +3,14 @@
 
 use crate::{
     bonds::Bonds,
-    fade::FadeRule,
+    fade::OwnFade,
     fluid::Fluid,
     hinges::Hanging,
     mesh::{self, Copies},
     names::{Role, Shape, role},
     patch_gun::{self, PatchLimits},
     piece::{CELL, Piece},
-    properties::{Properties, read_fade, read_patch_limits},
+    properties::{Properties, read_fade, read_patch_limits, read_scene_cell},
     solid::Solid,
     substance::Substance,
     surface::{self, Surface},
@@ -53,10 +53,12 @@ pub struct Level {
     pub problems: Vec<String>,
     /// Where the player starts, and the direction they look in, if the level has a camera.
     pub start: Option<(Vec3, Vec3)>,
-    /// Which debris fades, if the scene says so.
-    pub fade_rule: Option<FadeRule>,
+    /// What the scene says about which debris fades.
+    pub fade: OwnFade,
     /// How big patches of the patchGun can get.
     pub patch_limits: PatchLimits,
+    /// The cell size of carvable objects that don't have their own.
+    cell: f32,
 }
 
 impl Default for Level {
@@ -74,8 +76,9 @@ impl Default for Level {
             materials: Vec::new(),
             problems: Vec::new(),
             start: None,
-            fade_rule: None,
+            fade: OwnFade::default(),
             patch_limits: patch_gun::USUAL_LIMITS,
+            cell: CELL,
         }
     }
 }
@@ -227,12 +230,16 @@ impl Level {
             materials: document.materials().map(named).collect(),
             ..Default::default()
         };
-        level.fade_rule = read_fade(scene.extras()).unwrap_or_else(|problem| {
+        level.fade = read_fade(scene.extras()).unwrap_or_else(|problem| {
             level.report("The scene", &problem);
-            None
+            OwnFade::default()
         });
         match read_patch_limits(scene.extras()) {
             Ok(limits) => level.patch_limits = limits,
+            Err(problem) => level.report("The scene", &problem),
+        }
+        match read_scene_cell(scene.extras()) {
+            Ok(cell) => level.cell = cell.unwrap_or(CELL),
             Err(problem) => level.report("The scene", &problem),
         }
         let mut copies = Copies::default();
@@ -326,7 +333,7 @@ impl Level {
 
     /// The cell size of a carvable object, whose box has this volume in cubic metres.
     fn choose_cell(&mut self, name: &str, volume: f32, properties: &Properties) -> f32 {
-        let cell = properties.cell_size.unwrap_or(CELL);
+        let cell = properties.cell_size.unwrap_or(self.cell);
         let finest = (volume / MAX_NODES).cbrt();
         if cell >= finest.min(CELL) {
             return cell;
@@ -825,6 +832,36 @@ mod tests {
         assert_eq!(add(honey), (honey, 1));
         assert_eq!(add(Fluid::named("oil")), (honey, 2));
         assert_eq!(level.water.len(), 3);
+    }
+
+    #[test]
+    fn objects_without_a_cell_size_get_that_of_the_scene() {
+        let mut level = Level {
+            cell: 0.25,
+            ..Default::default()
+        };
+        for (name, cell_size) in [
+            ("a-cuboid-sdf", None),
+            ("b-cuboid-sdf", Some(0.1)),
+            ("c-tank-water", None),
+        ] {
+            let properties = Properties {
+                cell_size,
+                ..Default::default()
+            };
+            let parts = vec![part(unit_box())];
+            level.add_object(
+                name,
+                Mat4::IDENTITY,
+                parts,
+                properties,
+                &mut Copies::default(),
+            );
+        }
+        let cells: Vec<_> = level.carvables.iter().map(|one| one.cell).collect();
+        assert_eq!(cells, [0.25, 0.1]);
+        // Water is a simulation, with a default of its own.
+        assert_eq!((level.water.len(), level.water_cell), (1, WATER_CELL));
     }
 
     #[test]

@@ -94,8 +94,9 @@ select(monkey)
 assert bpy.ops.object.sdfify() == {"FINISHED"}
 one = settings.modifier(monkey)
 assert monkey.name == "Monkey-mesh-sdf" and one
-print("cell", monkey["cell_size"], panel._found[monkey.name])
-assert monkey["cell_size"] == 0.5
+print("cell", settings.setting(one, "Cell Size").value, panel._found[monkey.name])
+# It is big enough for the scene's cell size, so it follows that and doesn't have its own.
+assert settings.setting(one, "Cell Size").value == 0.5 and "cell_size" not in monkey
 assert "strength" not in monkey and "bond_top" not in monkey
 mesh = seen(monkey)
 assert {mesh.materials[face.material_index].name for face in mesh.polygons} == {"stone"}
@@ -593,6 +594,99 @@ other = document["materials"][document["meshes"][other["mesh"]]["primitives"][0]
 assert "baseColorTexture" in other["pbrMetallicRoughness"] and "tile_size" not in other.get("extras", {})
 inside = document["materials"][node["extensions"]["SDFENGINE_inside"]["material"]]
 assert inside["name"] == "crystal" and "baseColorTexture" in inside["pbrMetallicRoughness"]
+
+# Scene settings show their defaults, but only what was changed is written and exported.
+from sdfify import scene_settings  # noqa: E402
+
+scene = bpy.context.scene
+for key in scene_settings.SETTINGS:
+    if key in scene:
+        del scene[key]
+
+
+def exported_settings(export, **options):
+    export(filepath=str(FOLDER / "settings.glb"), **options)
+    return contents(FOLDER / "settings.glb")["scenes"][0].get("extras", {})
+
+
+assert near([scene.sdfengine_fade_volume, scene.sdfengine_fade_seconds, scene.sdfengine_patch_radius, scene.sdfengine_patch_depth],
+            (2, 6, 3, 2.2), 1e-6)
+assert not set(scene_settings.SETTINGS) & set(exported_settings(bpy.ops.export_scene.sdfengine))
+scene.sdfengine_fade_volume = 5.5
+scene.sdfengine_patch_radius = 99  # More than is allowed.
+assert abs(scene["fade_volume"] - 5.5) < 1e-6 and scene["patch_radius"] == 20
+for export in (bpy.ops.export_scene.sdfengine, bpy.ops.export_scene.gltf):
+    found = exported_settings(export)
+    assert found["fade_volume"] == 5.5 and found["patch_radius"] == 20 and "fade_seconds" not in found, found
+# A number that was typed in by hand shows up too.
+scene["fade_seconds"] = 9
+assert scene.sdfengine_fade_seconds == 9
+bpy.ops.scene.sdfify_reset_setting(key="fade_seconds")
+assert "fade_seconds" not in scene and scene.sdfengine_fade_seconds == 6
+
+# Objects follow the cell size of the scene until they get their own.
+def cube(name, size, x):
+    bpy.ops.mesh.primitive_cube_add(size=size, location=(x, 0, 500))
+    bpy.context.object.name = name
+    bpy.ops.object.sdfify()
+    return bpy.context.object
+
+
+def cells(*things):
+    return [round(settings.setting(settings.modifier(thing), "Cell Size").value, 5) for thing in things]
+
+
+def exported_cells(*things):
+    found = exported_settings(bpy.ops.export_scene.sdfengine)
+    extras = {node["name"]: node.get("extras", {}) for node in contents(FOLDER / "settings.glb")["nodes"]}
+    return [found.get("cell_size"), *(extras[thing.name].get("cell_size") for thing in things)]
+
+
+wall, own, small = cube("wall", 20, 0), cube("own", 20, 50), cube("small", 1, 100)
+settings.setting(settings.modifier(own), "Cell Size").value = 0.4
+own.update_tag()
+bpy.context.view_layer.update()
+# Small things still get small cells by themselves, as long as nobody chose a size for the scene.
+assert cells(wall, own, small) == [0.5, 0.4, 0.025]
+assert exported_cells(wall, own, small) == [None, None, 0.4, 0.025]
+scene.sdfengine_cell_size = 0.25
+assert cells(wall, own, small) == [0.25, 0.4, 0.025]
+assert exported_cells(wall, own, small) == [0.25, None, 0.4, 0.025]
+# Then it is for new things too, and for copies of what follows it.
+tiny, twin = cube("tiny", 1, 150), wall.copy()
+scene.collection.objects.link(twin)
+assert cells(tiny, twin) == [0.25, 0.25]
+# Typed in by hand, without the panel.
+scene["cell_size"] = 0.2
+scene.update_tag()
+bpy.context.view_layer.update()
+assert cells(wall, own, small, tiny, twin) == [0.2, 0.4, 0.025, 0.2, 0.2]
+# The arrow lets objects follow again, all that are selected.
+for thing in (own, small):
+    thing.select_set(True)
+bpy.ops.object.sdfify_follow()
+assert cells(own, small) == [0.2, 0.2] and "cell_size" not in own
+# One that was changed and then set to the same number by hand has its own.
+for size in (0.3, 0.2):
+    settings.setting(settings.modifier(wall), "Cell Size").value = size
+    wall.update_tag()
+    bpy.context.view_layer.update()
+assert wall["cell_size"] == 0.2
+# It is still so after the file is opened again.
+bpy.ops.wm.save_as_mainfile(filepath=str(FOLDER / "test.blend"))
+bpy.ops.wm.open_mainfile(filepath=str(FOLDER / "test.blend"))
+scene = bpy.context.scene
+wall, own = (next(thing for thing in scene.objects if thing.name.startswith(name)) for name in ("wall", "own"))
+bpy.ops.scene.sdfify_reset_setting(key="cell_size")
+assert cells(wall, own) == [0.2, 0.5]
+assert exported_cells(wall, own) == [None, 0.2, None]
+
+# Generators suggest a limit, but never replace one.
+bpy.ops.mesh.sdfify_skyscraper()
+assert scene["fade_volume"] == 5.5
+del scene["fade_volume"]
+bpy.ops.mesh.sdfify_castle()
+assert abs(scene["fade_volume"] - 8) < 1e-6
 
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:

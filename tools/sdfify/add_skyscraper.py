@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty
 from mathutils import Matrix, Vector
 
-from . import materials, names, scenery, settings, skyscraper
+from . import materials, names, scene_settings, scenery, settings, skyscraper
 
 
 def z_up(vector):
@@ -24,8 +24,9 @@ def build(context, plan):
         thing = made.add(part.name, meshes[size, part.look], z_up(part.middle))
         # A hole has nothing inside.
         inside = None if names.use(thing.name) == "hole" else materials.get(part.look, inside=True)
+        # Without a cell size of its own, a part follows that of the scene.
         # These are plain boxes, which the game draws exactly, so there is no need for the preview.
-        settings.add_modifier(thing, part.cell_size or skyscraper.CELL, preview=False, inside=inside)
+        settings.add_modifier(thing, part.cell_size, preview=False, inside=inside)
         settings.write(thing)
     made.finish(context)
 
@@ -92,6 +93,8 @@ class SDFIFY_OT_skyscraper(bpy.types.Operator):
             return {"CANCELLED"}
         scene = context.scene
         place = Matrix.Translation(scene.cursor.location)
+        # As in the skyscraper scenes of the game.
+        scene_settings.suggest(scene, "fade_volume", 12.0)
         build(context, plan)
         done = ["{storeys} floors and a roof, {width:g} x {depth:g} m, {height:g} m high".format(
             height=plan["storeys"] * plan["storey_height"], **plan)]
