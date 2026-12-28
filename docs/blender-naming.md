@@ -17,7 +17,7 @@ An object's name says what the game does with it. Put one of these endings in th
 
 ## Buildings
 
-Carvable objects that touch are joined, and hold each other up. `tools/make_scene3.py` builds a skyscraper this way.
+Carvable objects that touch are joined, and hold each other up. `tools/make_scene3.py` builds a skyscraper this way, and the [SDFify addon](../tools/sdfify/README.md#skyscrapers) adds one to a scene in Blender.
 
 - **Columns** are concrete objects at least as tall as they are wide. They carry the building, together with the glass.
 - **Slabs** are flatter concrete objects, such as floors. They tie the columns together.

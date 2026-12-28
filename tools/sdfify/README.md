@@ -15,6 +15,18 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 3. Read the box at the top of the tab. It tells how many cells there are and warns about gaps, thin parts and image textures. **Check** looks again after you changed something.
 4. **Export for SDFengine** saves the scene as a GLB with the right options. Blender's own glTF export works too. Both leave out the preview and save the original shape, which the game converts itself.
 
+## Skyscrapers
+
+**Generate > Skyscraper**, also under Add > Mesh, adds a whole tower at the 3D cursor: a hollow concrete core, floors, a roof, glass walls and pillars, with their names, materials and cell sizes set. Fill in the width, depth and height, and press Add. The other settings start at those of the game's third scene.
+
+- **To change it right after**, open Adjust Last Operation at the bottom left of the 3D view, or press **F9**. Later on, delete it and add another.
+- **To see all of it**, press **.** on the number pad, or View > Frame Selected. The whole tower is selected when it is made.
+- **To move or turn it**, use the arrows at its foot, called `skyscraper`. Everything else is parented to them.
+- **Sizes** are rounded to half metres, which is the size of the game's cells, and the height to whole storeys. The glass is added outside the width and depth.
+- **Core** is a share of the width and depth, but never less than its walls and a shaft of 2 m.
+- **Ground and Camera** adds ground if there is none under the tower, and a camera if the scene has none. A camera inside the tower is moved outside, because the player starts there.
+- **From a script:** `bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80)`. Move the 3D cursor first to choose the place.
+
 ## Settings
 
 They are in the sidebar and in the modifier. The modifier shows some of them greyed out, because they don't change the preview; they still count, and the sidebar shows them normally. SDFify copies them to the object's custom properties, which is where the game reads them. Change them here, because anything typed into the custom properties directly is replaced.
@@ -63,3 +75,5 @@ SDFify keeps these objects in the collection "SDFify Holes" as well. Leave it th
 ## For developers
 
 `tools/test_sdfify.py` tests all this with Blender's Python module.
+
+`skyscraper.py` decides which boxes a skyscraper is made of. It doesn't need Blender, and `tools/make_scene3.py` and `tools/make_scene4.py` use it too, so a change to it changes the game's scenes as well.

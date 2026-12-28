@@ -4,7 +4,7 @@ Change the numbers below, then run: python3 tools/make_scene3.py
 It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
 runs this script every time it is published.
 
-How the parts fit together is in building.py.
+How the parts fit together is in sdfify/skyscraper.py, which the addon for Blender uses too.
 """
 
 from pathlib import Path

@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import checks, holes, names, nodes, settings
+from . import add_skyscraper, checks, holes, names, settings
 
 # What the last check found, by the name of the object.
 _found = {}
@@ -56,12 +56,8 @@ class SDFIFY_OT_add(NeedsMesh, bpy.types.Operator):
         finally:
             mesh.free()
         if not settings.modifier(thing):
-            one = thing.modifiers.new("SDFify", "NODES")
-            one.node_group = nodes.group()
-            settings.setting(one, "Cell Size").value = checks.nice_cell_size(size)
             # The game draws boxes and cylinders exactly, so for those the original is the better preview.
-            settings.setting(one, "Preview").value = shape not in ("cuboid", "cylinder")
-            settings.read(thing, one, bpy.data.materials)
+            settings.add_modifier(thing, checks.nice_cell_size(size), shape not in ("cuboid", "cylinder"))
         settings.write(thing)
 
 
@@ -418,6 +414,16 @@ class SDFIFY_PT_fluid(bpy.types.Panel):
             layout.label(text="All fluids still flow like water", icon="INFO")
 
 
+class SDFIFY_PT_generate(bpy.types.Panel):
+    bl_label = "Generate"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "SDFengine"
+
+    def draw(self, _context):
+        self.layout.operator(add_skyscraper.SDFIFY_OT_skyscraper.bl_idname, icon="MESH_CUBE")
+
+
 class SDFIFY_PT_export(bpy.types.Panel):
     bl_label = "Export"
     bl_space_type = "VIEW_3D"
@@ -431,7 +437,7 @@ class SDFIFY_PT_export(bpy.types.Panel):
 CLASSES = (
     SDFIFY_OT_add, SDFIFY_OT_use, SDFIFY_OT_separate, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap, SDFIFY_OT_check,
     SDFIFY_OT_fluid, SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
-    SDFIFY_PT_fluid, SDFIFY_PT_export,
+    SDFIFY_PT_fluid, SDFIFY_PT_generate, SDFIFY_PT_export,
 )
 
 

@@ -3,6 +3,8 @@
 What is left at its default isn't written, so that the game decides.
 """
 
+import bpy
+
 from . import names, nodes
 
 NUMBERS = {"strength": ("Own Strength", "Strength"), "crumble": ("Own Crumble", "Crumble"),
@@ -17,6 +19,16 @@ def modifier(thing):
         if one.type == "NODES" and one.node_group and "sdfify_version" in one.node_group:
             return one
     return None
+
+
+def add_modifier(thing, cell_size, preview=True):
+    """Gives an object the SDFify modifier. Settings that it had before in its custom properties count."""
+    one = thing.modifiers.new("SDFify", "NODES")
+    one.node_group = nodes.group()
+    setting(one, "Cell Size").value = cell_size
+    setting(one, "Preview").value = preview
+    read(thing, one, bpy.data.materials)
+    return one
 
 
 def setting(one, name):

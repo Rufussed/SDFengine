@@ -6,6 +6,7 @@ pip install bpy, then python tools/test_sdfify.py
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -394,7 +395,71 @@ for x, cut in ((4, 1), (0, 2)):
     assert len(own) == cut and all(abs(volume(t) - 6) < 0.01 for t in own), [volume(t) for t in own]
     assert [problem for problem, _ in panel._found[door.name]] == [False], panel._found[door.name]
 
+# A skyscraper has the same parts as the third scene of the game, whose script doesn't need Blender.
+for thing in list(bpy.data.objects):
+    bpy.data.objects.remove(thing)
+subprocess.run([sys.executable, str(ADDON.parent / "make_scene3.py")], check=True)
+assert bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80) == {"FINISHED"}
+foot = bpy.context.object
+assert foot.name == "skyscraper" and "mesh.sdfify_skyscraper" in draw(foot)
+tower = FOLDER / "skyscraper.glb"
+bpy.ops.export_scene.sdfengine(filepath=str(tower))
+
+
+def boxes_in(path):
+    """The middle, size, material and custom properties of all boxes, by name."""
+    data = Path(path).read_bytes()
+    document = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    nodes, found = document["nodes"], {}
+
+    def walk(node, x, y, z):
+        x, y, z = (a + b for a, b in zip((x, y, z), node.get("translation", (0, 0, 0))))
+        if "mesh" in node:
+            first = document["meshes"][node["mesh"]]["primitives"][0]
+            ends = document["accessors"][first["attributes"]["POSITION"]]
+            size = [(b - a) * s for a, b, s in zip(ends["min"], ends["max"], node.get("scale", (1, 1, 1)))]
+            name = document["materials"][first["material"]]["name"]
+            cell = node.get("extras", {}).get("cell_size", 0.5)
+            found[node["name"].removeprefix("skyscraper-")] = ((x, y, z), size, name, cell)
+        for child in node.get("children", ()):
+            walk(nodes[child], x, y, z)
+
+    for n in document["scenes"][0]["nodes"]:
+        walk(nodes[n], 0, 0, 0)
+    return found
+
+
+ours, theirs = boxes_in(tower), boxes_in(ADDON.parent.parent / "assets/scenes/scene3.glb")
+assert ours.keys() == theirs.keys(), ours.keys() ^ theirs.keys()
+for name, (middle, size, finish, cell) in theirs.items():
+    assert near(ours[name][0], middle, 1e-3) and near(ours[name][1], size, 1e-3), (name, ours[name])
+    assert ours[name][2:] == (finish, cell), (name, ours[name])
+
+# The ground is there now, and the camera is outside. A second one elsewhere needs neither.
+bpy.context.scene.cursor.location = (100, 0, 0)
+bpy.ops.mesh.sdfify_skyscraper(width=33.3, depth=20, height=31)
+count = [t.name.split(".")[0] for t in bpy.context.scene.objects]
+assert count.count("ground-colvis") == 1 and count.count("start") == 1 and count.count("skyscraper") == 2
+other = bpy.context.object
+assert near(other.matrix_world.translation, (100, 0, 0)) and near(bpy.context.scene.cursor.location, (100, 0, 0))
+floor = next(t for t in other.children if "-floor-0-" in t.name)
+assert near(floor.dimensions, (33.5, 20, 1)) and len(other.children) == 1 + 1 + 4 + 6 + 1 + 4
+# A camera inside the building moves out.
+camera = bpy.context.scene.camera
+camera.location = (7, -7, 5)
+bpy.context.scene.cursor.location = (0, 0, 0)
+bpy.ops.mesh.sdfify_skyscraper()
+assert camera.location.length > 100
+# Sizes that can't work say so and add nothing.
+before = len(bpy.data.objects)
+try:
+    bpy.ops.mesh.sdfify_skyscraper(width=10, depth=10)
+    raise SystemExit("It made a building without room for its core")
+except RuntimeError as error:
+    assert "no room" in str(error), error
+assert len(bpy.data.objects) == before
+
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:
     pack(sys.argv[1])
-print("SDFify works. Its export:", copy)
+print("SDFify works. Its exports:", copy, tower)
