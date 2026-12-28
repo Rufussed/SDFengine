@@ -19,6 +19,14 @@ def carvable_shape(name):
     return found[at - 1] if at and found[at - 1] in SHAPES else None
 
 
+def use(name):
+    """What a carvable object does to the others: "solid", "hole" or "inset". None if it isn't one."""
+    if not carvable_shape(name):
+        return None
+    found = words(name)
+    return "hole" if "sub" in found else "inset" if "inset" in found else "solid"
+
+
 def is_fluid(name):
     found = words(name)
     return "sdf" not in found and ("water" in found or "fluid" in found)
@@ -28,13 +36,18 @@ def without_markers(name):
     """The part of a name that is the user's own."""
     name = re.sub(r"\.\d+$", "", name)
     shapes = "|".join(SHAPES)
+    if carvable_shape(name):
+        name = re.sub(r"(?i)(^|[\W_])(sub|inset)(?=$|[\W_])", "", name)
     name = re.sub(rf"(?i)(^|[\W_])(({shapes})[\W_]+)?sdf(?=$|[\W_])", "", name)
     name = re.sub(r"(?i)(^|[\W_])(water|fluid)([\W_]+(simple|complex))?(?=$|[\W_])", "", name)
     return name.strip(" -_.") or "object"
 
 
-def carvable(name, shape):
-    return f"{without_markers(name)}-{shape}-sdf"
+ENDINGS = {"solid": "", "hole": "-sub", "inset": "-inset"}
+
+
+def carvable(name, shape, use="solid"):
+    return f"{without_markers(name)}-{shape}-sdf{ENDINGS[use]}"
 
 
 def fluid(name, simple):

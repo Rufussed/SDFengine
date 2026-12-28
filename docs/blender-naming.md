@@ -38,9 +38,16 @@ To keep two touching objects apart, switch off a side of either with the [custom
 
 Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `assets/blender/scene9.blend` is a castle built this way, from instances of one block.
 
-## Holes
+## Holes and windows
 
-Add `sub` to the name of a cuboid or cylinder, such as `shaft-cuboid-sdf-sub`, to subtract it: its space is left empty in every carvable object that it overlaps. It isn't drawn itself. This is how to make something hollow.
+Add `sub` to the name of a carvable object, such as `shaft-cuboid-sdf-sub` or `arch-mesh-sdf-sub`, to subtract it: its space is left empty in every carvable object that it overlaps. It isn't drawn itself. This is how to make something hollow.
+
+Add `inset` instead, such as `window-cuboid-sdf-inset`, to set an object into others: its shape is cut out of everything carvable that it overlaps, whatever the sizes, and it fills the hole itself.
+
+- **`sub` doesn't cut an `inset`.** So a thin pane can be set into a hole that goes through a thick wall. Make it just as big as the hole or a little bigger, so that it touches the wall.
+- **Two insets that overlap:** the smaller one is set into the bigger one, like glass into a frame.
+- **It is joined to what it is set into**, like everything else that touches. In a wall of loose blocks with `friction`, it becomes one of the blocks, with the same friction, unless it has its own.
+- **Loose blocks above a hole** fall when the scene starts, if nothing holds them up any more.
 
 ## Water
 
@@ -129,7 +136,6 @@ Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp ed
 - **Set `cell_size`** to about 1/40 of the object's size. Half the size takes 8 times the memory, and the whole box around the object counts.
 - **One material on the outside.** If there are several, the one that covers most of it is used. Image textures aren't.
 - **It gives way to simple shapes** where they overlap, so sink a statue a little into its plinth to join the two.
-- **Holes** can't have this shape yet: `-sub` works for cuboids and cylinders.
 
 ## Rules for names
 

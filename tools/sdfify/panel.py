@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import checks, names, nodes, settings
+from . import checks, holes, names, nodes, settings
 
 # What the last check found, by the name of the object.
 _found = {}
@@ -33,6 +33,9 @@ class SDFIFY_OT_add(NeedsMesh, bpy.types.Operator):
         problems = 0
         for thing in meshes(context):
             self.add(thing, context)
+        holes.sync()
+        for thing in meshes(context):
+            _found[thing.name] = checks.check(thing, context)
             problems += sum(is_problem for is_problem, _ in _found[thing.name])
         if problems:
             self.report({"WARNING"}, f"SDFify found {problems} possible problems. See the SDFengine tab")
@@ -60,7 +63,65 @@ class SDFIFY_OT_add(NeedsMesh, bpy.types.Operator):
             settings.setting(one, "Preview").value = shape not in ("cuboid", "cylinder")
             settings.read(thing, one, bpy.data.materials)
         settings.write(thing)
-        _found[thing.name] = checks.check(thing, context)
+
+
+USES = (
+    ("solid", "Solid", "An ordinary carvable object"),
+    ("hole", "Hole", "Leaves its space empty in every carvable object that it overlaps. It isn't there itself"),
+    ("inset", "Inset", "Cuts its shape out of what it overlaps and fills the hole, like a window in a wall"),
+)
+
+
+class SDFIFY_OT_use(NeedsMesh, bpy.types.Operator):
+    """Choose what the selected objects do to the carvable objects that they overlap"""
+    bl_idname = "object.sdfify_use"
+    bl_label = "Solid, Hole or Inset"
+
+    use: EnumProperty(name="Use", items=USES)
+
+    @classmethod
+    def description(cls, _context, properties):
+        return next(text for key, _, text in USES if key == properties.use)
+
+    def execute(self, context):
+        for thing in meshes(context):
+            if not settings.modifier(thing):
+                SDFIFY_OT_add.add(thing, context)
+            shape = names.carvable_shape(thing.name)
+            if self.use == "hole":
+                # Nobody sees what it looks like, so a plain box can be one, which has exact sides.
+                mesh = checks.original(thing, context)
+                shape = checks.shape_of(mesh) if mesh.faces else shape
+                mesh.free()
+            elif names.use(thing.name) == "hole" and names.finish(thing.active_material) == "plain":
+                shape = "mesh"
+            if shape != names.carvable_shape(thing.name):
+                # The preview of a hole is what the others lose, so it has to be exact if the game's is.
+                settings.setting(settings.modifier(thing), "Preview").value = shape == "mesh"
+            thing.name = names.carvable(thing.name, shape, self.use)
+            # Otherwise it would be in the way of the hole.
+            thing.display_type = "WIRE" if self.use == "hole" else "TEXTURED"
+        holes.sync()
+        for thing in meshes(context):
+            _found[thing.name] = checks.check(thing, context)
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_separate(NeedsMesh, bpy.types.Operator):
+    """Copies of a collection all look the same, so none can show a hole of its own. This turns the ones that the selected objects overlap into separate objects, which can"""
+    bl_idname = "object.sdfify_separate"
+    bl_label = "Show in Copies"
+
+    def execute(self, context):
+        cutters = [thing for thing in meshes(context) if holes.makes_room(thing)]
+        done, failed = holes.separate(cutters)
+        for thing in cutters:
+            _found[thing.name] = checks.check(thing, context)
+        if failed:
+            self.report({"WARNING"}, f"Can't show the hole in {failed} objects that others copy")
+        else:
+            self.report({"INFO"}, f"Copies that are objects of their own now: {done}")
+        return {"FINISHED"}
 
 
 class SDFIFY_OT_remove(NeedsMesh, bpy.types.Operator):
@@ -77,7 +138,10 @@ class SDFIFY_OT_remove(NeedsMesh, bpy.types.Operator):
                 for key in settings.KEYS:
                     if key in thing:
                         del thing[key]
+                if holes.makes_room(thing):
+                    thing.display_type = "TEXTURED"
                 thing.name = names.without_markers(thing.name)
+        holes.sync()
         return {"FINISHED"}
 
 
@@ -94,6 +158,8 @@ class SDFIFY_OT_apply(NeedsMesh, bpy.types.Operator):
             settings.write(thing)
             settings.setting(one, "Preview").value = True
             settings.setting(one, "Show Cells").value = False
+            # The game cuts those out itself, wherever they are by then.
+            holes.set_input(one, None)
             if thing.data.users > 1:
                 # Others that share the mesh keep it.
                 thing.data = thing.data.copy()
@@ -156,6 +222,7 @@ class SDFIFY_OT_check(NeedsMesh, bpy.types.Operator):
     bl_label = "Check"
 
     def execute(self, context):
+        holes.sync()
         for thing in meshes(context):
             _found[thing.name] = checks.check(thing, context)
         return {"FINISHED"}
@@ -234,6 +301,7 @@ class SDFIFY_PT_main(bpy.types.Panel):
         one = settings.modifier(thing) if thing else None
         if not one:
             layout.operator(SDFIFY_OT_add.bl_idname, icon="MOD_REMESH")
+            self.draw_uses(layout, thing)
             if thing and settings.is_carvable(thing):
                 layout.label(text="Carvable, with its settings in", icon="CHECKMARK")
                 layout.label(text="Custom Properties", icon="BLANK1")
@@ -242,6 +310,9 @@ class SDFIFY_PT_main(bpy.types.Panel):
             return
 
         self.draw_checks(layout, thing)
+        self.draw_uses(layout, thing)
+        if holes.makes_room(thing):
+            layout.operator(SDFIFY_OT_separate.bl_idname, icon="DUPLICATE")
         column = layout.column()
         column.use_property_split = True
         self.draw_setting(column, one, "Cell Size")
@@ -256,6 +327,13 @@ class SDFIFY_PT_main(bpy.types.Panel):
     def draw_setting(layout, one, name, text=None):
         socket = settings.setting(one, name)
         layout.prop(socket, "value", text=text or name)
+
+    @staticmethod
+    def draw_uses(layout, thing):
+        now = names.use(thing.name) if thing else None
+        row = layout.row(align=True)
+        for key, label, _ in USES:
+            row.operator(SDFIFY_OT_use.bl_idname, text=label, depress=key == now).use = key
 
     @staticmethod
     def draw_tools(layout, thing):
@@ -351,7 +429,7 @@ class SDFIFY_PT_export(bpy.types.Panel):
 
 
 CLASSES = (
-    SDFIFY_OT_add, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap, SDFIFY_OT_check,
+    SDFIFY_OT_add, SDFIFY_OT_use, SDFIFY_OT_separate, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap, SDFIFY_OT_check,
     SDFIFY_OT_fluid, SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
     SDFIFY_PT_fluid, SDFIFY_PT_export,
 )

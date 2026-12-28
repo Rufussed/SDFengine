@@ -6,7 +6,7 @@ import bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import names, settings
+from . import holes, names, settings
 
 # As in crates/sdfengine-core/src/level.rs.
 MAX_POINTS = 4_000_000
@@ -160,6 +160,16 @@ def find(thing, mesh):
         if thin > 0.05:
             advice = f". Try cells of {typical / 2:.2g} m" if typical and typical / 2 >= 0.01 else ""
             yield True, f"{thin:.0%} of it is thinner than two cells and may vanish{advice}"
+    if holes.makes_room(thing):
+        objects, empties = holes.touched([thing])
+        hidden, _ = holes.hidden_by_copying([thing])
+        if not objects and not empties:
+            yield True, "It doesn't overlap anything carvable, so it makes no hole"
+        elif hidden or empties:
+            yield True, ("Some of what it cuts are copies, which can't show the hole here. The game cuts "
+                         f"them anyway. Press Show in Copies ({len(hidden) + len(empties)})")
+    if names.use(thing.name) == "hole":
+        return  # Its materials don't show.
     if uses_image(thing):
         yield True, "Its Base Color comes from an image or nodes. The game only takes a plain colour"
     if len({slot.material for slot in thing.material_slots}) > 1:

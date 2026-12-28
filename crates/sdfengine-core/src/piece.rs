@@ -721,12 +721,18 @@ impl Piece {
     pub fn holds_at(&self, p: Vec3) -> bool {
         const REACH: f32 = 0.4;
         const DEPTH: f32 = 0.25;
+        // Thin meshes aren't that deep anywhere.
+        let depth = if self.skin.is_some() {
+            DEPTH.min(0.5 * self.cell)
+        } else {
+            DEPTH
+        };
         let sides = [Vec3::X, Vec3::Y, Vec3::Z].into_iter();
         sides.flat_map(|axis| [axis, -axis]).any(|side| {
             let q = p + side * REACH;
             let to_face = (q - self.box_centre()).abs() - self.size() * 0.5;
             // Contacts often run along the edges of a box, so only holes count against the depth.
-            to_face.max_element() < 0.05 && self.sample_grid(q) <= -DEPTH
+            to_face.max_element() < 0.05 && self.sample_grid(q) <= -depth
         })
     }
 

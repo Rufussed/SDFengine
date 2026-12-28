@@ -27,6 +27,8 @@ const FIXED: u32 = u32::MAX;
 const FLAT: f32 = 0.15;
 /// Distance between the spots at which a joint is checked for material, in metres.
 const SPACING: f32 = 0.25;
+/// What is set into a hole touches its sides from this distance, in metres.
+const NOTCH: f32 = 0.08;
 /// A direction is blocked if a neighbour lies that way, to at least this cosine.
 const FACING: f32 = 0.5;
 
@@ -259,7 +261,7 @@ impl World {
             for &(b, (other_lo, other_hi)) in &laid[n + 1..] {
                 let apart = (lo - FLAT).cmpgt(other_hi).any() || (other_lo - FLAT).cmpgt(hi).any();
                 if !apart && (is_new || changed.contains(&b.id)) {
-                    fresh.extend(joint_between(a, b));
+                    fresh.extend(joints_between(a, b));
                 }
             }
         }
@@ -504,7 +506,7 @@ impl World {
                     let (other_lo, other_hi) = b.bounds();
                     (lo - FLAT).cmple(other_hi).all() && (other_lo - FLAT).cmple(hi).all()
                 })
-                .filter_map(|b| joint_between(body, b))
+                .flat_map(|b| joints_between(body, b))
                 .chain(self.ground_joint(body))
                 .collect();
             let along = |j: &&Joint| j.normal.dot(slide.dir).abs() < FACING;
@@ -729,10 +731,55 @@ fn outermost(points: &[Vec3], normal: Vec3) -> Vec<Vec3> {
     found
 }
 
-fn joint_between(a: &Body, b: &Body) -> Option<Joint> {
+fn joints_between(a: &Body, b: &Body) -> Vec<Joint> {
     // Bits of the same block meet at a crack. If they don't, they may still be segments of a long one.
     let cracked = (a.tower == b.tower).then(|| crack_joint(a, b)).flatten();
-    cracked.or_else(|| face_joint(a, b))
+    if let Some(joint) = cracked.or_else(|| face_joint(a, b)) {
+        return vec![joint];
+    }
+    if a.tower != b.tower && (a.has_opening || b.has_opening) {
+        return notch_joints(a, b);
+    }
+    Vec::new()
+}
+
+/// Joins something that is set into a block, such as a window, to the sides of the hole for it. There is
+/// one joint for each way that those face.
+fn notch_joints(a: &Body, b: &Body) -> Vec<Joint> {
+    // Along each axis of the first body, one way and the other.
+    let mut sides: [Vec<Vec3>; 6] = Default::default();
+    for (one, other, sign) in [(a, b, 1.0), (b, a, -1.0)] {
+        for &p in &one.piece.shell {
+            let p = one.to_world(p);
+            let at = other.to_local(p);
+            if other.piece.distance(at).abs() < NOTCH {
+                let rise = |axis: Vec3| {
+                    let step = axis * NOTCH;
+                    other.piece.distance(at + step) - other.piece.distance(at - step)
+                };
+                let out = Vec3::new(rise(Vec3::X), rise(Vec3::Y), rise(Vec3::Z));
+                let out = out.normalize_or_zero();
+                let out = a.rotation.inverse() * (other.rotation * out) * sign;
+                let axis = out.abs().max_position();
+                // Not at an edge, where the way out could be anything.
+                if out[axis].abs() > 0.9 {
+                    sides[axis * 2 + (out[axis] < 0.0) as usize].push(p);
+                }
+            }
+        }
+    }
+    let joint = |(side, points): (usize, &Vec<Vec3>)| {
+        if points.len() < 3 {
+            return None;
+        }
+        let mut normal = Vec3::ZERO;
+        normal[side / 2] = 1.0 - 2.0 * (side % 2) as f32;
+        // As in `crack_joint`.
+        let area = points.len() as f32 * 0.5 * a.piece.shell_spacing().powi(2);
+        let (ids, friction) = ([a.id, b.id], friction_between(a, b));
+        Some(Joint::new(ids, a.rotation * normal, points, area, friction))
+    };
+    sides.iter().enumerate().filter_map(joint).collect()
 }
 
 /// Joins two blocks where their flat sides touch.
@@ -814,14 +861,19 @@ fn random(id: u32, n: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{bonds::Bonds, level::BoxShape, structure::Block, trebuchet::Stone};
+    use crate::{
+        bonds::Bonds,
+        level::{BoxShape, Cut},
+        structure::Block,
+        trebuchet::Stone,
+    };
 
     const DT: f32 = 1.0 / 60.0;
     const SIZE: Vec3 = Vec3::new(4.0, 2.0, 2.0);
     const HIGH: usize = 8;
 
     /// A straight wall along x, 32 m long. Every other layer starts and ends with half a block.
-    fn wall(friction: f32) -> World {
+    fn blocks(friction: f32) -> Vec<Block> {
         let block = |layer: usize, from: f32, to: f32| Block {
             shape: BoxShape {
                 centre: Vec3::new((from + to) * 0.5, (layer as f32 + 0.5) * SIZE.y, 0.0),
@@ -837,17 +889,82 @@ mod tests {
             crumble: None,
             friction: Some(friction),
             bonds: Bonds::default(),
+            inset: false,
         };
-        let blocks: Vec<Block> = (0..HIGH)
+        let blocks = (0..HIGH)
             .flat_map(|layer| {
                 let shift = (layer % 2) as f32 * SIZE.x * 0.5;
                 let end = move |n: usize| (n as f32 * SIZE.x - shift).clamp(0.0, 32.0) - 16.0;
                 (0..8 + layer % 2).map(move |n| block(layer, end(n), end(n + 1)))
             })
             .collect();
+        blocks
+    }
+
+    fn wall(friction: f32) -> World {
         let mut world = World::default();
-        world.build(&blocks, &[]);
+        world.build(&blocks(friction), &[]);
         world
+    }
+
+    /// Something in the wall, all the way through it.
+    fn window(centre: Vec3, size: Vec3) -> Block {
+        let mut window = blocks(0.0).swap_remove(0);
+        window.shape.centre = centre;
+        window.shape.size = size;
+        window.concrete = false;
+        window.friction = None;
+        window.inset = true;
+        window
+    }
+
+    #[test]
+    fn a_window_takes_its_place_in_the_wall() {
+        // One that notches blocks above, below and beside it, and one that cuts a block in two.
+        for (at, size) in [
+            (Vec3::new(0.0, 7.0, 0.0), Vec3::new(1.6, 3.0, 2.0)),
+            (Vec3::new(0.0, 7.0, 0.0), Vec3::new(1.2, 2.0, 0.4)),
+        ] {
+            let mut all = blocks(0.6);
+            all.push(window(at, size));
+            let mut world = World::default();
+            world.build(&all, &[]);
+            let pane = all.len() as u32 - 1;
+            let mass: f32 = world.bodies.iter().map(|b| b.piece.mass).sum();
+            let mass_of = |i| {
+                let of = world.bodies.iter().filter(|b| b.tower == i);
+                of.map(|b| b.piece.mass).sum::<f32>()
+            };
+            let expected = 32.0 * 16.0 * 2.0 - size.element_product() + mass_of(pane);
+            // Counted in whole nodes, which is only roughly right.
+            assert!((mass - expected).abs() < 4.0, "{mass} not {expected}");
+            run(&mut world, 3.0);
+            assert!(world.bodies.iter().all(Body::is_laid));
+        }
+    }
+
+    #[test]
+    fn a_hole_can_leave_two_pieces_of_a_block() {
+        let shape = window(Vec3::new(0.0, 7.0, 0.0), Vec3::new(1.2, 2.0, 3.0)).shape;
+        let mut world = World::default();
+        world.build(&blocks(0.6), &[Cut { shape, mesh: None }]);
+        assert_eq!(world.bodies.len(), 8 * HIGH + HIGH / 2 + 1);
+        run(&mut world, 3.0);
+        assert!(world.bodies.iter().all(Body::is_laid));
+        // And one that is too wide for the blocks over it.
+        let wide = BoxShape {
+            size: Vec3::new(12.0, 2.0, 3.0),
+            ..shape
+        };
+        let mut world = World::default();
+        let cut = Cut {
+            shape: wide,
+            mesh: None,
+        };
+        world.build(&blocks(0.6), &[cut]);
+        // Three blocks are gone altogether.
+        assert_eq!(world.bodies.len(), 8 * HIGH + HIGH / 2 - 3);
+        assert!(!world.bodies.iter().all(Body::is_laid));
     }
 
     fn run(world: &mut World, seconds: f32) {

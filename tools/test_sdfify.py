@@ -64,7 +64,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.preferences.addon_install(filepath=str(FOLDER / "sdfify.zip"))
 bpy.ops.preferences.addon_enable(module="sdfify")
 import sdfify  # noqa: E402
-from sdfify import checks, names, nodes, panel, settings  # noqa: E402
+from sdfify import checks, holes, names, nodes, panel, settings  # noqa: E402
 
 assert "sdfify" in bpy.context.preferences.addons
 
@@ -75,6 +75,11 @@ assert names.without_markers("old tower-cuboid-sdf.012") == "old tower"
 assert names.without_markers("tank-water-simple") == "tank"
 assert names.carvable_shape("cone-hill-cuboid-sdf.001") == "cuboid"
 assert names.carvable_shape("sdfish") is None
+assert names.carvable("window-cuboid-sdf-inset.002", "mesh", "hole") == "window-mesh-sdf-sub"
+assert names.without_markers("window-mesh-sdf-sub.001") == "window"
+assert names.without_markers("sub-tank") == "sub-tank"
+assert [names.use(n) for n in ("a-mesh-sdf", "a-mesh-sdf-sub", "a-mesh-sdf-inset", "a-sub")] == [
+    "solid", "hole", "inset", None]
 
 # A monkey, stretched, with a modifier of its own before SDFify.
 stone, flesh = material("stone", (0.5, 0.4, 0.3)), material("red flesh", (0.6, 0.05, 0.02))
@@ -176,11 +181,12 @@ class Layout:
         assert icon in ICONS
         self.drawn.append(text)
 
-    def operator(self, name, icon="NONE", text=""):
+    def operator(self, name, icon="NONE", text="", depress=False):
         group, short = name.split(".")
         getattr(getattr(bpy.ops, group), short).get_rna_type()
         assert icon in ICONS, icon
         self.drawn.append(name)
+        return type("Properties", (), {})()
 
     def label(self, text="", icon="NONE"):
         assert icon in ICONS, icon
@@ -266,6 +272,78 @@ bpy.context.view_layer.update()
 assert plate["cell_size"] == 0.125
 assert len([g for g in bpy.data.node_groups if "sdfify_version" in g]) == 1
 
+# Holes. A wall with the grid's preview, one without, a window through both, and a round hole.
+for thing in list(bpy.data.objects):
+    bpy.data.objects.remove(thing)
+
+
+def add_box(name, size, at):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=at)
+    made = bpy.context.object
+    made.name, made.scale = name, size
+    bpy.context.view_layer.update()
+    return made
+
+
+def volume(thing):
+    import bmesh
+    mesh = bmesh.new()
+    mesh.from_mesh(seen(thing))
+    found = abs(mesh.calc_volume(signed=True)) * abs(thing.matrix_world.determinant())
+    mesh.free()
+    return found
+
+
+walls = [add_box("wall", (10, 1, 8), (0, y, 4)) for y in (0, 5)]
+walls[1].rotation_euler.z = 0.3
+far = add_box("far", (10, 1, 8), (0, 50, 4))
+select(*walls, far)
+bpy.ops.object.sdfify()
+settings.setting(settings.modifier(walls[1]), "Preview").value = False
+whole = [volume(wall) for wall in walls]
+for wall in walls:
+    wall.data.materials.append(bpy.data.materials.new("plain grey"))
+window = add_box("window", (2, 1, 2), (0, 0, 4))
+window.data.materials.append(bpy.data.materials.new("window blue"))
+bpy.ops.object.sdfify_use(use="inset")
+assert window.name == "window-mesh-sdf-inset"
+assert window.name in bpy.data.collections[holes.COLLECTION].objects
+bpy.ops.mesh.primitive_cylinder_add(radius=1, depth=30, location=(-3, 0, 4), rotation=(1.5708, 0, 0))
+tunnel = bpy.context.object
+bpy.ops.object.sdfify_use(use="hole")
+assert names.use(tunnel.name) == "hole" and tunnel.display_type == "WIRE", tunnel.name
+print(tunnel.name, panel._found[tunnel.name], panel._found[window.name])
+drawn = draw(window)
+assert "object.sdfify_separate" in drawn and drawn.count("object.sdfify_use") == 3
+tunnel.data.materials.append(window.data.materials[0])
+tunnel.update_tag()
+for wall in walls:
+    mesh = seen(wall)
+    assert {mesh.materials[f.material_index].name for f in mesh.polygons} == {wall.data.materials[0].name}
+gone = [before - volume(wall) for before, wall in zip(whole, walls)]
+print("cut out", gone)
+# The preview rounds the edges off a little.
+assert abs(gone[0] - 4 - 3.14) < 0.6 and abs(gone[1] - 3.14 / 0.955) < 0.2, gone
+assert abs(volume(window) - 4) < 0.2 and abs(volume(far) - 80) < 1
+# The preview follows when it moves, and when it is deleted.
+tunnel.location.x = 30
+window.location.x = 2
+assert abs(whole[0] - volume(walls[0]) - 4) < 0.5
+select(window)
+bpy.ops.object.delete()
+assert abs(whole[0] - volume(walls[0])) < 0.1
+# The hole isn't in what is exported, because the game cuts it. Nor does applying keep it.
+tunnel.location.x = 0
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "holes.glb"))
+out = nodes_in(FOLDER / "holes.glb")
+assert out[walls[0].name]["corners"] == 24 and tunnel.name in out
+select(walls[0])
+bpy.ops.object.sdfify_apply()
+assert abs(whole[0] - volume(walls[0])) < 0.1
+select(tunnel)
+bpy.ops.object.sdfify_remove()
+assert tunnel.display_type == "TEXTURED" and not bpy.data.collections[holes.COLLECTION].objects
+
 # Instances share one mesh in the export, unless another modifier has to be applied.
 for thing in list(bpy.data.objects):
     bpy.data.objects.remove(thing)
@@ -296,6 +374,25 @@ for bevel in (False, True):
     assert bevel or len(document["meshes"]) == 1
     corners = nodes_in(FOLDER / "wall.glb")[block.name]["corners"]
     assert corners > 24 if bevel else corners == 24, corners
+
+# Copies can't show a hole of their own, until they are separate objects. The first of these two goes
+# through a copy, and the second one through the original as well.
+block.modifiers.remove(block.modifiers["Bevel"])
+for x, cut in ((4, 1), (0, 2)):
+    door = add_box("door", (1, 4, 1), (x, 0, 0))
+    bpy.ops.object.sdfify_use(use="hole")
+    print(panel._found[door.name])
+    assert any("copies" in line for _, line in panel._found[door.name])
+    places = lambda: sorted(round(i.matrix_world.translation.x, 3)
+                            for i in bpy.context.evaluated_depsgraph_get().object_instances
+                            if "Cube" in i.object.name)
+    before = places()
+    bpy.ops.object.sdfify_separate()
+    bpy.context.view_layer.update()
+    assert places() == before, (places(), before)
+    own = [t for t in bpy.context.scene.objects if t.name.startswith("Cube") and volume(t) < 7]
+    assert len(own) == cut and all(abs(volume(t) - 6) < 0.01 for t in own), [volume(t) for t in own]
+    assert [problem for problem, _ in panel._found[door.name]] == [False], panel._found[door.name]
 
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:

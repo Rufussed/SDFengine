@@ -12,7 +12,7 @@ use bevy::{
 };
 use sdfengine_core::{
     flip::Flip,
-    level::{BoxShape, Finish, Level, Visual},
+    level::{BoxShape, Cut, Finish, Level, Visual},
     physics::World as Physics,
     water_simple::Water,
 };
@@ -246,12 +246,13 @@ fn coded_color(color: Vec3, finish: Finish) -> Color {
 }
 
 /// Describes a round tower to the shader, with the hole down its middle if it has one.
-fn tube(shape: &BoxShape, cuts: &[BoxShape]) -> Vec3 {
+fn tube(shape: &BoxShape, cuts: &[Cut]) -> Vec3 {
     if !shape.round {
         return Vec3::ZERO;
     }
     let radius = shape.size.x * 0.5;
-    let inside = cuts.iter().find(|cut| {
+    let round = cuts.iter().filter(|cut| cut.mesh.is_none());
+    let inside = round.map(|cut| &cut.shape).find(|cut| {
         let apart = shape.rotation.inverse() * (cut.centre - shape.centre);
         cut.round && Vec2::new(apart.x, apart.z).length() < 0.1 && cut.size.x < shape.size.x
     });

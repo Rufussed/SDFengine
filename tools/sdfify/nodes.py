@@ -8,7 +8,7 @@ import bpy
 
 GROUP = "SDFify"
 # Goes up when the group changes, so that files with an older one get the new one.
-VERSION = 1
+VERSION = 2
 
 BONDS = ("left", "right", "front", "back", "top", "bottom")
 
@@ -41,6 +41,12 @@ SETTINGS = (
     *((f"Bond {side.title()}", "Bool", True, None, None,
        f"Whether its {side} side is joined to what it touches") for side in BONDS),
 )
+# This goes last, so that the others keep the numbers that files know them by.
+HOLES = "Holes"
+
+
+# Those before the first panel.
+SETTINGS_ON_TOP = SETTINGS[:next(n for n, (_, *rest) in enumerate(SETTINGS) if not rest)]
 
 
 def group():
@@ -77,6 +83,9 @@ def add_sockets(tree):
             socket.default_value = default
         if name == "Cell Size":
             socket.subtype = "DISTANCE"
+    holes = face.new_socket(HOLES, in_out="INPUT", socket_type="NodeSocketCollection",
+                            description="What is taken away from the shape. SDFify fills this in")
+    face.move(holes, len(SETTINGS_ON_TOP) + 2)
 
 
 class Builder:
@@ -111,6 +120,16 @@ class Builder:
         return self.add("GeometryNodeSwitch", inputs, input_type="GEOMETRY").outputs[0]
 
 
+def overlap(b, one, other):
+    """Whether the boxes around two shapes overlap."""
+    a, c = (b.add("GeometryNodeBoundBox", {"Geometry": shape}).outputs for shape in (one, other))
+    checks = [b.add("FunctionNodeCompare", {"A": low, "B": high}, data_type="VECTOR", mode="ELEMENT",
+                    operation="LESS_THAN").outputs[0]
+              for low, high in ((a["Min"], c["Max"]), (c["Min"], a["Max"]), (c["Min"], c["Max"]))]
+    both = b.add("FunctionNodeBooleanMath", {0: checks[0], 1: checks[1]}, operation="AND").outputs[0]
+    return b.add("FunctionNodeBooleanMath", {0: both, 1: checks[2]}, operation="AND").outputs[0]
+
+
 def build(tree):
     add_sockets(tree)
     b = Builder(tree)
@@ -124,8 +143,29 @@ def build(tree):
     back = b.vector("DIVIDE", (1.0, 1.0, 1.0), scale)
     scaled = b.add("GeometryNodeTransform", {"Geometry": original, "Scale": scale}).outputs[0]
 
+    # What is cut out, as seen from this object. Most objects are nowhere near any of it.
+    holes = b.add("GeometryNodeCollectionInfo", {"Collection": given[HOLES]},
+                  transform_space="RELATIVE").outputs[0]
+    holes = b.add("GeometryNodeRealizeInstances", {"Geometry": holes}).outputs[0]
+    near = overlap(b, original, holes)
+    # Without the preview, the hole is exact.
+    drilled = b.add("GeometryNodeMeshBoolean", {"Mesh 1": original, "Mesh 2": holes, "Self Intersection": True},
+                    operation="DIFFERENCE", solver="EXACT").outputs[0]
+    # Its sides would have the material of what was cut out, and not of what is left.
+    index = b.add("GeometryNodeInputMaterialIndex").outputs[0]
+    nearest = b.add("GeometryNodeSampleNearestSurface", {"Mesh": original, "Value": index},
+                    data_type="INT").outputs[0]
+    drilled = b.add("GeometryNodeSetMaterialIndex", {"Geometry": drilled, "Material Index": nearest}).outputs[0]
+    drilled = b.switch(near, original, drilled)
+
     # Into the grid and out again.
     grid = b.add("GeometryNodeMeshToSDFGrid", {"Mesh": scaled, "Voxel Size": cell}).outputs[0]
+    scaled_holes = b.add("GeometryNodeTransform", {"Geometry": holes, "Scale": scale}).outputs[0]
+    hole_grid = b.add("GeometryNodeMeshToSDFGrid", {"Mesh": scaled_holes, "Voxel Size": cell}).outputs[0]
+    cut = b.add("GeometryNodeSDFGridBoolean", {"Grid 1": grid, "Grid 2": hole_grid},
+                operation="DIFFERENCE").outputs[0]
+    grid = b.add("GeometryNodeSwitch", {"Switch": near, "False": grid, "True": cut},
+                 input_type="FLOAT").outputs[0]
     seen = b.add("GeometryNodeGridToMesh", {"Grid": grid, "Threshold": 0.0}).outputs[0]
     seen = b.add("GeometryNodeTransform", {"Geometry": seen, "Scale": back}).outputs[0]
 
@@ -142,11 +182,8 @@ def build(tree):
     seen = b.add("GeometryNodeDeleteGeometry", {"Geometry": joined.outputs[0], "Selection": old},
                  domain="POINT").outputs[0]
     seen = b.add("GeometryNodeRemoveAttribute", {"Geometry": seen, "Name": "sdfify_old"}).outputs[0]
-    index = b.add("GeometryNodeInputMaterialIndex").outputs[0]
-    nearest = b.add("GeometryNodeSampleNearestSurface", {"Mesh": original, "Value": index},
-                    data_type="INT").outputs[0]
     seen = b.add("GeometryNodeSetMaterialIndex", {"Geometry": seen, "Material Index": nearest}).outputs[0]
-    shown = b.switch(given["Preview"], original, seen)
+    shown = b.switch(given["Preview"], drilled, seen)
 
     # The box of whole cells around it, as wires.
     bounds = b.add("GeometryNodeBoundBox", {"Geometry": scaled}).outputs

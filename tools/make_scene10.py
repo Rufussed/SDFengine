@@ -68,6 +68,23 @@ def lathe(outline, sides=48):
     bpy.context.view_layer.objects.active = made
 
 
+def arch(width, height, depth):
+    """An upright slab with a round top, with its middle at the bottom."""
+    radius = width / 2
+    outline = [(-radius, 0), (radius, 0)] + [
+        (radius * math.cos(math.pi * n / 24), height - radius + radius * math.sin(math.pi * n / 24))
+        for n in range(25)]
+    corners = [(x, y, z) for y in (-depth / 2, depth / 2) for x, z in outline]
+    count = len(outline)
+    faces = [tuple(range(count)), tuple(reversed(range(count, 2 * count)))]
+    faces += [(n, n + count, (n + 1) % count + count, (n + 1) % count) for n in range(count)]
+    mesh = bpy.data.meshes.new("arch")
+    mesh.from_pydata(corners, [], faces)
+    made = bpy.data.objects.new("arch", mesh)
+    bpy.context.collection.objects.link(made)
+    bpy.context.view_layer.objects.active = made
+
+
 bpy.ops.wm.read_factory_settings(use_empty=True)
 concrete = material("concrete", (0.42, 0.41, 0.39))
 
@@ -114,6 +131,20 @@ plinth(-15, -14, 5, 3)
 lathe([(0.8 + 2.6 * math.sin(math.pi * t / 20) * (1 - t / 34), t * 0.4) for t in range(21)])
 drop = finish("drop-mesh-sdf", material("green glass", (0.1, 0.6, 0.25), 0.1), cell_size=0.2)
 drop.location = (-15, -14, 3)
+
+# A wall at the back. "sub" cuts two arches and a monkey out of it, and "inset" sets a pane of glass, a bit
+# bigger than the hole, into each arch.
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 28, 18))
+bpy.context.object.scale = (56, 2, 36)
+finish("wall-cuboid-sdf", concrete)
+blue_glass = material("blue glass", (0.15, 0.35, 0.8), 0.1)
+for x in (-14, 14):
+    arch(6, 12, 4)
+    finish("arch-mesh-sdf-sub", blue_glass, cell_size=0.25).location = (x, 28, 19)
+    arch(6.8, 12.8, 0.6)
+    finish("pane-mesh-sdf-inset", blue_glass, cell_size=0.2).location = (x, 28, 18.6)
+bpy.ops.mesh.primitive_monkey_add(size=9, location=(0, 28, 29))
+finish("monkey-mesh-sdf-sub", concrete, cell_size=0.25)
 
 bpy.ops.object.camera_add(location=(4, -62, 17))
 camera = bpy.context.object

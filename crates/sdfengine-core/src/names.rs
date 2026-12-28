@@ -18,9 +18,15 @@ pub enum Role {
     Visual,
     /// `-col` is an invisible collider and `-colvis` a visible one. Neither can be destroyed.
     Collider { visible: bool },
-    /// `cuboid-sdf` and so on: collides and can be carved. Drawn, unless it is also a `-col`.
-    Carvable { shape: Shape, visible: bool },
-    /// `cuboid-sdf-sub` and so on: the space is left empty in every carvable shape it overlaps.
+    /// `cuboid-sdf` and so on: collides and can be carved. Drawn, unless it is also a `-col`. With
+    /// `-inset` it is set into others: they make room for it, whatever their size.
+    Carvable {
+        shape: Shape,
+        visible: bool,
+        inset: bool,
+    },
+    /// `cuboid-sdf-sub` and so on: the space is left empty in every carvable shape it overlaps,
+    /// except in those that are `-inset`.
     Subtracted(Shape),
     /// `-water` or `-fluid`: a space that is full of water, or of the fluid that its custom properties
     /// name, when the scene starts. `simple` and `complex` say how it moves.
@@ -51,12 +57,16 @@ pub fn role(name: &str) -> Result<Role, String> {
             "mesh" => Shape::Mesh,
             _ => return Err("needs cuboid, cylinder, cone, prism or mesh right before sdf".into()),
         };
+        if has("sub") && has("inset") {
+            return Err("can't be both sub and inset".into());
+        }
         return Ok(if has("sub") {
             Role::Subtracted(shape)
         } else {
             Role::Carvable {
                 shape,
                 visible: has("colvis") || !has("col"),
+                inset: has("inset"),
             }
         });
     }
@@ -85,6 +95,7 @@ mod tests {
         let cuboid = Ok(Role::Carvable {
             shape: Shape::Cuboid,
             visible: true,
+            inset: false,
         });
         for name in [
             "cuboid-sdf",
@@ -112,6 +123,7 @@ mod tests {
             Ok(Role::Carvable {
                 shape: Shape::Cone,
                 visible,
+                inset: false,
             })
         };
         assert_eq!(role("cone-sdf-col"), cone(false));
@@ -120,9 +132,24 @@ mod tests {
         let mesh = Role::Carvable {
             shape: Shape::Mesh,
             visible: true,
+            inset: false,
         };
         assert_eq!(role("statue-mesh-sdf.001"), Ok(mesh));
         assert_eq!(role("column-cone-sdf"), cone(true));
+    }
+
+    #[test]
+    fn a_shape_can_be_set_into_others_or_cut_out_of_them() {
+        let window = Role::Carvable {
+            shape: Shape::Cuboid,
+            visible: true,
+            inset: true,
+        };
+        assert_eq!(role("window-cuboid-sdf-inset.001"), Ok(window));
+        let hole = Ok(Role::Subtracted(Shape::Mesh));
+        assert_eq!(role("arch-mesh-sdf-sub"), hole);
+        assert!(role("arch-mesh-sdf-sub-inset").is_err());
+        assert_eq!(role("inset"), Ok(Role::Visual));
     }
 
     #[test]

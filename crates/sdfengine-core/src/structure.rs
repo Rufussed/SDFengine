@@ -9,7 +9,7 @@ use crate::collections::{HashMap, HashSet};
 use crate::{
     bonds::{Bonds, are_bonded},
     glazing,
-    level::{BoxShape, Carvable, Level},
+    level::{BoxShape, Carvable, Cut, Level},
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
     piece::{Burden, Piece},
     substance::Substance,
@@ -43,6 +43,8 @@ const UNDERMINE_DEPTH: f32 = 8.0;
 const FLAT: f32 = 0.2;
 /// Distance between the points of a weld.
 const WELD_SPACING: f32 = 2.0;
+/// A weld around something like a window has no more points than about this.
+const MAX_INSET_POINTS: usize = 150;
 /// Building parts that hit something with their edge are ground to dust there, if they are faster
 /// than this. Glass goes first and barely resists.
 const COLUMN_CRUSH_SPEED: f32 = 5.0;
@@ -108,6 +110,8 @@ pub struct Block {
     pub friction: Option<f32>,
     /// Which of its sides are fused to what they touch.
     pub bonds: Bonds,
+    /// Whether it is set into what it overlaps, like a window into a wall.
+    pub inset: bool,
 }
 
 /// Two bodies that hold on to each other.
@@ -139,8 +143,36 @@ impl Weld {
     }
 }
 
-/// Something that takes up space in others: its box, and what it is if not just that.
-type Filling<'a> = (&'a BoxShape, Option<&'a Piece>);
+/// Something that takes up space in others.
+struct Filling<'a> {
+    /// Its box, and what it is if not just that.
+    shape: BoxShape,
+    mesh: Option<&'a Piece>,
+    /// Whether it leaves a hole that can be looked into: a cut, or something set into the others, which
+    /// may be glass.
+    opens: bool,
+}
+
+impl Block {
+    /// The space that it takes up in others.
+    fn filling(&self) -> Filling<'_> {
+        let mut shape = self.shape;
+        if self.inset && self.mesh.is_none() {
+            // Its grid has whole cells only. The hole for it has to be just as big, or it hangs loose.
+            let snapped = (shape.size / self.cell).round().max(Vec3::ONE) * self.cell;
+            shape.size = if shape.round {
+                shape.size.with_y(snapped.y)
+            } else {
+                snapped
+            };
+        }
+        Filling {
+            shape,
+            mesh: self.mesh.as_deref(),
+            opens: self.inset,
+        }
+    }
+}
 
 impl World {
     /// Builds what is in a level, except for its water. Carvable shape number i becomes tower i. The
@@ -159,6 +191,7 @@ impl World {
             crumble: carvable.crumble,
             friction: carvable.friction,
             bonds: carvable.bonds,
+            inset: carvable.inset,
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
@@ -166,9 +199,10 @@ impl World {
     }
 
     /// Adds boxes, and joins those that touch. Where two overlap, the bigger one takes up the
-    /// space, but upright ones go before flat ones. `cuts` are left empty in all of them. Body
-    /// number i of `blocks` becomes tower i.
-    pub fn build(&mut self, blocks: &[Block], cuts: &[BoxShape]) {
+    /// space, but upright ones go before flat ones. `cuts` are left empty in all of them, and
+    /// after that come those that are set into others. Number i of `blocks` becomes tower i.
+    pub fn build(&mut self, blocks: &[Block], cuts: &[Cut]) {
+        let blocks = &join_walls(blocks)[..];
         let volume = |i: usize| blocks[i].shape.size.element_product();
         for (i, block) in blocks.iter().enumerate() {
             // Pillars go through floors, however big those are.
@@ -176,13 +210,23 @@ impl World {
                 let size = blocks[i].shape.size;
                 // A mesh makes way for simple shapes, so that a rock can be sunk into the floor.
                 let simple = blocks[i].mesh.is_none();
-                (simple, size.y >= size.x.min(size.z), volume(i))
+                if blocks[i].inset {
+                    // Nothing goes before these but smaller ones, like the glass in a window frame.
+                    return (true, false, false, -volume(i));
+                }
+                (false, simple, size.y >= size.x.min(size.z), volume(i))
             };
             let bigger = (0..blocks.len())
                 .filter(|&j| rank(j) > rank(i) || (rank(j) == rank(i) && j < i))
-                .map(|j| (&blocks[j].shape, blocks[j].mesh.as_deref()));
-            let bigger: Vec<Filling> = bigger.collect();
-            self.add_block(i as u32, block, &bigger, cuts);
+                .map(|j| blocks[j].filling());
+            // What is set into a hole is there to stay.
+            let cuts = cuts.iter().filter(|_| !block.inset).map(|cut| Filling {
+                shape: cut.shape,
+                mesh: cut.mesh.as_deref(),
+                opens: true,
+            });
+            let fillings: Vec<Filling> = bigger.chain(cuts).collect();
+            self.add_block(i as u32, block, &fillings);
         }
 
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
@@ -198,7 +242,16 @@ impl World {
                     || (bounds[b].0 - 0.1).cmpgt(bounds[a].1).any();
                 let laid = self.bodies[a].is_laid() || self.bodies[b].is_laid();
                 if !apart && !laid && fused(a, b) {
-                    let weld = weld(&self.bodies[a], &self.bodies[b]);
+                    let insets = [a, b].into_iter().filter(|&i| blocks[towers[i]].inset);
+                    // The smaller one is set into the bigger one, if both are.
+                    let inset =
+                        insets.min_by(|&a, &b| volume(towers[a]).total_cmp(&volume(towers[b])));
+                    let [one, other] = [a, b].map(|i| &self.bodies[i]);
+                    let weld = match inset {
+                        Some(i) if i == a => weld_inset(one, other),
+                        Some(_) => weld_inset(other, one),
+                        None => weld(one, other),
+                    };
                     self.welds.extend(weld);
                 }
             }
@@ -233,8 +286,8 @@ impl World {
         self.lay_blocks();
     }
 
-    /// `fillings` are the other blocks that take up some of its space, and `cuts` stay empty.
-    fn add_block(&mut self, tower: u32, block: &Block, fillings: &[Filling], cuts: &[BoxShape]) {
+    /// `fillings` take up some of its space.
+    fn add_block(&mut self, tower: u32, block: &Block, fillings: &[Filling]) {
         let shape = block.shape;
         let cell = block.cell;
         let cells = (shape.size / cell).round().as_uvec3().max(UVec3::ONE);
@@ -274,14 +327,14 @@ impl World {
                         let radius = shape.size.x * 0.5;
                         cut = piece.make_round(back * (shape.centre - position), radius);
                     }
-                    // Whatever the cuts still take away after the fillings can be looked into.
                     let mut has_opening = shape.round || block.mesh.is_some();
-                    let holes = fillings.iter().map(|&(hole, mesh)| (hole, mesh, false));
-                    let cuts = cuts.iter().map(|cut| (cut, None, true));
-                    for (hole, mesh, is_cut) in holes.chain(cuts) {
+                    // Whether something may have cut it in two.
+                    let mut opened = false;
+                    for filling in fillings {
+                        let hole = &filling.shape;
                         let centre = back * (hole.centre - position);
                         let (turn, half) = (back * hole.rotation, hole.size * 0.5);
-                        let removed = if let Some(mesh) = mesh {
+                        let removed = if let Some(mesh) = filling.mesh {
                             piece.carve_piece(centre, turn, mesh)
                         } else if hole.round {
                             piece.carve_round(centre, turn, half)
@@ -289,8 +342,9 @@ impl World {
                             piece.carve_box(centre, turn, half)
                         };
                         cut |= removed;
-                        has_opening |= removed && is_cut;
+                        opened |= removed && filling.opens;
                     }
+                    has_opening |= opened;
                     if cut {
                         // Buildings repeat themselves, and copies share their memory.
                         let same = self.bodies.iter().find(|b| {
@@ -326,15 +380,32 @@ impl World {
                             piece.grid = same.piece.grid.clone();
                         }
                     }
-                    let i = self.place(piece, position, shape.rotation, false);
-                    self.bodies[i].tower = tower;
-                    self.bodies[i].strength = block.strength;
-                    self.bodies[i].crumble = block.crumble;
-                    self.bodies[i].has_opening = has_opening;
-                    if block.friction.is_some() {
-                        self.bodies[i].friction = block.friction;
-                        self.bodies[i].anchored = true;
-                        self.bodies[i].asleep = true;
+                    // A hole can go all the way through, and what is left over isn't one piece then. If it
+                    // ends right at the side of the block, it leaves a film there that has to go.
+                    let mut parts = Vec::new();
+                    let mut is_clean = true;
+                    if opened {
+                        parts = piece.clone().split(piece.least_volume()).chunks;
+                        let left: f32 = parts.iter().map(|(part, _)| part.mass).sum();
+                        is_clean = parts.len() == 1 && left > 0.999 * piece.mass;
+                    }
+                    if is_clean {
+                        // This one may share its memory.
+                        parts = vec![(piece, Vec3::ZERO)];
+                    }
+                    for (piece, shift) in parts {
+                        let position = position + shape.rotation * shift;
+                        let i = self.place(piece, position, shape.rotation, false);
+                        let body = &mut self.bodies[i];
+                        body.tower = tower;
+                        body.strength = block.strength;
+                        body.crumble = block.crumble;
+                        body.has_opening = has_opening;
+                        if block.friction.is_some() {
+                            body.friction = block.friction;
+                            body.anchored = true;
+                            body.asleep = true;
+                        }
                     }
                 }
             }
@@ -1022,6 +1093,30 @@ impl World {
 }
 
 /// Joins two bodies if they touch.
+/// What is set into a wall of loose blocks becomes one of them, because there is nothing to fuse it to.
+fn join_walls(blocks: &[Block]) -> Vec<Block> {
+    let mut joined = blocks.to_vec();
+    for block in joined
+        .iter_mut()
+        .filter(|b| b.inset && b.friction.is_none())
+    {
+        let reach = |shape: &BoxShape| Mat3::from_quat(shape.rotation).abs() * (shape.size * 0.5);
+        let around = blocks.iter().filter(|other| {
+            let apart = (other.shape.centre - block.shape.centre).abs();
+            let room = reach(&other.shape) + reach(&block.shape);
+            !other.inset && apart.cmplt(room).all()
+        });
+        // Only if all of it is like that. Otherwise the rest can hold it.
+        let mut frictions = around.map(|other| other.friction);
+        block.friction = frictions
+            .next()
+            .flatten()
+            .filter(|_| frictions.all(|f| f.is_some()));
+    }
+    joined
+}
+
+/// Joins two bodies where they touch.
 fn weld(a: &Body, b: &Body) -> Option<Weld> {
     // The part of a's box that b's box reaches, in a's own space.
     let turn: Quat = a.rotation.inverse() * b.rotation;
@@ -1064,6 +1159,44 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
         points,
         share,
         normal,
+    })
+}
+
+/// Joins something that is set into something else, like a window, to the sides of the hole for it. Its
+/// own surface tells where those are, whatever its shape.
+fn weld_inset(inset: &Body, around: &Body) -> Option<Weld> {
+    let piece = &inset.piece;
+    // Points on a cut can be this far off.
+    let near = (0.6 * piece.cell.max(around.piece.cell)).clamp(0.1, 0.3);
+    // A thin pane only has its rim to hold on to, so look halfway between its two sides as well.
+    let thin = piece.size().min_position();
+    let halfway = |p: Vec3| {
+        let mut p = p;
+        p[thin] = piece.box_centre()[thin];
+        p
+    };
+    let is_pane = piece.size()[thin] < SOLID_GLASS;
+    let middles = piece.shell.iter().filter(|_| is_pane);
+    let points = piece
+        .shell
+        .iter()
+        .copied()
+        .chain(middles.map(|&p| halfway(p)));
+    let mut points: Vec<[Vec3; 2]> = points
+        .map(|p| [p, around.to_local(inset.to_world(p))])
+        .filter(|&[p, q]| piece.clearance(p).0 < near && around.piece.clearance(q).0.abs() < near)
+        .collect();
+    // Those that could hold after a hit are the ones that count, if there are any.
+    let firm = |[p, q]: &[Vec3; 2]| piece.holds_at(*p) && around.piece.holds_at(*q);
+    if points.iter().any(firm) {
+        points.retain(firm);
+    }
+    // More would only take longer.
+    let step = points.len().div_ceil(MAX_INSET_POINTS).max(1);
+    let points: Vec<_> = points.into_iter().step_by(step).collect();
+    (!points.is_empty()).then(|| Weld {
+        share: 0.5 * piece.shell_spacing().powi(2) * step as f32,
+        ..Weld::new([inset.id, around.id], points)
     })
 }
 
@@ -1276,6 +1409,22 @@ pub mod tests {
         assert_eq!(world.bodies.len(), count);
         assert!(world.bodies.iter().all(|b| b.asleep || b.anchored));
 
+        // The panes of the wall at the back are held by it, also once there is a hole in one.
+        let is_pane = |c: &Carvable| c.inset;
+        assert_eq!(level.carvables.iter().filter(|c| is_pane(c)).count(), 2);
+        let pane = level.carvables.iter().position(is_pane).unwrap();
+        let from = level.carvables[pane].shape.centre + Vec3::Z * 10.0;
+        let mut shot = world.launch(from, Vec3::NEG_Z, 1.0, 30.0);
+        while !shot.finished() {
+            world.advance_shot(&mut shot, 5.0);
+        }
+        run(&mut world, 1.0);
+        let panes: Vec<&Body> = (world.bodies.iter())
+            .filter(|b| is_pane(&level.carvables[b.tower as usize]))
+            .collect();
+        assert_eq!(panes.iter().filter(|b| b.version > 0).count(), 1);
+        assert!(panes.len() == 2 && panes.iter().all(|b| b.anchored));
+
         // The ring stands on a plinth. Shoot through both of its sides, and the upper half comes down.
         let of_ring = |c: &Carvable| c.mesh.is_some() && c.shape.size.y < 4.5;
         let ring = level.carvables.iter().position(of_ring).unwrap() as u32;
@@ -1298,6 +1447,73 @@ pub mod tests {
                 .clone()
                 .all(|b| b.piece.skin.is_some() && b.position.is_finite())
         );
+    }
+
+    /// A concrete wall of 10 x 8 x 1 m with something in the middle, and something cut out of it.
+    fn wall_with(things: &[(Vec3, bool)], hole: Option<Vec3>) -> World {
+        let part = |centre: Vec3, size: Vec3, concrete: bool, inset: bool| Block {
+            shape: BoxShape {
+                centre,
+                size,
+                rotation: Quat::IDENTITY,
+                round: false,
+            },
+            mesh: None,
+            keep_skin: false,
+            concrete,
+            cell: if inset { 0.1 } else { 0.25 },
+            strength: None,
+            crumble: None,
+            friction: None,
+            bonds: Bonds::default(),
+            inset,
+        };
+        let wall = Vec3::new(10.0, 8.0, 1.0);
+        let mut blocks = vec![part(Vec3::Y * 4.0, wall, true, false)];
+        for &(size, concrete) in things {
+            blocks.push(part(Vec3::Y * 4.1, size, concrete, true));
+        }
+        let hole = hole.map(|size| Cut {
+            shape: part(Vec3::Y * 4.1, size, true, false).shape,
+            mesh: None,
+        });
+        let mut world = World::default();
+        world.build(&blocks, hole.as_slice());
+        world
+    }
+
+    #[test]
+    fn windows_make_room_for_themselves_and_stay_there() {
+        let hole = Vec3::new(3.0, 2.0, 2.0);
+        // As thick as the wall, thin in a hole that is there for it, a bit bigger than that hole, and one in
+        // a frame of its own.
+        let through = hole.with_z(1.0);
+        let pane = hole.with_z(0.1);
+        for (things, hole) in [
+            (vec![(through, false)], None),
+            (vec![(pane, false)], Some(hole)),
+            (vec![(Vec3::new(3.4, 2.4, 0.1), false)], Some(hole)),
+            (
+                vec![(through, true), (Vec3::new(2.6, 1.6, 0.2), false)],
+                None,
+            ),
+        ] {
+            let mut world = wall_with(&things, hole);
+            assert_eq!(world.bodies.len(), 1 + things.len());
+            for (body, (size, _)) in world.bodies[1..].iter().zip(&things) {
+                let room = size.element_product() - body.piece.mass / body.piece.density;
+                assert!(
+                    room < 0.1 * size.element_product() || things.len() > 1,
+                    "{room}"
+                );
+            }
+            let wall = &world.bodies[0];
+            let opening = 80.0 - wall.piece.mass;
+            // Counted in whole nodes, which is only roughly right.
+            assert!((opening - 5.5).abs() < 2.0, "{opening} m3 cut out");
+            run(&mut world, 1.0);
+            assert_eq!(standing(&world), 1 + things.len(), "{things:?}");
+        }
     }
 
     #[test]
@@ -1330,6 +1546,7 @@ pub mod tests {
                 crumble: None,
                 friction: None,
                 bonds,
+                inset: false,
             });
         };
         for (base, height, floors) in [(0.0, 10.0, 1), (11.0, 20.0, 4)] {

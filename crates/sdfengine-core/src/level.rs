@@ -22,11 +22,14 @@ const MAX_NODES: f32 = 4_000_000.0;
 /// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
 const VOLUME_TOLERANCE: f32 = 0.1;
 
+/// What is said about a mesh that isn't closed.
+const GAPS: &str = "has gaps in its mesh, so parts of it may be missing or filled in";
+
 /// Everything in a level, in world space and in metres.
 pub struct Level {
     pub carvables: Vec<Carvable>,
-    /// Shapes that are cut out of every carvable one they overlap.
-    pub cuts: Vec<BoxShape>,
+    /// Shapes that are cut out of every carvable one they overlap, unless that is set into others.
+    pub cuts: Vec<Cut>,
     /// Spaces that are full of water when the level starts. Only where nothing else is, though.
     pub water: Vec<Solid>,
     /// Whether that is `water-simple`. There is one kind in a level, `water-complex` if none is named.
@@ -114,6 +117,8 @@ pub struct Carvable {
     pub friction: Option<f32>,
     /// Which of its sides are fused to what they touch.
     pub bonds: Bonds,
+    /// Whether it is set into what it overlaps, which makes room for it.
+    pub inset: bool,
 }
 
 impl Carvable {
@@ -121,6 +126,15 @@ impl Carvable {
     pub fn is_concrete(&self) -> bool {
         self.finish != Finish::Glass
     }
+}
+
+/// A space that is left empty.
+#[derive(Clone)]
+pub struct Cut {
+    /// For a mesh, the box around it.
+    pub shape: BoxShape,
+    /// The solid mesh, with the middle of that box as its origin.
+    pub mesh: Option<Arc<Piece>>,
 }
 
 /// A box, or the upright cylinder that fits in it.
@@ -298,6 +312,7 @@ impl Level {
         };
         // Anything that can't be carved as asked becomes a plain collider, so it's still there.
         let visible = !matches!(role, Ok(Role::Carvable { visible: false, .. }));
+        let inset = matches!(role, Ok(Role::Carvable { inset: true, .. }));
         let instead = Role::Collider { visible };
         let role = match role {
             Ok(Role::Carvable {
@@ -317,6 +332,7 @@ impl Level {
                         crumble: properties.crumble,
                         friction: properties.friction,
                         bonds,
+                        inset,
                         shape: *shape,
                         mesh: None,
                         visible,
@@ -336,7 +352,7 @@ impl Level {
             Ok(Role::Subtracted(Shape::Cuboid | Shape::Cylinder)) => {
                 // Nothing to show if it fails, because this is a hole.
                 match shape {
-                    Ok(shape) => self.cuts.push(shape),
+                    Ok(shape) => self.cuts.push(Cut { shape, mesh: None }),
                     Err(problem) => {
                         self.report(name, &format!("can't be subtracted, because it {problem}"));
                     }
@@ -344,20 +360,29 @@ impl Level {
                 return;
             }
             Ok(Role::Subtracted(_)) => {
-                return self.report(
-                    name,
-                    "can't be subtracted yet: only cuboids and cylinders can so far",
-                );
+                let cell = self.choose_cell(name, bounds_volume(&local, matrix), &properties);
+                match solidify(&local, matrix, cell) {
+                    Ok(made) => {
+                        if made.has_gaps {
+                            self.report(name, GAPS);
+                        }
+                        self.cuts.push(Cut {
+                            shape: made.shape,
+                            mesh: Some(made.piece),
+                        });
+                    }
+                    Err(problem) => {
+                        self.report(name, &format!("can't be subtracted, because it {problem}"));
+                    }
+                }
+                return;
             }
             Ok(Role::Carvable { .. }) => {
                 let cell = self.choose_cell(name, bounds_volume(&local, matrix), &properties);
                 match solidify(&local, matrix, cell) {
                     Ok(made) => {
                         if made.has_gaps {
-                            self.report(
-                                name,
-                                "has gaps in its mesh, so parts of it may be missing or filled in",
-                            );
+                            self.report(name, GAPS);
                         }
                         return self.carvables.push(Carvable {
                             cell,
@@ -365,6 +390,7 @@ impl Level {
                             crumble: properties.crumble,
                             friction: properties.friction,
                             bonds,
+                            inset,
                             shape: made.shape,
                             mesh: Some(made.piece),
                             visible,
@@ -644,7 +670,7 @@ mod tests {
         assert_eq!(made("tree-colvis"), [0, 1, 1, 0]);
         assert_eq!(made("tower-cuboid-sdf"), [1, 0, 0, 0]);
         assert_eq!(made("shaft-cuboid-sdf-sub"), [0, 0, 0, 0]);
-        assert_eq!(made("shaft-cone-sdf-sub"), [0, 0, 0, 1]);
+        assert_eq!(made("shaft-cone-sdf-sub"), [0, 0, 0, 0]);
         assert_eq!(made("tank-water"), [0, 0, 0, 0]);
         // A box isn't a cylinder.
         assert_eq!(made("hill-cylinder-sdf"), [0, 1, 1, 1]);
@@ -804,7 +830,13 @@ mod tests {
         let concrete = level.carvables.iter().filter(|c| c.is_concrete()).count();
         assert_eq!((concrete, level.carvables.len()), (72, 76));
         assert_eq!((level.cuts.len(), level.solids.len()), (1, 1));
-        assert!(level.cuts[0].size.distance(Vec3::new(26.0, 346.0, 26.0)) < 1e-2);
+        assert!(
+            level.cuts[0]
+                .shape
+                .size
+                .distance(Vec3::new(26.0, 346.0, 26.0))
+                < 1e-2
+        );
         let (from, ahead) = level.start.unwrap();
         assert!(from.distance(Vec3::new(-190.0, 70.0, 300.0)) < 1e-2);
         assert!(ahead.z < 0.0 && ahead.x > 0.0 && ahead.y > 0.0);
@@ -823,7 +855,7 @@ mod tests {
             let width = tank.shape.size.x;
             assert!((width - 30.0).abs() < 1e-3 || (width - 18.0).abs() < 1e-3);
         }
-        assert_eq!(level.cuts.iter().filter(|c| c.round).count(), 3);
+        assert_eq!(level.cuts.iter().filter(|c| c.shape.round).count(), 3);
     }
 
     #[test]

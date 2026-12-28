@@ -31,6 +31,25 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 
 [Naming objects in Blender](../../docs/blender-naming.md) says more about each of them.
 
+## Holes and windows
+
+The three buttons under the box say what an object does to the carvable objects that it overlaps:
+
+- **Solid** is an ordinary carvable object.
+- **Hole** leaves its space empty in all of them, and isn't there itself. In Blender you see it as wires. Its name ends in `-sub`.
+- **Inset** cuts its shape out of them and fills the hole itself. Its name ends in `-inset`.
+
+A window as thick as the wall only takes an Inset. For a thin pane, make two objects: a Hole that goes all the way through the wall, and the pane as an Inset in it, a little bigger than the hole or just as big. Holes don't cut Insets, and where two Insets overlap, the smaller one is set into the bigger one, like glass into a frame.
+
+The preview shows the hole in every object that has the SDFify modifier, and follows when you move something. A few things differ from the game:
+
+- **Copies of a collection** all look the same, so none can show a hole of its own. The game cuts them anyway. To see it in Blender too, select the hole and press **Show in Copies**. That turns the ones it overlaps into separate objects, which still share their mesh but no longer follow the settings of the original. Press it again if you move the hole.
+- **Edges** of the hole look rounder than in the game, by up to a cell. With Preview off they are exact, and sharper than in the game.
+- **An Inset in another Inset** doesn't show its hole.
+- **What falls** because of a hole only falls in the game.
+
+SDFify keeps these objects in the collection "SDFify Holes" as well. Leave it there, because the preview needs it. If you rename an object by hand, press **Check** to bring the preview up to date.
+
 ## Fixing a shape by hand
 
 - **Apply to Edit by Hand** turns the preview into the real mesh: even squares about the size of a cell. Edit it as you like. It stays carvable and keeps its settings. Press SDFify again for a new preview.
