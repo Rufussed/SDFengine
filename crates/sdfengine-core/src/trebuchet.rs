@@ -11,6 +11,7 @@ use crate::{
     piece::Piece,
     scoops,
     substance::Substance,
+    touch::Touch,
 };
 use glam::{Quat, Vec3};
 use std::sync::OnceLock;
@@ -82,11 +83,13 @@ impl World {
             scoops::fall(&mut stone.position, &mut stone.velocity, dt);
             let at = stone.position;
             let hit = (self.bodies.iter())
-                .map(|b| (b, b.piece.distance(b.to_local(at))))
-                .filter(|(_, distance)| *distance < RADIUS)
-                .min_by(|(_, a), (_, b)| a.total_cmp(b));
-            if let Some((body, distance)) = hit {
-                let away = body.rotation * body.piece.clearance(body.to_local(at)).1;
+                .filter_map(|b| {
+                    let nearest = b.piece.touches_ball(b.to_local(at), RADIUS);
+                    nearest.first().map(|&touch| (b, touch))
+                })
+                .min_by(|(_, a), (_, b)| a.distance.total_cmp(&b.distance));
+            if let Some((body, Touch { distance, normal })) = hit {
+                let away = body.rotation * normal;
                 stone.finished = true;
                 self.land(
                     before,

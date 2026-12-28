@@ -27,7 +27,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **singularityLauncher** launches a black ball with white swirls that flies 1000 m and cuts through everything on the way.
 - **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
 - **icecreamLobber** lobs a white scoop, 2 m across, that flies in an arc and sticks to what it hits. Aimed up at 45 degrees it gets 50 m higher than you are. Scoops stick to each other too, so they pile up.
-- **trebuchet** throws a 2 m ball of solid stone along the same arc. It hands its momentum to what it hits, and bounces back a little. In glass and concrete it leaves the pattern of a bullet in thick glass: two planes that cross on the line of the shot, 10 m wide, and a ring of 4 m radius, all 5 m deep. Anything thinner is knocked out within the ring, and anything thicker only cracks. Made for the castle of the ninth scene.
+- **trebuchet** throws a 2 m ball of solid stone along the same arc. It hands its momentum to what it hits, and bounces back a little. In glass and concrete it leaves the pattern of a bullet in thick glass: two planes that cross on the line of the shot, 10 m wide, and a ring of 4 m radius, all 5 m deep. Anything thinner is knocked out within the ring, and anything thicker only cracks at first: the next hit on the same spot leaves a crater. Made for the castle of the ninth scene.
 
 **Next**, below it, goes to the next scene. Adding `?scene=9` to the address opens the ninth at once. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -51,6 +51,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
 | `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
 | `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |
+| `src/touch.rs` | Where exactly a trebuchet stone touches a cut or odd shape. |
 | `src/masonry.rs` | Dry-stacked walls: cracks that end at the edge of a block, blocks that are pushed out, and whether the rest still stands. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |
@@ -113,7 +114,7 @@ The sixth scene is the same as the fifth, and the eighth the same as the seventh
 
 The seventh scene has five small concrete tanks of water on small blocks. Everything in it is about ten times smaller than the skyscrapers, so the grids are finer: 0.25 m for what can be carved and 0.5 m for the water. The water pushes on whatever it touches, and moving things push on the water, so a full tank is heavier, a tank that tips over spills, and a flood shoves loose pieces along. Carve out most of a block on one side and its tank tilts. Its sizes are at the top of `tools/make_scene7.py`.
 
-The ninth scene is a square castle wall of 40 x 40 m and 20 m high, made of 380 stone blocks of 4 x 2 x 2 m. They are dry-stacked: only weight and friction hold them. A stone from the trebuchet cracks the block that it lands on along two planes, which cross on the line of the shot at a random angle, so the block falls into up to four wedges. The cracks end at its edges. The stone's momentum goes to whatever is right behind the hit. That slides through the wall until friction, under the weight of everything above, has used up its energy, or until it falls out. So blocks near the top fly off at once, and those near the bottom take several hits. Hitting a bit of a cracked block again cracks only that bit.
+The ninth scene is a square castle wall of 40 x 40 m and 20 m high, made of 380 stone blocks of 4 x 2 x 2 m. They are dry-stacked: only weight and friction hold them. A stone from the trebuchet cracks the block that it lands on along two planes, which cross on the line of the shot at a random angle, so the block falls into up to four wedges. The cracks end at its edges. The stone's momentum goes to whatever is right behind the hit. That slides through the wall until friction, under the weight of everything above, has used up its energy, or until it falls out. So blocks near the top fly off at once, and those near the bottom take several hits. Hitting a bit of a cracked block again cracks only that bit. If it is too small for that, it jumps out, and the block behind it cracks.
 
 Its source is `assets/blender/scene9.blend`, made with Blender 5.3. Every block is an instance of one block, so a change to that one changes them all. `Read me` in Blender's text editor says how to edit it. Then choose File > Export > SDFengine, from the [SDFify addon](tools/sdfify/README.md), and save it as `assets/scenes/scene9.glb`.
 

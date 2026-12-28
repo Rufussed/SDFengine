@@ -265,7 +265,7 @@ impl Piece {
         self.min + self.size() * 0.5
     }
 
-    fn index(&self, n: UVec3) -> usize {
+    pub(crate) fn index(&self, n: UVec3) -> usize {
         (n.x + self.dims.x * (n.y + self.dims.y * n.z)) as usize
     }
 
@@ -522,19 +522,41 @@ impl Piece {
         }
     }
 
-    /// The bits that an impact breaks out, as for [`Split::chunks`]. None if the piece goes on behind
-    /// the pattern, which holds them in place.
-    pub fn wedges(&self, pattern: &Pattern) -> Vec<(Piece, Vec3)> {
-        let is_behind = |n: UVec3| {
+    /// Whether the piece goes on behind an impact, which holds whatever is in the ring in place.
+    pub fn goes_on_behind(&self, pattern: &Pattern) -> bool {
+        self.nodes().any(|n| {
             let from = self.position(n) - pattern.point;
             let past = from.dot(pattern.inwards) - DEPTH;
             (0.0..self.cell * 2.0).contains(&past)
                 && from.reject_from_normalized(pattern.axis).length() < RING
                 && self.grid[self.index(n)] <= -self.visible_depth()
+        })
+    }
+
+    /// Which share of what once was inside the ring of an impact is gone, such as in older cracks.
+    pub fn share_gone(&self, pattern: &Pattern) -> f32 {
+        let to_ends = Self::to_ends(pattern);
+        let was_solid = |p: Vec3| {
+            self.skin.as_ref().is_none_or(|skin| {
+                let at = (p - self.min + self.tower_corner - skin.corner) / self.cell;
+                let n = at.round().max(Vec3::ZERO).as_uvec3().min(skin.dims - 1);
+                skin.grid[(n.x + skin.dims.x * (n.y + skin.dims.y * n.z)) as usize] < 0.0
+            })
         };
-        if self.nodes().any(is_behind) {
-            return Vec::new();
+        let (mut all, mut gone) = (0, 0);
+        for n in self.nodes() {
+            let p = self.position(n);
+            let radial = (p - pattern.point).reject_from_normalized(pattern.axis);
+            if to_ends(p) < 0.0 && radial.length() < RING && was_solid(p) {
+                all += 1;
+                gone += u32::from(self.grid[self.index(n)] >= 0.0);
+            }
         }
+        gone as f32 / all.max(1) as f32
+    }
+
+    /// The bits that an impact breaks out, as for [`Split::chunks`].
+    pub fn wedges(&self, pattern: &Pattern) -> Vec<(Piece, Vec3)> {
         let mut plug = self.clone();
         let to_ring = self.to_ring(pattern);
         plug.carve_shape(EVERYWHERE, |p| -to_ring(p));
@@ -616,6 +638,11 @@ impl Piece {
             lerp(row(0, 1), row(1, 1), f.y),
             f.z,
         )
+    }
+
+    /// The same, for other files.
+    pub(crate) fn grid_distance(&self, p: Vec3) -> f32 {
+        self.sample_grid(p)
     }
 
     fn grid_gradient(&self, p: Vec3) -> Vec3 {

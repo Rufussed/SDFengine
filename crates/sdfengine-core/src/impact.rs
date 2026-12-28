@@ -3,7 +3,8 @@
 //! It breaks like thick glass that is hit by a bullet, in a pattern of limited size around the line of
 //! the shot: two planes that cross on it, and a ring around it. Where the object is thinner than the
 //! pattern is deep, the ring is knocked out in up to four wedges, which take on the stone's momentum.
-//! Anything thicker only gets cracks, until enough of those meet for a bit to come loose.
+//! Anything thicker only gets cracks at first. The next hit on the same spot breaks those bits out, which
+//! leaves a crater.
 
 use crate::{
     masonry::Strike,
@@ -24,11 +25,16 @@ const LEAST_ANGLE: f32 = 0.2 * PI;
 /// Hits slower than this don't break anything.
 const LEAST_SPEED: f32 = 10.0;
 /// Nor do they break anything smaller than this, in units of the smallest piece there can be.
-const LEAST_PIECES: f32 = 2.0;
+const LEAST_PIECES: f32 = 3.0;
 /// If a shot only grazes the surface, with a cosine below this, the pattern goes straight in instead.
 const GRAZING: f32 = 0.5;
-/// Nothing breaks any more once there are this many loose things, to keep phones fast.
-const MAX_LOOSE: usize = 200;
+/// Nothing breaks any more while this many loose things are moving, to keep phones fast. What lies still
+/// costs little.
+const MAX_MOVING: usize = 200;
+/// If at least this share of the inside of the ring is gone already, it was cracked before.
+const CRACKED: f32 = 0.1;
+/// How fast bits jump out of a crater, in metres per second.
+const OUT_OF_CRATER: f32 = 4.0;
 
 /// Where the cracks go, in the space of the piece that is hit.
 pub struct Pattern {
@@ -51,12 +57,14 @@ impl World {
         let body = &self.bodies[i];
         let least = LEAST_PIECES * body.piece.least_volume() * body.piece.density;
         let is_soft = body.is_scoop() || body.is_stone();
-        if strike.speed < LEAST_SPEED
-            || is_soft
-            || body.piece.mass < least
-            || body.crack_pause > 0.0
-            || self.count_loose() >= MAX_LOOSE
-        {
+        if strike.speed < LEAST_SPEED || is_soft || body.crack_pause > 0.0 {
+            return 0.0;
+        }
+        if body.piece.mass < least {
+            return self.knock_over(i, strike);
+        }
+        let moving = self.bodies.iter().filter(|b| !b.anchored && !b.asleep);
+        if moving.count() >= MAX_MOVING {
             return 0.0;
         }
         let axis = if strike.dir.dot(inwards) < GRAZING {
@@ -74,7 +82,17 @@ impl World {
             axis: back * axis,
             normals: [roll, roll + between].map(|a| back * (u * a.cos() + v * a.sin())),
         };
-        let (old, wedges) = (body.clone(), body.piece.wedges(&pattern));
+        let old = body.clone();
+        let is_deep = old.piece.goes_on_behind(&pattern);
+        let wedges = if is_deep && old.piece.share_gone(&pattern) < CRACKED {
+            Vec::new()
+        } else {
+            old.piece.wedges(&pattern)
+        };
+        if !is_deep && wedges.is_empty() {
+            // It would all turn to dust.
+            return self.knock_over(i, strike);
+        }
         self.effects.push(if old.is_concrete() {
             Effect::Crack {
                 tower: old.tower,
@@ -102,12 +120,40 @@ impl World {
             body.piece.carve_impact(&pattern) | hole
         });
 
+        if is_deep {
+            // They can't go any further in, so they jump out.
+            for wedge in wedges {
+                self.throw_out(&old, wedge, -inwards * OUT_OF_CRATER);
+            }
+            return 0.0;
+        }
         // The wedges go on together with the stone, as after any collision without a bounce.
         let mass: f32 = wedges.iter().map(|(piece, _)| piece.mass).sum();
         let passed = strike.mass * strike.speed * mass / (mass + strike.mass);
         for wedge in wedges {
             self.throw_out(&old, wedge, strike.dir * passed / mass);
         }
+        passed
+    }
+
+    /// Knocks something over that is too small to break. Returns how much momentum that took.
+    fn knock_over(&mut self, index: usize, strike: &Strike) -> f32 {
+        let body = &mut self.bodies[index];
+        if !body.anchored {
+            // The collision takes care of it.
+            return 0.0;
+        }
+        body.anchored = false;
+        body.founded = false;
+        body.cluster = body.id;
+        body.wake();
+        let (id, mass) = (body.id, body.piece.mass);
+        let passed = strike.mass * strike.speed * mass / (mass + strike.mass);
+        body.velocity = strike.dir * passed / mass;
+        let (lo, hi) = body.bounds();
+        self.knock_loose(id);
+        self.wake_near(lo, hi);
+        self.changed.push((lo, hi));
         passed
     }
 
@@ -172,7 +218,11 @@ fn random(id: u32, n: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{physics::Body, structure::tests::skyscraper, trebuchet::Stone};
+    use crate::{
+        physics::Body,
+        structure::tests::skyscraper,
+        trebuchet::{RADIUS, Stone},
+    };
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -204,9 +254,9 @@ mod tests {
         let stones = world.bodies.iter().filter(|b| b.is_stone());
         let into = |s: &Body| {
             let others = world.bodies.iter().filter(|b| !b.is_stone());
-            others
-                .map(|b| -b.piece.distance(b.to_local(s.position)))
-                .fold(-1.0, f32::max)
+            let touches = |b: &Body| b.piece.touches_ball(b.to_local(s.position), RADIUS);
+            let nearest = others.filter_map(|b| touches(b).first().map(|t| -t.distance));
+            nearest.fold(-RADIUS, f32::max)
         };
         stones.map(into).fold(-1.0, f32::max)
     }
@@ -242,6 +292,49 @@ mod tests {
                 .with_z(glass.piece.box_centre().z);
             assert!(glass.piece.distance(p) < 0.0, "a hole at {x}, {y}");
         }
+    }
+
+    #[test]
+    fn what_was_hit_before_breaks_again() {
+        // Glass that still stands, thick things at the same spot, and a small bit that stands there.
+        let mut world = skyscraper();
+        let mut versions = Vec::new();
+        for x in [-20.0, 0.0, 20.0] {
+            let at = Vec3::new(x, 93.0, 50.0);
+            throw(&mut world, at + Vec3::Z * 25.0, at);
+            let glass = |b: &&Body| b.anchored && b.version > 0;
+            versions.push(world.bodies.iter().find(glass).unwrap().version);
+            for _ in 0..30 {
+                world.step(DT);
+            }
+        }
+        assert!(versions.is_sorted_by(|a, b| a < b), "{versions:?}");
+
+        let mut world = World::default();
+        world.add_tower(0.0, 0.0, Vec3::new(20.0, 40.0, 20.0), 0.0);
+        world.add_tower(40.0, 0.0, Vec3::splat(1.8), 0.0);
+        let (from, at) = (Vec3::new(0.0, 20.0, 30.0), Vec3::new(0.0, 21.0, 0.0));
+        throw(&mut world, from, at);
+        for _ in 0..30 {
+            world.step(DT);
+        }
+        let before = world.bodies.len();
+        throw(&mut world, from, at);
+        // Without the stone.
+        assert!(world.bodies.len() - before >= 4, "nothing came out");
+
+        let small = world
+            .bodies
+            .iter()
+            .find(|b| b.position.x > 30.0)
+            .unwrap()
+            .id;
+        let place = body(&world, small).position;
+        throw(&mut world, place + Vec3::Z * 25.0, place + Vec3::Y * 2.5);
+        for _ in 0..60 {
+            world.step(DT);
+        }
+        assert!(body(&world, small).position.distance(place) > 0.5);
     }
 
     #[test]

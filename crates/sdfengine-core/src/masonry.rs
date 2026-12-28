@@ -36,6 +36,8 @@ const FACING: f32 = 0.5;
 const CRACK_SPEED: f32 = 10.0;
 /// ...nor do they crack bits smaller than this, in cubic metres.
 const LEAST_CRACKED: f32 = 1.5;
+/// How fast smaller bits jump out of the wall when they are hit, in metres per second.
+const JUMP: f32 = 3.0;
 /// The angle between the two cracks is at least this, in radians.
 const LEAST_ANGLE: f32 = 0.2 * PI;
 /// Rubble that hits the wall faster than this shoves it.
@@ -313,7 +315,17 @@ impl World {
             return 0.0;
         };
         if strike.cracks && strike.speed > CRACK_SPEED {
-            self.crack_across(struck, strike.point, strike.dir);
+            let body = &self.bodies[struck];
+            if body.piece.mass >= LEAST_CRACKED {
+                self.crack_across(struck, strike.point, strike.dir);
+            } else {
+                // Too small to break again, so it jumps out, and what is behind it breaks instead.
+                let bit = body.id;
+                if let Some((next, point)) = self.next_behind(bit, strike) {
+                    self.crack_across(next, point, strike.dir);
+                }
+                self.release(bit, strike.dir.with_y(0.0) * -JUMP);
+            }
         }
         self.renew_joints();
 
@@ -342,6 +354,21 @@ impl World {
 
     fn laid(&self, id: u32) -> Option<&Body> {
         self.bodies.iter().find(|b| b.id == id && b.is_laid())
+    }
+
+    /// The first thing behind a small bit that is big enough to crack, and where the line of the shot gets
+    /// into it.
+    fn next_behind(&self, bit: u32, strike: &Strike) -> Option<(usize, Vec3)> {
+        (1..=12).find_map(|n| {
+            let p = strike.point + strike.dir * (n as f32 * 0.2);
+            let is_here = |b: &Body| {
+                b.is_laid()
+                    && b.id != bit
+                    && b.piece.mass >= LEAST_CRACKED
+                    && b.piece.distance(b.to_local(p)) < 0.0
+            };
+            Some((self.bodies.iter().position(is_here)?, p))
+        })
     }
 
     /// The laid blocks in the way of a strike, and how much of each.
@@ -381,9 +408,6 @@ impl World {
     /// Cracks one block along two planes that cross on the line of the shot. The cracks are as rough as
     /// the block breaks, but the same all the way along that line, so that bits can slide out.
     fn crack_across(&mut self, index: usize, point: Vec3, dir: Vec3) {
-        if self.bodies[index].piece.mass < LEAST_CRACKED {
-            return;
-        }
         let old = self.bodies.swap_remove(index);
         let roll = random(old.id, old.version) * PI;
         let between = LEAST_ANGLE + random(old.id, old.version + 1000) * (PI - 2.0 * LEAST_ANGLE);

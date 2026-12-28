@@ -13,6 +13,7 @@ use crate::{
     strain::Break,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
+    touch::Touch,
     trebuchet,
 };
 use glam::{Mat3, Quat, Vec3};
@@ -927,9 +928,12 @@ impl World {
             self.regroup();
         }
         self.step_masonry(dt);
-        for body in self.bodies.iter_mut().filter(|b| !b.asleep) {
-            body.velocity += GRAVITY * dt;
+        for body in &mut self.bodies {
+            // For those that stand still as well, or they could only be broken once.
             body.crack_pause = (body.crack_pause - dt).max(0.0);
+            if !body.asleep {
+                body.velocity += GRAVITY * dt;
+            }
         }
 
         let mut contacts = self.find_contacts();
@@ -1224,24 +1228,31 @@ impl World {
     }
 
     /// Tests a trebuchet stone, which is a perfect ball, against another body.
-    fn ball_against(&self, a: usize, b: usize) -> Option<Contact> {
+    fn ball_against(&self, a: usize, b: usize) -> Vec<Contact> {
         let (ball, other) = (&self.bodies[a], &self.bodies[b]);
-        let (distance, normal) = if other.is_stone() {
+        let touches = if other.is_stone() {
             let apart = ball.position - other.position;
             let distance = apart.length() - trebuchet::RADIUS;
-            (distance, apart.normalize_or(Vec3::Y))
+            let normal = apart.normalize_or(Vec3::Y);
+            let touch = (distance < trebuchet::RADIUS).then_some(Touch { distance, normal });
+            touch.into_iter().collect()
         } else {
-            let (distance, away) = other.piece.clearance(other.to_local(ball.position));
-            (distance, other.rotation * away)
+            let centre = other.to_local(ball.position);
+            let mut touches = other.piece.touches_ball(centre, trebuchet::RADIUS);
+            for touch in &mut touches {
+                touch.normal = other.rotation * touch.normal;
+            }
+            touches
         };
-        (distance < trebuchet::RADIUS).then(|| Contact {
+        let contact = |Touch { distance, normal }| Contact {
             a,
             b: Some(b),
             solid: None,
             point: ball.position - normal * distance,
             normal,
             depth: trebuchet::RADIUS - distance,
-        })
+        };
+        touches.into_iter().map(contact).collect()
     }
 
     /// The share of this step for which a fast ball can move before it is well into something. Without
@@ -1260,15 +1271,25 @@ impl World {
             b.id != ball.id && !b.is_stone() && middle.distance(ball.position) < reach
         };
         let near: Vec<&Body> = self.bodies.iter().filter(near).collect();
+        // Whether something is in the way: it isn't if the ball leaves it, or slides along it.
+        let stops = |b: &Body, p: Vec3| {
+            let into = b.to_local(ball.position);
+            let depth = |t: &Touch| trebuchet::RADIUS - t.distance;
+            let touches = |p| b.piece.touches_ball(p, trebuchet::RADIUS);
+            let before = touches(into).first().map_or(0.0, depth);
+            let way = b.rotation.inverse() * dir;
+            let hits = |t: Touch| depth(&t) > INTO.max(before + 0.02) && t.normal.dot(way) < 0.0;
+            touches(b.to_local(p)).into_iter().any(hits)
+        };
         let mut gone = 0.0;
         while gone < length {
             let p = ball.position + dir * gone;
             let gap = |b: &&Body| b.piece.distance(b.to_local(p));
             let gap = near.iter().map(gap).fold(f32::INFINITY, f32::min) - trebuchet::RADIUS;
-            if gap < -INTO {
+            if gap < -INTO && near.iter().any(|b| stops(b, p)) {
                 break;
             }
-            gone += (gap + INTO).max(0.05);
+            gone += (gap + INTO).max(0.1);
         }
         (gone / length).min(1.0)
     }
