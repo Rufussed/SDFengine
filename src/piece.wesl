@@ -54,7 +54,10 @@ struct Piece {
 // The grid as it was before anything broke, to tell the original outside from what a cut laid open.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var skin: texture_3d<f32>;
 
-const MAX_STEPS: i32 = 64;
+// Rays that run along a wall take many short steps. Few others take more than 20.
+const MAX_STEPS: i32 = 128;
+// The shortest step, in cells. Nothing in a grid is so thin that this skips a visible part of it.
+const LEAST_STEP: f32 = 0.25;
 // Glass panels are 1 m wide and 2 m tall, in dark grey frames.
 const PANEL: vec2<f32> = vec2<f32>(1.0, 2.0);
 const FRAME_WIDTH: f32 = 0.09;
@@ -129,11 +132,18 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>, t_min: f32) -> Hit {
             hit.t = last_empty;
             return hit;
         }
-        last_empty = t;
-        t += max(d * 0.9, piece.cell * 0.1);
         if t >= exit {
             return hit;
         }
+        last_empty = t;
+        // Look at the very end too, because the wall can begin just before it.
+        t = min(t + max(d * 0.9, piece.cell * LEAST_STEP), exit);
+    }
+    // Out of steps. If that is right beside a wall, showing it is better than a gap in it.
+    if distance_at(origin + dir * t) < piece.cell {
+        hit.found = true;
+        hit.carved = true;
+        hit.t = t;
     }
     return hit;
 }
