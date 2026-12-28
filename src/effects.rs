@@ -16,7 +16,10 @@ use bevy::{
     },
     shader::ShaderRef,
 };
-use sdfengine_core::particles::{Particles, Vertices};
+use sdfengine_core::{
+    particles::{Particles, Vertices},
+    scoops,
+};
 
 const SHADER: &str = "embedded://sdfengine/particle.wesl";
 
