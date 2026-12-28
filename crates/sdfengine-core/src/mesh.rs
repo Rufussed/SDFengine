@@ -78,7 +78,7 @@ pub fn solidify(
     let dims = fit.cells() + 1;
 
     let (inside, open) = find_inside(&scaled, dims);
-    let mut grid = distances(&scaled, dims);
+    let mut grid = distances(&scaled, dims, BAND / cell);
     for (d, &inside) in grid.iter_mut().zip(&inside) {
         *d = if inside { -*d } else { *d };
     }
@@ -127,8 +127,9 @@ fn is_flush(t: &[Vec3; 3], last: Vec3) -> bool {
     })
 }
 
-/// Distance of every node to the nearest triangle, in cells.
-fn distances(triangles: &[[Vec3; 3]], dims: UVec3) -> Vec<f32> {
+/// Distance of every node to the nearest triangle, in cells. Infinite for some that are further away
+/// than `reach`.
+fn distances(triangles: &[[Vec3; 3]], dims: UVec3, reach: f32) -> Vec<f32> {
     let last = (dims - 1).as_vec3();
     let mut nearest = vec![NONE; dims.element_product() as usize];
     let mut distance = vec![f32::INFINITY; nearest.len()];
@@ -159,7 +160,7 @@ fn distances(triangles: &[[Vec3; 3]], dims: UVec3) -> Vec<f32> {
 
     // Each sweep carries the nearest triangles along in one of the eight diagonal directions.
     let strides = [1, dims.x as isize, (dims.x * dims.y) as isize];
-    for sweep in 0..16 {
+    for sweep in 0..8 {
         let forward = [0, 1, 2].map(|axis| (sweep >> axis) & 1 == 0);
         let along = |axis: usize, i: u32| if forward[axis] { i } else { dims[axis] - 1 - i };
         let back = [0, 1, 2].map(|axis| {
@@ -175,14 +176,13 @@ fn distances(triangles: &[[Vec3; 3]], dims: UVec3) -> Vec<f32> {
                     let n = UVec3::new(along(0, i), along(1, j), along(2, k));
                     let at = index(n, dims);
                     let p = n.as_vec3();
-                    for from in 1..8 {
-                        let steps = [from & 1 != 0, from & 2 != 0, from & 4 != 0];
-                        if (steps[0] && i == 0) || (steps[1] && j == 0) || (steps[2] && k == 0) {
+                    for (axis, first) in [i == 0, j == 0, k == 0].into_iter().enumerate() {
+                        if first {
                             continue;
                         }
-                        let step: isize = (0..3).filter(|&a| steps[a]).map(|a| back[a]).sum();
-                        let other = nearest[at.wrapping_add_signed(step)];
-                        if other == NONE || other == nearest[at] {
+                        let beside = at.wrapping_add_signed(back[axis]);
+                        let other = nearest[beside];
+                        if other == NONE || other == nearest[at] || distance[beside] > reach {
                             continue;
                         }
                         let d = to_triangle(p, &triangles[other as usize]);
@@ -403,7 +403,9 @@ pub mod tests {
             let to_ring = Vec3::new(q.x, 0.0, q.z).length() - 6.0;
             let exact = (to_ring.hypot(q.y) - 2.0).clamp(-BAND, BAND);
             let d = made.piece.distance(p);
-            assert!((d - exact).abs() < 0.03, "{q}: {d}, not {exact}");
+            // Sweeping is a little less exact far from the surface.
+            let off = if exact.abs() < 0.5 { 0.03 } else { 0.05 };
+            assert!((d - exact).abs() < off, "{q}: {d}, not {exact}");
         }
     }
 

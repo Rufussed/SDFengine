@@ -1,0 +1,77 @@
+"""SDFify: prepares objects in Blender to be carved and broken in SDFengine.
+
+- nodes.py: the modifier, which previews an object as the game will see it
+- settings.py: copies the modifier's settings into the custom properties that the game reads
+- names.py: the endings that the game looks for in the names of objects
+- checks.py: finds gaps, thin parts and grids that are too big
+- panel.py: the buttons, in the sidebar of the 3D view (press N) under "SDFengine"
+
+This file ties them to Blender and to its glTF exporter.
+"""
+
+bl_info = {
+    "name": "SDFify",
+    "description": "Prepare objects to be carved and broken in SDFengine",
+    "author": "SDFengine",
+    "version": (1, 0, 0),
+    # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
+    "blender": (5, 2, 0),
+    "location": "3D View > Sidebar > SDFengine",
+    "doc_url": "https://github.com/Rufussed/SDFengine/blob/main/tools/sdfify/README.md",
+    "category": "Object",
+}
+
+import bpy
+from bpy.app.handlers import persistent
+
+from . import panel, settings
+
+# Modifiers that were hidden for an export.
+_hidden = []
+
+
+@persistent
+def keep_up(_scene, depsgraph):
+    """Runs whenever something changes, and copies the settings of objects that did."""
+    for update in depsgraph.updates:
+        thing = update.id.original
+        if isinstance(thing, bpy.types.Object):
+            settings.write(thing)
+
+
+def _show_again():
+    while _hidden:
+        thing, name = _hidden.pop()
+        one = thing.modifiers.get(name)
+        if one:
+            one.show_viewport = True
+
+
+def glTF2_pre_export_callback(export_settings):
+    """Blender's glTF exporter calls this first. The game needs the original mesh, not the preview."""
+    _show_again()  # In case the last export failed.
+    for thing in bpy.data.objects:
+        one = settings.modifier(thing)
+        if not one:
+            continue
+        settings.write(thing)
+        # Without custom properties the game would miss all settings.
+        export_settings["gltf_extras"] = True
+        if one.show_viewport and not thing.library:
+            _hidden.append((thing, one.name))
+            one.show_viewport = False
+    bpy.context.view_layer.update()
+
+
+def glTF2_post_export_callback(_export_settings):
+    _show_again()
+
+
+def register():
+    panel.register()
+    bpy.app.handlers.depsgraph_update_post.append(keep_up)
+
+
+def unregister():
+    bpy.app.handlers.depsgraph_update_post.remove(keep_up)
+    panel.unregister()

@@ -1,0 +1,365 @@
+"""The buttons, in the sidebar of the 3D view under "SDFengine"."""
+
+import bpy
+from bpy.props import BoolProperty, EnumProperty, StringProperty
+from bpy_extras.io_utils import ExportHelper
+
+from . import checks, names, nodes, settings
+
+# What the last check found, by the name of the object.
+_found = {}
+
+FLUIDS = {"water": (1.0, 1.0), "oil": (100.0, 0.9), "honey": (5000.0, 1.4), "lava": (100000.0, 2.7)}
+
+
+def meshes(context):
+    return [thing for thing in context.selected_objects if thing.type == "MESH" and not thing.library]
+
+
+class NeedsMesh:
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and bool(meshes(context))
+
+
+class SDFIFY_OT_add(NeedsMesh, bpy.types.Operator):
+    """Make the selected objects carvable: add the SDFify modifier, and set their names and custom properties"""
+    bl_idname = "object.sdfify"
+    bl_label = "SDFify"
+
+    def execute(self, context):
+        problems = 0
+        for thing in meshes(context):
+            self.add(thing, context)
+            problems += sum(is_problem for is_problem, _ in _found[thing.name])
+        if problems:
+            self.report({"WARNING"}, f"SDFify found {problems} possible problems. See the SDFengine tab")
+        return {"FINISHED"}
+
+    @staticmethod
+    def add(thing, context):
+        mesh = checks.original(thing, context)
+        try:
+            shape = names.carvable_shape(thing.name)
+            if not shape:
+                # Boxes and cylinders of these materials look best as such. Plain ones would turn into
+                # mirrors, so they stay meshes, which keep their colour.
+                special = names.finish(thing.active_material) != "plain"
+                shape = checks.shape_of(mesh) if special and mesh.faces else "mesh"
+                thing.name = names.carvable(thing.name, shape)
+            size = [b - a for a, b in zip(*checks.bounds(mesh))] if mesh.verts else [1.0]
+        finally:
+            mesh.free()
+        if not settings.modifier(thing):
+            one = thing.modifiers.new("SDFify", "NODES")
+            one.node_group = nodes.group()
+            settings.setting(one, "Cell Size").value = checks.nice_cell_size(size)
+            # The game draws boxes and cylinders exactly, so for those the original is the better preview.
+            settings.setting(one, "Preview").value = shape not in ("cuboid", "cylinder")
+            settings.read(thing, one, bpy.data.materials)
+        settings.write(thing)
+        _found[thing.name] = checks.check(thing, context)
+
+
+class SDFIFY_OT_remove(NeedsMesh, bpy.types.Operator):
+    """Make the selected objects ordinary again: remove the modifier, the ending of the name and the custom properties"""
+    bl_idname = "object.sdfify_remove"
+    bl_label = "Undo SDFify"
+
+    def execute(self, context):
+        for thing in meshes(context):
+            one = settings.modifier(thing)
+            if one:
+                thing.modifiers.remove(one)
+            if one or settings.is_carvable(thing):
+                for key in settings.KEYS:
+                    if key in thing:
+                        del thing[key]
+                thing.name = names.without_markers(thing.name)
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_apply(NeedsMesh, bpy.types.Operator):
+    """Turn the preview into the real mesh, to fix it by hand. It stays carvable, with the same settings"""
+    bl_idname = "object.sdfify_apply"
+    bl_label = "Apply to Edit by Hand"
+
+    def execute(self, context):
+        for thing in meshes(context):
+            one = settings.modifier(thing)
+            if not one:
+                continue
+            settings.write(thing)
+            settings.setting(one, "Preview").value = True
+            settings.setting(one, "Show Cells").value = False
+            if thing.data.users > 1:
+                # Others that share the mesh keep it.
+                thing.data = thing.data.copy()
+            with context.temp_override(object=thing, active_object=thing, selected_objects=[thing]):
+                # Whatever comes before it is part of the preview too.
+                for name in [m.name for m in thing.modifiers]:
+                    last = name == one.name
+                    bpy.ops.object.modifier_apply(modifier=name)
+                    if last:
+                        break
+            # The preview comes with an empty material slot at the end.
+            while len(thing.data.materials) > 1 and thing.data.materials[-1] is None:
+                thing.data.materials.pop()
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_snap(bpy.types.Operator):
+    """Move every corner of the mesh to the nearest point of the grid. Good for blocky shapes, but it crushes details smaller than a cell. In Edit Mode it moves only what is selected"""
+    bl_idname = "object.sdfify_snap"
+    bl_label = "Snap Corners to Cells"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        thing = context.object
+        return bool(thing and thing.type == "MESH" and thing.mode in ("OBJECT", "EDIT")
+                    and settings.is_carvable(thing))
+
+    def execute(self, context):
+        import bmesh
+
+        thing = context.object
+        one = settings.modifier(thing)
+        cell = settings.setting(one, "Cell Size").value if one else thing.get("cell_size", 0.5)
+        steps = [cell / max(abs(s), 1e-9) for s in thing.matrix_world.to_scale()]
+        editing = thing.mode == "EDIT"
+        mesh = bmesh.from_edit_mesh(thing.data) if editing else bmesh.new()
+        if not editing:
+            mesh.from_mesh(thing.data)
+        moved = [corner for corner in mesh.verts if corner.select or not editing]
+        for corner in moved:
+            corner.co = [round(c / step) * step for c, step in zip(corner.co, steps)]
+        before = len(mesh.verts)
+        bmesh.ops.remove_doubles(mesh, verts=moved, dist=min(steps) * 1e-3)
+        merged = before - len(mesh.verts)
+        if editing:
+            bmesh.update_edit_mesh(thing.data)
+        else:
+            mesh.to_mesh(thing.data)
+            mesh.free()
+            thing.data.update()
+        if merged:
+            self.report({"WARNING"}, f"{merged} corners landed on the same point as another, and were merged")
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_check(NeedsMesh, bpy.types.Operator):
+    """Look for gaps, thin parts and grids that are too big"""
+    bl_idname = "object.sdfify_check"
+    bl_label = "Check"
+
+    def execute(self, context):
+        for thing in meshes(context):
+            _found[thing.name] = checks.check(thing, context)
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_fluid(NeedsMesh, bpy.types.Operator):
+    """Make the selected objects spaces that are full of a fluid when the scene starts"""
+    bl_idname = "object.sdfify_fluid"
+    bl_label = "Fill with Fluid"
+
+    fluid: EnumProperty(name="Fluid", items=[(key, key.title(), "") for key in FLUIDS])
+    simple: BoolProperty(
+        name="Simple", description="Move by a few rules instead of a real simulation. For big scenes")
+
+    def invoke(self, context, _event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        for thing in meshes(context):
+            if settings.modifier(thing):
+                self.report({"WARNING"}, f"{thing.name} is carvable. Undo SDFify first")
+                continue
+            thing.name = names.fluid(thing.name, self.simple)
+            thing["fluid"] = self.fluid
+            for key, value, description in zip(
+                    ("viscosity", "density"), FLUIDS[self.fluid],
+                    ("How many times thicker than water", "How many times heavier than water")):
+                thing[key] = value
+                low, high = (0.01, 1e9) if key == "viscosity" else (0.01, 20.0)
+                thing.id_properties_ui(key).update(min=low, max=high, description=description)
+            if not self.simple and "cell_size" not in thing:
+                thing["cell_size"] = 1.0
+                thing.id_properties_ui("cell_size").update(
+                    min=0.01, max=2.0, description="Size of the cells it is simulated in, in metres")
+            elif self.simple and "cell_size" in thing:
+                del thing["cell_size"]
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
+    """Save the scene as a GLB file, with everything that the game needs switched on"""
+    bl_idname = "export_scene.sdfengine"
+    bl_label = "Export for SDFengine"
+
+    filename_ext = ".glb"
+    filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
+    selected: BoolProperty(name="Selected Objects Only")
+
+    def execute(self, _context):
+        # SDFify hides its own previews meanwhile, so applying modifiers only counts for the others.
+        return bpy.ops.export_scene.gltf(
+            filepath=self.filepath, export_format="GLB", export_extras=True, export_cameras=True,
+            export_apply=True, export_yup=True, export_animations=False, export_image_format="NONE",
+            export_texcoords=False, use_selection=self.selected)
+
+
+class SDFIFY_PT_main(bpy.types.Panel):
+    bl_label = "SDFify"
+    bl_idname = "SDFIFY_PT_main"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "SDFengine"
+
+    def draw(self, context):
+        layout = self.layout
+        thing = context.object
+        one = settings.modifier(thing) if thing else None
+        if not one:
+            layout.operator(SDFIFY_OT_add.bl_idname, icon="MOD_REMESH")
+            if thing and settings.is_carvable(thing):
+                layout.label(text="Carvable, with its settings in", icon="CHECKMARK")
+                layout.label(text="Custom Properties", icon="BLANK1")
+                self.draw_tools(layout, thing)
+                layout.operator(SDFIFY_OT_remove.bl_idname, icon="X")
+            return
+
+        self.draw_checks(layout, thing)
+        column = layout.column()
+        column.use_property_split = True
+        self.draw_setting(column, one, "Cell Size")
+        self.draw_setting(column, one, "Preview")
+        self.draw_setting(column, one, "Show Cells")
+        self.draw_setting(column, one, "Inside Material")
+        self.draw_tools(layout, thing)
+        layout.operator(SDFIFY_OT_apply.bl_idname, icon="CHECKMARK")
+        layout.operator(SDFIFY_OT_remove.bl_idname, icon="X")
+
+    @staticmethod
+    def draw_setting(layout, one, name, text=None):
+        socket = settings.setting(one, name)
+        layout.prop(socket, "value", text=text or name)
+
+    @staticmethod
+    def draw_tools(layout, thing):
+        layout.operator(SDFIFY_OT_snap.bl_idname, icon="SNAP_GRID")
+
+    @staticmethod
+    def draw_checks(layout, thing):
+        box = layout.box()
+        for is_problem, line in _found.get(thing.name, ()):
+            # Labels don't wrap, so long lines go on in the next.
+            rest, icon = line, "ERROR" if is_problem else "INFO"
+            while rest:
+                cut = len(rest) if len(rest) <= 36 else rest.rfind(" ", 0, 37)
+                cut = cut if cut > 0 else len(rest)
+                box.label(text=rest[:cut], icon=icon)
+                rest, icon = rest[cut:].strip(), "BLANK1"
+        box.operator(SDFIFY_OT_check.bl_idname, icon="VIEWZOOM")
+
+
+class Section:
+    """A part of the panel that shows for objects with the modifier."""
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "SDFengine"
+    bl_parent_id = "SDFIFY_PT_main"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.object and settings.modifier(context.object))
+
+
+class SDFIFY_PT_breaking(Section, bpy.types.Panel):
+    bl_label = "Breaking"
+
+    def draw(self, context):
+        one = settings.modifier(context.object)
+        for switch, name in settings.NUMBERS.values():
+            row = self.layout.row()
+            SDFIFY_PT_main.draw_setting(row, one, switch, "Loose Block" if name == "Friction" else name)
+            value = row.row()
+            value.enabled = settings.setting(one, switch).value
+            value.prop(settings.setting(one, name), "value", text="Friction" if name == "Friction" else "")
+
+
+class SDFIFY_PT_bonds(Section, bpy.types.Panel):
+    bl_label = "Bonds"
+
+    # A small unfolded cube, seen from above.
+    LAYOUT = ((None, "back", None), ("left", "top", "right"), (None, "front", None),
+              (None, "bottom", None))
+
+    def draw(self, context):
+        one = settings.modifier(context.object)
+        self.layout.label(text="Sides joined to what they touch")
+        grid = self.layout.column(align=True)
+        for sides in self.LAYOUT:
+            row = grid.row(align=True)
+            for side in sides:
+                if side:
+                    row.prop(settings.setting(one, f"Bond {side.title()}"), "value",
+                             text=side.title(), toggle=True)
+                else:
+                    row.label(text="")
+
+
+class SDFIFY_PT_fluid(bpy.types.Panel):
+    bl_label = "Fluid"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "SDFengine"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator(SDFIFY_OT_fluid.bl_idname, icon="MOD_FLUIDSIM")
+        thing = context.object
+        if thing and names.is_fluid(thing.name):
+            for key in ("fluid", "viscosity", "density", "cell_size"):
+                if key in thing:
+                    layout.prop(thing, f'["{key}"]', text=key.replace("_", " ").title())
+            layout.label(text="All fluids still flow like water", icon="INFO")
+
+
+class SDFIFY_PT_export(bpy.types.Panel):
+    bl_label = "Export"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "SDFengine"
+
+    def draw(self, _context):
+        self.layout.operator(SDFIFY_OT_export.bl_idname, icon="EXPORT")
+
+
+CLASSES = (
+    SDFIFY_OT_add, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap, SDFIFY_OT_check,
+    SDFIFY_OT_fluid, SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
+    SDFIFY_PT_fluid, SDFIFY_PT_export,
+)
+
+
+def menu(self, _context):
+    self.layout.operator(SDFIFY_OT_export.bl_idname, text="SDFengine (.glb)")
+
+
+def register():
+    for one in CLASSES:
+        bpy.utils.register_class(one)
+    bpy.types.TOPBAR_MT_file_export.append(menu)
+
+
+def unregister():
+    bpy.types.TOPBAR_MT_file_export.remove(menu)
+    for one in reversed(CLASSES):
+        bpy.utils.unregister_class(one)
+    _found.clear()
