@@ -1,8 +1,8 @@
 """Makes assets/scenes/scene9.glb: a square castle wall of dry-stacked stone blocks.
 
-Change the numbers below, then run: python3 tools/make_scene9.py
-It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
-runs this script every time it is published.
+The game's wall comes from assets/blender/scene9.blend now, and publishing the website doesn't run
+this script any more. It is here for making a wall of another size without Blender: change the numbers
+below, then run python3 tools/make_scene9.py. That replaces the wall that was exported from Blender.
 
 Nothing joins the blocks but their weight and FRICTION. Shoot at them with the trebuchet.
 """

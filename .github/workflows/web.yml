@@ -29,7 +29,6 @@ jobs:
       - run: python3 tools/make_scene4.py
       - run: python3 tools/make_scene5.py
       - run: python3 tools/make_scene7.py
-      - run: python3 tools/make_scene9.py
       - run: trunk build --release --public-url /SDFengine/
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -45,7 +44,6 @@ jobs:
       - run: python3 tools/make_scene4.py
       - run: python3 tools/make_scene5.py
       - run: python3 tools/make_scene7.py
-      - run: python3 tools/make_scene9.py
       # A graphics driver in software, for the tests of the water on the graphics chip.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
       - run: cargo test --locked
