@@ -206,7 +206,20 @@ fn carved_normal(p: vec3<f32>) -> vec3<f32> {
     ) + vec3(0.0, 1e-5, 0.0));
 }
 
-// Pieces are only ever moved and turned, never scaled, so distances match in both spaces.
+// Debris that fades is drawn smaller than its grid, by the same factor along all axes. This is that factor,
+// and 1 for everything else. Distances within the piece are those of the grid, so in the world they are
+// this many times as long.
+fn scale_of(m: mat4x4<f32>) -> f32 {
+    return length(m[0].xyz);
+}
+
+// The same matrix without the scale.
+fn unscaled(m: mat4x4<f32>) -> mat4x4<f32> {
+    let scale = scale_of(m);
+    return mat4x4(m[0] / scale, m[1] / scale, m[2] / scale, m[3]);
+}
+
+// Turns a direction into the piece's own space. `m` must not have a scale.
 fn to_local_dir(m: mat4x4<f32>, v: vec3<f32>) -> vec3<f32> {
     return vec3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v));
 }
@@ -219,8 +232,10 @@ struct ShadowOutput {
 @if(PREPASS_PIPELINE && PLAIN)
 @fragment
 fn fragment(in: VertexOutput) {
-    let m = mesh_functions::get_world_from_local(in.instance_index);
-    let p = to_local_dir(m, in.world_position.xyz - m[3].xyz);
+    let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+    let scale = scale_of(world_from_local);
+    let m = unscaled(world_from_local);
+    let p = to_local_dir(m, in.world_position.xyz - m[3].xyz) / scale;
     if distance_at(p) > 0.0 {
         discard;
     }
@@ -230,15 +245,17 @@ fn fragment(in: VertexOutput) {
 @if(PREPASS_PIPELINE && !PLAIN)
 @fragment
 fn fragment(in: VertexOutput) -> ShadowOutput {
-    let m = mesh_functions::get_world_from_local(in.instance_index);
+    let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+    let scale = scale_of(world_from_local);
+    let m = unscaled(world_from_local);
     // The sun's view is orthographic: every ray runs along its forward axis.
     let ray = -normalize(view.world_from_view[2].xyz);
-    let origin = to_local_dir(m, in.world_position.xyz - m[3].xyz);
+    let origin = to_local_dir(m, in.world_position.xyz - m[3].xyz) / scale;
     let hit = trace(origin, to_local_dir(m, ray), -1e5);
     if !hit.found {
         discard;
     }
-    let clip = view.clip_from_world * vec4(in.world_position.xyz + ray * hit.t, 1.0);
+    let clip = view.clip_from_world * vec4(in.world_position.xyz + ray * hit.t * scale, 1.0);
     var out: ShadowOutput;
     out.depth = clip.z / clip.w;
     return out;
@@ -550,10 +567,12 @@ fn iron(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, b
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
-    let m = mesh_functions::get_world_from_local(in.instance_index);
+    let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+    let scale = scale_of(world_from_local);
+    let m = unscaled(world_from_local);
     let eye = view.world_position;
     let ray = normalize(in.world_position.xyz - eye);
-    let origin = to_local_dir(m, eye - m[3].xyz);
+    let origin = to_local_dir(m, eye - m[3].xyz) / scale;
     let dir = to_local_dir(m, ray);
     let hit = trace(origin, dir, 0.0);
     if !hit.found {
@@ -561,6 +580,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     }
 
     let p = origin + dir * hit.t;
+    let world_p = eye + ray * hit.t * scale;
     // Patterns are fixed to the original tower, so broken pieces keep theirs.
     let pattern = p + piece.half_size + piece.tower_corner;
     // Size of one pixel at a distance of 1 m.
@@ -591,7 +611,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             // Without an image, it is at least uneven where it broke.
             let uneven = fresh && surface_of.layers.x < 0.0 && surface_of.color.a == 1.0;
             let rough = select(1.0, 0.7 + 0.5 * noise(pattern / piece.cell * 0.9), uneven);
-            let made = own_look(surface_of, m, eye + ray * hit.t, ray, pattern, normal, rough, blur, pixel, in.position.xy);
+            let made = own_look(surface_of, m, world_p, ray, pattern, normal, rough, blur, pixel, in.position.xy);
             color = made.rgb;
             opacity = made.a;
         }
@@ -601,7 +621,6 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     } else if look.a < 0.5 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let world_normal = (m * vec4(normal, 0.0)).xyz;
-        let world_p = eye + ray * hit.t;
         let blur = hit.t * pixel / max(-dot(dir, normal), 0.05);
         let direct = max(dot(world_normal, piece.sun), 0.0) * sunlight(world_p, world_normal, in.position.xy);
         let light = ambient_light(world_normal) + vec3(1.0, 0.95, 0.85) * direct * 1.5;
@@ -639,7 +658,6 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let bent = select(vec3(0.0), tilt * 0.012 * steady, panels);
         let mirrored = reflect(dir, normalize(normal + bent));
         let world_dir = (m * vec4(mirrored, 0.0)).xyz;
-        let world_p = eye + ray * hit.t;
         // Glass is tinted seen straight on, and a clean mirror at a glancing angle.
         let glancing = pow(1.0 - facing, 5.0);
         let tint = mix(glass_tint(piece.color.rgb), vec3(1.0), glancing);
@@ -656,7 +674,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     var out: ColorOutput;
     out.color = vec4(min(color, vec3(1.0)) * opacity, opacity);
     @if(!PLAIN) {
-        let clip = view.clip_from_world * vec4(eye + ray * hit.t, 1.0);
+        let clip = view.clip_from_world * vec4(world_p, 1.0);
         out.depth = clip.z / clip.w;
     }
     return out;
