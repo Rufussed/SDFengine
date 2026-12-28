@@ -7,6 +7,7 @@
 
 use crate::collections::{HashMap, HashSet};
 use crate::{
+    bonds::{Bonds, are_bonded},
     glazing,
     level::{BoxShape, Carvable, Level},
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
@@ -105,6 +106,8 @@ pub struct Block {
     pub crumble: Option<f32>,
     /// How much it resists sliding, if it is laid on others and not fused to them. See `masonry.rs`.
     pub friction: Option<f32>,
+    /// Which of its sides are fused to what they touch.
+    pub bonds: Bonds,
 }
 
 /// Two bodies that hold on to each other.
@@ -155,6 +158,7 @@ impl World {
             strength: carvable.strength,
             crumble: carvable.crumble,
             friction: carvable.friction,
+            bonds: carvable.bonds,
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
@@ -182,12 +186,18 @@ impl World {
         }
 
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
+        let towers: Vec<usize> = self.bodies.iter().map(|b| b.tower as usize).collect();
+        let fused = |a: usize, b: usize| {
+            let [a, b] = [a, b].map(|i| &blocks[towers[i]]);
+            // The segments of a big object always are.
+            std::ptr::eq(a, b) || are_bonded((&a.shape, &a.bonds), (&b.shape, &b.bonds))
+        };
         for a in 0..self.bodies.len() {
             for b in a + 1..self.bodies.len() {
                 let apart = (bounds[a].0 - 0.1).cmpgt(bounds[b].1).any()
                     || (bounds[b].0 - 0.1).cmpgt(bounds[a].1).any();
                 let laid = self.bodies[a].is_laid() || self.bodies[b].is_laid();
-                if !apart && !laid {
+                if !apart && !laid && fused(a, b) {
                     let weld = weld(&self.bodies[a], &self.bodies[b]);
                     self.welds.extend(weld);
                 }
@@ -213,6 +223,10 @@ impl World {
             }
         }
         self.regroup();
+        // Whatever isn't fused to something that stands may lie on it.
+        for body in self.bodies.iter_mut().filter(|b| !b.anchored) {
+            body.unmoved = true;
+        }
         // Nothing is damaged yet. Looking at everything once now saves time at the first shot.
         self.unchecked.clear();
         self.measure_blocks();
@@ -428,11 +442,13 @@ impl World {
         drop(groups);
 
         let anchored = self.anchored_clusters();
+        let mut let_go = Vec::new();
         for body in self.bodies.iter_mut().filter(|b| b.part.is_some()) {
             let stands = anchored.contains(&body.cluster);
             if body.anchored && !stands {
                 body.anchored = false;
                 body.wake();
+                let_go.push(body.bounds());
             } else if stands {
                 body.anchored = true;
                 body.asleep = true;
@@ -441,6 +457,10 @@ impl World {
             } else if !body.anchored && !same.contains(&body.cluster) {
                 body.wake();
             }
+        }
+        // What lies on it falls as well, instead of sleeping on in the air.
+        for (lo, hi) in let_go {
+            self.wake_near(lo, hi);
         }
         self.rest_scoops();
         // Parts that let go of each other don't get stuck together again.
@@ -527,6 +547,12 @@ impl World {
             }
         }
         for contact in contacts {
+            // What was built to lie on something doesn't crush it by settling.
+            let sides = [Some(contact.a), contact.b].into_iter().flatten();
+            let mut loose = sides.map(|i| &self.bodies[i]).filter(|b| !b.anchored);
+            if loose.all(|b| b.unmoved) {
+                continue;
+            }
             let speed = self.closing_speed(contact);
             let heaviest = [Some(contact.a), contact.b]
                 .into_iter()
@@ -1272,6 +1298,86 @@ pub mod tests {
                 .clone()
                 .all(|b| b.piece.skin.is_some() && b.position.is_finite())
         );
+    }
+
+    #[test]
+    fn a_glb_can_switch_sides_off() {
+        // A row of four boxes and one behind it. The third has its right side off, and only touches the
+        // one behind along an edge. So has the last, but mirrored, so that it faces the second.
+        let world = from_glb(include_bytes!("../tests/data/bonds.glb")).0;
+        let clusters: Vec<u32> = world.bodies.iter().map(|b| b.cluster).collect();
+        let joined: Vec<bool> = clusters.iter().map(|&c| c == clusters[0]).collect();
+        assert_eq!(joined, [true, true, false, true, false]);
+    }
+
+    /// A lower and an upper building of four pillars and some floors, 12 m square. The pillars of the
+    /// upper one stand on the lower one's roof, and are fused to it or not.
+    fn two_buildings(fused: bool) -> World {
+        let mut blocks = Vec::new();
+        let mut add = |centre: Vec3, size: Vec3, bonds: Bonds| {
+            blocks.push(Block {
+                shape: BoxShape {
+                    centre,
+                    size,
+                    rotation: Quat::IDENTITY,
+                    round: false,
+                },
+                mesh: None,
+                keep_skin: false,
+                concrete: true,
+                cell: 0.5,
+                strength: None,
+                crumble: None,
+                friction: None,
+                bonds,
+            });
+        };
+        for (base, height, floors) in [(0.0, 10.0, 1), (11.0, 20.0, 4)] {
+            let mut bonds = Bonds::default();
+            bonds.off[2] = !fused && base > 0.0;
+            for (x, z) in [(-5.0, -5.0), (-5.0, 5.0), (5.0, -5.0), (5.0, 5.0)] {
+                let centre = Vec3::new(x, base + height * 0.5, z);
+                add(centre, Vec3::new(2.0, height, 2.0), bonds);
+            }
+            for floor in 1..=floors {
+                let y = base + height * floor as f32 / floors as f32 + 0.5;
+                let y = if floor == floors { y } else { y - 1.0 };
+                add(Vec3::Y * y, Vec3::new(12.0, 1.0, 12.0), Bonds::default());
+            }
+        }
+        let mut world = World::default();
+        world.build(&blocks, &[]);
+        world
+    }
+
+    #[test]
+    fn a_side_that_is_not_fused_only_rests_on_what_is_below() {
+        let mut world = two_buildings(true);
+        assert_eq!(standing(&world), world.bodies.len());
+
+        world = two_buildings(false);
+        // The lower four pillars and their roof.
+        assert_eq!(standing(&world), 5);
+        let clusters: HashSet<u32> = world.bodies.iter().map(|b| b.cluster).collect();
+        assert_eq!(clusters.len(), 2);
+        let places =
+            |world: &World| -> Vec<Vec3> { world.bodies.iter().map(|b| b.position).collect() };
+        let before = places(&world);
+        run(&mut world, 10.0);
+        // It stays where it is, whole, and comes to rest.
+        assert_eq!(world.bodies.len(), before.len());
+        for (now, before) in places(&world).into_iter().zip(before) {
+            assert!(now.distance(before) < 0.1, "{before} went to {now}");
+        }
+        assert!(world.bodies.iter().all(|b| b.asleep));
+
+        // Without anything below it comes down.
+        let height = top(&world);
+        for x in [-5.0, 5.0] {
+            shoot(&mut world, Vec3::new(x, 4.0, 50.0), Vec3::NEG_Z);
+        }
+        run(&mut world, 6.0);
+        assert!(top(&world) < height - 3.0, "{}", top(&world));
     }
 
     /// A building of 70 x 70 x 210 m, with pillars that run through its floors.

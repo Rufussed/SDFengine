@@ -1154,6 +1154,7 @@ mod tests {
             strength: None,
             crumble: Some(0.0),
             friction: None,
+            bonds: Default::default(),
         }
     }
 

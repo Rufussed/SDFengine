@@ -2,6 +2,7 @@
 //! object if Custom Properties is ticked. `docs/blender-naming.md` lists them for modellers.
 
 use crate::{
+    bonds::{Bonds, SIDES},
     fluid::Fluid,
     level::{Finish, Inside},
 };
@@ -32,6 +33,9 @@ pub struct Properties {
     pub friction: Option<f32>,
     /// `inside_material` and `inside_color`: what it looks like where it is cut or broken.
     pub inside: Option<Inside>,
+    /// `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top` and `bond_bottom`: whether that
+    /// side is fused to what it touches.
+    pub bonds: Bonds,
     /// `fluid`, `viscosity` and `density`: what a space is full of. The first names one of the usual
     /// fluids, and the other two replace its numbers. `None` if none of them is there.
     pub fluid: Option<Fluid>,
@@ -65,6 +69,12 @@ impl Properties {
             properties.friction = Some(friction as f32);
         }
         properties.inside = read_inside(&all)?;
+        for (off, (key, ..)) in properties.bonds.off.iter_mut().zip(SIDES) {
+            if let Some(value) = all.get(key) {
+                *off = !read_switch(value)
+                    .ok_or_else(|| format!("needs a {key} that is on or off"))?;
+            }
+        }
         properties.fluid = read_fluid(&all)?;
         Ok(properties)
     }
@@ -102,6 +112,15 @@ fn read_inside(all: &Value) -> Result<Option<Inside>, String> {
         None => Vec3::splat(0.4),
     };
     Ok(Some(Inside { color, finish }))
+}
+
+/// A checkbox. Old versions of Blender only have numbers, so 1 and 0 will do as well.
+fn read_switch(value: &Value) -> Option<bool> {
+    match value.as_f64() {
+        Some(1.0) => Some(true),
+        Some(0.0) => Some(false),
+        _ => value.as_bool(),
+    }
 }
 
 fn read_fluid(all: &Value) -> Result<Option<Fluid>, String> {
@@ -167,6 +186,21 @@ mod tests {
         assert!(inside(r#"{"inside_color": [1, 0]}"#).is_err());
         assert!(inside(r#"{"inside_color": [2, 0, 0]}"#).is_err());
         assert!(inside(r#"{"inside_material": 3}"#).is_err());
+    }
+
+    #[test]
+    fn sides_are_fused_unless_they_are_switched_off() {
+        let off = |text| {
+            let off = read(text).unwrap().bonds.off;
+            let names = SIDES.iter().zip(off).filter(|(_, off)| *off);
+            names.map(|((name, ..), _)| *name).collect::<Vec<_>>()
+        };
+        assert!(off("{}").is_empty());
+        assert!(off(r#"{"bond_left": true, "bond_top": 1}"#).is_empty());
+        let some = r#"{"bond_left": false, "bond_top": 0, "bond_back": true}"#;
+        assert_eq!(off(some), ["bond_left", "bond_top"]);
+        assert!(read(r#"{"bond_left": "no"}"#).is_err());
+        assert!(read(r#"{"bond_left": 0.5}"#).is_err());
     }
 
     #[test]

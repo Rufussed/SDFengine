@@ -2,6 +2,7 @@
 //! look like. The names decide, as described in `names.rs`. Nothing here depends on the renderer.
 
 use crate::{
+    bonds::Bonds,
     fluid::Fluid,
     mesh,
     names::{Role, Shape, role},
@@ -111,6 +112,8 @@ pub struct Carvable {
     pub crumble: Option<f32>,
     /// How much it resists sliding, if it is a block of a dry-stacked wall.
     pub friction: Option<f32>,
+    /// Which of its sides are fused to what they touch.
+    pub bonds: Bonds,
 }
 
 impl Carvable {
@@ -288,6 +291,11 @@ impl Level {
             measure_box(&local, matrix)
         };
 
+        let bonds = if matrix.determinant() < 0.0 {
+            properties.bonds.mirrored()
+        } else {
+            properties.bonds
+        };
         // Anything that can't be carved as asked becomes a plain collider, so it's still there.
         let visible = !matches!(role, Ok(Role::Carvable { visible: false, .. }));
         let instead = Role::Collider { visible };
@@ -308,6 +316,7 @@ impl Level {
                         strength: properties.strength,
                         crumble: properties.crumble,
                         friction: properties.friction,
+                        bonds,
                         shape: *shape,
                         mesh: None,
                         visible,
@@ -355,6 +364,7 @@ impl Level {
                             strength: properties.strength,
                             crumble: properties.crumble,
                             friction: properties.friction,
+                            bonds,
                             shape: made.shape,
                             mesh: Some(made.piece),
                             visible,
@@ -481,6 +491,9 @@ fn solidify(local: &[Vec3], matrix: Mat4, cell: f32) -> Result<mesh::Solidified,
     let x = axes.x_axis.normalize_or(Vec3::X);
     let y = axes.y_axis.reject_from_normalized(x);
     let y = y.normalize_or(x.any_orthonormal_vector());
+    // Mirrored objects are turned the same way as in `measure_bounds`.
+    let mirrored = axes.determinant() < 0.0;
+    let x = if mirrored { -x } else { x };
     let rotation = Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize();
     let (triangles, origin) = (triangles(local, matrix), matrix.w_axis.truncate());
     let far = |t: &[Vec3; 3]| t.iter().any(|p| !p.is_finite());

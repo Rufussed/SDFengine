@@ -119,6 +119,9 @@ pub struct Body {
     drifted_for: f32,
     /// Seconds for which it has hardly moved. Matters for the tops of buildings.
     pub stalled_for: f32,
+    /// Whether it lies where it was built, without being fused to what stands there. It isn't in the
+    /// middle of falling, so it needs no push.
+    pub unmoved: bool,
     last_spin: f32,
     pub crack_pause: f32,
 }
@@ -580,6 +583,7 @@ impl World {
             was_at: (position, rotation),
             drifted_for: 0.0,
             stalled_for: 0.0,
+            unmoved: false,
             last_spin: 0.0,
             crack_pause: 0.0,
         });
@@ -788,6 +792,7 @@ impl World {
                 was_at: (old.position + offset, old.rotation),
                 drifted_for: 0.0,
                 stalled_for: old.stalled_for,
+                unmoved: old.unmoved,
                 last_spin: 0.0,
                 crack_pause: old.crack_pause,
             };
@@ -1248,7 +1253,10 @@ impl World {
         let still = mover.velocity.length() < SLEEP_SPEED && spin < SLEEP_SPIN && settling;
         let stalled = mover.velocity.length() < STALL_SPEED;
         // Rough ends make it rattle, so a moment of moving faster doesn't mean that it is on its way.
-        let stalled_for = if stalled {
+        let unmoved = first.unmoved && stalled;
+        let stalled_for = if unmoved {
+            0.0
+        } else if stalled {
             first.stalled_for + dt
         } else {
             (first.stalled_for - 0.5 * dt).max(0.0)
@@ -1288,6 +1296,7 @@ impl World {
             body.last_spin = spin;
             body.still_for = still_for;
             body.stalled_for = stalled_for;
+            body.unmoved = unmoved;
             if still_for > SLEEP_DELAY || rattles {
                 body.asleep = true;
                 body.velocity = Vec3::ZERO;

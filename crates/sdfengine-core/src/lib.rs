@@ -34,6 +34,7 @@ pub mod substance;
 
 // Physics, and buildings that collapse.
 mod blocks;
+mod bonds;
 mod frame;
 mod glazing;
 mod masonry;
