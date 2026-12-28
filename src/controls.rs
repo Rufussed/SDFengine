@@ -69,10 +69,23 @@ pub fn set_fade_rule(thickness: f32, length: f32, seconds: f32) {
     let rule = FadeRule {
         thickness,
         length,
+        volume: f32::INFINITY,
         seconds,
     };
-    let sensible = [thickness, length, seconds].iter().all(|n| n.is_finite()) && seconds > 0.0;
-    if sensible && let Ok(mut known) = FADE_RULE.lock() {
+    ask_for_fade_rule(rule);
+}
+
+/// The same for two numbers, as in `?fade=8,6`: the volume below which debris fades, in cubic metres, and
+/// the seconds.
+#[wasm_bindgen]
+pub fn set_fade_volume(volume: f32, seconds: f32) {
+    ask_for_fade_rule(FadeRule::under(volume).lasting(seconds));
+}
+
+fn ask_for_fade_rule(rule: FadeRule) {
+    if rule.is_sensible()
+        && let Ok(mut known) = FADE_RULE.lock()
+    {
         *known = Some(rule);
     }
 }

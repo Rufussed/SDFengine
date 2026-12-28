@@ -191,6 +191,7 @@ impl World {
         let mut world = Self::default();
         world.ground = false;
         world.solids = std::mem::take(&mut level.solids);
+        world.fade_rule = level.fade_rule.unwrap_or_default();
         let block = |carvable: &Carvable| Block {
             shape: carvable.shape,
             substance: carvable.substance(),
