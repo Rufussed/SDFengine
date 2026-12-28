@@ -3,7 +3,10 @@
 //! The box itself is exact. The holes live in a grid of signed distances, positive in empty space
 //! and negative in solid. Rendering and collision both read this one grid, so they always agree.
 
-use crate::substance::Substance;
+use crate::{
+    impact::{DEPTH, Pattern, REACH, RING},
+    substance::Substance,
+};
 use glam::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
 
@@ -16,6 +19,8 @@ const LEAST_CELLS: f32 = 32.0;
 /// Material has to be this deep, in grid cells, to join what is on either side of it. Grid nodes on the
 /// very surface are solid too, but a string of them is drawn so thin that it can't be seen.
 const VISIBLE_DEPTH: f32 = 0.2;
+/// Half the width of a crack that is cut into a piece, in grid cells.
+const CRACK_WIDTH: f32 = 0.6;
 /// Collision points are spread out at one per block of this many nodes per side.
 const SHELL_BLOCK: u32 = 4;
 /// Pieces with more grid nodes than this have them twice as far apart, to keep phones fast.
@@ -461,7 +466,6 @@ impl Piece {
     /// `lo` and `hi`. It is just wide enough for what is on both sides to come apart. Returns whether
     /// any solid was removed.
     pub fn carve_crack(&mut self, point: Vec3, normal: Vec3, (lo, hi): Bounds) -> bool {
-        const HALF_WIDTH: f32 = 0.6;
         let (across, along) = normal.any_orthonormal_pair();
         let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
         let (cell, scale) = (self.cell, (self.cell / CELL).min(1.0));
@@ -474,8 +478,117 @@ impl Piece {
                 return BAND;
             }
             let distance = substance.roughen_crack(distance, p + to_pattern, across, along, scale);
-            (distance.abs() - HALF_WIDTH * cell).max(to_box)
+            (distance.abs() - CRACK_WIDTH * cell).max(to_box)
         })
+    }
+
+    /// How far a point is outside the side of the ring of an impact, negative inside. That is as rough
+    /// as the substance breaks, but the same all the way along the line of the shot.
+    fn to_side(&self, pattern: &Pattern) -> impl Fn(Vec3) -> f32 + use<> {
+        let (across, along) = pattern.axis.any_orthonormal_pair();
+        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let (scale, from, axis) = ((self.cell / CELL).min(1.0), pattern.point, pattern.axis);
+        move |p| {
+            let radial = (p - from).reject_from_normalized(axis).length() - RING;
+            if Substance::is_far_from_crack(radial, scale, BAND) {
+                return radial;
+            }
+            let p = p + to_pattern;
+            let p = p - axis * p.dot(axis);
+            substance.roughen_crack(radial, p, across, along, scale)
+        }
+    }
+
+    /// How far a point is outside the whole cylinder of an impact, negative inside.
+    fn to_ring(&self, pattern: &Pattern) -> impl Fn(Vec3) -> f32 + use<> {
+        let (to_side, to_ends) = (self.to_side(pattern), Self::to_ends(pattern));
+        move |p| {
+            let ends = to_ends(p);
+            if ends >= BAND {
+                ends
+            } else {
+                to_side(p).max(ends)
+            }
+        }
+    }
+
+    /// How far a point is outside the depth of an impact. That starts well before the surface, in case
+    /// it is uneven.
+    fn to_ends(pattern: &Pattern) -> impl Fn(Vec3) -> f32 + use<> {
+        let (from, inwards) = (pattern.point, pattern.inwards);
+        move |p| {
+            let depth = (p - from).dot(inwards);
+            (depth - DEPTH).max(-DEPTH - depth)
+        }
+    }
+
+    /// The bits that an impact breaks out, as for [`Split::chunks`]. None if the piece goes on behind
+    /// the pattern, which holds them in place.
+    pub fn wedges(&self, pattern: &Pattern) -> Vec<(Piece, Vec3)> {
+        let is_behind = |n: UVec3| {
+            let from = self.position(n) - pattern.point;
+            let past = from.dot(pattern.inwards) - DEPTH;
+            (0.0..self.cell * 2.0).contains(&past)
+                && from.reject_from_normalized(pattern.axis).length() < RING
+                && self.grid[self.index(n)] <= -self.visible_depth()
+        };
+        if self.nodes().any(is_behind) {
+            return Vec::new();
+        }
+        let mut plug = self.clone();
+        let to_ring = self.to_ring(pattern);
+        plug.carve_shape(EVERYWHERE, |p| -to_ring(p));
+        let mut chunks = plug.split(self.least_volume()).chunks;
+        for normal in pattern.normals {
+            let halve = |(piece, com): (Piece, Vec3)| {
+                let halves = piece.crack_along(pattern.point - com, normal, pattern.axis);
+                let halves = halves.into_iter();
+                halves.map(move |(half, shift)| (half, com + shift))
+            };
+            chunks = chunks.into_iter().flat_map(halve).collect();
+        }
+        chunks
+    }
+
+    /// Takes away everything inside the ring of an impact. Returns whether there was anything.
+    pub fn carve_ring(&mut self, pattern: &Pattern) -> bool {
+        self.carve_shape(Self::around(pattern), self.to_ring(pattern))
+    }
+
+    /// Cuts the ring and the two planes of an impact as thin cracks, just wide enough for what is on
+    /// both sides to come apart. Returns whether that removed anything.
+    pub fn carve_impact(&mut self, pattern: &Pattern) -> bool {
+        let to_side = self.to_side(pattern);
+        let to_ends = Self::to_ends(pattern);
+        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let (half_width, scale) = (CRACK_WIDTH * self.cell, (self.cell / CELL).min(1.0));
+        let (from, axis, normals) = (pattern.point, pattern.axis, pattern.normals);
+        self.carve_shape(Self::around(pattern), |p| {
+            let ends = to_ends(p);
+            let radial = (p - from).reject_from_normalized(axis).length();
+            if ends.max(radial - REACH) >= BAND {
+                return BAND;
+            }
+            let at = p + to_pattern;
+            let at = at - axis * at.dot(axis);
+            let to_plane = |normal: Vec3| {
+                let (across, along) = normal.any_orthonormal_pair();
+                let distance = (p - from).dot(normal);
+                substance
+                    .roughen_crack(distance, at, across, along, scale)
+                    .abs()
+            };
+            let planes = to_plane(normals[0]).min(to_plane(normals[1]));
+            let planes = (planes - half_width).max(radial - REACH);
+            planes.min(to_side(p).abs() - half_width).max(ends)
+        })
+    }
+
+    /// A box around an impact, with a margin for what it changes.
+    fn around(pattern: &Pattern) -> Bounds {
+        // The line of the shot can be at an angle to the way in.
+        let reach = REACH * 2.0 + DEPTH + BAND;
+        (pattern.point - reach, pattern.point + reach)
     }
 
     /// Whether a point is inside solid material that water can't get through. Leaves out what is too

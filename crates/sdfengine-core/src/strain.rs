@@ -239,7 +239,11 @@ impl World {
                 .fold(f32::INFINITY, f32::min);
             let mass: f32 = members.iter().map(|&i| self.bodies[i].piece.mass).sum();
             let least = first.piece.least_volume() * first.piece.density;
-            if first.is_scoop() || first.is_laid() || mass < 2.0 * LEAST_PART * least {
+            if first.is_scoop()
+                || first.is_stone()
+                || first.is_laid()
+                || mass < 2.0 * LEAST_PART * least
+            {
                 continue;
             }
             let bears = if is_loose(m) {

@@ -1,7 +1,8 @@
 //! Trebuchet stones: heavy balls that fly in an arc and hand their momentum to what they hit.
 //!
 //! While it flies, a stone is only a point with a speed. When it touches something it becomes a body like
-//! any other, which can roll, pile up and be shot at. What it does to a wall of blocks is in `masonry.rs`.
+//! any other, except that it is always a perfect ball that nothing can carve. It bounces a little, rolls
+//! and piles up. What it does to a wall of blocks is in `masonry.rs`, and to anything else in `impact.rs`.
 //! Drawing and firing them is up to the game.
 
 use crate::{
@@ -52,7 +53,7 @@ impl Stone {
     }
 }
 
-/// The body that every stone turns into. They all share its grid until they are cut.
+/// The body that every stone turns into. Its grid only serves to work out its mass.
 pub fn template() -> &'static Piece {
     static TEMPLATE: OnceLock<Piece> = OnceLock::new();
     TEMPLATE.get_or_init(|| {
@@ -85,11 +86,13 @@ impl World {
                 .filter(|(_, distance)| *distance < RADIUS)
                 .min_by(|(_, a), (_, b)| a.total_cmp(b));
             if let Some((body, distance)) = hit {
-                let is_laid = body.is_laid();
                 let away = body.rotation * body.piece.clearance(body.to_local(at)).1;
-                let point = at - away * distance;
                 stone.finished = true;
-                self.land(before, stone.velocity, is_laid.then_some(point));
+                self.land(
+                    before,
+                    stone.velocity,
+                    Some((body.id, at - away * distance, -away)),
+                );
             } else if self.touches_fixed(at, RADIUS) {
                 stone.finished = true;
                 self.land(before, stone.velocity, None);
@@ -98,19 +101,26 @@ impl World {
         }
     }
 
-    /// Turns a stone into a body, after hitting a wall of blocks if there is one at `wall`.
-    fn land(&mut self, position: Vec3, mut velocity: Vec3, wall: Option<Vec3>) {
-        if let Some(point) = wall {
+    /// Turns a stone into a body, after it has broken what it hit. That comes with its id, where it was
+    /// hit, and the way straight into it.
+    fn land(&mut self, position: Vec3, mut velocity: Vec3, hit: Option<(u32, Vec3, Vec3)>) {
+        if let Some((id, point, inwards)) = hit {
             let (dir, speed) = (velocity.normalize_or(Vec3::NEG_Y), velocity.length());
             let mass = template().mass;
-            let passed = self.strike(&Strike {
+            let strike = Strike {
                 point,
                 dir,
                 mass,
                 speed,
                 radius: RADIUS,
                 cracks: true,
-            });
+            };
+            let is_laid = self.bodies.iter().any(|b| b.id == id && b.is_laid());
+            let passed = if is_laid {
+                self.strike(&strike)
+            } else {
+                self.impact(id, &strike, inwards)
+            };
             velocity -= dir * passed / mass;
         }
         let stones = || self.bodies.iter().filter(|b| b.is_stone());

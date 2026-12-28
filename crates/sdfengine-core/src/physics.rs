@@ -13,6 +13,7 @@ use crate::{
     strain::Break,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
+    trebuchet,
 };
 use glam::{Mat3, Quat, Vec3};
 use std::sync::OnceLock;
@@ -52,6 +53,11 @@ const MAX_LOOSE: usize = 60;
 const MAX_CRACKS_PER_STEP: usize = 2;
 /// Grid nodes that may be cracked per step, on average.
 const CRACK_BUDGET: f32 = 20_000.0;
+/// How much of its speed a stone keeps when it bounces off something, and how fast it has to be.
+const BOUNCE: f32 = 0.2;
+const BOUNCE_SPEED: f32 = 1.5;
+/// How quickly stones that roll slow down, in radians per second squared.
+const ROLLING: f32 = 3.0;
 /// Bodies that fall off the edge of the level are removed below this height.
 const ABYSS: f32 = -300.0;
 /// Hits faster than this raise dust.
@@ -451,6 +457,16 @@ impl Row {
         } else {
             ((c.depth - SLOP).max(0.0) * PUSH_OUT / dt).min(MAX_PUSH_SPEED)
         };
+        let velocity = |m: usize, arm| movers[m].velocity_at(arm);
+        let apart = velocity(a, arm_a) - b.map_or(Vec3::ZERO, |b| velocity(b, arm_b));
+        let closing = -apart.dot(c.normal);
+        let is_stone = bodies[c.a].is_stone() || c.b.is_some_and(|b| bodies[b].is_stone());
+        let bounces = is_stone && c.depth >= 0.0 && closing > BOUNCE_SPEED;
+        let target_speed = if bounces {
+            target_speed.max(BOUNCE * closing)
+        } else {
+            target_speed
+        };
         Self {
             a,
             b,
@@ -718,7 +734,8 @@ impl World {
         ids: &mut Vec<u32>,
         cut: impl FnOnce(&mut Body) -> bool,
     ) -> bool {
-        if !cut(&mut self.bodies[index]) {
+        // Stones are plain balls, without a grid to cut.
+        if self.bodies[index].is_stone() || !cut(&mut self.bodies[index]) {
             return false;
         }
         self.changed.push(area);
@@ -871,6 +888,11 @@ impl World {
             };
             for index in [Some(hardest.a), hardest.b].into_iter().flatten() {
                 let body = &self.bodies[index];
+                // What stones do is in `impact.rs`.
+                let sides = [Some(hardest.a), hardest.b].into_iter().flatten();
+                if sides.into_iter().any(|i| self.bodies[i].is_stone()) {
+                    continue;
+                }
                 let known = cracks.iter().any(|c| c.body == body.id && c.speed >= speed);
                 // The energy of a hit goes up with the square of its speed.
                 let hardness = (body.strength() / body.piece.substance.strength()).sqrt();
@@ -927,6 +949,12 @@ impl World {
 
         // What gets crushed doesn't push back, so this comes before the contacts are resolved.
         let mut hard = hard;
+        // Both, whatever the first one finds.
+        let broke = self.stones_hit(&contacts[..hard]);
+        if broke {
+            contacts = self.find_contacts();
+            hard = self.sort_contacts(&mut contacts);
+        }
         if self.batter(&contacts[..hard]) {
             contacts = self.find_contacts();
             hard = self.sort_contacts(&mut contacts);
@@ -1101,7 +1129,17 @@ impl World {
         let mut found = Vec::new();
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
         for (a, body) in self.bodies.iter().enumerate() {
-            if self.ground && !body.asleep && bounds[a].0.y < GROUND_MARGIN {
+            if self.ground && !body.asleep && body.is_stone() {
+                let depth = trebuchet::RADIUS - body.position.y;
+                contacts.extend((depth > -GROUND_MARGIN).then(|| Contact {
+                    a,
+                    b: None,
+                    solid: None,
+                    point: body.position.with_y(0.0),
+                    normal: Vec3::Y,
+                    depth,
+                }));
+            } else if self.ground && !body.asleep && bounds[a].0.y < GROUND_MARGIN {
                 let low = |centre: Vec3, radius| centre.y < GROUND_MARGIN + radius;
                 found.extend(body.shell_near(low).filter_map(|p| {
                     let point = body.to_world(p);
@@ -1130,8 +1168,14 @@ impl World {
                 if apart || body.cluster == other.cluster || (body.asleep && other.asleep) {
                     continue;
                 }
-                self.shell_against(a, b, &mut found);
-                self.shell_against(b, a, &mut found);
+                if body.is_stone() {
+                    found.extend(self.ball_against(a, b));
+                } else if other.is_stone() {
+                    found.extend(self.ball_against(b, a));
+                } else {
+                    self.shell_against(a, b, &mut found);
+                    self.shell_against(b, a, &mut found);
+                }
                 keep_representative(&mut found, &mut contacts);
             }
         }
@@ -1141,6 +1185,19 @@ impl World {
     /// Tests body `a` and solid `s` against each other's surface points.
     fn against_solid(&self, a: usize, s: usize, found: &mut Vec<Contact>) {
         let (body, solid) = (&self.bodies[a], &self.solids[s]);
+        if body.is_stone() {
+            let (distance, normal) = solid.surface(body.position);
+            let depth = trebuchet::RADIUS - distance;
+            found.extend((depth > -GROUND_MARGIN).then(|| Contact {
+                a,
+                b: None,
+                solid: Some(s),
+                point: body.position - normal * distance,
+                normal,
+                depth,
+            }));
+            return;
+        }
         let contact = |point, normal, depth| Contact {
             a,
             b: None,
@@ -1164,6 +1221,56 @@ impl World {
             // The way out of the body, so the body has to go the other way.
             Some(contact(point, body.rotation * -out, depth))
         }));
+    }
+
+    /// Tests a trebuchet stone, which is a perfect ball, against another body.
+    fn ball_against(&self, a: usize, b: usize) -> Option<Contact> {
+        let (ball, other) = (&self.bodies[a], &self.bodies[b]);
+        let (distance, normal) = if other.is_stone() {
+            let apart = ball.position - other.position;
+            let distance = apart.length() - trebuchet::RADIUS;
+            (distance, apart.normalize_or(Vec3::Y))
+        } else {
+            let (distance, away) = other.piece.clearance(other.to_local(ball.position));
+            (distance, other.rotation * away)
+        };
+        (distance < trebuchet::RADIUS).then(|| Contact {
+            a,
+            b: Some(b),
+            solid: None,
+            point: ball.position - normal * distance,
+            normal,
+            depth: trebuchet::RADIUS - distance,
+        })
+    }
+
+    /// The share of this step for which a fast ball can move before it is well into something. Without
+    /// this it could end up inside a sheet of glass, or behind it.
+    fn way_ahead(&self, ball: &Body, velocity: Vec3, dt: f32) -> f32 {
+        /// How far into things it may get, in metres.
+        const INTO: f32 = 0.1;
+        let length = velocity.length() * dt;
+        if length < 0.3 * trebuchet::RADIUS {
+            return 1.0;
+        }
+        let dir = velocity.normalize();
+        let near = |b: &&Body| {
+            let reach = b.piece.size().length() * 0.5 + trebuchet::RADIUS + length;
+            let middle = b.to_world(b.piece.box_centre());
+            b.id != ball.id && !b.is_stone() && middle.distance(ball.position) < reach
+        };
+        let near: Vec<&Body> = self.bodies.iter().filter(near).collect();
+        let mut gone = 0.0;
+        while gone < length {
+            let p = ball.position + dir * gone;
+            let gap = |b: &&Body| b.piece.distance(b.to_local(p));
+            let gap = near.iter().map(gap).fold(f32::INFINITY, f32::min) - trebuchet::RADIUS;
+            if gap < -INTO {
+                break;
+            }
+            gone += (gap + INTO).max(0.05);
+        }
+        (gone / length).min(1.0)
     }
 
     /// Tests the surface points of `a` against the solid of `b`.
@@ -1195,8 +1302,22 @@ impl World {
         }));
     }
 
+    /// Slows down stones that roll, or they would never stop.
+    fn brake_stones(&mut self, contacts: &[Contact], dt: f32) {
+        for contact in contacts {
+            for i in [Some(contact.a), contact.b].into_iter().flatten() {
+                let body = &mut self.bodies[i];
+                if body.is_stone() && !body.asleep {
+                    let spin = body.spin.length();
+                    body.spin *= (1.0 - ROLLING * dt / spin.max(1e-6)).max(0.0);
+                }
+            }
+        }
+    }
+
     /// Works out how everything moves this step, and moves it.
     fn solve(&mut self, contacts: &[Contact], dt: f32) {
+        self.brake_stones(contacts, dt);
         let (mut movers, mover_of) = movers::gather(&self.bodies);
         let mut rows: Vec<Row> = contacts
             .iter()
@@ -1215,9 +1336,16 @@ impl World {
         let (breaks, stopped) =
             self.find_breaks(&movers, &mover_of, &before, contacts, &impulses, dt);
         for (m, mover) in movers.iter().enumerate() {
-            if !stopped.contains(&m) {
-                self.settle(mover, dt);
+            if stopped.contains(&m) {
+                continue;
             }
+            let first = &self.bodies[mover.members[0]];
+            let share = if first.is_stone() && !first.asleep {
+                self.way_ahead(first, mover.velocity, dt)
+            } else {
+                1.0
+            };
+            self.settle(mover, dt * share);
         }
         let broke = !breaks.is_empty();
         for failure in breaks {

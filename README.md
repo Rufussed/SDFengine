@@ -27,7 +27,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **singularityLauncher** launches a black ball with white swirls that flies 1000 m and cuts through everything on the way.
 - **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
 - **icecreamLobber** lobs a white scoop, 2 m across, that flies in an arc and sticks to what it hits. Aimed up at 45 degrees it gets 50 m higher than you are. Scoops stick to each other too, so they pile up.
-- **trebuchet** throws a 2 m ball of solid stone along the same arc. It hands its momentum to what it hits. Made for the castle of the ninth scene.
+- **trebuchet** throws a 2 m ball of solid stone along the same arc. It hands its momentum to what it hits, and bounces back a little. In glass and concrete it leaves the pattern of a bullet in thick glass: two planes that cross on the line of the shot, 10 m wide, and a ring of 4 m radius, all 5 m deep. Anything thinner is knocked out within the ring, and anything thicker only cracks. Made for the castle of the ninth scene.
 
 **Next**, below it, goes to the next scene. Adding `?scene=9` to the address opens the ninth at once. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -50,6 +50,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/frame.rs` | Whether the columns and walls left in a damaged building can still carry it. |
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
 | `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
+| `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |
 | `src/masonry.rs` | Dry-stacked walls: cracks that end at the edge of a block, blocks that are pushed out, and whether the rest still stands. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |

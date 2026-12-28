@@ -37,6 +37,7 @@ mod blocks;
 mod bonds;
 mod frame;
 mod glazing;
+mod impact;
 mod masonry;
 mod movers;
 pub mod physics;

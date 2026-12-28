@@ -1,15 +1,15 @@
 //! The trebuchet: each tap throws one stone. How it flies is in the engine's `trebuchet.rs`, and what it
-//! does to walls in `masonry.rs`.
+//! does to walls in `masonry.rs`, and to anything else in `impact.rs`. Stones can't be carved, so they are
+//! drawn as ordinary meshes, in the air as well as after they hit something.
 
 use crate::{
     camera::{self, Pov, Tap},
     city::{self, STONE, SceneObject, Simulation},
-    render::{Look, PieceMaterial, grid_image},
-    sky::{SkyImage, sun_direction},
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
-use sdfengine_core::trebuchet::{self, RADIUS, Stone};
+use sdfengine_core::trebuchet::{RADIUS, Stone};
+use std::collections::HashMap;
 
 /// A stone starts out around the camera, and only shows once it is this far away, in metres.
 const SHOWS_FROM: f32 = RADIUS + 1.0;
@@ -18,10 +18,12 @@ pub struct TrebuchetPlugin;
 
 impl Plugin for TrebuchetPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, advance.before(city::step))
+        app.init_resource::<Landed>()
+            .add_systems(Startup, make_look)
+            .add_systems(FixedUpdate, advance.before(city::step))
             .add_systems(
                 Update,
-                (fire, draw_stones)
+                (fire, draw_flying, draw_landed)
                     .chain()
                     .after(camera::fly)
                     .after(weapons::swap),
@@ -32,19 +34,34 @@ impl Plugin for TrebuchetPlugin {
 #[derive(Component)]
 struct Thrown(Stone);
 
-/// The mesh and material of all flying stones. They are drawn in the same way as the bodies that
-/// they turn into, so nothing seems to change when they do.
-struct StoneLook(Handle<Mesh>, Handle<PieceMaterial>);
+/// The mesh and material of all stones.
+#[derive(Resource)]
+struct StoneLook(Handle<Mesh>, Handle<StandardMaterial>);
+
+/// What is on screen for each stone that has hit something, by the id of its body.
+#[derive(Resource, Default)]
+struct Landed(HashMap<u32, Entity>);
+
+fn make_look(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.insert_resource(StoneLook(
+        meshes.add(Sphere::new(RADIUS)),
+        materials.add(StandardMaterial {
+            base_color: STONE,
+            perceptual_roughness: 0.95,
+            ..default()
+        }),
+    ));
+}
 
 /// Throws a stone from the camera towards the tapped point. It falls short of anything far away.
 fn fire(
-    mut look: Local<Option<StoneLook>>,
     mut taps: MessageReader<Tap>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<PieceMaterial>>,
-    sky: Res<SkyImage>,
+    look: Res<StoneLook>,
     weapon: Res<Weapon>,
     camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
@@ -52,21 +69,6 @@ fn fire(
         taps.clear();
         return;
     }
-    let look = look.get_or_insert_with(|| {
-        let piece = trebuchet::template();
-        StoneLook(
-            meshes.add(Cuboid::from_size(piece.size())),
-            materials.add(PieceMaterial::new(
-                piece,
-                images.add(grid_image(piece)),
-                sky.0.clone(),
-                None,
-                Look::of(STONE),
-                sun_direction(),
-                false,
-            )),
-        )
-    });
     let (camera, transform) = *camera;
     for Tap(tapped) in taps.read() {
         let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
@@ -83,7 +85,7 @@ fn fire(
     }
 }
 
-/// Moves the stones. One that has hit something is drawn by `city.rs` from then on.
+/// Moves the stones. One that has hit something is a body from then on, see [`draw_landed`].
 fn advance(
     mut simulation: ResMut<Simulation>,
     mut stones: Query<(Entity, &mut Thrown)>,
@@ -98,8 +100,8 @@ fn advance(
     }
 }
 
-/// Places the stones, a little ahead of the simulation so that they move smoothly.
-fn draw_stones(
+/// Places the stones in the air, a little ahead of the simulation so that they move smoothly.
+fn draw_flying(
     mut stones: Query<(&Thrown, &mut Transform, &mut Visibility), Without<Pov>>,
     camera: Single<&Transform, With<Pov>>,
     time: Res<Time<Fixed>>,
@@ -113,5 +115,37 @@ fn draw_stones(
             Visibility::Hidden
         };
         visibility.set_if_neq(shown);
+    }
+}
+
+/// Keeps one entity for each stone that is a body.
+fn draw_landed(
+    mut landed: ResMut<Landed>,
+    mut commands: Commands,
+    look: Res<StoneLook>,
+    simulation: Res<Simulation>,
+) {
+    let stones = || simulation.0.bodies.iter().filter(|body| body.is_stone());
+    landed.0.retain(|id, entity| {
+        let alive = stones().any(|stone| stone.id == *id);
+        if !alive {
+            // It is gone already if the scene was changed.
+            commands.entity(*entity).try_despawn();
+        }
+        alive
+    });
+    for stone in stones() {
+        let transform = Transform::from_translation(stone.position).with_rotation(stone.rotation);
+        if let Some(entity) = landed.0.get(&stone.id) {
+            commands.entity(*entity).try_insert(transform);
+        } else {
+            let entity = commands.spawn((
+                Mesh3d(look.0.clone()),
+                MeshMaterial3d(look.1.clone()),
+                transform,
+                SceneObject,
+            ));
+            landed.0.insert(stone.id, entity.id());
+        }
     }
 }

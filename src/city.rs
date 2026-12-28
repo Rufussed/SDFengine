@@ -16,7 +16,6 @@ use sdfengine_core::{
     scoops,
     structure::Part,
     substance::Substance,
-    trebuchet,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -42,7 +41,7 @@ pub const STONE_ALPHA: f32 = 0.05;
 /// The alpha that tells the shader to draw nothing but the colour.
 pub const PLAIN_ALPHA: f32 = 0.25;
 /// The colour of trebuchet stones.
-pub const STONE: Color = Color::linear_rgba(0.16, 0.15, 0.14, STONE_ALPHA);
+pub const STONE: Color = Color::linear_rgb(0.16, 0.15, 0.14);
 
 /// The physics of every tower and fragment.
 #[derive(Resource, Default)]
@@ -72,9 +71,6 @@ impl SceneLook {
     pub fn glass_tint(&self, tower: u32) -> Option<Color> {
         if tower == scoops::TOWER {
             return Some(ICE_CREAM);
-        }
-        if tower == trebuchet::TOWER {
-            return Some(STONE);
         }
         self.tints.get(tower as usize).copied().flatten()
     }
@@ -145,7 +141,8 @@ pub fn draw_pieces(
         }
         alive
     });
-    for body in bodies {
+    // Trebuchet stones are ordinary meshes, see `trebuchet.rs`.
+    for body in bodies.iter().filter(|body| !body.is_stone()) {
         let Some(tint) = look.glass_tint(body.tower) else {
             continue;
         };
@@ -187,9 +184,9 @@ pub fn draw_pieces(
             };
             (skin.clone(), skin_image)
         });
-        // Scoops, trebuchet stones and blocks of a wall that were never cut look alike, and can be drawn
-        // together if they have the same colour.
-        let alike = body.is_scoop() || body.is_stone() || (whole && body.friction.is_some());
+        // Scoops and blocks of a wall that were never cut look alike, and can be drawn together if they
+        // have the same colour.
+        let alike = body.is_scoop() || (whole && body.friction.is_some());
         let twin = drawn.values().find(|drawn| {
             alike && Arc::ptr_eq(&drawn.grid, &body.piece.grid) && drawn.tint == tint
         });
