@@ -60,7 +60,8 @@ const HOPELESS_WEIGHT: f32 = 20.0;
 /// Glass under a building or that lands hard breaks into quarters, until it is down to this many cubic
 /// metres. For concrete that is [`LUMP`].
 const PANE_RUBBLE: f32 = 12.0;
-/// Bits of glass this small are ground to shards under a building, or to dust if it is solid glass.
+/// Panes of this many square metres are ground to shards under a building, and bits of solid glass of
+/// this many cubic metres to dust.
 const PANE_DUST: f32 = 2.0;
 const DUST: f32 = 4.0;
 /// How much of a column, or of a sheet of glass, goes at a time, in metres.
@@ -741,7 +742,7 @@ impl World {
         let mut crushed = false;
         for id in ground_up {
             let least = |b: &Body| match b.part {
-                Some(Part::Cladding) => PANE_DUST,
+                Some(Part::Cladding) => PANE_DUST * glazing::per_area(&b.piece),
                 _ => DUST,
             };
             let small = |b: &Body| b.id == id && !b.is_concrete() && b.piece.mass <= least(b);
@@ -1337,7 +1338,7 @@ pub mod tests {
         let (world, _) = from_glb(include_bytes!("../../../assets/scenes/scene7.glb"));
         let open = world.bodies.iter().filter(|b| b.has_opening);
         assert_eq!(open.count(), 5);
-        let (world, _) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
+        let (world, _) = from_glb(include_bytes!("../tests/data/tanks.glb"));
         let floors = |b: &&Body| b.part == Some(Part::Slab) && b.bounds().1.y < 100.5;
         let mut floors = world.bodies.iter().filter(floors);
         assert!(floors.clone().count() > 20);

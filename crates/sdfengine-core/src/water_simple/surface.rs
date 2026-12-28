@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn still_water_is_flat_and_flowing_water_has_no_wrong_sides() {
-        let (mut world, level) = from_glb(include_bytes!("../../../../assets/scenes/scene4.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../../tests/data/tanks.glb"));
         let mut water = Water::new(&level.water, &world).unwrap();
         let surfaces = |water: &mut Water| -> Vec<Surface> {
             let chunks = water.take_dirty(usize::MAX);
