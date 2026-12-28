@@ -1141,6 +1141,7 @@ mod tests {
             Block as Shape,
             tests::{from_glb, run},
         },
+        substance::Substance,
     };
     use glam::Quat;
 
@@ -1154,7 +1155,8 @@ mod tests {
             },
             mesh: None,
             keep_skin: false,
-            concrete: true,
+            substance: Substance::Concrete,
+            hinge: None,
             cell: 0.5,
             strength: None,
             crumble: Some(0.0),

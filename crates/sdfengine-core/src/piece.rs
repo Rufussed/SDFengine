@@ -19,6 +19,8 @@ const LEAST_CELLS: f32 = 32.0;
 /// Material has to be this deep, in grid cells, to join what is on either side of it. Grid nodes on the
 /// very surface are solid too, but a string of them is drawn so thin that it can't be seen.
 const VISIBLE_DEPTH: f32 = 0.2;
+/// Two meshes that overlap by less than this only touch, in grid cells.
+const TOUCHING: f32 = 0.3;
 /// Half the width of a crack that is cut into a piece, in grid cells.
 const CRACK_WIDTH: f32 = 0.6;
 /// Collision points are spread out at one per block of this many nodes per side.
@@ -206,6 +208,14 @@ impl Piece {
         }
     }
 
+    /// Makes it lighter or heavier. A new piece is as heavy as concrete.
+    pub fn set_density(&mut self, density: f32) {
+        let factor = density / self.density;
+        self.density = density;
+        self.mass *= factor;
+        self.inv_inertia *= 1.0 / factor;
+    }
+
     /// The part between two nodes, as a piece of its own that isn't recentred yet.
     pub fn section(&self, lo: UVec3, hi: UVec3) -> Self {
         let dims = hi - lo + 1;
@@ -243,6 +253,17 @@ impl Piece {
     /// Whether any of it is thick enough to hold together.
     pub fn has_depth(&self) -> bool {
         self.grid.iter().any(|&d| d <= -self.visible_depth())
+    }
+
+    /// Points all over its surface, about one for each square of `cell` by `cell`, each moved from the
+    /// nearest node. Many more than there are in the shell.
+    pub fn surface_points(&self) -> impl Iterator<Item = Vec3> {
+        let near = |(_, d): &(UVec3, &f32)| d.abs() <= 0.5 * self.cell;
+        let nodes = self.nodes().zip(self.grid.iter()).filter(near);
+        nodes.map(|(n, &d)| {
+            let p = self.position(n);
+            p - self.grid_gradient(p) * d
+        })
     }
 
     #[cfg(test)]
@@ -413,7 +434,9 @@ impl Piece {
         })
     }
 
-    /// Subtracts another piece, whose origin is at `centre`. Otherwise as for [`Self::carve_box`].
+    /// Subtracts another piece, whose origin is at `centre`. Otherwise as for [`Self::carve_box`]. Does
+    /// nothing if the two only touch: the edges of meshes are up to a fraction of a cell off, and the
+    /// blocks of a tower would all lose something different.
     pub fn carve_piece(&mut self, centre: Vec3, rotation: Quat, other: &Piece) -> bool {
         let to_middle = rotation * other.box_centre();
         let reach = (self.size().length() + other.size().length()) * 0.5;
@@ -421,7 +444,14 @@ impl Piece {
             return false;
         }
         let back = rotation.inverse();
-        self.carve_shape(EVERYWHERE, |p| other.distance(back * (p - centre)))
+        let hole = |p: Vec3| other.distance(back * (p - centre));
+        let deep = -TOUCHING * self.cell.min(other.cell);
+        let mut nodes = self.nodes().zip(self.grid.iter());
+        let overlaps = |(n, &d): (UVec3, &f32)| d < deep && hole(self.position(n)) < deep;
+        if !nodes.any(overlaps) {
+            return false;
+        }
+        self.carve_shape(EVERYWHERE, hole)
     }
 
     /// Subtracts everything outside an endless cylinder of this radius along the y axis through

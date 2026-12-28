@@ -28,9 +28,26 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 - **Ground and Camera** adds ground if there is none under the tower, and a camera if the scene has none. A camera inside the tower is moved outside, because the player starts there.
 - **From a script:** `bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80)`. Move the 3D cursor first to choose the place.
 
+## Castles
+
+**Generate > Castle** adds a castle of loose stone blocks at the 3D cursor, some 850 of them, in about 5 seconds: four walls in two rows, round towers at the corners, and a gate in the front (-Y).
+
+- **Walls:** the outer row has battlements, cubes and upright blocks in turn. The inner row is lower, and its top is a walkway.
+- **Towers:** their blocks are bent, about as long as the others, so that a whole number of them goes around. The number is always a multiple of four, so that one faces along each wall. A room has a stone floor level with the walkways, a doorway 3 m high and 2 m wide to each of the two, and arrow slits in the two directions that face out. Windows are higher up.
+- **Gate:** a pointed arch in a frame that is a single piece of stone, and two wooden doors that open inwards.
+- **Bevel** cuts that many cells straight off all edges of the blocks. One cell is the least that shows. If you change the cell size, the size of a block has to be a whole number of cells.
+- **Same blocks, same mesh:** blocks of the same shape and shade share one mesh. Edit it, and all of them change. To change just one, first make its mesh its own with Object > Relations > Make Single User.
+- **Openings are Holes and Insets**, so you can move them, or copy an arrow slit to somewhere else. What falls because of that only falls in the game.
+- **To move or turn all of it**, use the arrows in its middle, called `castle`.
+- **From a script:** `bpy.ops.mesh.sdfify_castle(size=40, courses=8, inner_courses=5, tower_diameter=10)`. `add_castle.py` lists all settings.
+
+## Doors
+
+There is no button for these yet. Add the custom property `hinge` to an object, with the text `left` or `right`: [Doors](../../docs/blender-naming.md#doors).
+
 ## Materials
 
-`materials.py` makes concrete, glass and stone that look nearly the same in Blender as in the game: joints and stains in concrete, framed panes you can see through, and worn edges on stone. Each has a second material for the inside, such as `concrete inside`. A tower comes with them.
+`materials.py` makes concrete, glass, stone and wood that look nearly the same in Blender as in the game: joints and stains in concrete, framed panes you can see through, worn edges on stone, and planks with iron bands. Each has a second material for the inside, such as `concrete inside`. A tower and a castle come with them.
 
 - **To see them**, switch the 3D view to Material Preview, the third of the four round buttons at the top right. Solid view has no patterns, but its glass is see-through.
 - **To change a colour**, open the material's Base Color and set the Color in it. That is all the game takes from a material besides its name. It draws the patterns itself, so changes to other nodes only show in Blender.
@@ -84,5 +101,7 @@ SDFify keeps these objects in the collection "SDFify Holes" as well. Leave it th
 ## For developers
 
 `tools/test_sdfify.py` tests all this with Blender's Python module.
+
+`castle.py` decides which parts a castle is made of, and doesn't need Blender either. `scenery.py` has what the generators share, for the next one.
 
 `skyscraper.py` decides which boxes a skyscraper is made of. It doesn't need Blender, and `tools/make_scene3.py` and `tools/make_scene4.py` use it too, so a change to it changes the game's scenes as well.

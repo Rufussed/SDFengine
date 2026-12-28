@@ -4,10 +4,12 @@
 - settings.py: copies the modifier's settings into the custom properties that the game reads
 - holes.py: objects that are cut out of others, or set into them
 - names.py: the endings that the game looks for in the names of objects
-- materials.py: concrete, glass and stone that look as in the game
+- materials.py: concrete, glass, stone and wood that look as in the game
 - checks.py: finds gaps, thin parts and grids that are too big
 - skyscraper.py: works out the parts of a skyscraper, without needing Blender
-- add_skyscraper.py: the button that adds one to the scene
+- castle.py: the same for a castle
+- add_skyscraper.py, add_castle.py: the buttons that add one to the scene
+- scenery.py: what those two share, such as ground and a camera
 - panel.py: the other buttons, in the sidebar of the 3D view (press N) under "SDFengine"
 
 This file ties them to Blender and to its glTF exporter.
@@ -17,7 +19,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 3, 0),
+    "version": (1, 4, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -28,7 +30,7 @@ bl_info = {
 import bpy
 from bpy.app.handlers import persistent
 
-from . import add_skyscraper, panel, settings
+from . import add_castle, add_skyscraper, panel, settings
 # Blender's glTF exporter looks for this here.
 from .materials import glTF2ExportUserExtension  # noqa: F401
 
@@ -75,6 +77,7 @@ def glTF2_post_export_callback(_export_settings):
 
 def register():
     add_skyscraper.register()
+    add_castle.register()
     panel.register()
     bpy.app.handlers.depsgraph_update_post.append(keep_up)
 
@@ -82,4 +85,5 @@ def register():
 def unregister():
     bpy.app.handlers.depsgraph_update_post.remove(keep_up)
     panel.unregister()
+    add_castle.unregister()
     add_skyscraper.unregister()

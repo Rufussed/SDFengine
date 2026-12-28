@@ -8,7 +8,7 @@ import bpy
 
 GROUP = "SDFify"
 # Goes up when the group changes, so that files with an older one get the new one.
-VERSION = 2
+VERSION = 3
 
 BONDS = ("left", "right", "front", "back", "top", "bottom")
 
@@ -130,6 +130,23 @@ def overlap(b, one, other):
     return b.add("FunctionNodeBooleanMath", {0: both, 1: checks[2]}, operation="AND").outputs[0]
 
 
+def only_near(b, holes, original):
+    """The holes whose boxes overlap that of the original. The rest go, which saves nearly all the work in a
+    scene with many holes, such as a castle."""
+    box = b.add("GeometryNodeBoundBox", {"Geometry": original}).outputs
+    island = b.add("GeometryNodeInputMeshIsland").outputs["Island Index"]
+    position = b.add("GeometryNodeInputPosition").outputs[0]
+    ends = b.add("GeometryNodeFieldMinAndMax", data_type="FLOAT_VECTOR", domain="POINT")
+    b.tree.links.new(position, ends.inputs["Value"])
+    b.tree.links.new(island, ends.inputs["Group ID"])
+    beside = [b.add("FunctionNodeCompare", {"A": low, "B": high}, data_type="VECTOR", mode="ELEMENT",
+                    operation="LESS_THAN").outputs[0]
+              for low, high in ((ends.outputs["Min"], box["Max"]), (box["Min"], ends.outputs["Max"]))]
+    both = b.add("FunctionNodeBooleanMath", {0: beside[0], 1: beside[1]}, operation="AND").outputs[0]
+    away = b.add("FunctionNodeBooleanMath", {0: both}, operation="NOT").outputs[0]
+    return b.add("GeometryNodeDeleteGeometry", {"Geometry": holes, "Selection": away}, domain="POINT").outputs[0]
+
+
 def build(tree):
     add_sockets(tree)
     b = Builder(tree)
@@ -147,6 +164,7 @@ def build(tree):
     holes = b.add("GeometryNodeCollectionInfo", {"Collection": given[HOLES]},
                   transform_space="RELATIVE").outputs[0]
     holes = b.add("GeometryNodeRealizeInstances", {"Geometry": holes}).outputs[0]
+    holes = only_near(b, holes, original)
     near = overlap(b, original, holes)
     # Without the preview, the hole is exact.
     drilled = b.add("GeometryNodeMeshBoolean", {"Mesh 1": original, "Mesh 2": holes, "Self Intersection": True},

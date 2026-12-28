@@ -16,6 +16,7 @@ FOLDER = Path(tempfile.mkdtemp())
 os.environ["BLENDER_USER_RESOURCES"] = str(FOLDER / "blender")
 
 import bpy  # noqa: E402  It reads the line above when it starts.
+import bmesh  # noqa: E402
 
 ADDON = Path(__file__).resolve().parent / "sdfify"
 
@@ -487,6 +488,50 @@ try:
 except RuntimeError as error:
     assert "no room" in str(error), error
 assert len(bpy.data.objects) == before
+
+# A castle. Its blocks share their meshes, and all of those are closed and have the volume they should.
+for thing in list(bpy.data.objects):
+    bpy.data.objects.remove(thing)
+bpy.data.orphans_purge()
+assert bpy.ops.mesh.sdfify_castle() == {"FINISHED"}
+foot = bpy.context.object
+assert foot.name == "castle" and "mesh.sdfify_castle" in draw(foot)
+stones = [t for t in foot.children if names.use(t.name) == "solid"]
+assert len(stones) > 700 and len({t.data for t in stones}) < 100
+assert all(abs(t["friction"] - 0.6) < 1e-4 for t in stones)
+for mesh in {t.data for t in foot.children}:
+    shape = bmesh.new()
+    shape.from_mesh(mesh)
+    assert all(edge.is_manifold for edge in shape.edges) and shape.calc_volume(signed=True) > 0.1, mesh.name
+    shape.free()
+block = next(t for t in stones if t.name.startswith("castle-wall-2-0-0-0-"))
+# 4 x 2 x 2 m, with the edges cut off by one cell of 0.2 m. Every corner loses a bit less than its edges do.
+assert near(block.dimensions, (4, 2, 2), 1e-4) and 15.2 < abs(volume(block)) < 15.5, volume(block)
+doors = [t for t in foot.children if "hinge" in t]
+assert sorted(t["hinge"] for t in doors) == ["left", "right"]
+walk = 5 * 2
+floors = [t for t in foot.children if "-floor-" in t.name]
+frames = [t for t in foot.children if "-doorway-" in t.name and "-frame-" in t.name]
+assert len(floors) == 4 and len(frames) == 8 and len({t.data for t in frames}) == 1
+assert all(abs(t.location.z + 0.5 - walk) < 1e-5 for t in floors)
+assert all(near(t.dimensions, (2, 2, 3), 1e-4) and abs(t.location.z - walk) < 1e-5 for t in frames)
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "castle.glb"))
+out = nodes_in(FOLDER / "castle.glb")
+stone, planks = out[stones[0].name]["extras"], out[doors[0].name]["extras"]
+assert stone["inside_material"].startswith("stone-") and planks["inside_material"] == "wood inside"
+assert near(planks["inside_color"], materials.fresh_wood(materials.KINDS["wood"].color), 1e-4)
+assert len(out) > 850 and out[doors[0].name]["extras"]["hinge"] == doors[0]["hinge"]
+before = len(bpy.data.objects)
+try:
+    bpy.ops.mesh.sdfify_castle(gate_height=12)
+    raise SystemExit("It made a gate higher than the wall")
+except RuntimeError as error:
+    assert "too high" in str(error), error
+assert len(bpy.data.objects) == before
+# Other sizes, without some of it.
+for settings_ in (dict(size=60, courses=12, inner_courses=0, tower_diameter=14, gate_height=10),
+                  dict(gate=False, battlements=False, windows=False, bevel=0, tower_extra=2)):
+    assert bpy.ops.mesh.sdfify_castle(**settings_) == {"FINISHED"}
 
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:

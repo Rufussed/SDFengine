@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import add_skyscraper, checks, holes, names, settings
+from . import add_castle, add_skyscraper, checks, holes, names, settings
 
 # What the last check found, by the name of the object.
 _found = {}
@@ -422,6 +422,7 @@ class SDFIFY_PT_generate(bpy.types.Panel):
 
     def draw(self, _context):
         self.layout.operator(add_skyscraper.SDFIFY_OT_skyscraper.bl_idname, icon="MESH_CUBE")
+        self.layout.operator(add_castle.SDFIFY_OT_castle.bl_idname, icon="HOME")
 
 
 class SDFIFY_PT_export(bpy.types.Panel):

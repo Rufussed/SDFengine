@@ -33,6 +33,65 @@ pub struct Solidified {
     pub has_gaps: bool,
 }
 
+/// Meshes that were made solid already. Things built of many copies, such as walls, load faster this way,
+/// and the copies share their memory.
+#[derive(Default)]
+pub struct Copies(Vec<Known>);
+
+struct Known {
+    /// As seen from its object.
+    triangles: Vec<[Vec3; 3]>,
+    cell: f32,
+    made: Solidified,
+}
+
+impl Copies {
+    /// Does the same as [`solidify`], unless it knows the shape. The triangles are given as seen from the
+    /// object, as by [`to_object`].
+    pub fn solidify(
+        &mut self,
+        triangles: Vec<[Vec3; 3]>,
+        origin: Vec3,
+        rotation: Quat,
+        cell: f32,
+    ) -> Result<Solidified, &'static str> {
+        /// Rounding moves corners by less than this, in cells.
+        const SAME: f32 = 1e-3;
+        let same = |known: &&Known| {
+            let mut pairs = known
+                .triangles
+                .iter()
+                .flatten()
+                .zip(triangles.iter().flatten());
+            known.cell == cell
+                && known.triangles.len() == triangles.len()
+                && pairs.all(|(a, b)| a.abs_diff_eq(*b, SAME * cell))
+        };
+        let at = match self.0.iter().position(|known| same(&known)) {
+            Some(at) => at,
+            None => {
+                let made = solidify(&triangles, Vec3::ZERO, Quat::IDENTITY, cell)?;
+                self.0.push(Known {
+                    triangles,
+                    cell,
+                    made,
+                });
+                self.0.len() - 1
+            }
+        };
+        let made = &self.0[at].made;
+        Ok(Solidified {
+            shape: BoxShape {
+                centre: origin + rotation * made.shape.centre,
+                rotation,
+                ..made.shape
+            },
+            piece: made.piece.clone(),
+            has_gaps: made.has_gaps,
+        })
+    }
+}
+
 /// The box of whole cells around a mesh, in the object's own space.
 pub struct Fit {
     lo: IVec3,

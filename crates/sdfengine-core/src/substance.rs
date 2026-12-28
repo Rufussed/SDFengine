@@ -13,6 +13,8 @@ pub enum Substance {
     #[default]
     Glass,
     Concrete,
+    /// Light, and splits along its grain, which is upright.
+    Wood,
     /// Soft, so cuts come out smooth.
     IceCream,
 }
@@ -36,8 +38,17 @@ impl Substance {
         match self {
             Self::Concrete => 14_000.0,
             Self::Glass => 350.0,
+            Self::Wood => 5_000.0,
             // Never asked, as nothing rests on it.
             Self::IceCream => 1.0,
+        }
+    }
+
+    /// Mass of a cubic metre, where concrete has 1.
+    pub fn density(self) -> f32 {
+        match self {
+            Self::Concrete | Self::Glass | Self::IceCream => 1.0,
+            Self::Wood => 0.3,
         }
     }
 
@@ -45,7 +56,7 @@ impl Substance {
     pub fn toughness(self) -> f32 {
         match self {
             Self::Concrete => 0.4,
-            Self::Glass | Self::IceCream => 1.0,
+            Self::Glass | Self::Wood | Self::IceCream => 1.0,
         }
     }
 
@@ -55,6 +66,7 @@ impl Substance {
         match self {
             Self::Concrete => 0.4,
             Self::Glass => 0.7,
+            Self::Wood => 0.5,
             Self::IceCream => 0.0,
         }
     }
@@ -65,6 +77,7 @@ impl Substance {
         let most = match self {
             Self::Glass => MAX_ROUGHNESS,
             Self::Concrete => 0.9,
+            Self::Wood => 0.6,
             Self::IceCream => return 0.0,
         };
         most * scale_of(radius) * (radius / (6.0 * cell)).min(1.0)
@@ -85,6 +98,7 @@ impl Substance {
         let bump = match self {
             Self::Concrete => lumps(p / scale),
             Self::Glass => teeth(p, centre, axis, radius),
+            Self::Wood => splinters(p / scale),
             Self::IceCream => 0.0,
         };
         let roughness = self.roughness(radius, cell);
@@ -111,6 +125,7 @@ impl Substance {
         let p = p / scale;
         let bump = match self {
             Self::Concrete => 0.6 * lumps(p),
+            Self::Wood => 0.4 * splinters(p),
             Self::IceCream => 0.0,
             Self::Glass => {
                 let (u, v) = (p.dot(across), p.dot(along));
@@ -136,6 +151,11 @@ fn lumps(p: Vec3) -> f32 {
     let both = 0.65 * noise(p / LUMPS) + 0.35 * noise(p / (LUMPS * 0.5) + 17.3);
     // Noise hardly ever gets near its limits.
     (both * 1.8).clamp(-1.0, 1.0)
+}
+
+/// Long upright splinters, from -1 to 1.
+fn splinters(p: Vec3) -> f32 {
+    (1.4 * noise(p * Vec3::new(0.8, 0.2, 0.8))).clamp(-1.0, 1.0)
 }
 
 /// Pointed teeth all around a hole, each of its own size, from -1 to 1.
@@ -193,7 +213,12 @@ mod tests {
     fn shortcuts_never_promise_too_much() {
         let (centre, axis) = (Vec3::new(20.3, 41.0, 6.1), Vec3::new(0.6, 0.0, 0.8));
         let (across, along) = axis.any_orthonormal_pair();
-        for substance in [Substance::Glass, Substance::Concrete, Substance::IceCream] {
+        for substance in [
+            Substance::Glass,
+            Substance::Concrete,
+            Substance::Wood,
+            Substance::IceCream,
+        ] {
             for i in 0..100_000 {
                 let spot = |k| random(IVec3::new(i, k, 7)) * 2.0 - 1.0;
                 let from = Vec3::new(spot(0), spot(1), spot(2)) * 9.0;
@@ -219,7 +244,7 @@ mod tests {
             Vec3::new(20.3, 41.0, 6.1),
             Vec3::new(0.2, -0.3, 1.0).normalize(),
         );
-        for substance in [Substance::Glass, Substance::Concrete] {
+        for substance in [Substance::Glass, Substance::Concrete, Substance::Wood] {
             let hole = |p: Vec3| {
                 let from = p - centre;
                 let radial = (from - axis * from.dot(axis)).length() - 3.0;

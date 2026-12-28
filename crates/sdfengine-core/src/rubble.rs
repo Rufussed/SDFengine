@@ -149,6 +149,7 @@ mod tests {
         bonds::Bonds,
         level::BoxShape,
         structure::{Block, tests::run},
+        substance::Substance,
     };
     use glam::Quat;
 
@@ -163,7 +164,8 @@ mod tests {
             },
             mesh: None,
             keep_skin: false,
-            concrete: true,
+            substance: Substance::Concrete,
+            hinge: None,
             cell: 0.5,
             strength: None,
             crumble: None,

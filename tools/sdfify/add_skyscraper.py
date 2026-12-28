@@ -4,10 +4,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty
 from mathutils import Matrix, Vector
 
-from . import holes, materials, names, settings, skyscraper
-
-GROUND_COLOR = (0.214, 0.274, 0.196)
-GROUND_SIZE = (4000.0, 4000.0, 2.0)
+from . import materials, names, scenery, settings, skyscraper
 
 
 def z_up(vector):
@@ -16,103 +13,21 @@ def z_up(vector):
     return Vector((x, -z, y))
 
 
-def ground_material():
-    found = bpy.data.materials.get("ground")
-    if not found:
-        found = bpy.data.materials.new("ground")
-        found.diffuse_color = (*GROUND_COLOR, 1.0)
-        shader = materials.shader_of(found)
-        shader.inputs["Base Color"].default_value = found.diffuse_color
-        shader.inputs["Roughness"].default_value = 1.0
-    return found
-
-
-def box_mesh(name, size, material):
-    x, y, z = (side / 2 for side in size)
-    corners = [(a, b, c) for a in (-x, x) for b in (-y, y) for c in (-z, z)]
-    sides = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(corners, [], sides)
-    mesh.materials.append(material)
-    return mesh
-
-
-def build(plan, collection, place):
-    """Makes the objects of a skyscraper. They are parented to an empty at its foot, which moves and
-    turns all of them."""
-    foot = bpy.data.objects.new("skyscraper", None)
-    foot.empty_display_type = "ARROWS"
-    foot.empty_display_size = 5.0
-    foot.matrix_world = place
-    collection.objects.link(foot)
-
+def build(context, plan):
+    """Makes the objects of a skyscraper at the 3D cursor."""
+    made = scenery.Building(context.scene, "skyscraper", 5.0)
     meshes = {}  # Parts of the same size share one, such as the floors.
     for part in skyscraper.parts(**plan):
         size = tuple(abs(side) for side in z_up(part.size))
         if (size, part.look) not in meshes:
-            meshes[size, part.look] = box_mesh(part.name.split("-")[0], size, materials.get(part.look))
-        thing = bpy.data.objects.new(f"skyscraper-{part.name}", meshes[size, part.look])
-        thing.location = z_up(part.middle)
-        thing.parent = foot
-        collection.objects.link(thing)
-        hole = names.use(thing.name) == "hole"
-        if hole:
-            thing.display_type = "WIRE"
+            meshes[size, part.look] = scenery.box_mesh(part.name.split("-")[0], size, materials.get(part.look))
+        thing = made.add(part.name, meshes[size, part.look], z_up(part.middle))
         # A hole has nothing inside.
-        inside = None if hole else materials.get(part.look, inside=True)
+        inside = None if names.use(thing.name) == "hole" else materials.get(part.look, inside=True)
         # These are plain boxes, which the game draws exactly, so there is no need for the preview.
         settings.add_modifier(thing, part.cell_size or skyscraper.CELL, preview=False, inside=inside)
         settings.write(thing)
-    holes.sync()
-    return foot
-
-
-def has_ground(scene, place):
-    """Whether there is something solid that can't be carved right below this place."""
-    x, y, z = place.translation
-    for thing in scene.objects:
-        found = names.words(thing.name)
-        if thing.type != "MESH" or "sdf" in found or not {"col", "colvis"} & set(found):
-            continue
-        corners = [thing.matrix_world @ Vector(corner) for corner in thing.bound_box]
-        low, high = ([pick(c[axis] for c in corners) for axis in range(3)] for pick in (min, max))
-        if low[0] <= x <= high[0] and low[1] <= y <= high[1] and abs(high[2] - z) < skyscraper.CELL:
-            return True
-    return False
-
-
-def add_ground(scene, place):
-    thing = bpy.data.objects.new("ground-colvis", box_mesh("ground", GROUND_SIZE, ground_material()))
-    thing.location = place.translation - Vector((0, 0, GROUND_SIZE[2] / 2))
-    scene.collection.objects.link(thing)
-
-
-def place_camera(scene, plan, place):
-    """Makes sure that the player doesn't start inside the building: that is where the camera of a new
-    Blender file is. Returns what it did, if anything."""
-    width, depth = plan["width"], plan["depth"]
-    height = plan["storeys"] * plan["storey_height"]
-    camera, done = scene.camera, "moved the camera out of the building"
-    if camera:
-        x, y, z = place.inverted() @ camera.matrix_world.translation
-        if abs(x) > width / 2 + 1 or abs(y) > depth / 2 + 1 or not 0 <= z <= height + 2:
-            return None
-    else:
-        camera = bpy.data.objects.new("start", bpy.data.cameras.new("start"))
-        scene.collection.objects.link(camera)
-        scene.camera, done = camera, "added a camera, where the player starts"
-    camera.data.clip_end = max(camera.data.clip_end, 3000.0)
-    # Off one corner, far enough away to see most of the building, as in the game's third scene.
-    away = max(height, 3 * width, 3 * depth)
-    spot = place @ Vector((-0.54 * away, -0.86 * away, 0.2 * away))
-    ahead = place @ Vector((0, 0, 0.43 * height)) - spot
-    camera.matrix_world = Matrix.Translation(spot) @ ahead.to_track_quat("-Z", "Y").to_matrix().to_4x4()
-    return done
-
-
-def length(name, default, lowest, highest, description):
-    return FloatProperty(name=name, default=default, min=lowest, max=highest, step=50, precision=1,
-                         unit="LENGTH", description=description)
+    made.finish(context)
 
 
 class SDFIFY_OT_skyscraper(bpy.types.Operator):
@@ -122,18 +37,18 @@ class SDFIFY_OT_skyscraper(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     # Those of the third scene of the game, in tools/make_scene3.py.
-    width: length("Width", 50, 10, 499, "Left to right, without the glass")
-    depth: length("Depth", 50, 10, 499, "Front to back, without the glass")
-    height: length("Height", 80, 5, 499, "Up to the roof. Rounded to whole storeys")
-    storey_height: length("Storey Height", 5, 2, 50, "From one floor to the next")
-    floor_thickness: length("Floors", 1, 1, 10, "How thick the floors and the roof are")
-    glass_thickness: length("Glass", 0.5, 0.5, 5, "How thick the outer walls are. Added outside the width and depth")
+    width: scenery.length("Width", 50, 10, 499, "Left to right, without the glass")
+    depth: scenery.length("Depth", 50, 10, 499, "Front to back, without the glass")
+    height: scenery.length("Height", 80, 5, 499, "Up to the roof. Rounded to whole storeys")
+    storey_height: scenery.length("Storey Height", 5, 2, 50, "From one floor to the next")
+    floor_thickness: scenery.length("Floors", 1, 1, 10, "How thick the floors and the roof are")
+    glass_thickness: scenery.length("Glass", 0.5, 0.5, 5, "How thick the outer walls are. Added outside the width and depth")
     core_share: FloatProperty(
         name="Core", default=20, min=5, max=80, precision=0, subtype="PERCENTAGE",
         description="How much of the width and depth the concrete core takes up")
-    core_wall: length("Core Walls", 2, 1, 20, "How thick the walls of the core are")
-    pillar_width: length("Pillars", 3, 0, 20, "How wide the pillars at the corners are. 0 for none")
-    pillar_spacing: length("Inner Pillars Every", 0, 0, 499,
+    core_wall: scenery.length("Core Walls", 2, 1, 20, "How thick the walls of the core are")
+    pillar_width: scenery.length("Pillars", 3, 0, 20, "How wide the pillars at the corners are. 0 for none")
+    pillar_spacing: scenery.length("Inner Pillars Every", 0, 0, 499,
                            "How far apart to put more pillars across the floors. 0 for only the corners")
     surroundings: BoolProperty(
         name="Ground and Camera", default=True,
@@ -177,23 +92,16 @@ class SDFIFY_OT_skyscraper(bpy.types.Operator):
             return {"CANCELLED"}
         scene = context.scene
         place = Matrix.Translation(scene.cursor.location)
-        collection = bpy.data.collections.new("Skyscraper")
-        scene.collection.children.link(collection)
-        foot = build(plan, collection, place)
-        # So that all of it can be moved, deleted or zoomed to right after this.
-        for thing in context.selected_objects:
-            thing.select_set(False)
-        for thing in (foot, *foot.children):
-            thing.select_set(True)
-        context.view_layer.objects.active = foot
-
+        build(context, plan)
         done = ["{storeys} floors and a roof, {width:g} x {depth:g} m, {height:g} m high".format(
             height=plan["storeys"] * plan["storey_height"], **plan)]
         if self.surroundings:
-            if not has_ground(scene, place):
-                add_ground(scene, place)
-                done.append("added ground")
-            done.append(place_camera(scene, plan, place))
+            width, depth = plan["width"], plan["depth"]
+            height = plan["storeys"] * plan["storey_height"]
+            # Off one corner, far enough away to see most of the building, as in the game's third scene.
+            away = max(height, 3 * width, 3 * depth)
+            done += scenery.add_surroundings(scene, place, (width, depth, height),
+                                             (-0.54 * away, -0.86 * away, 0.2 * away), (0, 0, 0.43 * height))
         self.report({"INFO"}, "Skyscraper: " + ", ".join(filter(None, done)))
         return {"FINISHED"}
 

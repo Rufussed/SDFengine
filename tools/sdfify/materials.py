@@ -1,5 +1,5 @@
-"""Materials that look in Blender as the game draws them: concrete, glass and stone, each with one for
-the outside and one for where it is cut or broken.
+"""Materials that look in Blender as the game draws them: concrete, glass, stone and wood, each with one
+for the outside and one for where it is cut or broken.
 
 The game doesn't take these from the file. It goes by the names, and has its own patterns in
 src/piece.wesl. The nodes here follow those, so change the two together. All that the game gets is
@@ -164,9 +164,35 @@ def stone(t, inside):
     return {"Color": t.scale(t.color, t.math("MULTIPLY", shade, worn))}
 
 
+def wood(t, inside):
+    """Upright planks with dark gaps, and iron bands across them. The ends of the planks are plain."""
+    # The grain runs up the planks.
+    fine = t.math("MULTIPLY", t.noise(t.at, (31.0, 31.0, 1.7)), 0.4)
+    grain = t.math("MULTIPLY_ADD", t.noise(t.at, (9.0, 9.0, 0.6)), 0.6, fine)
+    if inside:
+        return {"Color": t.scale(t.color, t.between(grain, 0.55, 1.35))}
+    plain = t.scale(t.color, t.between(grain, 0.6, 1.4))
+    across, up = t.on_face()
+    number = t.math("FLOOR", t.math("DIVIDE", across, 0.3))
+    own = t.add("ShaderNodeTexWhiteNoise", {"W": number}, noise_dimensions="1D").outputs["Value"]
+    shade = t.math("MULTIPLY", t.between(own, 0.75, 1.1), t.between(t.lines(across, 0.3, 0.025), 1.0, 0.2))
+    iron = t.scale((0.03, 0.031, 0.034), t.between(grain, 0.7, 1.3))
+    banded = t.mix(t.lines(t.math("SUBTRACT", up, 0.9), 2.2, 0.18), t.scale(plain, shade), iron)
+    return {"Color": t.mix(t.math("LESS_THAN", t.facing[2], 0.5), plain, banded)}
+
+
+def paler(color, pale, share):
+    return tuple(c * (1 - share) + p * share for c, p in zip(color, pale))
+
+
 def fresh_stone(color):
     """Stone is paler where it broke."""
-    return tuple(c * 0.55 + pale * 0.45 for c, pale in zip(color, (0.62, 0.59, 0.54)))
+    return paler(color, (0.62, 0.59, 0.54), 0.45)
+
+
+def fresh_wood(color):
+    """So is wood."""
+    return paler(color, (0.55, 0.38, 0.20), 0.5)
 
 
 class Kind(NamedTuple):
@@ -181,6 +207,7 @@ KINDS = {
     "concrete": Kind(concrete, (0.42, 0.41, 0.39), 0.9),
     "glass": Kind(glass, (0.42, 0.66, 0.80), 0.03, see_through=0.35),
     "stone": Kind(stone, (0.50, 0.46, 0.38), 0.95, inner_color=fresh_stone),
+    "wood": Kind(wood, (0.23, 0.13, 0.065), 0.8, inner_color=fresh_wood),
 }
 
 

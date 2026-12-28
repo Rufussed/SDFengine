@@ -9,6 +9,7 @@ use crate::collections::{HashMap, HashSet};
 use crate::{
     bonds::{Bonds, are_bonded},
     glazing,
+    hinges::Side,
     level::{BoxShape, Carvable, Cut, Level},
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
     piece::{Burden, Piece},
@@ -104,8 +105,8 @@ pub struct Block {
     pub mesh: Option<Arc<Piece>>,
     /// Whether its pieces should remember where the outside was. See [`crate::piece::Skin`].
     pub keep_skin: bool,
-    /// Concrete can carry things. Glass only hangs on them, unless it is very thick.
-    pub concrete: bool,
+    /// What it is made of. Concrete can carry things. Glass only hangs on them, unless it is very thick.
+    pub substance: Substance,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
     /// What it can carry and how it breaks, if that isn't up to its substance.
@@ -117,6 +118,8 @@ pub struct Block {
     pub bonds: Bonds,
     /// Whether it is set into what it overlaps, like a window into a wall.
     pub inset: bool,
+    /// The side that it hangs on, if it is a door.
+    pub hinge: Option<Side>,
 }
 
 /// Two bodies that hold on to each other.
@@ -188,7 +191,7 @@ impl World {
         world.solids = std::mem::take(&mut level.solids);
         let block = |carvable: &Carvable| Block {
             shape: carvable.shape,
-            concrete: carvable.is_concrete(),
+            substance: carvable.substance(),
             mesh: carvable.mesh.clone(),
             keep_skin: carvable.mesh.is_some() || carvable.inside.is_some(),
             cell: carvable.cell,
@@ -197,6 +200,7 @@ impl World {
             friction: carvable.friction,
             bonds: carvable.bonds,
             inset: carvable.inset,
+            hinge: carvable.hinge,
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
@@ -246,7 +250,8 @@ impl World {
                 let apart = (bounds[a].0 - 0.1).cmpgt(bounds[b].1).any()
                     || (bounds[b].0 - 0.1).cmpgt(bounds[a].1).any();
                 let laid = self.bodies[a].is_laid() || self.bodies[b].is_laid();
-                if !apart && !laid && fused(a, b) {
+                let hangs = [a, b].iter().any(|&i| blocks[towers[i]].hinge.is_some());
+                if !apart && !laid && !hangs && fused(a, b) {
                     let insets = [a, b].into_iter().filter(|&i| blocks[towers[i]].inset);
                     // The smaller one is set into the bigger one, if both are.
                     let inset =
@@ -293,6 +298,17 @@ impl World {
         self.unchecked.clear();
         self.measure_blocks();
         self.lay_blocks();
+        self.hang_doors(blocks);
+    }
+
+    /// Hangs up what has a `hinge`. What finds nothing to hang on is an ordinary body.
+    fn hang_doors(&mut self, blocks: &[Block]) {
+        let doors: Vec<(u32, Side)> = (self.bodies.iter())
+            .filter_map(|b| Some((b.id, blocks[b.tower as usize].hinge?)))
+            .collect();
+        for (door, side) in doors {
+            self.hang_door(door, side);
+        }
     }
 
     /// `fillings` take up some of its space.
@@ -322,11 +338,8 @@ impl World {
                         None => Piece::with_cell((hi - lo).as_vec3() * cell, cell),
                     };
                     piece.tower_corner = lo.as_vec3() * cell;
-                    piece.substance = if block.concrete {
-                        Substance::Concrete
-                    } else {
-                        Substance::Glass
-                    };
+                    piece.substance = block.substance;
+                    piece.set_density(block.substance.density());
                     let middle = corner + (lo + hi).as_vec3() * 0.5 * cell;
                     let mut position = shape.centre + shape.rotation * middle;
 
@@ -1136,7 +1149,7 @@ fn join_walls(blocks: &[Block]) -> Vec<Block> {
     let mut joined = blocks.to_vec();
     for block in joined
         .iter_mut()
-        .filter(|b| b.inset && b.friction.is_none())
+        .filter(|b| b.inset && b.friction.is_none() && b.hinge.is_none())
     {
         let reach = |shape: &BoxShape| Mat3::from_quat(shape.rotation).abs() * (shape.size * 0.5);
         let around = blocks.iter().filter(|other| {
@@ -1500,7 +1513,12 @@ pub mod tests {
             },
             mesh: None,
             keep_skin: false,
-            concrete,
+            substance: if concrete {
+                Substance::Concrete
+            } else {
+                Substance::Glass
+            },
+            hinge: None,
             cell: if inset { 0.1 } else { 0.25 },
             strength: None,
             crumble: None,
@@ -1598,7 +1616,8 @@ pub mod tests {
             cell: mesh.as_ref().map_or(0.25, |mesh| mesh.cell),
             keep_skin: mesh.is_some(),
             mesh,
-            concrete: true,
+            substance: Substance::Concrete,
+            hinge: None,
             strength: None,
             crumble: None,
             friction: None,
@@ -1673,7 +1692,8 @@ pub mod tests {
                 },
                 mesh: None,
                 keep_skin: false,
-                concrete: true,
+                substance: Substance::Concrete,
+                hinge: None,
                 cell: 0.5,
                 strength: None,
                 crumble: None,
