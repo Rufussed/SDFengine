@@ -1,5 +1,6 @@
 //! The patchGun: each tap fires one white cube, which fills the hole that it lands in. How it flies and
-//! grows is in the engine's `patch_gun.rs`. Once it stops growing, `city.rs` draws it.
+//! finds the edges of the hole is in the engine's `patch_gun.rs`. The patch is drawn by `city.rs`, but this
+//! says how much of it has grown.
 
 use crate::{
     camera::{self, Pov, Tap},
@@ -7,12 +8,15 @@ use crate::{
     weapons::{self, Weapon},
 };
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
-use sdfengine_core::patch_gun::Cube;
+use sdfengine_core::{patch_gun::Cube, physics::Body};
+use std::collections::HashMap;
 
 /// A flying cube is drawn this wide, in metres. Its collider is much smaller.
 const WIDTH: f32 = 0.5;
 /// How much of its edges is cut off, in metres.
 const BEVEL: f32 = 0.05;
+/// How long a patch takes to grow, in seconds.
+const GROWS_FOR: f32 = 0.6;
 /// A cube starts out around the camera, and only shows once it is this far away, in metres.
 const SHOWS_FROM: f32 = 1.5;
 
@@ -20,13 +24,15 @@ pub struct PatchesPlugin;
 
 impl Plugin for PatchesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, make_look)
+        app.init_resource::<Growing>()
+            .add_systems(Startup, make_look)
             .add_systems(FixedUpdate, advance.before(city::step))
             .add_systems(
                 Update,
-                (fire, draw_cubes)
+                (fire, grow, draw_cubes)
                     .chain()
                     .after(camera::fly)
+                    .before(city::draw_pieces)
                     .after(weapons::swap),
             );
     }
@@ -35,7 +41,7 @@ impl Plugin for PatchesPlugin {
 #[derive(Component)]
 struct Fired(Cube);
 
-/// The mesh of the cubes that haven't grown yet, and the material of all.
+/// The mesh and material of all cubes.
 #[derive(Resource)]
 struct CubeLook(Handle<Mesh>, Handle<StandardMaterial>);
 
@@ -84,36 +90,77 @@ fn fire(
     }
 }
 
-/// Moves the cubes, and lets them grow.
+/// Moves the cubes. One that has become a patch is drawn by `city.rs` from then on, and starts out as small
+/// as it was.
 fn advance(
     mut simulation: ResMut<Simulation>,
+    mut growing: ResMut<Growing>,
     mut cubes: Query<(Entity, &mut Fired)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
     for (entity, mut cube) in &mut cubes {
-        simulation.0.advance_cube(&mut cube.0, time.delta_secs());
-        if cube.0.finished() {
-            commands.entity(entity).despawn();
+        let cube = &mut cube.0;
+        simulation.0.advance_cube(cube, time.delta_secs());
+        if !cube.finished() {
+            continue;
+        }
+        commands.entity(entity).despawn();
+        let bodies = &simulation.0.bodies;
+        let body = bodies.iter().find(|body| Some(body.id) == cube.patch());
+        if let Some(body) = body {
+            let start = Growth {
+                from: body.to_local(cube.position),
+                age: 0.0,
+            };
+            growing.0.insert(body.id, start);
         }
     }
 }
 
-/// Places the cubes, a little ahead of the simulation so that they move smoothly. Those that have grown get
-/// a mesh of their own, so that the bevel stays the same.
+/// The patches that are still growing, by the id of their body. They already are as solid as they get, so
+/// this is only for show.
+#[derive(Resource, Default)]
+pub struct Growing(HashMap<u32, Growth>);
+
+struct Growth {
+    /// Where the cube stopped, as the body sees it.
+    from: Vec3,
+    /// In seconds.
+    age: f32,
+}
+
+impl Growing {
+    /// Makes a patch smaller that is still growing. `transform` is where its box belongs in the end.
+    pub fn shrink(&self, body: &Body, transform: &mut Transform) {
+        let Some(growth) = self.0.get(&body.id) else {
+            return;
+        };
+        // Fast at first, then slower.
+        let left = 1.0 - (growth.age / GROWS_FOR).min(1.0);
+        let least = (WIDTH / body.piece.size().max_element()).min(1.0);
+        let size = 1.0 - (1.0 - least) * left * left;
+        let from = body.to_world(growth.from);
+        transform.translation = from + (transform.translation - from) * size;
+        transform.scale *= size;
+    }
+}
+
+fn grow(mut growing: ResMut<Growing>, time: Res<Time>) {
+    growing.0.retain(|_, growth| {
+        growth.age += time.delta_secs();
+        growth.age < GROWS_FOR
+    });
+}
+
+/// Places the cubes, a little ahead of the simulation so that they move smoothly.
 fn draw_cubes(
-    mut cubes: Query<(&Fired, &mut Transform, &mut Visibility, &mut Mesh3d), Without<Pov>>,
+    mut cubes: Query<(&Fired, &mut Transform, &mut Visibility), Without<Pov>>,
     camera: Single<&Transform, With<Pov>>,
-    mut meshes: ResMut<Assets<Mesh>>,
     time: Res<Time<Fixed>>,
 ) {
-    for (Fired(cube), mut transform, mut visibility, mut mesh) in &mut cubes {
-        let ahead = cube.velocity() * time.overstep().as_secs_f32();
-        transform.translation = cube.centre() + ahead;
-        let half = (cube.hi - cube.lo) * 0.5;
-        if half.max_element() > WIDTH * 0.5 {
-            mesh.0 = meshes.add(bevelled_box(half.max(Vec3::splat(WIDTH * 0.5))));
-        }
+    for (Fired(cube), mut transform, mut visibility) in &mut cubes {
+        transform.translation = cube.position + cube.velocity() * time.overstep().as_secs_f32();
         let away = transform.translation.distance(camera.translation);
         let shown = if away > SHOWS_FROM {
             Visibility::Inherited

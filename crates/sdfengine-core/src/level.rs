@@ -8,8 +8,9 @@ use crate::{
     hinges::Hanging,
     mesh::{self, Copies},
     names::{Role, Shape, role},
+    patch_gun::{self, PatchLimits},
     piece::{CELL, Piece},
-    properties::{Properties, read_fade},
+    properties::{Properties, read_fade, read_patch_limits},
     solid::Solid,
     substance::Substance,
     surface::{self, Surface},
@@ -54,6 +55,8 @@ pub struct Level {
     pub start: Option<(Vec3, Vec3)>,
     /// Which debris fades, if the scene says so.
     pub fade_rule: Option<FadeRule>,
+    /// How big patches of the patchGun can get.
+    pub patch_limits: PatchLimits,
 }
 
 impl Default for Level {
@@ -72,6 +75,7 @@ impl Default for Level {
             problems: Vec::new(),
             start: None,
             fade_rule: None,
+            patch_limits: patch_gun::USUAL_LIMITS,
         }
     }
 }
@@ -227,6 +231,10 @@ impl Level {
             level.report("The scene", &problem);
             None
         });
+        match read_patch_limits(scene.extras()) {
+            Ok(limits) => level.patch_limits = limits,
+            Err(problem) => level.report("The scene", &problem),
+        }
         let mut copies = Copies::default();
         for node in scene.nodes() {
             level.add_node(&node, Mat4::IDENTITY, &blob, &mut copies);

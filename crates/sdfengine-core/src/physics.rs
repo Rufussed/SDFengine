@@ -10,6 +10,7 @@ use crate::{
     hinges::{Hinge, HingeRow},
     masonry::Masonry,
     movers::{self, Mover},
+    patch_gun::{self, PatchLimits},
     piece::{Piece, Snap, points_in_groups, points_within},
     solid::{PLANTED, Solid},
     strain::Break,
@@ -564,6 +565,8 @@ pub struct World {
     pub crack_cost: f32,
     /// Which debris disappears, and how fast.
     pub fade_rule: FadeRule,
+    /// How big patches can get. See `patch_gun.rs`.
+    pub patch_limits: PatchLimits,
     next_id: u32,
 }
 
@@ -585,6 +588,7 @@ impl Default for World {
             masonry: Masonry::default(),
             crack_cost: 0.0,
             fade_rule: FadeRule::default(),
+            patch_limits: patch_gun::USUAL_LIMITS,
             next_id: 0,
         }
     }

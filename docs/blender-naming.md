@@ -140,8 +140,10 @@ Loose bits that broke off something shrink to nothing and are gone if they are s
 | --- | --- | --- |
 | `fade_volume` | Float | Bits with less material than this fade, in cubic metres, whatever their shape. 0 keeps them all. |
 | `fade_seconds` | Float | How long that takes, from 0.1 to 3600. 6 if left out. |
+| `patch_radius` | Float | How far a patch of the patchGun spreads across a hole, in metres, from 0.5 to 20. 3 if left out, so patches are at most 6 m wide. Bigger holes take several shots. |
+| `patch_depth` | Float | How deep a patch goes into a hole at most, in metres, from 0.5 to 20. This includes what sticks out of the wall. 2.2 if left out, which suits walls of 2 m. |
 
-If both are left out, bits under 1 x 1 x 2 m fade, unless the game has a limit for that scene, as it has for the castles and skyscrapers.
+If both of the first two are left out, bits under 1 x 1 x 2 m fade, unless the game has a limit for that scene, as it has for the castles and skyscrapers.
 
 ## Where the player starts
 
