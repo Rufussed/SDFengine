@@ -25,6 +25,10 @@ Carvable objects that touch are joined, and hold each other up. `tools/make_scen
 
 All of them act as one structure until carving separates them. Whatever is cut off falls, as one piece until it lands. The building also gives way once too little is left at some height to carry what is above it. Where two objects overlap, columns go before anything flatter, and otherwise the bigger one takes up the space.
 
+## Dry-stacked walls
+
+Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `tools/make_scene9.py` builds a castle this way.
+
 ## Holes
 
 Add `sub` to the name of a cuboid or cylinder, such as `shaft-cuboid-sdf-sub`, to subtract it: its space is left empty in every carvable object that it overlaps. It isn't drawn itself. This is how to make something hollow.
@@ -74,6 +78,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
+| `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
 | `fluid` | water | String | What it is: `water`, `oil`, `honey` or `lava`. Water if left out. No effect yet. |
 | `viscosity` | water | Float | How many times thicker than water. That of the `fluid` if left out. No effect yet. |
 | `density` | water | Float | How many times heavier than water. That of the `fluid` if left out. No effect yet. |
@@ -84,7 +89,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
-`tools/make_scene7.py` uses the first three.
+`tools/make_scene7.py` uses the first three, and `tools/make_scene9.py` uses `friction`.
 
 ## Where the player starts
 
@@ -118,7 +123,7 @@ Until a shape works, it is loaded as if it were `-colvis`, or `-col` if it has t
 
 ## Colours
 
-The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is mirror glass, tinted with the Base Color. If the name of its material has `concrete` in it, it is concrete of that colour instead.
+The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is mirror glass, tinted with the Base Color. If the name of its material has `concrete` in it, it is concrete of that colour instead. With `stone` in it, it is cut stone, with a dark gap around each block.
 
 ## How a carvable shape is measured
 

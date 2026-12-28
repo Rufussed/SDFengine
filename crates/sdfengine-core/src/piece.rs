@@ -542,6 +542,19 @@ impl Piece {
         })
     }
 
+    /// If a point is on the surface of a cut: the way out of the material there.
+    pub fn touches_cut(&self, p: Vec3) -> Option<Vec3> {
+        let near = 0.25 * self.cell;
+        let inside = p.cmpge(self.min - near).all() && p.cmple(self.min + self.size() + near).all();
+        (inside && self.sample_grid(p).abs() < near).then(|| self.grid_gradient(p))
+    }
+
+    /// About how far apart the points of its shell are.
+    pub fn shell_spacing(&self) -> f32 {
+        let blocks = if self.grid.len() > BIG { 2 } else { 1 };
+        (SHELL_BLOCK * blocks) as f32 * self.cell
+    }
+
     /// Whether a point on the surface is on the original outside, and not on a cut.
     pub fn on_outside(&self, p: Vec3) -> bool {
         let to_face = (p - self.box_centre()).abs() - self.size() * 0.5;
@@ -677,6 +690,12 @@ impl Piece {
 
     /// Breaks the piece in two along a slightly jagged plane. Results are as for [`Split::chunks`].
     pub fn crack(self, point: Vec3, normal: Vec3) -> Vec<(Piece, Vec3)> {
+        self.crack_along(point, normal, Vec3::ZERO)
+    }
+
+    /// The same, but the crack doesn't change along the direction `grain`, so that the halves can
+    /// slide along each other that way.
+    pub fn crack_along(self, point: Vec3, normal: Vec3, grain: Vec3) -> Vec<(Piece, Vec3)> {
         let (across, along) = normal.any_orthonormal_pair();
         let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
         let scale = (self.cell / CELL).min(1.0);
@@ -685,7 +704,9 @@ impl Piece {
             if Substance::is_far_from_crack(distance, scale, BAND) {
                 return distance;
             }
-            substance.roughen_crack(distance, p + to_pattern, across, along, scale)
+            let p = p + to_pattern;
+            let p = p - grain * p.dot(grain);
+            substance.roughen_crack(distance, p, across, along, scale)
         };
         let mut other = self.clone();
         let mut piece = self;

@@ -7,6 +7,7 @@ use serde_json::Value;
 /// Strengths have to be in this range, in metres.
 const STRENGTHS: std::ops::RangeInclusive<f64> = 1.0..=1e6;
 const CRUMBLES: std::ops::RangeInclusive<f64> = 0.0..=1.0;
+const FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=5.0;
 /// Cells can't be smaller or bigger than this, in metres.
 const CELL_SIZES: std::ops::RangeInclusive<f64> = 0.01..=2.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
@@ -22,6 +23,9 @@ pub struct Properties {
     pub strength: Option<f32>,
     /// `crumble`: how it breaks, from 0 for one clean break to 1 for many small pieces.
     pub crumble: Option<f32>,
+    /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
+    /// slide it, as a share of what presses on it. See `masonry.rs`.
+    pub friction: Option<f32>,
     /// `fluid`, `viscosity` and `density`: what a space is full of. The first names one of the usual
     /// fluids, and the other two replace its numbers. `None` if none of them is there.
     pub fluid: Option<Fluid>,
@@ -48,6 +52,11 @@ impl Properties {
         if let Some(crumble) = all.get("crumble") {
             let crumble = crumble.as_f64().filter(|c| CRUMBLES.contains(c));
             properties.crumble = Some(crumble.ok_or("needs a crumble between 0 and 1")? as f32);
+        }
+        if let Some(friction) = all.get("friction") {
+            let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));
+            let friction = friction.ok_or("needs a friction between 0 and 5")?;
+            properties.friction = Some(friction as f32);
         }
         properties.fluid = read_fluid(&all)?;
         Ok(properties)
@@ -94,6 +103,8 @@ mod tests {
         assert!(read(r#"{"strength": -1}"#).is_err());
         assert_eq!(read(r#"{"crumble": 0}"#).unwrap().crumble, Some(0.0));
         assert!(read(r#"{"crumble": 1.5}"#).is_err());
+        assert_eq!(read(r#"{"friction": 0.6}"#).unwrap().friction, Some(0.6));
+        assert!(read(r#"{"friction": -1}"#).is_err());
         assert!(read(r#"{"cell_size": 0}"#).is_err());
         assert!(read(r#"{"cell_size": "small"}"#).is_err());
     }

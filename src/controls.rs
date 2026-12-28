@@ -5,13 +5,14 @@
 use bevy::math::Vec2;
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use wasm_bindgen::prelude::wasm_bindgen;
 
 static HELD: Mutex<Vec2> = Mutex::new(Vec2::ZERO);
 static MOUSE_CAPTURED: AtomicBool = AtomicBool::new(false);
 static NEXT_SCENE: AtomicBool = AtomicBool::new(false);
+static SCENE: AtomicUsize = AtomicUsize::new(0);
 static SWAP_WEAPON: AtomicBool = AtomicBool::new(false);
 
 /// Called by the page whenever a button is pressed or released. Each axis is -1, 0 or 1.
@@ -45,6 +46,18 @@ pub fn next_scene() {
 /// Whether Next was pressed since this was last asked.
 pub fn take_next_scene() -> bool {
     NEXT_SCENE.swap(false, Ordering::Relaxed)
+}
+
+/// Called by the page if its address names a scene, as in `?scene=9`. The first one is 1.
+#[wasm_bindgen]
+pub fn go_to_scene(number: usize) {
+    SCENE.store(number, Ordering::Relaxed);
+}
+
+/// The index of the scene that was asked for since this was last asked, if there are that many.
+pub fn take_scene(count: usize) -> Option<usize> {
+    let number = SCENE.swap(0, Ordering::Relaxed);
+    number.checked_sub(1).filter(|index| *index < count)
 }
 
 /// Called by the page when the weapon button is pressed.

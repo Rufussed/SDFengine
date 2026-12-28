@@ -54,11 +54,9 @@ pub struct Scoop {
 
 impl Scoop {
     pub fn lob(position: Vec3, dir: Vec3) -> Self {
-        // Upwards at 45 degrees, half of the energy goes into height.
-        let speed = (4.0 * GRAVITY * PEAK).sqrt();
         Self {
             position,
-            velocity: dir * speed,
+            velocity: dir * lob_speed(),
             buried: 0.0,
             finished: false,
         }
@@ -68,6 +66,18 @@ impl Scoop {
     pub fn finished(&self) -> bool {
         self.finished
     }
+}
+
+/// How fast scoops are lobbed, in metres per second.
+pub fn lob_speed() -> f32 {
+    // Upwards at 45 degrees, half of the energy goes into height.
+    (4.0 * GRAVITY * PEAK).sqrt()
+}
+
+/// Moves something that flies freely.
+pub(crate) fn fall(position: &mut Vec3, velocity: &mut Vec3, dt: f32) {
+    *position += *velocity * dt + Vec3::NEG_Y * (0.5 * GRAVITY * dt * dt);
+    velocity.y -= GRAVITY * dt;
 }
 
 /// The body that every scoop turns into. They all share its grid until they are cut.
@@ -111,8 +121,7 @@ impl World {
                 return;
             }
             let before = scoop.position;
-            scoop.position += scoop.velocity * dt + Vec3::NEG_Y * (0.5 * GRAVITY * dt * dt);
-            scoop.velocity.y -= GRAVITY * dt;
+            fall(&mut scoop.position, &mut scoop.velocity, dt);
             let buried = self.share_inside(scoop.position);
             if buried >= STICKS_AT {
                 self.add_scoop(scoop.position, scoop.velocity);
@@ -144,7 +153,7 @@ impl World {
     }
 
     /// Whether the ground or an indestructible thing is closer to a point than this.
-    fn touches_fixed(&self, p: Vec3, reach: f32) -> bool {
+    pub(crate) fn touches_fixed(&self, p: Vec3, reach: f32) -> bool {
         (self.ground && p.y < reach) || self.solids.iter().any(|s| s.surface(p).0 < reach)
     }
 
@@ -177,7 +186,7 @@ impl World {
         self.disturbed.push(id);
     }
 
-    fn remove(&mut self, id: u32) {
+    pub(crate) fn remove(&mut self, id: u32) {
         if let Some(i) = self.bodies.iter().position(|b| b.id == id) {
             let body = self.bodies.swap_remove(i);
             self.changed.push(body.bounds());

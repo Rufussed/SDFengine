@@ -27,7 +27,7 @@ enum Scene {
 /// The Next button goes through these in order, and then starts again. The number keys go straight
 /// to one: 1 is the first. The sixth and the eighth are the same as the fifth and the seventh: they are
 /// left over from comparing kinds of water.
-const SCENES: [Scene; 8] = [
+const SCENES: [Scene; 9] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
@@ -36,6 +36,7 @@ const SCENES: [Scene; 8] = [
     Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene9.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -110,8 +111,9 @@ fn change_scene(
     mut flood: ResMut<Flood>,
     mut pov: Single<&mut Pov>,
 ) {
-    let next = match (*current, chosen_scene(&keys)) {
-        (None, _) => 0,
+    let chosen = chosen_scene(&keys).or_else(|| controls::take_scene(SCENES.len()));
+    let next = match (*current, chosen) {
+        (None, chosen) => chosen.unwrap_or(0),
         (Some(_), Some(chosen)) => chosen,
         (Some(shown), None) if controls::take_next_scene() => (shown + 1) % SCENES.len(),
         (Some(_), None) => return,
@@ -198,9 +200,15 @@ fn build_level(mut level: Level) -> (Physics, SceneLook) {
     let mut look = SceneLook::default();
     let physics = Physics::from_level(&mut level);
     for carvable in level.carvables {
-        look.tubes.push(tube(&carvable.shape, &level.cuts));
+        look.tubes.push(if carvable.stone {
+            carvable.shape.size
+        } else {
+            tube(&carvable.shape, &level.cuts)
+        });
         let [r, g, b] = carvable.color.to_array();
-        let tint = if carvable.concrete {
+        let tint = if carvable.stone {
+            Color::linear_rgba(r, g, b, city::STONE_ALPHA)
+        } else if carvable.concrete {
             // See `SceneLook::tints`.
             Color::linear_rgba(r, g, b, 0.0)
         } else {

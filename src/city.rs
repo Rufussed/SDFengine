@@ -5,12 +5,17 @@ use crate::{
     render::{MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image},
     sky::{SkyImage, sun_direction},
 };
-use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{
+    light::NotShadowCaster,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 use sdfengine_core::{
     physics::{Body, World as Physics},
     scoops,
     structure::Part,
     substance::Substance,
+    trebuchet,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -31,6 +36,11 @@ impl Plugin for CityPlugin {
 /// The alpha tells the shader that this is a plain colour.
 pub const ICE_CREAM: Color = Color::linear_rgba(0.62, 0.62, 0.62, 0.25);
 
+/// The alpha that tells the shader to draw cut stone.
+pub const STONE_ALPHA: f32 = 0.05;
+/// The colour of trebuchet stones.
+pub const STONE: Color = Color::linear_rgba(0.16, 0.15, 0.14, STONE_ALPHA);
+
 /// The physics of every tower and fragment.
 #[derive(Resource, Default)]
 pub struct Simulation(pub Physics);
@@ -43,9 +53,9 @@ pub struct SceneObject;
 #[derive(Resource, Default)]
 pub struct SceneLook {
     /// Tints of the mirror glass, one for each tower. `None` makes a tower invisible.
-    /// With an alpha of 0 it is the colour of concrete instead.
+    /// With an alpha of 0 it is the colour of concrete instead, and with `STONE_ALPHA` that of stone.
     pub tints: Vec<Option<Color>>,
-    /// The shape of each round tower, as for [`PieceMaterial::new`].
+    /// The shape of each round tower, or the size of each stone block, as for [`PieceMaterial::new`].
     pub tubes: Vec<Vec3>,
     /// Indestructible boxes that show up in reflections.
     pub mirrored: Vec<MirroredBox>,
@@ -56,6 +66,9 @@ impl SceneLook {
     pub fn glass_tint(&self, tower: u32) -> Option<Color> {
         if tower == scoops::TOWER {
             return Some(ICE_CREAM);
+        }
+        if tower == trebuchet::TOWER {
+            return Some(STONE);
         }
         self.tints.get(tower as usize).copied().flatten()
     }
@@ -81,6 +94,8 @@ pub struct Drawn {
     plain: bool,
     /// Whether nothing was ever cut from it.
     whole: bool,
+    /// What it is tinted with. See [`SceneLook::tints`].
+    tint: Color,
     transform: Transform,
     mesh: Handle<Mesh>,
     material: Handle<PieceMaterial>,
@@ -112,8 +127,9 @@ pub fn draw_pieces(
     let bodies = &simulation.0.bodies;
     let drawn = &mut on_screen.0;
     let mut changed = false;
+    let living: HashSet<u32> = bodies.iter().map(|b| b.id).collect();
     drawn.retain(|id, drawn| {
-        let alive = bodies.iter().any(|b| b.id == *id);
+        let alive = living.contains(id);
         if !alive {
             commands.entity(drawn.entity).despawn();
             changed = true;
@@ -151,8 +167,12 @@ pub fn draw_pieces(
             || images.add(grid_image(&body.piece)),
             |same| same.image.clone(),
         );
-        // Scoops that were never cut are all alike, and can be drawn together.
-        let twin = same.filter(|_| body.is_scoop());
+        // Scoops, trebuchet stones and blocks of a wall that were never cut look alike, and can be drawn
+        // together if they have the same colour.
+        let alike = body.is_scoop() || body.is_stone() || (whole && body.friction.is_some());
+        let twin = drawn.values().find(|drawn| {
+            alike && Arc::ptr_eq(&drawn.grid, &body.piece.grid) && drawn.tint == tint
+        });
         let (mesh, material) = twin.map_or_else(
             || {
                 let material = PieceMaterial::new(
@@ -191,6 +211,7 @@ pub fn draw_pieces(
                 entity,
                 version: body.version,
                 plain: filled || whole,
+                tint,
                 whole,
                 transform,
                 mesh,

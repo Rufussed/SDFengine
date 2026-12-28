@@ -12,6 +12,7 @@ mod rifle;
 mod scenes;
 mod shots;
 mod sky;
+mod trebuchet;
 mod water_view;
 mod weapons;
 
@@ -46,7 +47,7 @@ fn main() {
         weapons::WeaponsPlugin,
         shots::ShotsPlugin,
         rifle::RiflePlugin,
-        lobber::LobberPlugin,
+        (lobber::LobberPlugin, trebuchet::TrebuchetPlugin),
         effects::EffectsPlugin,
         water_view::WaterPlugin,
     ))

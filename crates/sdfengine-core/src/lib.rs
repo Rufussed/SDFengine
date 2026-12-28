@@ -36,6 +36,7 @@ pub mod substance;
 mod blocks;
 mod frame;
 mod glazing;
+mod masonry;
 mod movers;
 pub mod physics;
 pub mod solid;
@@ -45,6 +46,7 @@ pub mod structure;
 // What weapons shoot besides the plain cut of `physics::Shot`.
 pub mod bullets;
 pub mod scoops;
+pub mod trebuchet;
 
 // Dust, shards and spray.
 pub mod particles;

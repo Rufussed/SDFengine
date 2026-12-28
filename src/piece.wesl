@@ -34,6 +34,7 @@ struct Piece {
     mirrored_count: u32,
     dims: vec3<f32>,
     // Radii of a round tower, outside and inside, and the height of its floor. Zero if it isn't round.
+    // For stone blocks, the size they were cut to.
     tube: vec3<f32>,
     sun: vec3<f32>,
     mirrored: array<MirroredBox, 24>,
@@ -308,6 +309,32 @@ fn concrete(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> v
     return piece.color.rgb * shade;
 }
 
+// A block of cut stone with worn edges, or stone where it broke. An alpha of 0.05 stands for it.
+@if(!PREPASS_PIPELINE)
+fn stone(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
+    // Blocks of the same shade look the same, so at least the shades differ.
+    let p = pattern + floor(piece.color.r * 1000.0) * 1.7;
+    let near = clamp(1.0 - blur * 2.5, 0.0, 1.0);
+    let grain = mix(0.5, noise(p * 6.0) * 0.6 + noise(p * 17.0) * 0.4, near);
+    let patches = noise(p * 0.7) * 0.6 + noise(p * 2.1 + 31.0) * 0.4;
+    if piece.tube.x == 0.0 {
+        // A trebuchet stone, which is rough all over.
+        return piece.color.rgb * (0.6 + 0.8 * grain);
+    }
+    if broken {
+        // Fresh stone is paler and has no stains.
+        return mix(piece.color.rgb, vec3(0.62, 0.59, 0.54), 0.45) * (0.7 + 0.6 * grain);
+    }
+    let shade = (0.68 + 0.4 * patches) * (0.8 + 0.4 * grain);
+    // Dark gaps between the blocks, a little uneven.
+    let to_sides = min(pattern, piece.tube - pattern);
+    let to_edges = to_sides + select(vec3(0.0), vec3(100.0), abs(normal) > vec3(0.5));
+    let to_edge = min(to_edges.x, min(to_edges.y, to_edges.z));
+    let gap = 0.05 + 0.05 * noise(p * 3.0);
+    let worn = mix(0.3, 1.0, smoothstep(gap - blur * 0.5, gap + 0.08 + blur * 0.5, to_edge));
+    return piece.color.rgb * shade * worn;
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
@@ -341,7 +368,14 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let ambient = vec3(0.75, 0.85, 1.0) * mix(0.22, 0.55, 0.5 + 0.5 * world_normal.y);
         let light = ambient + vec3(1.0, 0.95, 0.85) * direct * 1.5;
         var surface = piece.color.rgb;
-        if piece.color.a < 0.1 {
+        if piece.color.a > 0.02 && piece.color.a < 0.1 {
+            surface = stone(pattern, normal, hit.carved, blur);
+            // Cracks show as dark lines, also where they haven't opened yet.
+            let to_crack = -distance_at(p);
+            if !hit.carved && piece.tube.x > 0.0 {
+                surface *= mix(0.2, 1.0, smoothstep(0.015, 0.06 + blur * 0.5, to_crack));
+            }
+        } else if piece.color.a < 0.1 {
             surface = concrete(pattern, normal, hit.carved, blur);
         }
         color = to_screen(surface * light * 1.6);

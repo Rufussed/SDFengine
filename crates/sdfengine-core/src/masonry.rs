@@ -1,0 +1,952 @@
+//! Dry-stacked walls of separate blocks, such as those of a castle. Objects are blocks if they have
+//! `friction` of their own.
+//!
+//! Blocks that were never disturbed are *laid*: they stay where they are and cost nothing, but nothing
+//! fuses them either. Each only rests on its neighbours, held by weight and friction.
+//!
+//! A heavy hit does three things, all in [`World::strike`]. It cracks the block that it lands on, along
+//! two planes that cross on the line of the shot. The cracks end at the edges of the block. It hands its
+//! momentum to whatever is right behind the hit. And what it pushes slides, until friction under the
+//! weight above has used up that energy, or until it is out of the wall and falls.
+//!
+//! After every change, the forces between the blocks nearby are worked out (see [`Trial`]). Whatever they
+//! can't hold up comes loose, and is an ordinary body from then on.
+
+use crate::{
+    physics::{Body, Contact, Effect, World, friction_between},
+    piece::{Bounds, Piece},
+    trebuchet,
+};
+use glam::{Mat3, Quat, Vec3};
+use std::f32::consts::{PI, TAU};
+
+const GRAVITY: f32 = 9.81;
+/// Stands for the ground or a solid in a joint, in place of an id.
+const FIXED: u32 = u32::MAX;
+/// Two blocks touch if their sides are no further apart than this, or overlap by no more, in metres.
+const FLAT: f32 = 0.15;
+/// Distance between the spots at which a joint is checked for material, in metres.
+const SPACING: f32 = 0.25;
+/// A direction is blocked if a neighbour lies that way, to at least this cosine.
+const FACING: f32 = 0.5;
+
+/// Hits slower than this don't crack a block...
+const CRACK_SPEED: f32 = 10.0;
+/// ...nor do they crack bits smaller than this, in cubic metres.
+const LEAST_CRACKED: f32 = 1.5;
+/// The angle between the two cracks is at least this, in radians.
+const LEAST_ANGLE: f32 = 0.2 * PI;
+/// Rubble that hits the wall faster than this shoves it.
+const SHOVE_SPEED: f32 = 4.0;
+/// Anything that would slide less than this stays where it is, in metres.
+const LEAST_SLIDE: f32 = 0.02;
+/// Something falls out of the wall once less than this share of its joints still touch.
+const LEAST_GRIP: f32 = 0.35;
+
+/// How far to the side of a change blocks are checked, in metres.
+const REACH: f32 = 13.0;
+/// How often a trial goes over all joints, and how much of that is done in one step.
+const ROUNDS: usize = 160;
+const ROUNDS_PER_STEP: usize = 20;
+/// What still moves faster than this at the end isn't held, where 1 is free fall.
+const HELD: f32 = 0.12;
+
+/// Everything about the laid blocks that has to be remembered.
+#[derive(Default)]
+pub struct Masonry {
+    joints: Vec<Joint>,
+    /// Ids of blocks whose joints have to be worked out again.
+    changed: Vec<u32>,
+    /// Where the wall was changed since it was last checked.
+    shaken: Vec<Vec3>,
+    slides: Vec<Slide>,
+    trial: Option<Trial>,
+}
+
+impl Masonry {
+    /// Takes note that a laid block has a new shape or place, or is gone.
+    pub fn note_change(&mut self, id: u32, at: Vec3) {
+        self.changed.push(id);
+        self.shaken.push(at);
+        self.trial = None;
+    }
+}
+
+/// Where two blocks touch, or a block and the ground.
+struct Joint {
+    ids: [u32; 2],
+    /// Points from the second towards the first.
+    normal: Vec3,
+    /// The outermost points of it, in the world. Each stands for the same part of the joint.
+    points: Vec<Vec3>,
+    /// The force at each point: along the normal, and along two directions across it. The unit is the
+    /// weight of a mass of 1.
+    forces: Vec<Vec3>,
+    /// Of the whole joint, in square metres.
+    area: f32,
+    friction: f32,
+}
+
+impl Joint {
+    fn new(ids: [u32; 2], normal: Vec3, found: &[Vec3], area: f32, friction: f32) -> Self {
+        let points = outermost(found, normal);
+        let forces = vec![Vec3::ZERO; points.len()];
+        Self {
+            ids,
+            normal,
+            points,
+            forces,
+            area,
+            friction,
+        }
+    }
+
+    /// How hard its sides are pressed together.
+    fn pressure(&self) -> f32 {
+        self.forces.iter().map(|f| f.x.max(0.0)).sum::<f32>() / self.area
+    }
+
+    fn press(&mut self, pressure: f32) {
+        let force = pressure * self.area / self.points.len() as f32;
+        self.forces.fill(Vec3::X * force);
+    }
+
+    /// The way out of one of the two bodies, if it is one of them.
+    fn out_of(&self, id: u32) -> Option<Vec3> {
+        match self.ids {
+            [a, _] if a == id => Some(-self.normal),
+            [_, b] if b == id => Some(self.normal),
+            _ => None,
+        }
+    }
+}
+
+/// A block, or a bit of one, on its way through the wall.
+struct Slide {
+    id: u32,
+    dir: Vec3,
+    speed: f32,
+    /// How much friction slows it down, in metres per second squared, for as long as all of it grips.
+    drag: f32,
+    /// The area of its joints when it started.
+    area: f32,
+}
+
+/// A heavy thing that hits a wall.
+pub struct Strike {
+    pub point: Vec3,
+    pub dir: Vec3,
+    pub mass: f32,
+    pub speed: f32,
+    pub radius: f32,
+    /// Whether it cracks what it hits, and doesn't just shove it.
+    pub cracks: bool,
+}
+
+/// Whether the blocks around a change still hold each other up. This solves for the forces at all their
+/// joints: those push but never pull, and friction limits how much they hold sideways. It takes many
+/// rounds, spread over several steps. Speeds are in units of what free fall gains, so they really are
+/// accelerations. Blocks further away count as fixed.
+struct Trial {
+    blocks: Vec<Tried>,
+    rows: Vec<Row>,
+    rounds: usize,
+}
+
+struct Tried {
+    id: u32,
+    position: Vec3,
+    velocity: Vec3,
+    spin: Vec3,
+    inv_mass: f32,
+    inv_inertia: Mat3,
+    /// Distance from its middle to its furthest corner.
+    radius: f32,
+}
+
+/// One point of a joint.
+struct Row {
+    joint: usize,
+    point: usize,
+    blocks: [Option<usize>; 2],
+    arms: [Vec3; 2],
+    axes: [Vec3; 3],
+    /// The mass that a push along each axis has to move.
+    masses: Vec3,
+    friction: f32,
+}
+
+impl Body {
+    /// Whether it is a block, or a bit of one, that is still in its place in a wall.
+    pub fn is_laid(&self) -> bool {
+        self.anchored && self.friction.is_some()
+    }
+}
+
+impl World {
+    /// Works out the joints of freshly built walls, and lets go of what nothing holds up.
+    pub fn lay_blocks(&mut self) {
+        let laid = self.bodies.iter().filter(|b| b.is_laid());
+        self.masonry.changed = laid.map(|b| b.id).collect();
+        if self.masonry.changed.is_empty() {
+            return;
+        }
+        self.renew_joints();
+        self.guess_forces();
+        let everywhere = |b: &&Body| b.is_laid();
+        let places = self.bodies.iter().filter(everywhere).map(|b| b.position);
+        self.masonry.shaken = places.collect();
+        while !self.masonry.shaken.is_empty() || self.masonry.trial.is_some() {
+            self.try_masonry(ROUNDS);
+        }
+    }
+
+    /// Assumes that each block passes on the weight above it evenly. That is nearly right in an
+    /// undamaged wall, so the first trial has little left to do.
+    fn guess_forces(&mut self) {
+        let mut order: Vec<usize> = (0..self.bodies.len())
+            .filter(|&i| self.bodies[i].is_laid())
+            .collect();
+        order.sort_by(|&a, &b| {
+            let height = |i: usize| self.bodies[i].position.y;
+            height(b).total_cmp(&height(a))
+        });
+        let mut load: crate::collections::HashMap<u32, f32> = Default::default();
+        for i in order {
+            let id = self.bodies[i].id;
+            let total = load.get(&id).copied().unwrap_or(0.0) + self.bodies[i].piece.mass;
+            let joints = &mut self.masonry.joints;
+            let below = |j: &Joint| j.out_of(id).is_some_and(|out| out.y < -0.7);
+            let area: f32 = joints.iter().filter(|j| below(j)).map(|j| j.area).sum();
+            for joint in joints.iter_mut().filter(|j| below(j)) {
+                joint.press(total / area);
+                let other = joint.ids[(joint.ids[0] == id) as usize];
+                *load.entry(other).or_default() += total * joint.area / area;
+            }
+        }
+    }
+
+    /// Moves what is sliding, and checks what was changed.
+    pub fn step_masonry(&mut self, dt: f32) {
+        self.renew_joints();
+        if !self.masonry.slides.is_empty() {
+            self.advance_slides(dt);
+            return;
+        }
+        self.try_masonry(ROUNDS_PER_STEP);
+    }
+
+    /// Finds the joints of blocks that changed once more.
+    fn renew_joints(&mut self) {
+        let changed = std::mem::take(&mut self.masonry.changed);
+        if changed.is_empty() {
+            return;
+        }
+        let involved = |ids: &[u32; 2]| changed.iter().any(|id| ids.contains(id));
+        let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.masonry.joints)
+            .into_iter()
+            .partition(|j| involved(&j.ids));
+        self.masonry.joints = kept;
+        let laid: Vec<(&Body, Bounds)> = (self.bodies.iter().filter(|b| b.is_laid()))
+            .map(|b| (b, b.bounds()))
+            .collect();
+        let mut fresh = Vec::new();
+        for (n, &(a, (lo, hi))) in laid.iter().enumerate() {
+            let is_new = changed.contains(&a.id);
+            if is_new {
+                fresh.extend(self.ground_joint(a));
+            }
+            for &(b, (other_lo, other_hi)) in &laid[n + 1..] {
+                let apart = (lo - FLAT).cmpgt(other_hi).any() || (other_lo - FLAT).cmpgt(hi).any();
+                if !apart && (is_new || changed.contains(&b.id)) {
+                    fresh.extend(joint_between(a, b));
+                }
+            }
+        }
+        // Until the next trial, what still touches is pressed together as hard as before.
+        for joint in &mut fresh {
+            let near = |j: &&Joint| {
+                let known = j.ids.iter().any(|id| joint.ids.contains(id));
+                known && j.normal.dot(joint.normal).abs() > 0.9
+            };
+            let middle = joint.points[0];
+            let distance = |j: &Joint| j.points[0].distance_squared(middle);
+            let closest = old
+                .iter()
+                .filter(near)
+                .min_by(|a, b| distance(a).total_cmp(&distance(b)));
+            joint.press(closest.map_or(0.0, Joint::pressure));
+        }
+        self.masonry.joints.extend(fresh);
+    }
+
+    /// The joint between a block and whatever fixed thing it stands on.
+    fn ground_joint(&self, body: &Body) -> Option<Joint> {
+        let points: Vec<Vec3> = (body.piece.shell.iter())
+            .map(|&p| body.to_world(p))
+            .filter(|&p| {
+                let on_solid = |s: &crate::solid::Solid| {
+                    let (distance, normal) = s.surface(p);
+                    distance.abs() < FLAT && normal.y > 0.7
+                };
+                (self.ground && p.y < FLAT) || self.solids.iter().any(on_solid)
+            })
+            .collect();
+        if points.is_empty() {
+            return None;
+        }
+        let (lo, hi) = extent(&points);
+        let area = ((hi.x - lo.x) * (hi.z - lo.z)).max(SPACING * SPACING);
+        let ids = [body.id, FIXED];
+        Some(Joint::new(ids, Vec3::Y, &points, area, body.friction()))
+    }
+
+    /// Hits a wall. Returns how much momentum that took.
+    pub fn strike(&mut self, strike: &Strike) -> f32 {
+        let distance = |b: &Body| b.piece.distance(b.to_local(strike.point));
+        let struck = (0..self.bodies.len())
+            .filter(|&i| self.bodies[i].is_laid())
+            .min_by(|&a, &b| distance(&self.bodies[a]).total_cmp(&distance(&self.bodies[b])));
+        let Some(struck) = struck else {
+            return 0.0;
+        };
+        if strike.cracks && strike.speed > CRACK_SPEED {
+            self.crack_across(struck, strike.point, strike.dir);
+        }
+        self.renew_joints();
+
+        // What is right behind the hit takes the blow, each by how much of it is there.
+        let mut touched = self.behind(strike);
+        let total: f32 = touched.iter().map(|(_, share)| share).sum();
+        if total <= 0.0 {
+            return 0.0;
+        }
+        let mass: f32 = touched
+            .iter()
+            .filter_map(|(id, _)| self.laid(*id))
+            .map(|b| b.piece.mass)
+            .sum();
+        // They go on together, as after any collision without a bounce.
+        let passed = strike.mass * strike.speed * mass / (mass + strike.mass);
+        // Always in the same order, whatever the bodies are.
+        touched.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        for (id, share) in touched {
+            self.shove(id, strike.dir * passed * share / total, strike.speed, 3);
+        }
+        self.masonry.shaken.push(strike.point);
+        self.masonry.trial = None;
+        passed
+    }
+
+    fn laid(&self, id: u32) -> Option<&Body> {
+        self.bodies.iter().find(|b| b.id == id && b.is_laid())
+    }
+
+    /// The laid blocks in the way of a strike, and how much of each.
+    fn behind(&self, strike: &Strike) -> Vec<(u32, f32)> {
+        const DEPTHS: [f32; 3] = [0.2, 0.5, 0.8];
+        let (u, v) = strike.dir.any_orthonormal_pair();
+        let bounds: Vec<_> = (self.bodies.iter().filter(|b| b.is_laid()))
+            .map(|b| (b, b.piece.size().length() * 0.5))
+            .filter(|(b, size)| {
+                b.position.distance(strike.point) < size * 2.0 + strike.radius + 1.0
+            })
+            .collect();
+        let mut found: Vec<(u32, f32)> = Vec::new();
+        for depth in DEPTHS {
+            for ring in 0..4 {
+                let radius = strike.radius * (ring as f32 + 0.5) / 4.0;
+                let count = 4 * (2 * ring + 1);
+                for n in 0..count {
+                    let angle = (n as f32 + 0.5) / count as f32 * TAU;
+                    let p = strike.point
+                        + strike.dir * depth
+                        + (u * angle.cos() + v * angle.sin()) * radius;
+                    let here = |b: &Body| b.piece.distance(b.to_local(p)) < 0.0;
+                    let Some((body, _)) = bounds.iter().find(|(b, _)| here(b)) else {
+                        continue;
+                    };
+                    match found.iter_mut().find(|(id, _)| *id == body.id) {
+                        Some((_, share)) => *share += 1.0,
+                        None => found.push((body.id, 1.0)),
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Cracks one block along two planes that cross on the line of the shot. The cracks are as rough as
+    /// the block breaks, but the same all the way along that line, so that bits can slide out.
+    fn crack_across(&mut self, index: usize, point: Vec3, dir: Vec3) {
+        if self.bodies[index].piece.mass < LEAST_CRACKED {
+            return;
+        }
+        let old = self.bodies.swap_remove(index);
+        let roll = random(old.id, old.version) * PI;
+        let between = LEAST_ANGLE + random(old.id, old.version + 1000) * (PI - 2.0 * LEAST_ANGLE);
+        let (u, v) = dir.any_orthonormal_pair();
+        let back = old.rotation.inverse();
+        let (at, grain) = (old.to_local(point), back * dir);
+        // Dust from one of them is enough.
+        self.effects.push(Effect::Crack {
+            tower: old.tower,
+            point,
+            normal: u * roll.cos() + v * roll.sin(),
+            reach: old.piece.size().min_element() * 0.5,
+        });
+        let mut chunks = vec![(old.piece.clone(), Vec3::ZERO)];
+        for angle in [roll, roll + between] {
+            let normal = u * angle.cos() + v * angle.sin();
+            let halve = |(piece, com): (Piece, Vec3)| {
+                let halves = piece
+                    .crack_along(at - com, back * normal, grain)
+                    .into_iter();
+                halves.map(move |(half, shift)| (half, com + shift))
+            };
+            chunks = chunks.into_iter().flat_map(halve).collect();
+        }
+        self.replace(old, chunks, &mut Vec::new());
+    }
+
+    /// Gives a laid block some momentum. It passes on what it can't use itself to `depth` more.
+    fn shove(&mut self, id: u32, momentum: Vec3, most: f32, depth: u32) {
+        let Some(body) = self.laid(id) else {
+            return;
+        };
+        let mass = body.piece.mass;
+        let joints = || {
+            let joints = self.masonry.joints.iter();
+            joints.filter_map(|j| Some((j, j.out_of(id)?)))
+        };
+        // Other bits of the same block may be able to get out of the way. Whole neighbours can't.
+        let mut free = momentum;
+        let mut onwards: Vec<(u32, Vec3)> = Vec::new();
+        for (joint, out) in joints() {
+            let into = free.dot(out);
+            if out.dot(momentum.normalize_or_zero()) < FACING || into <= 0.0 {
+                continue;
+            }
+            free -= out * into;
+            let other = joint.ids[(joint.ids[0] == id) as usize];
+            if self.laid(other).is_some_and(|b| b.tower == body.tower) {
+                onwards.push((other, out * into));
+            }
+        }
+        // Never up or down, as long as anything is above it.
+        let covered = joints().any(|(_, out)| out.y > 0.7);
+        if covered {
+            free.y = 0.0;
+        }
+        let dir = free.normalize_or_zero();
+        let gripping = || joints().filter(|(_, out)| out.dot(dir).abs() < FACING);
+        let area: f32 = gripping().map(|(j, _)| j.area).sum();
+        let grip: f32 = gripping()
+            .map(|(j, _)| j.pressure() * j.area * j.friction)
+            .sum();
+
+        let speed = (free.length() / mass).min(most);
+        if speed > 0.0 {
+            let drag = grip * GRAVITY / mass;
+            if !covered {
+                // Nothing holds it down, so it is off.
+                self.release(id, dir * speed);
+            } else if speed * speed > 2.0 * drag * LEAST_SLIDE {
+                self.start_slide(Slide {
+                    id,
+                    dir,
+                    speed,
+                    drag,
+                    area,
+                });
+            }
+        }
+        if depth > 0 {
+            for (other, momentum) in onwards {
+                self.shove(other, momentum, most, depth - 1);
+            }
+        }
+    }
+
+    fn start_slide(&mut self, slide: Slide) {
+        self.masonry.slides.retain(|s| s.id != slide.id);
+        self.masonry.slides.push(slide);
+    }
+
+    /// Lets go of a laid block. From then on it is a body like any other.
+    fn release(&mut self, id: u32, velocity: Vec3) {
+        let Some(i) = self.bodies.iter().position(|b| b.id == id && b.is_laid()) else {
+            return;
+        };
+        let body = &mut self.bodies[i];
+        body.anchored = false;
+        body.velocity = velocity;
+        let (cluster, position, (lo, hi)) = (body.cluster, body.position, body.bounds());
+        self.wake_cluster(cluster);
+        self.wake_near(lo, hi);
+        self.changed.push((lo, hi));
+        self.masonry.slides.retain(|s| s.id != id);
+        self.masonry.joints.retain(|j| !j.ids.contains(&id));
+        self.masonry.shaken.push(position);
+        self.masonry.trial = None;
+    }
+
+    fn advance_slides(&mut self, dt: f32) {
+        for mut slide in std::mem::take(&mut self.masonry.slides) {
+            let Some(body) = self.laid(slide.id) else {
+                continue;
+            };
+            // What still touches it now.
+            let (lo, hi) = body.bounds();
+            let joints: Vec<Joint> = (self.bodies.iter())
+                .filter(|b| b.is_laid() && b.id != slide.id)
+                .filter(|b| {
+                    let (other_lo, other_hi) = b.bounds();
+                    (lo - FLAT).cmple(other_hi).all() && (other_lo - FLAT).cmple(hi).all()
+                })
+                .filter_map(|b| joint_between(body, b))
+                .chain(self.ground_joint(body))
+                .collect();
+            let along = |j: &&Joint| j.normal.dot(slide.dir).abs() < FACING;
+            let area: f32 = joints.iter().filter(along).map(|j| j.area).sum();
+            let blocked = joints.iter().any(|j| -j.normal.dot(slide.dir) > FACING);
+            let grip = (area / slide.area.max(1e-3)).min(1.0);
+            let (id, position, cluster) = (slide.id, body.position, body.cluster);
+            slide.speed -= slide.drag * grip * dt;
+            if grip < LEAST_GRIP && slide.speed > 0.0 {
+                self.release(id, slide.dir * slide.speed);
+            } else if slide.speed <= 0.0 || blocked {
+                self.masonry.note_change(id, position);
+            } else {
+                // Along with any ice cream on it.
+                for body in self.bodies.iter_mut().filter(|b| b.cluster == cluster) {
+                    body.position += slide.dir * slide.speed * dt;
+                }
+                self.wake_near(lo, hi);
+                self.changed.push((lo, hi));
+                self.masonry.slides.push(slide);
+            }
+        }
+    }
+
+    /// Lets rubble that slams into a wall shove it. Stones that bounced off the ground still crack it.
+    /// Returns whether it cracked anything, which puts the contacts out of date.
+    pub fn batter(&mut self, contacts: &[Contact]) -> bool {
+        let mut strikes: Vec<(u32, u32, Strike)> = Vec::new();
+        for contact in contacts {
+            let Some(b) = contact.b else { continue };
+            let (a, b) = (&self.bodies[contact.a], &self.bodies[b]);
+            let (loose, wall, dir) = match (a.is_laid(), b.is_laid()) {
+                (false, true) => (a, b, -contact.normal),
+                (true, false) => (b, a, contact.normal),
+                _ => continue,
+            };
+            let speed = self.closing_speed(contact);
+            if speed < SHOVE_SPEED || dir.y.abs() > 0.8 {
+                continue;
+            }
+            let is_stone = loose.is_stone();
+            let strike = Strike {
+                point: contact.point,
+                dir: if is_stone {
+                    loose.velocity.normalize_or(dir)
+                } else {
+                    dir
+                },
+                mass: loose.piece.mass,
+                speed,
+                radius: if is_stone { trebuchet::RADIUS } else { 0.5 },
+                cracks: is_stone,
+            };
+            let pair = |s: &&mut (u32, u32, Strike)| (s.0, s.1) == (loose.id, wall.id);
+            match strikes.iter_mut().find(pair) {
+                Some(known) if known.2.speed >= speed => {}
+                Some(known) => known.2 = strike,
+                None => strikes.push((loose.id, wall.id, strike)),
+            }
+        }
+        for (_, _, strike) in &strikes {
+            self.strike(strike);
+        }
+        strikes.iter().any(|(_, _, strike)| strike.cracks)
+    }
+
+    /// Goes on with the running trial, or starts one if anything changed. Once that is done, lets go of
+    /// whatever isn't held.
+    fn try_masonry(&mut self, rounds: usize) {
+        let mut trial = match self.masonry.trial.take() {
+            Some(trial) => trial,
+            None if self.masonry.shaken.is_empty() => return,
+            None => self.start_trial(),
+        };
+        for _ in 0..rounds {
+            trial.go_round(&mut self.masonry.joints);
+        }
+        trial.rounds += rounds;
+        if trial.rounds < ROUNDS {
+            self.masonry.trial = Some(trial);
+            return;
+        }
+        for block in trial.blocks {
+            if block.velocity.length() + block.spin.length() * block.radius > HELD {
+                self.release(block.id, Vec3::ZERO);
+            }
+        }
+    }
+
+    fn start_trial(&mut self) -> Trial {
+        let shaken = std::mem::take(&mut self.masonry.shaken);
+        let blocks: Vec<Tried> = (self.bodies.iter())
+            .filter(|b| b.is_laid())
+            .filter(|b| {
+                let beside = |p: &Vec3| (b.position - p).with_y(0.0).length() < REACH;
+                shaken.iter().any(beside)
+            })
+            .map(|b| {
+                let turn = Mat3::from_quat(b.rotation);
+                Tried {
+                    id: b.id,
+                    position: b.position,
+                    velocity: Vec3::NEG_Y,
+                    spin: Vec3::ZERO,
+                    inv_mass: 1.0 / b.piece.mass,
+                    inv_inertia: turn * b.piece.inv_inertia * turn.transpose(),
+                    radius: b.piece.size().length() * 0.5,
+                }
+            })
+            .collect();
+        let index: crate::collections::HashMap<u32, usize> =
+            blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+        let mut trial = Trial {
+            blocks,
+            rows: Vec::new(),
+            rounds: 0,
+        };
+        for (joint, j) in self.masonry.joints.iter().enumerate() {
+            let sides = j.ids.map(|id| index.get(&id).copied());
+            if sides != [None, None] {
+                trial.add_joint(joint, j, sides);
+            }
+        }
+        trial
+    }
+}
+
+impl Trial {
+    fn add_joint(&mut self, joint: usize, j: &Joint, blocks: [Option<usize>; 2]) {
+        let (u, v) = j.normal.any_orthonormal_pair();
+        let axes = [j.normal, u, v];
+        for (point, (&at, &force)) in j.points.iter().zip(&j.forces).enumerate() {
+            let arms = blocks.map(|b| b.map_or(Vec3::ZERO, |b| at - self.blocks[b].position));
+            let masses = axes.map(|axis| {
+                let give = |side: usize| {
+                    let block = &self.blocks[blocks[side]?];
+                    let lever = arms[side].cross(axis);
+                    Some(block.inv_mass + lever.dot(block.inv_inertia * lever))
+                };
+                1.0 / (give(0).unwrap_or(0.0) + give(1).unwrap_or(0.0))
+            });
+            let row = Row {
+                joint,
+                point,
+                blocks,
+                arms,
+                axes,
+                masses: masses.into(),
+                friction: j.friction,
+            };
+            // Start from the forces of the last time.
+            row.push(&mut self.blocks, force);
+            self.rows.push(row);
+        }
+    }
+
+    /// Corrects the force at every point once, forwards and then backwards.
+    fn go_round(&mut self, joints: &mut [Joint]) {
+        let Self { blocks, rows, .. } = self;
+        for row in rows.iter() {
+            row.solve(blocks, &mut joints[row.joint].forces[row.point]);
+        }
+        for row in rows.iter().rev() {
+            row.solve(blocks, &mut joints[row.joint].forces[row.point]);
+        }
+    }
+}
+
+impl Row {
+    fn push(&self, blocks: &mut [Tried], force: Vec3) {
+        let force = self.axes[0] * force.x + self.axes[1] * force.y + self.axes[2] * force.z;
+        for (side, sign) in [(0, 1.0), (1, -1.0)] {
+            if let Some(b) = self.blocks[side] {
+                let block = &mut blocks[b];
+                block.velocity += force * sign * block.inv_mass;
+                block.spin += block.inv_inertia * self.arms[side].cross(force * sign);
+            }
+        }
+    }
+
+    fn solve(&self, blocks: &mut [Tried], force: &mut Vec3) {
+        let speed = |side: usize| {
+            self.blocks[side].map_or(Vec3::ZERO, |b| {
+                blocks[b].velocity + blocks[b].spin.cross(self.arms[side])
+            })
+        };
+        let apart = speed(0) - speed(1);
+        let wanted = *force - Vec3::from(self.axes.map(|axis| apart.dot(axis))) * self.masses;
+        // Pushes as hard as it has to, but never pulls.
+        let normal = wanted.x.max(0.0);
+        let limit = self.friction * normal;
+        let across = wanted.with_x(0.0).clamp_length_max(limit);
+        let new = across.with_x(normal);
+        self.push(blocks, new - *force);
+        *force = new;
+    }
+}
+
+fn extent(points: &[Vec3]) -> Bounds {
+    let first = (points[0], points[0]);
+    points
+        .iter()
+        .fold(first, |(lo, hi), &p| (lo.min(p), hi.max(p)))
+}
+
+/// Up to four points that are furthest out in a joint.
+fn outermost(points: &[Vec3], normal: Vec3) -> Vec<Vec3> {
+    let (u, v) = if normal.y.abs() > 0.7 {
+        (Vec3::X, Vec3::Z)
+    } else {
+        (normal.cross(Vec3::Y).normalize(), Vec3::Y)
+    };
+    let mut found: Vec<Vec3> = Vec::with_capacity(4);
+    for corner in [u + v, u - v, -u + v, -u - v] {
+        let far = |p: &&Vec3, q: &&Vec3| p.dot(corner).total_cmp(&q.dot(corner));
+        if let Some(&p) = points.iter().max_by(far)
+            && !found.contains(&p)
+        {
+            found.push(p);
+        }
+    }
+    found
+}
+
+fn joint_between(a: &Body, b: &Body) -> Option<Joint> {
+    // Bits of the same block meet at a crack. If they don't, they may still be segments of a long one.
+    let cracked = (a.tower == b.tower).then(|| crack_joint(a, b)).flatten();
+    cracked.or_else(|| face_joint(a, b))
+}
+
+/// Joins two blocks where their flat sides touch.
+fn face_joint(a: &Body, b: &Body) -> Option<Joint> {
+    // The part of a's box that b's box reaches, in a's own space.
+    let turn: Quat = a.rotation.inverse() * b.rotation;
+    let half = Mat3::from_quat(turn).abs() * (b.piece.size() * 0.5);
+    let middle = a.to_local(b.to_world(b.piece.box_centre()));
+    let lo = (middle - half).max(a.piece.min);
+    let hi = (middle + half).min(a.piece.min + a.piece.size());
+    let span = hi - lo;
+    let thin = span.min_position();
+    let (u, v) = ((thin + 1) % 3, (thin + 2) % 3);
+    if span[thin].abs() > FLAT || span[u].min(span[v]) < 0.05 {
+        return None;
+    }
+    let mut out = Vec3::ZERO;
+    out[thin] = (middle - a.piece.box_centre())[thin].signum();
+    let steps = [u, v].map(|axis| (span[axis] / SPACING).ceil() as u32);
+    let mut points = Vec::new();
+    for i in 0..steps[0] {
+        for j in 0..steps[1] {
+            let mut p = (lo + hi) * 0.5;
+            p[u] = lo[u] + span[u] * (i as f32 + 0.5) / steps[0] as f32;
+            p[v] = lo[v] + span[v] * (j as f32 + 0.5) / steps[1] as f32;
+            let in_a = a.piece.distance(p - out * FLAT) < 0.0;
+            if in_a && b.piece.distance(b.to_local(a.to_world(p + out * FLAT))) < 0.0 {
+                points.push(a.to_world(p));
+            }
+        }
+    }
+    if points.is_empty() {
+        return None;
+    }
+    let share = span[u] * span[v] / (steps[0] * steps[1]) as f32;
+    let area = share * points.len() as f32;
+    let friction = friction_between(a, b);
+    let ids = [a.id, b.id];
+    Some(Joint::new(ids, a.rotation * -out, &points, area, friction))
+}
+
+/// Joins two bits of a block along the crack between them.
+fn crack_joint(a: &Body, b: &Body) -> Option<Joint> {
+    let mut normal = Vec3::ZERO;
+    let mut points = Vec::new();
+    for (one, other, sign) in [(a, b, 1.0), (b, a, -1.0)] {
+        for &p in &one.piece.shell {
+            let p = one.to_world(p);
+            if let Some(out) = other.piece.touches_cut(other.to_local(p)) {
+                normal += other.rotation * out * sign;
+                points.push(p);
+            }
+        }
+    }
+    let count = points.len() as f32;
+    if points.is_empty() || normal.length() < 0.3 * count {
+        return None;
+    }
+    // Each point on either side stands for a square between the nodes that they were picked from.
+    let area = count * 0.5 * a.piece.shell_spacing().powi(2);
+    let ids = [a.id, b.id];
+    Some(Joint::new(
+        ids,
+        normal.normalize(),
+        &points,
+        area,
+        friction_between(a, b),
+    ))
+}
+
+/// A number from 0 to 1 that is different for every block, but the same whenever that is repeated.
+fn random(id: u32, n: u32) -> f32 {
+    let mut h = id.wrapping_mul(0x9E37_79B1) ^ n.wrapping_mul(0x85EB_CA77) ^ 0x27d4_eb2f;
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    (h ^ (h >> 15)) as f32 / u32::MAX as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{level::BoxShape, structure::Block, trebuchet::Stone};
+
+    const DT: f32 = 1.0 / 60.0;
+    const SIZE: Vec3 = Vec3::new(4.0, 2.0, 2.0);
+    const HIGH: usize = 8;
+
+    /// A straight wall along x, 32 m long. Every other layer starts and ends with half a block.
+    fn wall(friction: f32) -> World {
+        let block = |layer: usize, from: f32, to: f32| Block {
+            shape: BoxShape {
+                centre: Vec3::new((from + to) * 0.5, (layer as f32 + 0.5) * SIZE.y, 0.0),
+                size: SIZE.with_x(to - from),
+                rotation: Quat::IDENTITY,
+                round: false,
+            },
+            concrete: true,
+            cell: 0.2,
+            strength: None,
+            crumble: None,
+            friction: Some(friction),
+        };
+        let blocks: Vec<Block> = (0..HIGH)
+            .flat_map(|layer| {
+                let shift = (layer % 2) as f32 * SIZE.x * 0.5;
+                let end = move |n: usize| (n as f32 * SIZE.x - shift).clamp(0.0, 32.0) - 16.0;
+                (0..8 + layer % 2).map(move |n| block(layer, end(n), end(n + 1)))
+            })
+            .collect();
+        let mut world = World::default();
+        world.build(&blocks, &[]);
+        world
+    }
+
+    fn run(world: &mut World, seconds: f32) {
+        for _ in 0..(seconds / DT) as usize {
+            world.step(DT);
+        }
+    }
+
+    /// Throws a stone straight at a spot on the wall, from close by.
+    fn hit(world: &mut World, x: f32, y: f32) {
+        let mut stone = Stone::lob(Vec3::new(x, y, 8.0), Vec3::NEG_Z);
+        while !stone.finished() {
+            world.advance_stone(&mut stone, DT);
+        }
+        run(world, 3.0);
+    }
+
+    fn loose(world: &World) -> f32 {
+        let blocks = world.bodies.iter().filter(|b| !b.is_stone());
+        blocks.filter(|b| !b.is_laid()).map(|b| b.piece.mass).sum()
+    }
+
+    #[test]
+    fn a_wall_stands_until_it_is_hit() {
+        let mut world = wall(0.6);
+        assert_eq!(world.bodies.len(), 8 * HIGH + HIGH / 2);
+        run(&mut world, 2.0);
+        assert!(world.bodies.iter().all(Body::is_laid));
+        // The weight above ends up on the ground.
+        let ground = world.masonry.joints.iter().filter(|j| j.ids[1] == FIXED);
+        let force: f32 = ground.flat_map(|j| &j.forces).map(|f| f.x).sum();
+        let weight: f32 = world.bodies.iter().map(|b| b.piece.mass).sum();
+        assert!((force / weight - 1.0).abs() < 0.02, "{force} of {weight}");
+    }
+
+    #[test]
+    fn a_hit_cracks_only_the_block_it_lands_on_into_wedges() {
+        let mut world = wall(0.6);
+        hit(&mut world, 0.2, 7.0);
+        let broken: Vec<&Body> = world.bodies.iter().filter(|b| b.version > 0).collect();
+        assert!((2..=4).contains(&broken.len()), "{} bits", broken.len());
+        assert!(broken.iter().all(|b| b.tower == broken[0].tower));
+        let volume: f32 = broken.iter().map(|b| b.piece.mass).sum();
+        assert!((volume - 16.0).abs() < 1.0, "{volume} m3 left");
+    }
+
+    #[test]
+    fn the_weight_above_holds_a_block_in_place() {
+        // A block in the top layer flies off at once. Further down it takes longer.
+        let mut world = wall(0.6);
+        hit(&mut world, 0.2, 15.0);
+        assert!(loose(&world) > 10.0, "{}", loose(&world));
+        let mut world = wall(0.6);
+        hit(&mut world, 0.2, 3.0);
+        assert!(loose(&world) < 10.0, "{}", loose(&world));
+    }
+
+    #[test]
+    fn friction_can_be_tuned() {
+        let after = |friction| {
+            let mut world = wall(friction);
+            for _ in 0..3 {
+                hit(&mut world, 0.2, 5.0);
+            }
+            loose(&world)
+        };
+        let (slippery, rough) = (after(0.1), after(1.5));
+        assert!(slippery > rough + 5.0, "{slippery} and {rough}");
+    }
+
+    #[test]
+    fn momentum_goes_from_the_stone_into_the_wall() {
+        let mut world = wall(0.0);
+        let mut stone = Stone::lob(Vec3::new(0.2, 15.0, 4.0), Vec3::NEG_Z);
+        let before = crate::trebuchet::template().mass * crate::scoops::lob_speed();
+        while !stone.finished() {
+            world.advance_stone(&mut stone, DT);
+        }
+        let of = |b: &Body| -b.velocity.z * b.piece.mass;
+        let moving: f32 = world.bodies.iter().map(of).sum();
+        // What slides isn't a moving body yet.
+        let slides = world.masonry.slides.iter();
+        let sliding: f32 = slides
+            .map(|s| -s.dir.z * s.speed * world.laid(s.id).unwrap().piece.mass)
+            .sum();
+        let after = moving + sliding;
+        assert!((after / before - 1.0).abs() < 0.05, "{before} to {after}");
+    }
+
+    #[test]
+    fn a_wall_without_its_foot_comes_down() {
+        let mut world = wall(0.6);
+        for n in 0..9 {
+            let from = Vec3::new(n as f32 * 4.0 - 16.0, 1.0, 40.0);
+            let mut shot = world.launch(from, Vec3::NEG_Z, 3.0, 100.0);
+            while !shot.finished() {
+                world.advance_shot(&mut shot, 5.0);
+            }
+        }
+        run(&mut world, 8.0);
+        let laid = world.bodies.iter().filter(|b| b.is_laid());
+        let highest = laid.map(|b| b.position.y).fold(0.0, f32::max);
+        assert!(highest < 6.0, "still up at {highest}");
+    }
+}

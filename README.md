@@ -16,7 +16,7 @@ On a laptop or desktop, click the game to take control:
 
 - **Move the mouse** to look around, and **click** to fire at the crosshair.
 - **WASD** or the **arrow keys** fly. **R** goes straight up and **F** straight down, wherever you look.
-- **1** to **8** go straight to that scene. The number of the scene you are in starts it afresh.
+- **1** to **9** go straight to that scene. The number of the scene you are in starts it afresh.
 - **Shift** swaps weapons.
 - **Esc** lets go of the mouse.
 
@@ -27,8 +27,9 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **singularityLauncher** launches a black ball with white swirls that flies 1000 m and cuts through everything on the way.
 - **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
 - **icecreamLobber** lobs a white scoop, 2 m across, that flies in an arc and sticks to what it hits. Aimed up at 45 degrees it gets 50 m higher than you are. Scoops stick to each other too, so they pile up.
+- **trebuchet** throws a 2 m ball of solid stone along the same arc. It hands its momentum to what it hits. Made for the castle of the ninth scene.
 
-**Next**, below it, goes to the next scene. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
+**Next**, below it, goes to the next scene. Adding `?scene=9` to the address opens the ninth at once. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
 The ball cuts one cylinder, of at least its own radius, out of every tower it passes through. What the tower is made of decides the edges: concrete breaks away in rough lumps, glass in jagged teeth. Undercut a tower and it topples.
 
@@ -47,6 +48,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/frame.rs` | Whether the columns and walls left in a damaged building can still carry it. |
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
+| `src/masonry.rs` | Dry-stacked walls: cracks that end at the edge of a block, blocks that are pushed out, and whether the rest still stands. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |
 | `src/water_simple.rs`, `src/water_simple/` | Simple water: how it flows, falls and comes to rest, its jets, and how connected waters push each other up until they are level. |
@@ -58,6 +60,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
 | `src/bullets.rs` | The rounds of the autoRifle, and the holes they bore. |
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
+| `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/particles.rs` | How glass shards and dust move. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable. |
 
@@ -74,6 +77,7 @@ The game, at the top of the repository:
 | `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
 | `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |
 | `src/lobber.rs` | The icecreamLobber: firing and drawing its scoops. |
+| `src/trebuchet.rs` | The trebuchet: firing and drawing its stones. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
@@ -106,6 +110,10 @@ The sixth scene is the same as the fifth, and the eighth the same as the seventh
 
 The seventh scene has five small concrete tanks of water on small blocks. Everything in it is about ten times smaller than the skyscrapers, so the grids are finer: 0.25 m for what can be carved and 0.5 m for the water. The water pushes on whatever it touches, and moving things push on the water, so a full tank is heavier, a tank that tips over spills, and a flood shoves loose pieces along. Carve out most of a block on one side and its tank tilts. Its sizes are at the top of `tools/make_scene7.py`.
 
+The ninth scene is a square castle wall of 40 x 40 m and 20 m high, made of 380 stone blocks of 4 x 2 x 2 m. They are dry-stacked: only weight and friction hold them. A stone from the trebuchet cracks the block that it lands on along two planes, which cross on the line of the shot at a random angle, so the block falls into up to four wedges. The cracks end at its edges. The stone's momentum goes to whatever is right behind the hit. That slides through the wall until friction, under the weight of everything above, has used up its energy, or until it falls out. So blocks near the top fly off at once, and those near the bottom take several hits. Hitting a bit of a cracked block again cracks only that bit.
+
+After each change, the forces between the blocks nearby are worked out from scratch: they can push on each other but never pull, and friction limits how much they hold sideways. Whatever those forces can't hold up comes loose, which may leave the next ones without support. Blocks that nothing has disturbed cost no time. The sizes and the friction are at the top of `tools/make_scene9.py`.
+
 There are two kinds of water, and each scene has one of them. The fourth has `water-simple`, which follows a few rules and is cheap enough for skyscrapers. The others have `water-complex`, which is a simulation.
 
 **Simple water** is made of cells of 1 m, each more or less full. Only cells that can change are worked on, 30 times a second: water falls if there is room below, or else spreads into emptier cells beside it. Only pressure pushes it up: a few times a second, moving water is followed to all the full cells it is connected to, and where that has several surfaces, water goes from the higher ones to the lower ones, as fast as the narrowest part on the way lets it through. The surface is drawn as a smooth mesh around the cells. Water that bursts out of a hole under pressure leaves the grid as drops with a speed of their own, so it makes a jet, longer the deeper the hole is. Where drops land, their water goes back into the grid. Cells with nowhere to go sleep until the water next to them moves or something near them breaks, so a full tank costs nothing. Deeper water pours out faster. When there is too much moving water to handle, it slows down instead of the game. Falling tanks hold their water, and spill it over the rim when they tilt. Other moving pieces don't push it, and its weight doesn't count. Thin puddles dry up, and floods drain away about 45 m past the buildings.
@@ -132,6 +140,8 @@ trunk serve
 `cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Add `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
 
 `cargo run --release -p sdfengine-core --example collapse` brings down the skyscraper of the third scene without drawing it, and times the physics. Run it before and after a change to the physics to see whether collapses still run smoothly and the rubble still comes to rest.
+
+`cargo run --release -p sdfengine-core --example siege` does the same for the castle: it throws stones at it, and tells how many hits it takes to break through at each height. Add `-- 0.3` to try another friction.
 
 ### On Linux
 

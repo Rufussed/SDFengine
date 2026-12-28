@@ -61,6 +61,8 @@
     addEventListener("TrunkApplicationStarted", () => {
       if (note.dataset.error) return;
       rust = window.wasmBindings;
+      // An address that ends in ?scene=9 opens the ninth scene.
+      rust.go_to_scene(Number(new URLSearchParams(location.search).get("scene")) || 0);
       document.getElementById("pad").hidden = false;
       document.getElementById("actions").hidden = false;
       if (!note.dataset.error) note.textContent = help;

@@ -96,6 +96,8 @@ pub struct Block {
     /// What it can carry and how it breaks, if that isn't up to its substance.
     pub strength: Option<f32>,
     pub crumble: Option<f32>,
+    /// How much it resists sliding, if it is laid on others and not fused to them. See `masonry.rs`.
+    pub friction: Option<f32>,
 }
 
 /// Two bodies that hold on to each other.
@@ -140,6 +142,7 @@ impl World {
             cell: carvable.cell,
             strength: carvable.strength,
             crumble: carvable.crumble,
+            friction: carvable.friction,
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
@@ -169,7 +172,8 @@ impl World {
             for b in a + 1..self.bodies.len() {
                 let apart = (bounds[a].0 - 0.1).cmpgt(bounds[b].1).any()
                     || (bounds[b].0 - 0.1).cmpgt(bounds[a].1).any();
-                if !apart {
+                let laid = self.bodies[a].is_laid() || self.bodies[b].is_laid();
+                if !apart && !laid {
                     let weld = weld(&self.bodies[a], &self.bodies[b]);
                     self.welds.extend(weld);
                 }
@@ -198,6 +202,7 @@ impl World {
         // Nothing is damaged yet. Looking at everything once now saves time at the first shot.
         self.unchecked.clear();
         self.measure_blocks();
+        self.lay_blocks();
     }
 
     /// `fillings` are the other blocks that take up some of its space, and `cuts` stay empty.
@@ -272,11 +277,28 @@ impl World {
                             continue;
                         }
                     }
+                    if !cut && block.friction.is_some() {
+                        // The blocks of a wall share their memory as well, until they crack.
+                        let same = self.bodies.iter().find(|b| {
+                            b.friction.is_some()
+                                && b.piece.dims == piece.dims
+                                && b.piece.cell == piece.cell
+                                && b.piece.is_whole()
+                        });
+                        if let Some(same) = same {
+                            piece.grid = same.piece.grid.clone();
+                        }
+                    }
                     let i = self.place(piece, position, shape.rotation, false);
                     self.bodies[i].tower = tower;
                     self.bodies[i].strength = block.strength;
                     self.bodies[i].crumble = block.crumble;
                     self.bodies[i].has_opening = has_opening;
+                    if block.friction.is_some() {
+                        self.bodies[i].friction = block.friction;
+                        self.bodies[i].anchored = true;
+                        self.bodies[i].asleep = true;
+                    }
                 }
             }
         }

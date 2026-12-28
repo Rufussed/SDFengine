@@ -1,5 +1,5 @@
-//! Which weapon a tap fires. The weapons themselves are in `shots.rs`, `rifle.rs`
-//! and `lobber.rs`.
+//! Which weapon a tap fires. The weapons themselves are in `shots.rs`, `rifle.rs`,
+//! `lobber.rs` and `trebuchet.rs`.
 
 use crate::controls;
 use bevy::prelude::*;
@@ -18,6 +18,7 @@ pub enum Weapon {
     SingularityLauncher,
     AutoRifle,
     IcecreamLobber,
+    Trebuchet,
 }
 
 impl Weapon {
@@ -27,6 +28,7 @@ impl Weapon {
             Self::SingularityLauncher => "singularityLauncher",
             Self::AutoRifle => "autoRifle",
             Self::IcecreamLobber => "icecreamLobber",
+            Self::Trebuchet => "trebuchet",
         }
     }
 
@@ -34,7 +36,8 @@ impl Weapon {
         match self {
             Self::SingularityLauncher => Self::AutoRifle,
             Self::AutoRifle => Self::IcecreamLobber,
-            Self::IcecreamLobber => Self::SingularityLauncher,
+            Self::IcecreamLobber => Self::Trebuchet,
+            Self::Trebuchet => Self::SingularityLauncher,
         }
     }
 }

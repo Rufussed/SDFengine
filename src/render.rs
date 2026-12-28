@@ -90,7 +90,7 @@ pub struct PieceMaterial {
 
 impl PieceMaterial {
     /// `tube` is for round towers, and zero for others: the outer radius, the radius of the space
-    /// inside, and the height at which that space starts.
+    /// inside, and the height at which that space starts. For stone blocks, it is the size they were cut to.
     pub fn new(
         piece: &Piece,
         grid: Handle<Image>,

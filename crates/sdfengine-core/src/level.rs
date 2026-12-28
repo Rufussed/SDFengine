@@ -71,6 +71,10 @@ pub struct Carvable {
     /// What it can carry and how it breaks, if that isn't up to its substance. See `Properties`.
     pub strength: Option<f32>,
     pub crumble: Option<f32>,
+    /// How much it resists sliding, if it is a block of a dry-stacked wall.
+    pub friction: Option<f32>,
+    /// Whether it looks like cut stone. That is concrete as well, in all other ways.
+    pub stone: bool,
 }
 
 /// A box, or the upright cylinder that fits in it.
@@ -100,8 +104,10 @@ pub struct Surface {
     pub metallic: f32,
     pub roughness: f32,
     pub double_sided: bool,
-    /// Whether the material's name has "concrete" in it.
+    /// Whether the material's name has "concrete" or "stone" in it.
     pub concrete: bool,
+    /// Whether it has "stone" in it.
+    pub stone: bool,
 }
 
 /// The triangles of one mesh that share a material. Every three corners make a triangle.
@@ -248,6 +254,8 @@ impl Level {
                         cell,
                         strength: properties.strength,
                         crumble: properties.crumble,
+                        friction: properties.friction,
+                        stone: surface.stone,
                         shape: *shape,
                         visible,
                         color: surface.color,
@@ -334,6 +342,10 @@ fn read_parts(mesh: &gltf::Mesh, blob: &[u8]) -> Vec<Part> {
                 .and_then(|normals| pick(&normals.map(Vec3::from).collect::<Vec<_>>()))
                 .unwrap_or_else(|| flat_normals(&positions));
             let material = primitive.material();
+            let named = |word| {
+                let name = material.name();
+                name.is_some_and(|name| name.to_lowercase().contains(word))
+            };
             let look = material.pbr_metallic_roughness();
             let [r, g, b, _] = look.base_color_factor();
             (!positions.is_empty()).then(|| Part {
@@ -344,9 +356,8 @@ fn read_parts(mesh: &gltf::Mesh, blob: &[u8]) -> Vec<Part> {
                     metallic: look.metallic_factor(),
                     roughness: look.roughness_factor(),
                     double_sided: material.double_sided(),
-                    concrete: material
-                        .name()
-                        .is_some_and(|name| name.to_lowercase().contains("concrete")),
+                    concrete: named("concrete") || named("stone"),
+                    stone: named("stone"),
                 },
             })
         })
@@ -479,6 +490,7 @@ mod tests {
                 roughness: 0.5,
                 double_sided: false,
                 concrete: false,
+                stone: false,
             },
         }
     }

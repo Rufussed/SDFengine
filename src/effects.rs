@@ -111,7 +111,7 @@ fn update_cloud(
         };
         // Nothing flies off an invisible tower.
         let Some(glass) = glass else { continue };
-        let concrete = glass.alpha() == 0.0;
+        let concrete = glass.alpha() < 0.1;
         particles.burst(&effect, (!concrete).then(|| glass.to_linear().to_vec3()));
     }
     // Capped so that particles don't jump after a slow frame.

@@ -6,6 +6,7 @@
 use crate::collections::HashMap;
 use crate::{
     blocks::Blocks,
+    masonry::Masonry,
     movers::{self, Mover},
     piece::{Piece, Snap, points_in_groups, points_within},
     solid::Solid,
@@ -17,6 +18,7 @@ use glam::{Mat3, Quat, Vec3};
 use std::sync::OnceLock;
 
 pub const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+/// Friction of everything that has none of its own.
 const FRICTION: f32 = 0.6;
 const ITERATIONS: usize = 16;
 /// Overlap that is left alone, so resting contacts persist from step to step.
@@ -100,6 +102,9 @@ pub struct Body {
     /// What it can carry and how it breaks, if that isn't up to its substance. See `substance.rs`.
     pub strength: Option<f32>,
     pub crumble: Option<f32>,
+    /// How much it resists sliding, if that isn't as usual. Only blocks for dry-stacked walls have
+    /// this. See `masonry.rs`.
+    pub friction: Option<f32>,
     /// The highest load that it was found to bear in its present shape. See `strain.rs`.
     pub borne: f32,
     /// What `strain.rs` needs to know about its shape, once that has asked for it.
@@ -236,6 +241,10 @@ impl Body {
     pub fn strength(&self) -> f32 {
         self.strength
             .unwrap_or_else(|| self.piece.substance.strength())
+    }
+
+    pub fn friction(&self) -> f32 {
+        self.friction.unwrap_or(FRICTION)
     }
 
     /// How it breaks, as in `substance.rs`.
@@ -399,6 +408,11 @@ pub struct Contact {
     pub depth: f32,
 }
 
+/// How much two things resist sliding along each other. Usually set by the more slippery one.
+pub fn friction_between(a: &Body, b: &Body) -> f32 {
+    a.friction().min(b.friction())
+}
+
 /// A contact with everything the solver needs precomputed, along the normal and two tangents.
 /// `a` and `b` are movers here, not bodies.
 struct Row {
@@ -410,10 +424,11 @@ struct Row {
     effective_mass: [f32; 3],
     impulse: [f32; 3],
     target_speed: f32,
+    friction: f32,
 }
 
 impl Row {
-    fn new(c: &Contact, movers: &[Mover], mover_of: &[usize], dt: f32) -> Self {
+    fn new(c: &Contact, bodies: &[Body], movers: &[Mover], mover_of: &[usize], dt: f32) -> Self {
         let (a, b) = (mover_of[c.a], c.b.map(|b| mover_of[b]));
         let arm_a = c.point - movers[a].position;
         let arm_b = b.map_or(Vec3::ZERO, |b| c.point - movers[b].position);
@@ -442,6 +457,10 @@ impl Row {
             effective_mass,
             impulse: [0.0; 3],
             target_speed,
+            friction: c.b.map_or_else(
+                || bodies[c.a].friction(),
+                |b| friction_between(&bodies[c.a], &bodies[b]),
+            ),
         }
     }
 
@@ -458,7 +477,7 @@ impl Row {
             self.impulse[k] = if k == 0 {
                 (old + (self.target_speed - speed) * self.effective_mass[0]).max(0.0)
             } else {
-                let limit = FRICTION * self.impulse[0];
+                let limit = self.friction * self.impulse[0];
                 (old - speed * self.effective_mass[k]).clamp(-limit, limit)
             };
             let push = axis * (self.impulse[k] - old);
@@ -491,6 +510,8 @@ pub struct World {
     pub check_pause: f32,
     /// What that found to be too weak, to break in the next step.
     pub(crate) planned: Vec<Break>,
+    /// The walls of blocks.
+    pub(crate) masonry: Masonry,
     /// Grid nodes that recent cracks had to go through. More cracks have to wait until they are
     /// paid off, so that a phone isn't asked to break a whole building at once.
     pub crack_cost: f32,
@@ -511,6 +532,7 @@ impl Default for World {
             unchecked: Vec::new(),
             check_pause: 0.0,
             planned: Vec::new(),
+            masonry: Masonry::default(),
             crack_cost: 0.0,
             next_id: 0,
         }
@@ -549,6 +571,7 @@ impl World {
             anchored: false,
             strength: None,
             crumble: None,
+            friction: None,
             borne: 0.0,
             blocks: OnceLock::new(),
             has_opening: false,
@@ -730,6 +753,10 @@ impl World {
         if chunks.len() != 1 {
             self.changed.push((lo, hi));
         }
+        let is_laid = old.is_laid();
+        if is_laid {
+            self.masonry.note_change(old.id, old.position);
+        }
 
         chunks.sort_by(|a, b| b.0.mass.total_cmp(&a.0.mass));
         let mut placed = Vec::with_capacity(chunks.len());
@@ -751,6 +778,7 @@ impl World {
                 anchored: old.anchored,
                 strength: old.strength,
                 crumble: old.crumble,
+                friction: old.friction,
                 borne: 0.0,
                 blocks: OnceLock::new(),
                 has_opening: old.has_opening,
@@ -777,6 +805,9 @@ impl World {
                 let id = self.add(body);
                 if old.part.is_none() {
                     self.bodies.last_mut().unwrap().cluster = id;
+                }
+                if is_laid {
+                    self.masonry.note_change(id, old.position);
                 }
                 ids.push(id);
                 placed.push((id, com));
@@ -868,6 +899,7 @@ impl World {
         if self.needs_regrouping() {
             self.regroup();
         }
+        self.step_masonry(dt);
         for body in self.bodies.iter_mut().filter(|b| !b.asleep) {
             body.velocity += GRAVITY * dt;
             body.crack_pause = (body.crack_pause - dt).max(0.0);
@@ -890,6 +922,10 @@ impl World {
 
         // What gets crushed doesn't push back, so this comes before the contacts are resolved.
         let mut hard = hard;
+        if self.batter(&contacts[..hard]) {
+            contacts = self.find_contacts();
+            hard = self.sort_contacts(&mut contacts);
+        }
         if self.squash(&contacts[hard..])
             || self.shock(&contacts[..hard])
             || self.crush(&contacts[..hard])
@@ -1014,7 +1050,7 @@ impl World {
         }
     }
 
-    fn wake_cluster(&mut self, cluster: u32) {
+    pub(crate) fn wake_cluster(&mut self, cluster: u32) {
         for body in &mut self.bodies {
             if body.cluster == cluster && body.asleep {
                 body.wake();
@@ -1159,7 +1195,7 @@ impl World {
         let (mut movers, mover_of) = movers::gather(&self.bodies);
         let mut rows: Vec<Row> = contacts
             .iter()
-            .map(|c| Row::new(c, &movers, &mover_of, dt))
+            .map(|c| Row::new(c, &self.bodies, &movers, &mover_of, dt))
             .collect();
         let before: Vec<(Vec3, Vec3)> = movers.iter().map(|m| (m.velocity, m.spin)).collect();
         for _ in 0..ITERATIONS {
