@@ -8,7 +8,11 @@ use crate::{
     water_view::Flood,
 };
 use bevy::{
-    asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*, render::render_resource::Face,
+    asset::RenderAssetUsages,
+    input::keyboard::{Key, KeyboardInput},
+    mesh::PrimitiveTopology,
+    prelude::*,
+    render::render_resource::Face,
 };
 use sdfengine_core::{
     flip::Flip,
@@ -98,11 +102,42 @@ fn chosen_scene(keys: &ButtonInput<KeyCode>) -> Option<usize> {
         .position(|&pair| keys.any_just_pressed(pair))
 }
 
-/// Loads the first scene when the game starts, the next one when the page asks for it, and any
-/// other when its number key is pressed. The key of the scene that is showing starts it afresh.
+/// Whether Ctrl or Cmd is held. With those, + and - zoom the web page and mean nothing to the game.
+pub fn ctrl_held(keys: &ButtonInput<KeyCode>) -> bool {
+    const CTRL: [KeyCode; 4] = [
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ];
+    // In a slow frame it can already be up again when the other key is looked at.
+    keys.any_pressed(CTRL) || keys.any_just_released(CTRL)
+}
+
+/// How many scenes a key press goes forward: 1 for +, -1 for -, and 0 for any other key. This goes by
+/// what the key types, since + and - are in different places on different keyboards.
+pub fn scene_step(press: &KeyboardInput, keys: &ButtonInput<KeyCode>) -> isize {
+    if ctrl_held(keys) || press.repeat || !press.state.is_pressed() {
+        return 0;
+    }
+    match &press.logical_key {
+        Key::Character(typed) if typed == "+" => 1,
+        Key::Character(typed) if typed == "-" => -1,
+        _ => 0,
+    }
+}
+
+/// The index in `SCENES` that is this many scenes further, going round at both ends.
+fn stepped(shown: usize, step: isize) -> usize {
+    shown.wrapping_add_signed(step.rem_euclid(SCENES.len() as isize)) % SCENES.len()
+}
+
+/// Loads the first scene when the game starts, the next one when the page asks for it or + is
+/// pressed, the one before for -, and any other when its number key is pressed. The key of the scene that is showing starts it afresh.
 fn change_scene(
     mut current: Local<Option<usize>>,
     keys: Res<ButtonInput<KeyCode>>,
+    mut presses: MessageReader<KeyboardInput>,
     old: Query<Entity, With<SceneObject>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -114,10 +149,14 @@ fn change_scene(
     mut pov: Single<&mut Pov>,
 ) {
     let chosen = chosen_scene(&keys).or_else(|| controls::take_scene(SCENES.len()));
+    let mut step: isize = presses.read().map(|press| scene_step(press, &keys)).sum();
+    if controls::take_next_scene() {
+        step += 1;
+    }
     let next = match (*current, chosen) {
         (None, chosen) => chosen.unwrap_or(0),
         (Some(_), Some(chosen)) => chosen,
-        (Some(shown), None) if controls::take_next_scene() => (shown + 1) % SCENES.len(),
+        (Some(shown), None) if step != 0 => stepped(shown, step),
         (Some(_), None) => return,
     };
     *current = Some(next);
@@ -291,6 +330,57 @@ fn visual_material(visual: &Visual) -> StandardMaterial {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::input::ButtonState;
+
+    fn press(key_code: KeyCode, typed: &str) -> KeyboardInput {
+        KeyboardInput {
+            key_code,
+            logical_key: Key::Character(typed.into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        }
+    }
+
+    #[test]
+    fn plus_and_minus_step_on_any_keyboard() {
+        let mut keys = ButtonInput::default();
+        // German, American and the number pad.
+        for key in [KeyCode::BracketRight, KeyCode::Equal, KeyCode::NumpadAdd] {
+            assert_eq!(scene_step(&press(key, "+"), &keys), 1);
+        }
+        for key in [KeyCode::Slash, KeyCode::Minus, KeyCode::NumpadSubtract] {
+            assert_eq!(scene_step(&press(key, "-"), &keys), -1);
+        }
+        assert_eq!(scene_step(&press(KeyCode::Equal, "="), &keys), 0);
+        let plus = press(KeyCode::NumpadAdd, "+");
+        let held = KeyboardInput {
+            repeat: true,
+            ..plus.clone()
+        };
+        assert_eq!(scene_step(&held, &keys), 0);
+        let released = KeyboardInput {
+            state: ButtonState::Released,
+            ..plus.clone()
+        };
+        assert_eq!(scene_step(&released, &keys), 0);
+        keys.press(KeyCode::ControlLeft);
+        assert_eq!(scene_step(&plus, &keys), 0);
+        keys.release(KeyCode::ControlLeft);
+        assert_eq!(scene_step(&plus, &keys), 0);
+        keys.clear();
+        assert_eq!(scene_step(&plus, &keys), 1);
+    }
+
+    #[test]
+    fn steps_go_round_at_both_ends() {
+        let last = SCENES.len() - 1;
+        assert_eq!(stepped(0, 1), 1);
+        assert_eq!(stepped(1, -1), 0);
+        assert_eq!(stepped(0, -1), last);
+        assert_eq!(stepped(last, 1), 0);
+    }
 
     #[test]
     fn number_keys_choose_scenes() {
