@@ -6,6 +6,7 @@
 use crate::collections::HashMap;
 use crate::{
     blocks::Blocks,
+    hinges::{Hinge, HingeRow},
     masonry::Masonry,
     movers::{self, Mover},
     piece::{Piece, Snap, points_in_groups, points_within},
@@ -237,9 +238,9 @@ impl Body {
             .first_material(origin, dir, enter, exit.min(reach))
     }
 
-    /// Whether it is made of concrete, and not of glass.
+    /// Whether it is made of concrete or something else that can carry a building, and not of glass.
     pub fn is_concrete(&self) -> bool {
-        self.piece.substance == Substance::Concrete
+        matches!(self.piece.substance, Substance::Concrete | Substance::Wood)
     }
 
     /// Its shape as `strain.rs` sees it.
@@ -530,6 +531,8 @@ pub struct World {
     pub check_pause: f32,
     /// What that found to be too weak, to break in the next step.
     pub(crate) planned: Vec<Break>,
+    /// What doors hang on. See `hinges.rs`.
+    pub(crate) hinges: Vec<Hinge>,
     /// The walls of blocks.
     pub(crate) masonry: Masonry,
     /// Grid nodes that recent cracks had to go through. More cracks have to wait until they are
@@ -552,6 +555,7 @@ impl Default for World {
             unchecked: Vec::new(),
             check_pause: 0.0,
             planned: Vec::new(),
+            hinges: Vec::new(),
             masonry: Masonry::default(),
             crack_cost: 0.0,
             next_id: 0,
@@ -855,6 +859,7 @@ impl World {
                 placed.push((id, com));
             }
         }
+        self.pass_on_hinges(old.id, &placed);
         if old.part.is_some() || self.welds.iter().any(|w| w.ids.contains(&old.id)) {
             let cut_from = (old.part == Some(Part::Cladding) && old.anchored && placed.len() > 1)
                 .then(|| self.away_from_building(&old, Vec3::ZERO))
@@ -947,6 +952,7 @@ impl World {
             self.regroup();
         }
         self.step_masonry(dt);
+        self.tend_hinges();
         for body in &mut self.bodies {
             // For those that stand still as well, or they could only be broken once.
             body.crack_pause = (body.crack_pause - dt).max(0.0);
@@ -1188,7 +1194,11 @@ impl World {
             for (b, other) in self.bodies.iter().enumerate().skip(a + 1) {
                 let apart =
                     bounds[a].0.cmpgt(bounds[b].1).any() || bounds[b].0.cmpgt(bounds[a].1).any();
-                if apart || body.cluster == other.cluster || (body.asleep && other.asleep) {
+                if apart
+                    || body.cluster == other.cluster
+                    || (body.asleep && other.asleep)
+                    || self.are_hinged(body.id, other.id)
+                {
                     continue;
                 }
                 if body.is_stone() {
@@ -1363,12 +1373,17 @@ impl World {
             .iter()
             .map(|c| Row::new(c, &self.bodies, &movers, &mover_of, dt))
             .collect();
+        let mut hinge_rows: Vec<HingeRow> = self.hinge_rows(&movers, &mover_of, dt);
         let before: Vec<(Vec3, Vec3)> = movers.iter().map(|m| (m.velocity, m.spin)).collect();
         for _ in 0..ITERATIONS {
             for row in &mut rows {
                 row.solve(&mut movers);
             }
+            for row in &mut hinge_rows {
+                row.solve(&mut movers);
+            }
         }
+        self.tear_hinges(&hinge_rows, dt);
         // Whatever can't bear the pushes breaks. Under a blow, the parts keep their speed instead of being
         // stopped together.
         let impulse = |row: &Row| (0..3).map(|k| row.axes[k] * row.impulse[k]).sum();

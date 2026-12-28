@@ -29,6 +29,8 @@ const FLAT: f32 = 0.15;
 const SPACING: f32 = 0.25;
 /// What is set into a hole touches its sides from this distance, in metres.
 const NOTCH: f32 = 0.08;
+/// Points of a joint belong to the same side if the ways out there are this alike, as a cosine.
+const SAME_SIDE: f32 = 0.9;
 /// A direction is blocked if a neighbour lies that way, to at least this cosine.
 const FACING: f32 = 0.5;
 
@@ -767,43 +769,73 @@ fn joints_between(a: &Body, b: &Body) -> Vec<Joint> {
     Vec::new()
 }
 
-/// Joins something that is set into a block, such as a window, to the sides of the hole for it. There is
-/// one joint for each way that those face.
+/// Joins things with sides that touch in other ways than along those of their boxes: something that is set
+/// into a block, such as a window, or the wedge-shaped blocks of a round tower. There is one joint for each
+/// way that those sides face.
 fn notch_joints(a: &Body, b: &Body) -> Vec<Joint> {
-    // Along each axis of the first body, one way and the other.
-    let mut sides: [Vec<Vec3>; 6] = Default::default();
+    // The points of the shells keep to the corners, which are cut off on many blocks. So those of meshes
+    // are looked at more closely.
+    let is_mesh = a.piece.skin.is_some() || b.piece.skin.is_some();
+    if is_mesh {
+        let share = |body: &Body| 0.5 * body.piece.cell.powi(2);
+        return sides_that_touch(a, b, share, |piece| piece.surface_points().collect());
+    }
+    // As in `crack_joint`.
+    let share = |_: &Body| 0.5 * a.piece.shell_spacing().powi(2);
+    sides_that_touch(a, b, share, |piece| piece.shell.clone())
+}
+
+/// `share` is the part of a joint that each point on the side of a body stands for, in square metres. Both
+/// sides have some, so it is half of the space between them.
+fn sides_that_touch(
+    a: &Body,
+    b: &Body,
+    share: impl Fn(&Body) -> f32,
+    points_of: impl Fn(&Piece) -> Vec<Vec3>,
+) -> Vec<Joint> {
+    // Sides that face about the same way, by the sum of the ways out of the second body.
+    let mut sides: Vec<(Vec3, Vec<Vec3>, f32)> = Vec::new();
     for (one, other, sign) in [(a, b, 1.0), (b, a, -1.0)] {
-        for &p in &one.piece.shell {
+        let (middle, half) = (other.piece.box_centre(), other.piece.size() * 0.5 + NOTCH);
+        for p in points_of(&one.piece) {
             let p = one.to_world(p);
             let at = other.to_local(p);
+            if (at - middle).abs().cmpgt(half).any() {
+                continue;
+            }
             if other.piece.distance(at).abs() < NOTCH {
                 let rise = |axis: Vec3| {
                     let step = axis * NOTCH;
                     other.piece.distance(at + step) - other.piece.distance(at - step)
                 };
-                let out = Vec3::new(rise(Vec3::X), rise(Vec3::Y), rise(Vec3::Z));
-                let out = out.normalize_or_zero();
-                let out = a.rotation.inverse() * (other.rotation * out) * sign;
-                let axis = out.abs().max_position();
+                let rise = Vec3::new(rise(Vec3::X), rise(Vec3::Y), rise(Vec3::Z));
                 // Not at an edge, where the way out could be anything.
-                if out[axis].abs() > 0.9 {
-                    sides[axis * 2 + (out[axis] < 0.0) as usize].push(p);
+                if rise.length() < 1.4 * NOTCH {
+                    continue;
+                }
+                let out = other.rotation * rise.normalize() * sign;
+                let alike = |(sum, ..): &&mut (Vec3, Vec<Vec3>, f32)| {
+                    sum.normalize_or_zero().dot(out) > SAME_SIDE
+                };
+                match sides.iter_mut().find(alike) {
+                    Some((sum, points, area)) => {
+                        *sum += out;
+                        *area += share(one);
+                        points.push(p);
+                    }
+                    None => sides.push((out, vec![p], share(one))),
                 }
             }
         }
     }
-    let joint = |(side, points): (usize, &Vec<Vec3>)| {
+    let joint = |(sum, points, area): &(Vec3, Vec<Vec3>, f32)| {
         if points.len() < 3 {
             return None;
         }
-        let mut normal = Vec3::ZERO;
-        normal[side / 2] = 1.0 - 2.0 * (side % 2) as f32;
-        // As in `crack_joint`.
-        let area = points.len() as f32 * 0.5 * a.piece.shell_spacing().powi(2);
         let (ids, friction) = ([a.id, b.id], friction_between(a, b));
-        Some(Joint::new(ids, a.rotation * normal, points, area, friction))
+        Some(Joint::new(ids, sum.normalize(), points, *area, friction))
     };
-    sides.iter().enumerate().filter_map(joint).collect()
+    sides.iter().filter_map(joint).collect()
 }
 
 /// Joins two blocks where their flat sides touch.
@@ -889,8 +921,10 @@ mod tests {
         bonds::Bonds,
         level::{BoxShape, Cut},
         structure::Block,
+        substance::Substance,
         trebuchet::Stone,
     };
+    use std::sync::Arc;
 
     const DT: f32 = 1.0 / 60.0;
     const SIZE: Vec3 = Vec3::new(4.0, 2.0, 2.0);
@@ -907,7 +941,8 @@ mod tests {
             },
             mesh: None,
             keep_skin: false,
-            concrete: true,
+            substance: Substance::Concrete,
+            hinge: None,
             cell: 0.2,
             strength: None,
             crumble: None,
@@ -936,7 +971,7 @@ mod tests {
         let mut window = blocks(0.0).swap_remove(0);
         window.shape.centre = centre;
         window.shape.size = size;
-        window.concrete = false;
+        window.substance = Substance::Glass;
         window.friction = None;
         window.inset = true;
         window
@@ -1076,6 +1111,39 @@ mod tests {
             .sum();
         let after = moving + sliding;
         assert!((after / before - 1.0).abs() < 0.05, "{before} to {after}");
+    }
+
+    /// Round towers of wedge-shaped blocks, floors on ledges, doorways, a pointed arch, and doors.
+    #[test]
+    fn the_castle_of_the_ninth_scene_stands_and_its_doors_open() {
+        let bytes = include_bytes!("../../../assets/scenes/scene9.glb");
+        let mut level = crate::level::Level::from_glb(bytes).unwrap();
+        assert!(level.problems.is_empty(), "{:?}", level.problems);
+        let mut world = World::from_level(&mut level);
+        // Copies of a block share its grid, whichever way they are turned.
+        let grids = world.bodies.iter().map(|b| Arc::as_ptr(&b.piece.grid));
+        let grids: std::collections::HashSet<_> = grids.collect();
+        assert!(grids.len() * 5 < world.bodies.len(), "{}", grids.len());
+        run(&mut world, 2.0);
+        let is_door = |b: &&Body| b.piece.substance == Substance::Wood;
+        assert!(world.bodies.iter().all(|b| b.is_laid() != is_door(&b)));
+        let doors: Vec<u32> = world.bodies.iter().filter(is_door).map(|b| b.id).collect();
+        assert_eq!(doors.len(), 2);
+        // The blocks of a tower wedge each other in.
+        let turned = |j: &&Joint| {
+            let side = j.normal.abs();
+            j.normal.y.abs() < 0.1 && side.max_element() < 0.95
+        };
+        let count = world.masonry.joints.iter().filter(turned).count();
+        assert!(count > 200, "{count}");
+        for id in doors {
+            let door = world.bodies.iter().find(|b| b.id == id).unwrap();
+            let (at, impulse) = (door.position, Vec3::NEG_Z * 4.0 * door.piece.mass);
+            world.nudge(id, at, impulse, DT);
+        }
+        run(&mut world, 2.0);
+        let turned = |b: &Body| (b.rotation * Vec3::Z).z < 0.7;
+        assert!(world.bodies.iter().filter(is_door).all(turned));
     }
 
     #[test]

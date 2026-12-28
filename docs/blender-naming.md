@@ -44,7 +44,17 @@ Sink a carvable object more than half a metre into the ground, and it is planted
 
 ## Dry-stacked walls
 
-Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `assets/blender/scene7.blend` is a castle built this way, from instances of one block.
+Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. The blocks don't have to be boxes: wedge-shaped ones make round towers. The [SDFify addon](../tools/sdfify/README.md#castles) builds a whole castle. `assets/blender/scene7.blend` is a castle built this way, from instances of one block.
+
+## Doors
+
+Give a carvable object the custom property `hinge`, and it is a door. The value is the side it hangs by, `left` or `right`, as Blender's front view shows it if the object isn't turned.
+
+- **It hangs on what is next to that side**, up to half a metre away: another carvable object, or an indestructible one. If there is nothing, it is an ordinary object and falls.
+- **It opens towards its own back** (+Y), up to 110 degrees, and never towards the front. Leave room there.
+- **Keep it off the ground** and off other things, by about 0.1 m, or it rubs.
+- **It isn't joined to anything else**, whatever it touches. In an opening made with `sub`, make it an `inset`, or it is cut away as well.
+- **If it breaks**, the bits on the side of the hinge still hang. A hard blow tears it off.
 
 ## Holes and windows
 
@@ -103,6 +113,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
+| `hinge` | carvable objects | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
 | `inside_material` | carvable objects | String | The name of the material [on the inside](#the-inside), such as `concrete`. |
 | `inside_color` | carvable objects | Float Array, 3 long, or a colour | Its Base Color. Grey if left out. |
 | `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top`, `bond_bottom` | carvable objects | Boolean | Whether that side is joined to what it touches. On if left out. See [Buildings](#buildings). No effect on blocks with `friction`. |
@@ -162,9 +173,9 @@ Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp ed
 
 ## Colours
 
-The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is glass, tinted with the Base Color: see-through where it is thin, a mirror where it is many metres thick, and the same inside. If the name of its material has `concrete` in it, it is concrete of that colour instead. With `stone` in it, it is cut stone, with a dark gap around each block.
+The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is glass, tinted with the Base Color: see-through where it is thin, a mirror where it is many metres thick, and the same inside. If the name of its material has `concrete` in it, it is concrete of that colour instead. With `stone` in it, it is cut stone, with a dark gap around each block. With `wood` in it, it is upright planks with iron bands, a third as heavy as stone.
 
-A `mesh-sdf` has the plain Base Color instead, and is as strong as concrete. If the name of its material has `concrete`, `stone` or `glass` in it, it looks like that, and glass breaks like glass too.
+A `mesh-sdf` has the plain Base Color instead, and is as strong as concrete. If the name of its material has `concrete`, `stone`, `wood` or `glass` in it, it looks like that, and glass breaks like glass too.
 
 ### The inside
 

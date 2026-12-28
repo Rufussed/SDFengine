@@ -70,6 +70,11 @@ const GROUND: vec3<f32> = vec3<f32>(0.170, 0.212, 0.128);
 // Concrete is cast in panels of this size, in metres, with four small holes in each.
 const CAST: vec2<f32> = vec2<f32>(5.0, 2.5);
 const JOINT_WIDTH: f32 = 0.05;
+// Wooden planks are this wide, in metres. The iron bands across start at the first height, and there is one
+// every so many metres after that.
+const PLANK: f32 = 0.3;
+const BANDS: vec2<f32> = vec2<f32>(0.9, 2.2);
+const BAND_WIDTH: f32 = 0.18;
 const FRAME_COLOR: vec3<f32> = vec3<f32>(0.035, 0.037, 0.042);
 
 struct Hit {
@@ -345,6 +350,16 @@ fn on_skin(pattern: vec3<f32>) -> bool {
     return old > -0.12 * piece.cell;
 }
 
+// How deep a point was below the edges of the original outside. Zero if there is no skin.
+@if(!PREPASS_PIPELINE)
+fn in_skin(pattern: vec3<f32>) -> f32 {
+    if piece.skin_dims.x == 0.0 {
+        return 0.0;
+    }
+    let node = (pattern - piece.skin_corner) / piece.cell;
+    return -textureSampleLevel(skin, grid_sampler, (node + 0.5) / piece.skin_dims, 0.0).r;
+}
+
 // Whether a carved point of a sheet of glass is as good as on a side of its box, facing out. Glass that is
 // squeezed out of a wall loses a centimetre from a whole side, which would look broken all over.
 @if(!PREPASS_PIPELINE)
@@ -399,8 +414,9 @@ fn stone(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, 
         // Its colour was chosen for it.
         return color * (0.7 + 0.6 * grain);
     }
-    if piece.tube.x == 0.0 && !(broken && piece.skin_dims.x > 0.0) {
-        // A trebuchet stone, or a mesh, which are rough all over.
+    let is_mesh = piece.skin_dims.x > 0.0;
+    if piece.tube.x == 0.0 && !is_mesh {
+        // A trebuchet stone, which is rough all over.
         return color * (0.6 + 0.8 * grain);
     }
     if broken {
@@ -408,6 +424,10 @@ fn stone(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, 
         return mix(color, vec3(0.62, 0.59, 0.54), 0.45) * (0.7 + 0.6 * grain);
     }
     let shade = (0.68 + 0.4 * patches) * (0.8 + 0.4 * grain);
+    if is_mesh {
+        // Its edges have a shape of their own.
+        return color * shade;
+    }
     // Dark gaps between the blocks, a little uneven.
     let to_sides = min(pattern, piece.tube - pattern);
     let to_edges = to_sides + select(vec3(0.0), vec3(100.0), abs(normal) > vec3(0.5));
@@ -415,6 +435,27 @@ fn stone(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, 
     let gap = 0.05 + 0.05 * noise(p * 3.0);
     let worn = mix(0.3, 1.0, smoothstep(gap - blur * 0.5, gap + 0.08 + blur * 0.5, to_edge));
     return color * shade * worn;
+}
+
+// Upright planks with dark gaps between them and iron bands across, or splinters where they broke. An alpha
+// of 0.15 stands for it.
+@if(!PREPASS_PIPELINE)
+fn wood(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
+    let near = clamp(1.0 - blur * 2.5, 0.0, 1.0);
+    // The grain runs up the planks.
+    let grain = noise(pattern * vec3(9.0, 0.6, 9.0)) * 0.6 + noise(pattern * vec3(31.0, 1.7, 31.0)) * 0.4 * near;
+    if broken {
+        return mix(color, vec3(0.55, 0.38, 0.20), 0.5) * (0.55 + 0.8 * grain);
+    }
+    let at = on_face(pattern, normal);
+    if abs(normal.y) < 0.5 {
+        let band = line_coverage((at.y - BANDS.x) / BANDS.y, BAND_WIDTH / BANDS.y, blur / BANDS.y);
+        let gap = line_coverage(at.x / PLANK, 0.025 / PLANK, blur / PLANK);
+        let shade = 0.75 + 0.35 * hash(vec3(floor(at.x / PLANK), 3.0, 7.0));
+        let plank = color * shade * (0.6 + 0.8 * grain) * (1.0 - 0.8 * gap);
+        return mix(plank, vec3(0.03, 0.031, 0.034) * (0.7 + 0.6 * grain), band);
+    }
+    return color * (0.6 + 0.8 * grain);
 }
 
 @if(!PREPASS_PIPELINE)
@@ -465,9 +506,11 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             surface = stone(look.rgb, pattern, normal, fresh, blur);
             // Cracks show as dark lines, also where they haven't opened yet.
             let to_crack = -distance_at(p);
-            if !hit.carved && piece.tube.x > 0.0 {
+            if !hit.carved && (piece.tube.x > 0.0 || in_skin(pattern) > to_crack + 0.02) {
                 surface *= mix(0.2, 1.0, smoothstep(0.015, 0.06 + blur * 0.5, to_crack));
             }
+        } else if look.a > 0.1 && look.a < 0.2 {
+            surface = wood(look.rgb, pattern, normal, fresh, blur);
         } else if look.a < 0.1 {
             surface = concrete(look.rgb, pattern, normal, fresh, blur);
         } else if fresh && piece.skin_dims.x + piece.inside.a > 0.0 {

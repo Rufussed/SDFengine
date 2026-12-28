@@ -35,6 +35,9 @@ impl Bullet {
     }
 }
 
+/// How hard a round pushes a door, in tonnes times metres per second.
+const PUSH: f32 = 0.6;
+
 impl World {
     /// Prepares a round. As for the balls, solids that stop it are known from the start.
     pub fn launch_bullet(&self, origin: Vec3, dir: Vec3, range: f32) -> Bullet {
@@ -125,6 +128,7 @@ impl World {
                 body.version += 1;
                 body.piece.carve_cylinder(from, to, HOLE_RADIUS)
             });
+            self.nudge(id, end, dir * PUSH, 1.0 / 60.0);
         }
     }
 }

@@ -62,6 +62,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/flip/gpu.rs`, `src/flip/gpu/`, `src/flip/water.wgsl` | That simulation on the graphics chip, with wgpu. Only built with the `gpu` feature, which the game switches on. |
 | `src/water_jets.rs` | The mesh of water that flies through the air. |
 | `src/water_surface.rs` | Turning the water into a mesh. |
+| `src/hinges.rs` | Doors: what they hang on, how far they open, and when they are torn off. |
 | `src/movers.rs` | Lets joined pieces move as one. |
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
 | `src/bullets.rs` | The rounds of the autoRifle, and the holes they bore. |
@@ -121,6 +122,8 @@ Its source is `assets/blender/scene7.blend`, made with Blender 5.3. Every block 
 After each change, the forces between the blocks nearby are worked out from scratch: they can push on each other but never pull, and friction limits how much they hold sideways. Whatever those forces can't hold up comes loose, which may leave the next ones without support. Blocks that nothing has disturbed cost no time. The sizes and the friction are at the top of `tools/make_scene7.py`.
 
 The eighth scene has odd shapes made in Blender: a monkey's head, a ring, a chess pawn, a boulder and a drop of glass. Any closed mesh can be carved if its name has `mesh-sdf` in it. When the scene loads, its box is filled with distances to its surface, and from then on nothing knows that it was a mesh. Lines through the grid along all three axes tell inside from outside, and they vote, which mends small gaps. Each piece remembers its first grid as its skin. That is how the shader tells the original outside from what a cut laid open, which can have a material of its own. `tools/make_scene8.py` makes this scene with Blender's Python module. To do the same with your own models, use [SDFify](tools/sdfify/README.md), an addon for Blender.
+
+The ninth scene is a castle that SDFify generates: some 850 loose blocks with cut edges, laid without mortar, in two rows with battlements and a walkway. The round corner towers have wedge-shaped blocks, a room with a stone floor and doorways to the walkways. The gate has a pointed stone arch and two wooden doors. Shoot at one side of a door with the autoRifle and it swings open into the yard; a stone from the trebuchet smashes it. Blocks of the same shape share one grid until something breaks them, so all of it takes about as much memory as a single tower of the first scene. `tools/make_scene9.py` makes it.
 
 There are two kinds of water, and each scene has one of them. The fourth has `water-simple`, which follows a few rules and is cheap enough for skyscrapers. The others have `water-complex`, which is a simulation.
 

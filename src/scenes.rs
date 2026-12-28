@@ -30,7 +30,7 @@ enum Scene {
 
 /// The Next button goes through these in order, and then starts again. The number keys go straight
 /// to one: 1 is the first.
-const SCENES: [Scene; 8] = [
+const SCENES: [Scene; 9] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
@@ -39,6 +39,7 @@ const SCENES: [Scene; 8] = [
     Scene::Glb(include_bytes!("../assets/scenes/scene6.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene8.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene9.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -276,6 +277,7 @@ fn coded_color(color: Vec3, finish: Finish) -> Color {
         Finish::Plain => city::PLAIN_ALPHA,
         Finish::Concrete => 0.0,
         Finish::Stone => city::STONE_ALPHA,
+        Finish::Wood => city::WOOD_ALPHA,
         Finish::Glass => 1.0,
     };
     Color::linear_rgba(color.x, color.y, color.z, alpha)

@@ -4,11 +4,13 @@
 use crate::{
     bonds::Bonds,
     fluid::Fluid,
-    mesh,
+    hinges::Side,
+    mesh::{self, Copies},
     names::{Role, Shape, role},
     piece::{CELL, Piece},
     properties::Properties,
     solid::Solid,
+    substance::Substance,
 };
 use glam::{Mat3, Mat4, Quat, Vec3};
 use std::{f32::consts::FRAC_PI_4, sync::Arc};
@@ -71,6 +73,7 @@ pub enum Finish {
     Concrete,
     Stone,
     Glass,
+    Wood,
 }
 
 impl Finish {
@@ -81,6 +84,7 @@ impl Finish {
             ("stone", Self::Stone),
             ("concrete", Self::Concrete),
             ("glass", Self::Glass),
+            ("wood", Self::Wood),
         ];
         let found = known.into_iter().find(|(word, _)| name.contains(word));
         found.map_or(Self::Plain, |(_, finish)| finish)
@@ -119,12 +123,23 @@ pub struct Carvable {
     pub bonds: Bonds,
     /// Whether it is set into what it overlaps, which makes room for it.
     pub inset: bool,
+    /// The side that it hangs on, if it is a door. See `hinges.rs`.
+    pub hinge: Option<Side>,
 }
 
 impl Carvable {
     /// Whether it behaves as concrete does, or else as glass.
     pub fn is_concrete(&self) -> bool {
         self.finish != Finish::Glass
+    }
+
+    /// What it is made of, as far as the physics is concerned.
+    pub fn substance(&self) -> Substance {
+        match self.finish {
+            Finish::Glass => Substance::Glass,
+            Finish::Wood => Substance::Wood,
+            _ => Substance::Concrete,
+        }
     }
 }
 
@@ -186,14 +201,15 @@ impl Level {
             .or_else(|| document.scenes().next())
             .ok_or("the file has no scene")?;
         let mut level = Self::default();
+        let mut copies = Copies::default();
         for node in scene.nodes() {
-            level.add_node(&node, Mat4::IDENTITY, &blob);
+            level.add_node(&node, Mat4::IDENTITY, &blob, &mut copies);
         }
         Ok(level)
     }
 
     /// Adds an object and everything parented to it.
-    fn add_node(&mut self, node: &gltf::Node, parent: Mat4, blob: &[u8]) {
+    fn add_node(&mut self, node: &gltf::Node, parent: Mat4, blob: &[u8], copies: &mut Copies) {
         let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         if let Some(mesh) = node.mesh() {
             let name = node.name().unwrap_or("an object without a name");
@@ -212,7 +228,7 @@ impl Level {
                 self.report(name, &problem);
                 Properties::default()
             });
-            self.add_object(name, matrix, read_parts(&mesh, blob), properties);
+            self.add_object(name, matrix, read_parts(&mesh, blob), properties, copies);
         }
         if node.camera().is_some() && self.start.is_none() {
             // Cameras look along their own -z.
@@ -222,7 +238,7 @@ impl Level {
             self.start = Some((matrix.w_axis.truncate(), ahead));
         }
         for child in node.children() {
-            self.add_node(&child, matrix, blob);
+            self.add_node(&child, matrix, blob, copies);
         }
     }
 
@@ -284,7 +300,14 @@ impl Level {
         finest
     }
 
-    fn add_object(&mut self, name: &str, matrix: Mat4, parts: Vec<Part>, properties: Properties) {
+    fn add_object(
+        &mut self,
+        name: &str,
+        matrix: Mat4,
+        parts: Vec<Part>,
+        properties: Properties,
+        copies: &mut Copies,
+    ) {
         // Something carvable has one material on the outside, so take the one that covers most of it.
         let widest = parts.iter().max_by(|a, b| a.area().total_cmp(&b.area()));
         let Some(surface) = widest.map(|part| part.surface) else {
@@ -333,6 +356,7 @@ impl Level {
                         friction: properties.friction,
                         bonds,
                         inset,
+                        hinge: properties.hinge,
                         shape: *shape,
                         mesh: None,
                         visible,
@@ -361,7 +385,7 @@ impl Level {
             }
             Ok(Role::Subtracted(_)) => {
                 let cell = self.choose_cell(name, bounds_volume(&local, matrix), &properties);
-                match solidify(&local, matrix, cell) {
+                match solidify(&local, matrix, cell, copies) {
                     Ok(made) => {
                         if made.has_gaps {
                             self.report(name, GAPS);
@@ -379,7 +403,7 @@ impl Level {
             }
             Ok(Role::Carvable { .. }) => {
                 let cell = self.choose_cell(name, bounds_volume(&local, matrix), &properties);
-                match solidify(&local, matrix, cell) {
+                match solidify(&local, matrix, cell, copies) {
                     Ok(made) => {
                         if made.has_gaps {
                             self.report(name, GAPS);
@@ -391,6 +415,7 @@ impl Level {
                             friction: properties.friction,
                             bonds,
                             inset,
+                            hinge: properties.hinge,
                             shape: made.shape,
                             mesh: Some(made.piece),
                             visible,
@@ -511,7 +536,12 @@ fn bounds_volume(local: &[Vec3], matrix: Mat4) -> f32 {
 }
 
 /// Fills any mesh, on a grid that follows the object's own axes.
-fn solidify(local: &[Vec3], matrix: Mat4, cell: f32) -> Result<mesh::Solidified, &'static str> {
+fn solidify(
+    local: &[Vec3],
+    matrix: Mat4,
+    cell: f32,
+    copies: &mut Copies,
+) -> Result<mesh::Solidified, &'static str> {
     // A parent can skew the object. Its shape is right anyway, because the triangles are in world space.
     let axes = Mat3::from_mat4(matrix);
     let x = axes.x_axis.normalize_or(Vec3::X);
@@ -536,7 +566,7 @@ fn solidify(local: &[Vec3], matrix: Mat4, cell: f32) -> Result<mesh::Solidified,
     {
         return Err("is longer than 500 m");
     }
-    mesh::solidify(&triangles, origin, rotation, cell)
+    copies.solidify(along, origin, rotation, cell)
 }
 
 /// Moves a part to where its object stands.
@@ -653,7 +683,13 @@ mod tests {
     /// Adds one object and returns how many cuboids, solids, visuals and problems that made.
     fn counts(name: &str, matrix: Mat4, positions: Vec<Vec3>) -> [usize; 4] {
         let mut level = Level::default();
-        level.add_object(name, matrix, vec![part(positions)], Properties::default());
+        level.add_object(
+            name,
+            matrix,
+            vec![part(positions)],
+            Properties::default(),
+            &mut Copies::default(),
+        );
         [
             level.carvables.len(),
             level.solids.len(),
@@ -692,7 +728,13 @@ mod tests {
                 ..Default::default()
             };
             let box_of_it = vec![part(unit_box())];
-            level.add_object("tank-fluid", Mat4::IDENTITY, box_of_it, properties);
+            level.add_object(
+                "tank-fluid",
+                Mat4::IDENTITY,
+                box_of_it,
+                properties,
+                &mut Copies::default(),
+            );
             (level.fluid, level.problems.len())
         };
         let honey = Fluid::named("honey");
@@ -710,7 +752,13 @@ mod tests {
                 cell_size,
                 ..Default::default()
             };
-            level.add_object(name, Mat4::IDENTITY, vec![part(unit_box())], properties);
+            level.add_object(
+                name,
+                Mat4::IDENTITY,
+                vec![part(unit_box())],
+                properties,
+                &mut Copies::default(),
+            );
             (level.simple_water, level.problems.len())
         };
         assert_eq!(add("tank-water-simple", None), (true, 0));
@@ -728,6 +776,7 @@ mod tests {
                 Mat4::IDENTITY,
                 vec![part(unit_box())],
                 Properties::default(),
+                &mut Copies::default(),
             );
             assert_eq!(level.carvables[0].visible, visible, "{name}");
         }
@@ -784,7 +833,13 @@ mod tests {
         };
         let mut level = Level::default();
         let ring = crate::mesh::tests::ring(3.0, 1.0).concat();
-        level.add_object("ring-mesh-sdf", matrix, vec![part(ring)], properties);
+        level.add_object(
+            "ring-mesh-sdf",
+            matrix,
+            vec![part(ring)],
+            properties,
+            &mut Copies::default(),
+        );
         assert_eq!(level.problems, Vec::<String>::new());
         let made = &level.carvables[0];
         assert_eq!((made.inside, made.finish), (Some(inside), Finish::Plain));

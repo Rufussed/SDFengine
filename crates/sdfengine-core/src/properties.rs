@@ -4,6 +4,7 @@
 use crate::{
     bonds::{Bonds, SIDES},
     fluid::Fluid,
+    hinges::Side,
     level::{Finish, Inside},
 };
 use glam::Vec3;
@@ -31,6 +32,8 @@ pub struct Properties {
     /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
     /// slide it, as a share of what presses on it. See `masonry.rs`.
     pub friction: Option<f32>,
+    /// `hinge`: makes it a door that hangs by its `left` or `right` side. See `hinges.rs`.
+    pub hinge: Option<Side>,
     /// `inside_material` and `inside_color`: what it looks like where it is cut or broken.
     pub inside: Option<Inside>,
     /// `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top` and `bond_bottom`: whether that
@@ -67,6 +70,10 @@ impl Properties {
             let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));
             let friction = friction.ok_or("needs a friction between 0 and 5")?;
             properties.friction = Some(friction as f32);
+        }
+        if let Some(hinge) = all.get("hinge") {
+            let side = hinge.as_str().and_then(Side::named);
+            properties.hinge = Some(side.ok_or("needs a hinge that is left or right")?);
         }
         properties.inside = read_inside(&all)?;
         for (off, (key, ..)) in properties.bonds.off.iter_mut().zip(SIDES) {

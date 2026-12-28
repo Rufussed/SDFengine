@@ -47,6 +47,8 @@ pub const STONE: Color = Color::linear_rgb(0.16, 0.15, 0.14);
 #[derive(Resource, Default)]
 pub struct Simulation(pub Physics);
 
+/// The alpha that tells the shader to draw wooden planks.
+pub const WOOD_ALPHA: f32 = 0.15;
 /// Marks everything that goes away when the scene changes.
 #[derive(Component)]
 pub struct SceneObject;
@@ -55,7 +57,8 @@ pub struct SceneObject;
 #[derive(Resource, Default)]
 pub struct SceneLook {
     /// Tints of the mirror glass, one for each tower. `None` makes a tower invisible.
-    /// With an alpha of 0 it is the colour of concrete instead, and with `STONE_ALPHA` that of stone.
+    /// With an alpha of 0 it is the colour of concrete instead, and with `STONE_ALPHA` or `WOOD_ALPHA` that of
+    /// stone or wood.
     pub tints: Vec<Option<Color>>,
     /// What each tower looks like where it is cut or broken, if that isn't up to its tint. In the same
     /// way, but with `PLAIN_ALPHA` for a plain colour.
@@ -98,6 +101,8 @@ pub struct Drawn {
     whole: bool,
     /// What it is tinted with. See [`SceneLook::tints`].
     tint: Color,
+    /// The same for its inside.
+    inside: Option<Color>,
     transform: Transform,
     mesh: Handle<Mesh>,
     material: Handle<PieceMaterial>,
@@ -186,9 +191,13 @@ pub fn draw_pieces(
         });
         // Scoops and blocks of a wall that were never cut look alike, and can be drawn together if they
         // have the same colour.
-        let alike = body.is_scoop() || (whole && body.friction.is_some());
+        let untouched = whole || body.version == 0;
+        let inside = look.insides.get(body.tower as usize).copied().flatten();
+        let alike = body.is_scoop() || (untouched && body.friction.is_some());
         let twin = drawn.values().find(|drawn| {
-            alike && Arc::ptr_eq(&drawn.grid, &body.piece.grid) && drawn.tint == tint
+            alike
+                && Arc::ptr_eq(&drawn.grid, &body.piece.grid)
+                && (drawn.tint, drawn.inside) == (tint, inside)
         });
         let (mesh, material) = twin.map_or_else(
             || {
@@ -199,7 +208,7 @@ pub fn draw_pieces(
                     skin.as_ref().map(|(_, image)| image.clone()),
                     Look {
                         color: tint,
-                        inside: look.insides.get(body.tower as usize).copied().flatten(),
+                        inside,
                         tube,
                     },
                     sun_direction(),
@@ -233,6 +242,7 @@ pub fn draw_pieces(
                 version: body.version,
                 plain: filled || whole,
                 tint,
+                inside,
                 whole,
                 transform,
                 mesh,
