@@ -172,9 +172,14 @@ impl Material for PieceMaterial {
         SHADER.into()
     }
 
-    /// The shader discards pixels that look straight through a hole.
+    /// The shader discards pixels that look straight through a hole. Glass lets some light through as
+    /// well, so it is drawn after everything else, from back to front.
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Mask(0.5)
+        if self.uniform.color.w >= 0.5 {
+            AlphaMode::Premultiplied
+        } else {
+            AlphaMode::Mask(0.5)
+        }
     }
 
     fn enable_prepass() -> bool {
