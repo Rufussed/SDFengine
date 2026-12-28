@@ -87,6 +87,13 @@ impl SceneLook {
         self.tints.get(tower as usize).copied().flatten()
     }
 
+    /// The colour of the dust that a broken tower gives off: that of its inside, as far as it has one.
+    pub fn dust_color(&self, tower: u32) -> Option<Vec3> {
+        let outside = self.glass_tint(tower)?;
+        let inside = self.insides.get(tower as usize).copied().flatten();
+        Some(inside.unwrap_or(outside).to_linear().to_vec3())
+    }
+
     /// The materials of a tower from the scene's file, outside and inside.
     fn surfaces(&self, tower: u32) -> [SurfaceUniform; 2] {
         let known = self.surfaces.get(tower as usize).copied();

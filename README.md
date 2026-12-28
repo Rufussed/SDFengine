@@ -113,7 +113,7 @@ Anything else that is too thin for what it carries breaks as well, whichever way
 
 Two numbers decide how things break, and objects can have their own (see [custom properties](docs/blender-naming.md#custom-properties)). `strength` is how much they carry. `crumble` is how many pieces they leave: at 0 one clean break, at 1 up to six more cracks around it. Concrete has 0.4 and glass 0.7. Breaks less than about 2 m wide are always clean, and nothing crumbles further once there are 60 loose things.
 
-**The fade rule** clears up small debris. A loose bit that broke off something shrinks to nothing within 6 seconds if it is small enough. Its grid and its physics go with it, and whatever rests on it sinks to the ground. Things that were never broken stay, however small. What counts as small depends on the scene:
+**The fade rule** clears up small debris. A loose bit that broke off something shrinks to nothing within 6 seconds if it is small enough. Its grid and its physics go with it, and whatever rests on it sinks to the ground. While it shrinks it gives off a little dust in its own colour, which the `CRUMBS_` numbers in `crates/sdfengine-core/src/particles.rs` control. Things that were never broken stay, however small. What counts as small depends on the scene:
 
 | Scenes | Fades if it is under |
 | --- | --- |
@@ -121,7 +121,7 @@ Two numbers decide how things break, and objects can have their own (see [custom
 | Castles (7 and 9) | 8 cubic metres, which is half a block |
 | All others | 2 cubic metres, as much as 1 x 1 x 2 m |
 
-The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#small-debris), which counts for more. To try others without building anything, add them to the address of the page: `?scene=7&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=7&fade=2,4,6` debris under 2 x 2 x 4 m.
+The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#settings-of-the-whole-scene), which counts for more. To try others without building anything, add them to the address of the page: `?scene=7&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=7&fade=2,4,6` debris under 2 x 2 x 4 m.
 
 The third scene is a skyscraper of 50 x 50 x 80 m with a hollow concrete core, 3 m wide pillars at the corners, 16 floors, a roof and glass walls 0.5 m thick: about 35 pieces, each with a grid of its own. Its sizes and number of floors are at the top of `tools/make_scene3.py`. Change them there and run `python3 tools/make_scene3.py`, or just push: every publish runs the script. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. How strong each substance is stands in `crates/sdfengine-core/src/substance.rs`. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. Glass that is squeezed between a falling building and what is under it bursts out of the wall as loose panes. When a collapse is too much for a phone, it plays in slow motion.
 

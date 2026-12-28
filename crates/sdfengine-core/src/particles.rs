@@ -1,4 +1,4 @@
-//! Glass shards, dust and spray. A small simulation on the CPU, drawn as a single mesh that
+//! Glass shards, dust and spray, and the faint dust of debris that fades. A small simulation on the CPU, drawn as a single mesh that
 //! is rebuilt every frame.
 
 use crate::physics::{Effect, World};
@@ -12,9 +12,31 @@ const MAX_DUST: usize = 220;
 /// thins out less than a single one.
 const DUST_DENSITY: f32 = 0.55;
 const MAX_SPRAY: usize = 160;
+/// What fading debris gives off, see `fade.rs`. It has a limit of its own, so that a big collapse doesn't
+/// use up the dust of the next hit.
+const MAX_CRUMBS: usize = 90;
+/// Puffs that each fading piece gives off in a second, as long as there aren't too many pieces.
+const CRUMBS_PER_SECOND: f32 = 3.0;
+/// How long those last, in seconds.
+const CRUMBS_LIFE: (f32, f32) = (1.2, 2.4);
+/// How thick they look next to other dust. 0 is none.
+const CRUMBS_DENSITY: f32 = 0.9;
+/// Their colour is that of the piece, with this much of the colour of dust in it.
+const CRUMBS_PALE: f32 = 0.35;
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const DUST_COLOR: Vec3 = Vec3::new(0.50, 0.48, 0.45);
 const SPRAY_COLOR: Vec3 = Vec3::new(0.80, 0.88, 0.92);
+
+/// What a soft puff is made of.
+#[derive(Clone, Copy, PartialEq)]
+enum Puff {
+    /// Floats up from where something was hit.
+    Dust,
+    /// Falls.
+    Spray,
+    /// The same as dust, but from debris that fades.
+    Crumbs,
+}
 
 enum Kind {
     Shard {
@@ -24,13 +46,12 @@ enum Kind {
         shape: [Vec3; 3],
         landed: bool,
     },
-    Dust {
+    Puff {
+        of: Puff,
         growth: f32,
         /// Picks a different cloud pattern for each puff.
         seed: f32,
         opacity: f32,
-        /// Spray, which falls. Dust floats.
-        wet: bool,
     },
 }
 
@@ -85,11 +106,14 @@ impl Particles {
         Vec3::new(flat * angle.cos(), y, flat * angle.sin()) * radius
     }
 
-    fn count(&self, dust: bool) -> usize {
-        self.particles
-            .iter()
-            .filter(|p| matches!(p.kind, Kind::Dust { wet: false, .. }) == dust)
-            .count()
+    fn count_shards(&self) -> usize {
+        let is_shard = |p: &&Particle| matches!(p.kind, Kind::Shard { .. });
+        self.particles.iter().filter(is_shard).count()
+    }
+
+    fn count(&self, puff: Puff) -> usize {
+        let is_one = |p: &&Particle| matches!(p.kind, Kind::Puff { of, .. } if of == puff);
+        self.particles.iter().filter(is_one).count()
     }
 
     fn add_shards(
@@ -100,7 +124,7 @@ impl Particles {
         mut place: impl FnMut(&mut Self) -> (Vec3, Vec3),
     ) {
         let Some(color) = color else { return };
-        for _ in 0..count.min(MAX_SHARDS.saturating_sub(self.count(false))) {
+        for _ in 0..count.min(MAX_SHARDS.saturating_sub(self.count_shards())) {
             let (position, velocity) = place(self);
             let size = size * self.range(0.25, 0.8);
             let start = self.range(0.0, TAU);
@@ -134,16 +158,16 @@ impl Particles {
         size: f32,
         mut place: impl FnMut(&mut Self) -> (Vec3, Vec3),
     ) {
-        for _ in 0..count.min(MAX_DUST.saturating_sub(self.count(true))) {
+        for _ in 0..count.min(MAX_DUST.saturating_sub(self.count(Puff::Dust))) {
             let (position, velocity) = place(self);
             let size = size * self.range(0.7, 1.3);
             let shade = self.range(0.85, 1.15);
             let life = self.range(2.0, 4.5);
-            let kind = Kind::Dust {
+            let kind = Kind::Puff {
                 growth: size * self.range(0.5, 0.9),
                 seed: self.range(0.0, 60.0).floor(),
                 opacity: self.range(0.35, 0.6) * DUST_DENSITY,
-                wet: false,
+                of: Puff::Dust,
             };
             self.particles.push(Particle {
                 kind,
@@ -159,15 +183,14 @@ impl Particles {
 
     /// Adds a burst of spray. Flies off like the water it came from.
     fn add_spray(&mut self, count: usize, point: Vec3, velocity: Vec3) {
-        let is_wet = |p: &&Particle| matches!(p.kind, Kind::Dust { wet: true, .. });
-        let room = MAX_SPRAY.saturating_sub(self.particles.iter().filter(is_wet).count());
+        let room = MAX_SPRAY.saturating_sub(self.count(Puff::Spray));
         for _ in 0..count.min(room) {
             let size = self.range(0.35, 0.9);
-            let kind = Kind::Dust {
+            let kind = Kind::Puff {
                 growth: self.range(0.2, 0.5),
                 seed: self.range(0.0, 60.0).floor(),
                 opacity: self.range(0.4, 0.75),
-                wet: true,
+                of: Puff::Spray,
             };
             let position = point + self.in_ball() * 0.5;
             let velocity = velocity * self.range(0.7, 1.1) + self.in_ball() * 1.5;
@@ -177,6 +200,53 @@ impl Particles {
                 position,
                 velocity,
                 color: SPRAY_COLOR,
+                size,
+                age: 0.0,
+                life,
+            });
+        }
+    }
+
+    /// Lets debris that fades give off a faint trickle of dust. `color` gives that of a tower by its number,
+    /// or `None` if it can't be seen. Call it once a frame.
+    pub fn trickle(&mut self, dt: f32, world: &World, color: impl Fn(u32) -> Option<Vec3>) {
+        let fading: Vec<_> = (world.bodies.iter())
+            .filter(|body| body.is_fading() && !body.piece.shell.is_empty())
+            .filter_map(|body| Some((body, color(body.tower)?)))
+            .collect();
+        // With many pieces each gives off less, so that none goes without.
+        let life = (CRUMBS_LIFE.0 + CRUMBS_LIFE.1) / 2.0;
+        let share = MAX_CRUMBS as f32 / (life * fading.len().max(1) as f32);
+        let chance = CRUMBS_PER_SECOND.min(share) * dt;
+        let mut room = MAX_CRUMBS.saturating_sub(self.count(Puff::Crumbs));
+        for (body, color) in fading {
+            if room == 0 {
+                break;
+            }
+            if self.range(0.0, 1.0) >= chance {
+                continue;
+            }
+            room -= 1;
+            let shell = &body.piece.shell;
+            let at = self.range(0.0, shell.len() as f32) as usize;
+            let position = body.to_world(shell[at.min(shell.len() - 1)]);
+            // Goes by the size it had, so that the last bit goes in a little cloud.
+            let side = (body.piece.mass / body.piece.density).cbrt() / body.scale;
+            let size = side * self.range(0.3, 0.5);
+            let kind = Kind::Puff {
+                of: Puff::Crumbs,
+                growth: size * self.range(0.4, 0.8),
+                seed: self.range(0.0, 60.0).floor(),
+                opacity: self.range(0.35, 0.6) * DUST_DENSITY * CRUMBS_DENSITY,
+            };
+            let velocity = body.velocity * 0.3 + self.in_ball() * 0.4;
+            let shade = self.range(0.9, 1.1);
+            let life = self.range(CRUMBS_LIFE.0, CRUMBS_LIFE.1);
+            self.particles.push(Particle {
+                kind,
+                position,
+                velocity,
+                color: color.lerp(DUST_COLOR, CRUMBS_PALE) * shade,
                 size,
                 age: 0.0,
                 life,
@@ -301,8 +371,10 @@ impl Particles {
                     }
                 }
                 Kind::Shard { .. } => {}
-                Kind::Dust {
-                    growth, wet: true, ..
+                Kind::Puff {
+                    growth,
+                    of: Puff::Spray,
+                    ..
                 } => {
                     p.velocity += GRAVITY * dt;
                     p.position += p.velocity * dt;
@@ -311,7 +383,7 @@ impl Particles {
                         return false;
                     }
                 }
-                Kind::Dust { growth, .. } => {
+                Kind::Puff { growth, .. } => {
                     p.velocity *= (1.0 - 1.6 * dt).max(0.0);
                     p.velocity.y += 0.25 * dt;
                     p.position += p.velocity * dt;
@@ -352,7 +424,7 @@ impl Particles {
                         push(corner, normal, Vec2::NEG_ONE, p.color, 1.0);
                     }
                 }
-                Kind::Dust { seed, opacity, .. } => {
+                Kind::Puff { seed, opacity, .. } => {
                     dust.push((p.position.distance_squared(eye), p, *seed, *opacity));
                 }
             }
@@ -396,7 +468,7 @@ mod tests {
         let mut particles = Particles::default();
         let world = World::default();
         particles.burst(&glass(Vec3::new(0.0, 20.0, 0.0), Vec3::Z), Some(Vec3::ONE));
-        assert!(particles.count(false) > 0 && particles.count(true) > 0);
+        assert!(particles.count_shards() > 0 && particles.count(Puff::Dust) > 0);
         for _ in 0..7 * 60 {
             particles.step(1.0 / 60.0, &world);
             for p in &particles.particles {
@@ -404,6 +476,32 @@ mod tests {
             }
         }
         assert!(particles.particles.is_empty());
+    }
+
+    #[test]
+    fn fading_debris_gives_off_a_little_dust_of_its_own_color() {
+        // The number of puffs after some seconds, for so many pieces that fade.
+        let after = |pieces: usize| {
+            let mut world = World::default();
+            for i in 0..pieces {
+                let at = i as f32 * 4.0;
+                world.add_tower(at, 0.0, Vec3::splat(2.0), 0.0);
+                world.bodies[i].scale = 0.5;
+            }
+            let mut particles = Particles::default();
+            let red = Vec3::new(0.8, 0.0, 0.0);
+            for _ in 0..240 {
+                particles.trickle(1.0 / 60.0, &world, |tower| (tower != 0).then_some(red));
+                particles.step(1.0 / 60.0, &world);
+                assert!(particles.count(Puff::Crumbs) <= MAX_CRUMBS);
+            }
+            assert!(particles.particles.iter().all(|p| p.color.x > p.color.y));
+            particles.count(Puff::Crumbs)
+        };
+        assert_eq!(after(0), 0);
+        assert_eq!(after(1), 0, "the only piece is invisible");
+        assert!((1..=30).contains(&after(6)));
+        assert!(after(200) > MAX_CRUMBS / 2);
     }
 
     #[test]
@@ -433,8 +531,8 @@ mod tests {
         for _ in 0..200 {
             particles.burst(&glass(Vec3::Y * 50.0, Vec3::Z), Some(Vec3::ONE));
         }
-        assert_eq!(particles.count(false), MAX_SHARDS);
-        assert_eq!(particles.count(true), MAX_DUST);
+        assert_eq!(particles.count_shards(), MAX_SHARDS);
+        assert_eq!(particles.count(Puff::Dust), MAX_DUST);
         let vertices = particles.vertices(Vec3::ZERO, Mat3::IDENTITY);
         assert_eq!(vertices.positions.len(), MAX_SHARDS * 3 + MAX_DUST * 6);
     }
