@@ -943,6 +943,7 @@ mod tests {
             keep_skin: false,
             substance: Substance::Concrete,
             hinge: None,
+            unbreakable: false,
             cell: 0.2,
             strength: None,
             crumble: None,
@@ -1116,17 +1117,19 @@ mod tests {
 
     /// Round towers of wedge-shaped blocks, floors on ledges, doorways, a pointed arch, and doors.
     #[test]
-    fn the_castle_of_the_ninth_scene_stands_and_its_doors_open() {
+    fn the_castle_of_the_ninth_scene_stands_and_stones_open_its_doors() {
         let bytes = include_bytes!("../../../assets/scenes/scene9.glb");
         let mut level = crate::level::Level::from_glb(bytes).unwrap();
         assert!(level.problems.is_empty(), "{:?}", level.problems);
+        // They would be white if the file had lost them.
+        assert!(level.carvables.iter().all(|c| c.color.max_element() < 0.6));
         let mut world = World::from_level(&mut level);
         // Copies of a block share its grid, whichever way they are turned.
         let grids = world.bodies.iter().map(|b| Arc::as_ptr(&b.piece.grid));
         let grids: std::collections::HashSet<_> = grids.collect();
         assert!(grids.len() * 5 < world.bodies.len(), "{}", grids.len());
         run(&mut world, 2.0);
-        let is_door = |b: &&Body| b.piece.substance == Substance::Wood;
+        let is_door = |b: &&Body| b.unbreakable;
         assert!(world.bodies.iter().all(|b| b.is_laid() != is_door(&b)));
         let doors: Vec<u32> = world.bodies.iter().filter(is_door).map(|b| b.id).collect();
         assert_eq!(doors.len(), 2);
@@ -1137,14 +1140,36 @@ mod tests {
         };
         let count = world.masonry.joints.iter().filter(turned).count();
         assert!(count > 200, "{count}");
-        for id in doors {
-            let door = world.bodies.iter().find(|b| b.id == id).unwrap();
-            let (at, impulse) = (door.position, Vec3::NEG_Z * 4.0 * door.piece.mass);
-            world.nudge(id, at, impulse, DT);
+
+        // How far each is open, in degrees.
+        let open = |world: &World| -> Vec<f32> {
+            let doors = doors
+                .iter()
+                .map(|id| world.bodies.iter().find(|b| b.id == *id).unwrap());
+            let turned = |b: &Body| (b.rotation * Vec3::Z).z.acos().to_degrees();
+            doors.map(turned).collect()
+        };
+        let hit = |world: &mut World| {
+            let mut stone = Stone::lob(Vec3::new(0.0, 4.0, 26.0), Vec3::NEG_Z);
+            while !stone.finished() {
+                world.advance_stone(&mut stone, DT);
+            }
+            run(world, 2.0);
+        };
+        hit(&mut world);
+        let first = open(&world);
+        assert!(first.iter().all(|a| (2.0..35.0).contains(a)), "{first:?}");
+        for _ in 0..7 {
+            hit(&mut world);
         }
-        run(&mut world, 2.0);
-        let turned = |b: &Body| (b.rotation * Vec3::Z).z < 0.7;
-        assert!(world.bodies.iter().filter(is_door).all(turned));
+        let last = open(&world);
+        assert!(last.iter().all(|a| (45.0..115.0).contains(a)), "{last:?}");
+        // Nothing else gets through them either.
+        let mut shot = world.launch(Vec3::new(0.0, 4.0, 60.0), Vec3::NEG_Z, 3.0, 100.0);
+        while !shot.finished() {
+            world.advance_shot(&mut shot, 5.0);
+        }
+        assert!(world.bodies.iter().filter(is_door).all(|b| b.version == 0));
     }
 
     #[test]

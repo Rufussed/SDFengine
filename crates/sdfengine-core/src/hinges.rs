@@ -3,7 +3,8 @@
 //!
 //! A door is closed as it was modelled. It only opens towards its own back, up to [`WIDEST`]. It hangs by two
 //! pins, near the ends of its side. If it breaks, each pin goes with the bit that it is in, and a bit that
-//! has only one of them dangles from it. A blow that is too hard tears it off.
+//! has only one of them dangles from it. A blow that is too hard tears it off, unless it is one of those that
+//! can't be broken.
 
 use crate::{
     movers::Mover,
@@ -21,7 +22,7 @@ const NEAR: f32 = 0.5;
 const HOLDS: f32 = 150.0;
 /// How much of its place a pin gets back in each step.
 const PULL_BACK: f32 = 0.2;
-/// Slows a swinging door down, as the share of its weight that rubs at this distance from the axis, in metres.
+/// The friction of a hinge that doesn't say. See [`Hanging::friction`].
 const RUBS: f32 = 0.02;
 
 /// The side of an object, as Blender's front view shows it.
@@ -49,6 +50,24 @@ impl Side {
     }
 }
 
+/// How an object hangs, as its custom properties say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hanging {
+    pub side: Side,
+    /// `hinge_friction`: what it takes to turn the door, pushing 1 m from its axis, as a multiple of its
+    /// weight.
+    pub friction: f32,
+}
+
+impl Hanging {
+    pub fn by(side: Side) -> Self {
+        Self {
+            side,
+            friction: RUBS,
+        }
+    }
+}
+
 pub struct Hinge {
     door: u32,
     /// What it hangs on. `None` never moves.
@@ -58,6 +77,15 @@ pub struct Hinge {
     axis: Vec3,
     /// How the door is turned when it is closed, as the holder sees it.
     closed: Quat,
+    /// See [`Hanging::friction`].
+    friction: f32,
+}
+
+impl Hinge {
+    /// Whether a body is the door, or what it hangs on.
+    pub(crate) fn involves(&self, id: u32) -> bool {
+        self.door == id || self.holder == Some(id)
+    }
 }
 
 /// A point of the door that stays at a point of the holder, both relative to their centres of mass. If the
@@ -99,7 +127,8 @@ enum Kind {
 
 impl World {
     /// Hangs up a door by one of its sides. Returns whether there is anything beside it to hang it on.
-    pub fn hang_door(&mut self, door: u32, side: Side) -> bool {
+    pub fn hang_door(&mut self, door: u32, hanging: Hanging) -> bool {
+        let side = hanging.side;
         let Some(body) = self.bodies.iter().find(|b| b.id == door) else {
             return false;
         };
@@ -131,6 +160,7 @@ impl World {
                 .collect(),
             axis: Vec3::Y * -side.x(),
             closed: turn.inverse() * body.rotation,
+            friction: hanging.friction,
         });
         true
     }
@@ -249,7 +279,7 @@ impl World {
                     mass,
                     least: 0.0,
                     most: 0.0,
-                    strongest: door.piece.mass * -GRAVITY.y * RUBS * dt,
+                    strongest: door.piece.mass * -GRAVITY.y * hinge.friction * dt,
                     impulse: 0.0,
                 };
                 for kind in [rubbing, limits] {
@@ -296,8 +326,11 @@ impl World {
     pub(crate) fn tear_hinges(&mut self, rows: &[HingeRow], dt: f32) {
         let mut torn: Vec<(usize, usize)> = Vec::new();
         for row in rows {
+            let door = self.hinges[row.hinge].door;
+            let lasts = || self.bodies.iter().any(|b| b.id == door && b.unbreakable);
             if let Kind::Pin { pin, impulse, .. } = &row.kind
                 && impulse.length() > HOLDS * -GRAVITY.y * dt
+                && !lasts()
             {
                 torn.push((row.hinge, *pin));
             }
@@ -409,7 +442,7 @@ mod tests {
         let door = add(Vec3::new(2.4, 5.0, 0.4), Vec3::new(1.3, 2.6, 0.0));
         world.bodies[0].anchored = true;
         world.bodies[0].asleep = true;
-        assert!(world.hang_door(door, Side::Left));
+        assert!(world.hang_door(door, Hanging::by(Side::Left)));
         assert_eq!(world.hinges[0].holder, Some(post));
         world
     }

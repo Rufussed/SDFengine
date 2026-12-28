@@ -4,7 +4,7 @@
 use crate::{
     bonds::{Bonds, SIDES},
     fluid::Fluid,
-    hinges::Side,
+    hinges::{Hanging, Side},
     level::Inside,
 };
 use glam::Vec3;
@@ -18,6 +18,7 @@ const TEXTURE_SIZES: std::ops::RangeInclusive<f64> = 0.01..=1000.0;
 const FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=5.0;
 /// Cells can't be smaller or bigger than this, in metres.
 const CELL_SIZES: std::ops::RangeInclusive<f64> = 0.01..=2.0;
+const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
 const DENSITIES: std::ops::RangeInclusive<f64> = 0.01..=20.0;
@@ -34,8 +35,9 @@ pub struct Properties {
     /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
     /// slide it, as a share of what presses on it. See `masonry.rs`.
     pub friction: Option<f32>,
-    /// `hinge`: makes it a door that hangs by its `left` or `right` side. See `hinges.rs`.
-    pub hinge: Option<Side>,
+    /// `hinge`: makes it a door that hangs by its `left` or `right` side. `hinge_friction` says how hard it
+    /// is to turn. See `hinges.rs`.
+    pub hinge: Option<Hanging>,
     /// `inside_material` and `inside_color`: what it looks like where it is cut or broken.
     pub inside: Option<Inside>,
     /// `texture_size`: how many metres an image covers on it, if that isn't up to its texture mapping.
@@ -82,7 +84,13 @@ impl Properties {
         }
         if let Some(hinge) = all.get("hinge") {
             let side = hinge.as_str().and_then(Side::named);
-            properties.hinge = Some(side.ok_or("needs a hinge that is left or right")?);
+            let mut hanging = Hanging::by(side.ok_or("needs a hinge that is left or right")?);
+            if let Some(friction) = all.get("hinge_friction") {
+                let friction = friction.as_f64().filter(|f| HINGE_FRICTIONS.contains(f));
+                let friction = friction.ok_or("needs a hinge_friction between 0 and 1000")?;
+                hanging.friction = friction as f32;
+            }
+            properties.hinge = Some(hanging);
         }
         properties.inside = read_inside(&all)?;
         for (off, (key, ..)) in properties.bonds.off.iter_mut().zip(SIDES) {
@@ -183,6 +191,17 @@ mod tests {
         assert!(read(r#"{"crumble": 1.5}"#).is_err());
         assert_eq!(read(r#"{"friction": 0.6}"#).unwrap().friction, Some(0.6));
         assert!(read(r#"{"friction": -1}"#).is_err());
+        let hinge = |text| read(text).map(|p| p.hinge);
+        let easy = Hanging::by(Side::Left);
+        assert_eq!(hinge(r#"{"hinge": "left"}"#), Ok(Some(easy)));
+        let stiff = Hanging {
+            friction: 30.0,
+            ..easy
+        };
+        let text = r#"{"hinge": "left", "hinge_friction": 30}"#;
+        assert_eq!(hinge(text), Ok(Some(stiff)));
+        assert!(hinge(r#"{"hinge": "top"}"#).is_err());
+        assert!(hinge(r#"{"hinge": "left", "hinge_friction": -1}"#).is_err());
         assert!(read(r#"{"cell_size": 0}"#).is_err());
         assert!(read(r#"{"cell_size": "small"}"#).is_err());
     }

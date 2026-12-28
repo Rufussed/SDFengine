@@ -13,7 +13,7 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-fluid-simple`, `-fluid-complex` | `honey-fluid-complex` | as water, for now | no | no |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
-`-colvis` and `-col` objects never move and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
+`-colvis` and `-col` objects never move, except for [doors](#doors), and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
 
 ## Buildings
 
@@ -48,13 +48,15 @@ Give carvable objects the custom property `friction`, and they are blocks that l
 
 ## Doors
 
-Give a carvable object the custom property `hinge`, and it is a door. The value is the side it hangs by, `left` or `right`, as Blender's front view shows it if the object isn't turned.
+Give a carvable object, or a collider (`-colvis` or `-col`), the custom property `hinge`, and it is a door. The value is the side it hangs by, `left` or `right`, as Blender's front view shows it if the object isn't turned.
 
 - **It hangs on what is next to that side**, up to half a metre away: another carvable object, or an indestructible one. If there is nothing, it is an ordinary object and falls.
 - **It opens towards its own back** (+Y), up to 110 degrees, and never towards the front. Leave room there.
 - **Keep it off the ground** and off other things, by about 0.1 m, or it rubs.
 - **It isn't joined to anything else**, whatever it touches. In an opening made with `sub`, make it an `inset`, or it is cut away as well.
 - **If it breaks**, the bits on the side of the hinge still hang. A hard blow tears it off.
+- **A collider can't be broken** or torn off, only pushed, and it falls if what it hangs on is gone. It has to be a closed mesh. The material says how heavy it is: one with `iron` in its name is ten times as heavy as wood.
+- **`hinge_friction` makes it hard to turn.** It is the push it takes 1 m from the hinge, as a multiple of the door's weight. 0.02 if left out, and 30 for the iron doors of the castle, which take about five stones from the trebuchet to open.
 
 ## Holes and windows
 
@@ -113,7 +115,8 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
-| `hinge` | carvable objects | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
+| `hinge` | carvable objects, colliders | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
+| `hinge_friction` | doors | Float | How hard it is to turn, from 0 to 1000. 0.02 if left out. See [Doors](#doors). |
 | `inside_material` | carvable objects | String | The name of the material [on the inside](#the-inside), such as `concrete`. |
 | `inside_color` | carvable objects | Float Array, 3 long, or a colour | Its Base Color. Grey if left out. |
 | `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top`, `bond_bottom` | carvable objects | Boolean | Whether that side is joined to what it touches. On if left out. See [Buildings](#buildings). No effect on blocks with `friction`. |
@@ -196,11 +199,11 @@ Something that can be cut open has no texture mapping, so images are laid on fro
 
 Ordinary objects keep their own UV map.
 
-### Concrete, stone, wood and glass
+### Concrete, stone, wood, iron and glass
 
 If the name of the material contains one of these words, that is what a carvable object is made of. It decides how heavy and strong it is, and how it breaks. Anything else is as strong as concrete.
 
-If such a material has no images, the game also draws its own version, starting from the Base Color. Concrete is cast in panels, and stone is cut into blocks with dark gaps between them. Wood is upright planks with iron bands. Glass has panes, is see-through where it is thin, and a mirror where it is many metres thick.
+If such a material has no images, the game also draws its own version, starting from the Base Color. Concrete is cast in panels, and stone is cut into blocks with dark gaps between them. Wood is upright planks with iron bands. Iron is plates with riveted straps. For iron, the word has to stand by itself, as in `old iron`. Glass has panes, is see-through where it is thin, and a mirror where it is many metres thick.
 
 ### The inside
 

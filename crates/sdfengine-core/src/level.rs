@@ -4,7 +4,7 @@
 use crate::{
     bonds::Bonds,
     fluid::Fluid,
-    hinges::Side,
+    hinges::Hanging,
     mesh::{self, Copies},
     names::{Role, Shape, role},
     piece::{CELL, Piece},
@@ -81,6 +81,7 @@ pub enum Finish {
     Stone,
     Glass,
     Wood,
+    Iron,
 }
 
 impl Finish {
@@ -93,6 +94,10 @@ impl Finish {
             ("glass", Self::Glass),
             ("wood", Self::Wood),
         ];
+        // As a word of its own, or it would be in "environment" too.
+        if (name.split(|c: char| !c.is_alphabetic())).any(|word| word == "iron") {
+            return Self::Iron;
+        }
         let found = known.into_iter().find(|(word, _)| name.contains(word));
         found.map_or(Self::Plain, |(_, finish)| finish)
     }
@@ -133,8 +138,10 @@ pub struct Carvable {
     pub bonds: Bonds,
     /// Whether it is set into what it overlaps, which makes room for it.
     pub inset: bool,
-    /// The side that it hangs on, if it is a door. See `hinges.rs`.
-    pub hinge: Option<Side>,
+    /// How it hangs, if it is a door. See `hinges.rs`.
+    pub hinge: Option<Hanging>,
+    /// Whether nothing can cut or break it.
+    pub unbreakable: bool,
 }
 
 impl Carvable {
@@ -148,6 +155,7 @@ impl Carvable {
         match self.finish {
             Finish::Glass => Substance::Glass,
             Finish::Wood => Substance::Wood,
+            Finish::Iron => Substance::Iron,
             _ => Substance::Concrete,
         }
     }
@@ -342,7 +350,17 @@ impl Level {
             }
         }
         let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
-        let role = role(name);
+        let mut role = role(name);
+        // A collider that can't move is a list of triangles. One that hangs on a hinge moves, so it is a
+        // grid like anything carvable, except that nothing carves it.
+        let unbreakable = matches!(role, Ok(Role::Collider { .. })) && properties.hinge.is_some();
+        if let (true, Ok(Role::Collider { visible })) = (unbreakable, &role) {
+            role = Ok(Role::Carvable {
+                shape: Shape::Mesh,
+                visible: *visible,
+                inset: true,
+            });
+        }
         let round = matches!(
             role,
             Ok(Role::Carvable {
@@ -385,6 +403,7 @@ impl Level {
                         bonds,
                         inset,
                         hinge: properties.hinge,
+                        unbreakable,
                         shape: *shape,
                         mesh: None,
                         visible,
@@ -442,6 +461,7 @@ impl Level {
                             bonds,
                             inset,
                             hinge: properties.hinge,
+                            unbreakable,
                             shape: made.shape,
                             mesh: Some(made.piece),
                             visible,
@@ -743,6 +763,27 @@ mod tests {
         for name in ["rock-mesh-sdf", "hill-cone-sdf", "wedge-prism-sdf"] {
             assert_eq!(made(name), [1, 0, 0, 0], "{name}");
         }
+    }
+
+    #[test]
+    fn a_collider_on_a_hinge_is_a_door_that_nothing_breaks() {
+        let mut level = Level::default();
+        let properties = Properties {
+            hinge: Some(Hanging::by(crate::hinges::Side::Left)),
+            ..Default::default()
+        };
+        let door = vec![part(unit_box())];
+        let copies = &mut Copies::default();
+        level.add_object("door-colvis", Mat4::IDENTITY, door, properties, copies);
+        assert!(level.solids.is_empty() && level.visuals.is_empty());
+        assert!(level.carvables[0].unbreakable && level.carvables[0].inset);
+    }
+
+    #[test]
+    fn iron_has_to_be_a_word_of_its_own() {
+        assert_eq!(Finish::named("Old Iron.001"), Finish::Iron);
+        assert_eq!(Finish::named("iron2"), Finish::Iron);
+        assert_eq!(Finish::named("environment"), Finish::Plain);
     }
 
     #[test]

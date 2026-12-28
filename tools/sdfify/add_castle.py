@@ -11,6 +11,8 @@ from . import castle, materials, scenery, settings
 # Blocks come in a few shades of the same colour, as in the game's seventh scene.
 STONE = (0.43, 0.39, 0.32)
 SHADES = 6
+# So that it takes several stones from the trebuchet to push a door all the way open.
+HINGE_FRICTION = 30.0
 
 
 def shade(n):
@@ -114,7 +116,7 @@ def is_box(part):
     return not part.bevel and len(part.outline) == 4 and abs((bx - ax) * (cx - bx) + (by - ay) * (cy - by)) < 1e-6
 
 
-def build(context, plan, friction, seed):
+def build(context, plan, friction, hinge_friction, seed):
     """Makes the objects of a castle at the 3D cursor. Returns how many blocks it has."""
     made = scenery.Building(context.scene, "castle", 5.0)
     meshes = {}  # All blocks of the same shape and shade share one.
@@ -128,21 +130,24 @@ def build(context, plan, friction, seed):
         elif part.look in ("frame", "floor"):
             # Set into the blocks, which give way to it.
             ending, (material, inside) = "-inset", shade(SHADES - 1)
-        elif part.look == "wood":
-            # Or the opening that they are in would cut them away.
-            ending, (material, inside) = "-inset", (materials.get("wood"), materials.get("wood", inside=True))
+        elif part.look == "iron":
+            ending, (material, inside) = "-colvis", (materials.get("iron"), None)
         else:
             ending, (material, inside) = "", shade(pick.randrange(SHADES))
         rounded = tuple((round(x, 4), round(y, 4)) for x, y in part.outline)
         key = (rounded, part.low, part.high, part.upright, material.name)
         if key not in meshes:
             meshes[key] = solid_mesh(name.split("-")[0], part, material)
-        thing = made.add(f"{name}-{shape}-sdf{ending}", meshes[key], part.place, part.turn)
+        marker = ending if part.hinge else f"-{shape}-sdf{ending}"
+        thing = made.add(name + marker, meshes[key], part.place, part.turn)
         if part.look != "hole" and part.loose:
             thing["friction"] = friction
             blocks += 1
         if part.hinge:
-            thing["hinge"] = part.hinge
+            # Nothing carves these, so they need no modifier.
+            thing["hinge"], thing["hinge_friction"] = part.hinge, hinge_friction
+            thing["cell_size"] = part.cell_size
+            continue
         # A hole has nothing inside.
         settings.add_modifier(thing, part.cell_size or plan["cell_size"], preview=False,
                               inside=None if part.look == "hole" else inside)
@@ -159,15 +164,16 @@ class SDFIFY_OT_castle(bpy.types.Operator):
 
     size: scenery.length("Size", 40, 20, 300, "From the outside of one wall to the outside of the opposite one, without the towers")
     courses: IntProperty(name="Outer Row", default=8, min=1, max=40, description="How many blocks high the outer row of the walls is")
-    inner_courses: IntProperty(name="Inner Row", default=5, min=0, max=40, description="How many blocks high the row behind it is. 0 for none")
+    inner_courses: IntProperty(name="Inner Row", default=8, min=0, max=40, description="How many blocks high the row behind it is. 0 for none")
     battlements: BoolProperty(name="Battlements", default=True, description="Cubes and upright blocks in turn, on top of the outer row and the towers")
-    gate: BoolProperty(name="Gate", default=True, description="A pointed arch in the front, with two wooden doors that open inwards")
+    gate: BoolProperty(name="Gate", default=True, description="A pointed arch in the front, with two iron doors that open inwards. Nothing breaks them, but heavy blows push them open")
     gate_width: scenery.length("Gate Width", 5, 2, 30, "Between the sides of the stone frame")
     gate_height: scenery.length("Gate Height", 8, 3, 60, "Up to the point of the arch")
     frame_width: scenery.length("Frame", 1.2, 0.6, 5, "How wide the stone frame around the gate is")
     tower_diameter: scenery.length("Towers", 10, 5, 60, "How wide the round towers are")
     tower_extra: IntProperty(name="Above the Walls", default=4, min=0, max=30, description="How many blocks the towers are higher than the walls")
     rooms: BoolProperty(name="Rooms", default=True, description="A stone floor in each tower, level with the walkways, and a doorway to each of the two that end there")
+    tower_tops: BoolProperty(name="Tower Tops", default=True, description="A round stone floor at the top of each tower, which also holds the battlements there together")
     arrow_slits: BoolProperty(name="Arrow Slits", default=True, description="Two narrow openings in each tower room, facing outwards along the walls")
     windows: BoolProperty(name="Windows", default=True, description="Four pointed windows at the top of each tower")
     block_length: scenery.length("Block Length", 4, 1, 20, "Those of the towers get as close to this as makes a whole number")
@@ -178,6 +184,9 @@ class SDFIFY_OT_castle(bpy.types.Operator):
     bevel: IntProperty(name="Bevel", default=1, min=0, max=5, description="How many cells are cut off along every edge of a block")
     friction: FloatProperty(name="Friction", default=0.6, min=0, max=5, precision=2, step=5,
                             description="The push it takes to slide a block, as a share of the weight on it")
+    hinge_friction: FloatProperty(name="Door Friction", default=HINGE_FRICTION, min=0, max=1000, precision=1, step=100,
+                                  description="How hard the doors are to turn: the push it takes 1 m from the hinge, "
+                                              "as a multiple of a door's weight")
     seed: IntProperty(name="Shades", default=1, min=0, description="Deals out the shades of the stones differently")
     surroundings: BoolProperty(
         name="Ground and Camera", default=True,
@@ -185,7 +194,7 @@ class SDFIFY_OT_castle(bpy.types.Operator):
                     "inside the castle moves outside, because that is where the player starts")
 
     PLAN = ("size", "courses", "inner_courses", "battlements", "gate", "gate_width", "gate_height", "frame_width",
-            "tower_diameter", "tower_extra", "rooms", "arrow_slits", "windows", "block_length", "block_height", "block_depth",
+            "tower_diameter", "tower_extra", "rooms", "tower_tops", "arrow_slits", "windows", "block_length", "block_height", "block_depth",
             "bevel")
 
     @classmethod
@@ -204,14 +213,14 @@ class SDFIFY_OT_castle(bpy.types.Operator):
         layout = self.layout
         layout.use_property_split = True
         for group in (("size", "courses", "inner_courses", "battlements"),
-                      ("gate", "gate_width", "gate_height", "frame_width"),
-                      ("tower_diameter", "tower_extra", "rooms", "arrow_slits", "windows"),
+                      ("gate", "gate_width", "gate_height", "frame_width", "hinge_friction"),
+                      ("tower_diameter", "tower_extra", "rooms", "tower_tops", "arrow_slits", "windows"),
                       ("block_length", "block_height", "block_depth", "cell_size", "bevel"),
                       ("friction", "seed", "surroundings")):
             column = layout.column(align=True)
             for name in group:
                 row = column.row()
-                row.enabled = self.gate or not name.startswith(("gate_", "frame_"))
+                row.enabled = self.gate or not name.startswith(("gate_", "frame_", "hinge_"))
                 row.prop(self, name)
         plan = self.plan()
         around = 2 * 3.14159 * plan["radius"] / plan["tower_blocks"]
@@ -227,7 +236,7 @@ class SDFIFY_OT_castle(bpy.types.Operator):
             return {"CANCELLED"}
         scene = context.scene
         place = Matrix.Translation(scene.cursor.location)
-        blocks = build(context, plan, self.friction, self.seed)
+        blocks = build(context, plan, self.friction, round(self.hinge_friction, 4), self.seed)
         done = [f"{blocks} blocks"]
         if self.surroundings:
             width = 2 * (plan["middle"] + plan["radius"])
