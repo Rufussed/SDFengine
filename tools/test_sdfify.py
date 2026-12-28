@@ -266,6 +266,37 @@ bpy.context.view_layer.update()
 assert plate["cell_size"] == 0.125
 assert len([g for g in bpy.data.node_groups if "sdfify_version" in g]) == 1
 
+# Instances share one mesh in the export, unless another modifier has to be applied.
+for thing in list(bpy.data.objects):
+    bpy.data.objects.remove(thing)
+bpy.ops.mesh.primitive_cube_add()
+block = bpy.context.object
+block.data.materials.append(bpy.data.materials.new("stone wall"))
+bpy.ops.object.sdfify()
+assert block.name == "Cube-cuboid-sdf", block.name
+home = bpy.data.collections.new("block")
+bpy.context.scene.collection.children.link(home)
+for other in block.users_collection:
+    other.objects.unlink(block)
+home.objects.link(block)
+for n in range(3):
+    spot = bpy.data.objects.new(f"spot-{n}", None)
+    spot.instance_type = "COLLECTION"
+    spot.instance_collection = home
+    spot.location.x = 2 * n + 2
+    bpy.context.scene.collection.objects.link(spot)
+for bevel in (False, True):
+    if bevel:
+        block.modifiers.new("Bevel", "BEVEL")
+    bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "wall.glb"))
+    data = (FOLDER / "wall.glb").read_bytes()
+    document = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    blocks = [node for node in document["nodes"] if "mesh" in node]
+    assert len(blocks) == 4 and all(node["extras"] == {"cell_size": block["cell_size"]} for node in blocks)
+    assert bevel or len(document["meshes"]) == 1
+    corners = nodes_in(FOLDER / "wall.glb")[block.name]["corners"]
+    assert corners > 24 if bevel else corners == 24, corners
+
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:
     pack(sys.argv[1])

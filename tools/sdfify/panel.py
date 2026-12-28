@@ -204,12 +204,21 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
     filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
     selected: BoolProperty(name="Selected Objects Only")
 
+    @staticmethod
+    def needs_applying():
+        """Whether anything has a shape that isn't simply its mesh. Applying modifiers stores the mesh
+        of every copy again, so it isn't done for nothing."""
+        return any(
+            thing.type not in {"MESH", "EMPTY", "CAMERA", "LIGHT"}
+            or any(m.show_viewport and m != settings.modifier(thing) for m in thing.modifiers)
+            for thing in bpy.data.objects)
+
     def execute(self, _context):
         # SDFify hides its own previews meanwhile, so applying modifiers only counts for the others.
         return bpy.ops.export_scene.gltf(
             filepath=self.filepath, export_format="GLB", export_extras=True, export_cameras=True,
-            export_apply=True, export_yup=True, export_animations=False, export_image_format="NONE",
-            export_texcoords=False, use_selection=self.selected)
+            export_apply=self.needs_applying(), export_yup=True, export_animations=False,
+            export_image_format="NONE", export_texcoords=False, use_selection=self.selected)
 
 
 class SDFIFY_PT_main(bpy.types.Panel):

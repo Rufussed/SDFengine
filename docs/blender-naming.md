@@ -36,7 +36,7 @@ To keep two touching objects apart, switch off a side of either with the [custom
 
 ## Dry-stacked walls
 
-Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `tools/make_scene9.py` builds a castle this way.
+Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `assets/blender/scene9.blend` is a castle built this way, from instances of one block.
 
 ## Holes
 
@@ -101,7 +101,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
-`tools/make_scene7.py` uses the first three, and `tools/make_scene9.py` uses `friction`.
+`tools/make_scene7.py` uses the first three, and `assets/blender/scene9.blend` uses `friction`.
 
 ## Where the player starts
 
