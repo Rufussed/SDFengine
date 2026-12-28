@@ -2,7 +2,8 @@
 //! its physics takes.
 //!
 //! It is for loose bits that broke off something. Whatever still stands, hangs on something else or was
-//! never broken stays, however small it is, and so do trebuchet stones. Broken bits of scoops go as well.
+//! never broken stays, however small it is, and so do trebuchet stones. A scoop that is only nicked stays as
+//! well, but the bits of one that was smashed are ordinary rubble, see `scoops.rs`.
 
 use crate::{
     physics::{Body, Contact, World},
@@ -85,10 +86,9 @@ impl FadeRule {
 }
 
 impl Body {
-    /// Whether it broke off something and holds nothing up. Bits of scoops never do, even if they are
-    /// stuck in the ground.
+    /// Whether it broke off something and holds nothing up.
     fn is_debris(&self) -> bool {
-        self.version > 0 && !self.is_stone() && (!self.anchored || self.is_scoop())
+        self.version > 0 && !self.anchored && !self.is_scoop() && !self.is_stone()
     }
 
     /// Whether the fade rule has started to shrink it.
@@ -191,7 +191,7 @@ impl Piece {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::Part;
+    use crate::{scoops, structure::Part};
     use glam::Quat;
 
     const DT: f32 = 1.0 / 60.0;
@@ -271,15 +271,16 @@ mod tests {
     }
 
     #[test]
-    fn bits_of_scoops_fade_even_if_stuck_in_the_ground() {
-        for anchored in [false, true] {
-            let mut world = debris(Vec3::splat(0.8));
-            world.bodies[0].part = Some(Part::Scoop);
-            world.bodies[0].founded = anchored;
-            world.bodies[0].anchored = anchored;
+    fn a_nicked_scoop_stays_but_bits_of_it_go() {
+        let left = |part| {
+            let mut world = debris(Vec3::splat(1.4));
+            world.fade_rule = FadeRule::under(8.0);
+            world.bodies[0].tower = scoops::TOWER;
+            world.bodies[0].part = part;
             run(&mut world, 6.2);
-            assert!(world.bodies.is_empty(), "anchored: {anchored}");
-        }
+            world.bodies.len()
+        };
+        assert_eq!((left(Some(Part::Scoop)), left(None)), (1, 0));
     }
 
     #[test]
