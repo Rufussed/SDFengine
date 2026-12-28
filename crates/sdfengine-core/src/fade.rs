@@ -1,5 +1,5 @@
 //! The fade rule: small debris shrinks to nothing and is gone, which frees its grid and the time that
-//! its physics takes.
+//! its physics takes. Meanwhile it gives off a little dust, see `Particles::trickle`.
 //!
 //! It is for loose bits that broke off something. Whatever still stands, hangs on something else or was
 //! never broken stays, however small it is, and so do trebuchet stones. A scoop that is only nicked stays as
