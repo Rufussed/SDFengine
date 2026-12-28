@@ -9,7 +9,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
 
 FOLDER = Path(tempfile.mkdtemp())
@@ -18,14 +17,10 @@ os.environ["BLENDER_USER_RESOURCES"] = str(FOLDER / "blender")
 import bpy  # noqa: E402  It reads the line above when it starts.
 import bmesh  # noqa: E402
 
-ADDON = Path(__file__).resolve().parent / "sdfify"
+from pack_addons import TOOLS, pack  # noqa: E402
 
-
-def pack(target):
-    """The zip that Blender installs."""
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as file:
-        for path in sorted(ADDON.glob("*.*")):
-            file.write(path, f"sdfify/{path.name}")
+# Test what is in the zip, not in this folder.
+sys.path = [path for path in sys.path if Path(path or ".").resolve() != TOOLS]
 
 
 def contents(path):
@@ -65,7 +60,7 @@ def near(a, b, off=0.03):
     return all(abs(x - y) <= off for x, y in zip(a, b))
 
 
-pack(FOLDER / "sdfify.zip")
+pack("sdfify", FOLDER / "sdfify.zip")
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.preferences.addon_install(filepath=str(FOLDER / "sdfify.zip"))
 bpy.ops.preferences.addon_enable(module="sdfify")
@@ -406,7 +401,7 @@ for x, cut in ((4, 1), (0, 2)):
 # A skyscraper has the same parts as the third scene of the game, whose script doesn't need Blender.
 for thing in list(bpy.data.objects):
     bpy.data.objects.remove(thing)
-subprocess.run([sys.executable, str(ADDON.parent / "make_scene3.py")], check=True)
+subprocess.run([sys.executable, str(TOOLS / "make_scene3.py")], check=True)
 assert bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80) == {"FINISHED"}
 foot = bpy.context.object
 assert foot.name == "skyscraper" and "mesh.sdfify_skyscraper" in draw(foot)
@@ -437,7 +432,7 @@ def boxes_in(path):
     return found
 
 
-ours, theirs = boxes_in(tower), boxes_in(ADDON.parent.parent / "assets/scenes/scene3.glb")
+ours, theirs = boxes_in(tower), boxes_in(TOOLS.parent / "assets/scenes/scene3.glb")
 assert ours.keys() == theirs.keys(), ours.keys() ^ theirs.keys()
 for name, (middle, size, finish, cell) in theirs.items():
     assert near(ours[name][0], middle, 1e-3) and near(ours[name][1], size, 1e-3), (name, ours[name])
@@ -543,7 +538,63 @@ for settings_ in (dict(size=60, courses=12, inner_courses=0, tower_diameter=14, 
                   dict(gate=False, battlements=False, windows=False, bevel=0, tower_extra=2)):
     assert bpy.ops.mesh.sdfify_castle(**settings_) == {"FINISHED"}
 
+# Materials with nodes are baked during the export: tiles for carvable objects, also for the inside, and
+# images on their own mapping for others. Afterwards all is as before.
+for thing in list(bpy.data.objects):
+    bpy.data.objects.remove(thing)
+
+
+def noisy(name, color):
+    made = material(name, color)
+    tree = made.node_tree
+    noise = tree.nodes.new("ShaderNodeTexNoise")
+    tree.links.new(noise.outputs["Color"], tree.nodes["Principled BSDF"].inputs["Base Color"])
+    return made
+
+
+def all_names():
+    return {kind: sorted(one.name for one in getattr(bpy.data, kind)) for kind in (
+        "objects", "meshes", "materials", "images", "scenes")}
+
+
+rough, core = noisy("mossy boulder", (0.3, 0.3, 0.3)), noisy("crystal", (0.9, 0.2, 0.5))
+rock = add_box("Rock", (8, 8, 8), (0, 0, 4))
+rock.data.materials.append(rough)
+select(rock)
+bpy.ops.object.sdfify()
+one = settings.modifier(rock)
+settings.setting(one, "Inside Material").value = core
+settings.write(rock)
+floor = add_box("floor-colvis", (30, 30, 1), (0, 0, -0.5))
+floor.data.materials.append(rough)
+post = add_box("Post", (4, 4, 8), (10, 0, 4))
+post.data.materials.append(materials.get("concrete"))
+select(post)
+bpy.ops.object.sdfify()
+before = all_names()
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "baked.glb"), image_size="256", tile_size=3)
+assert all_names() == before
+assert rock.active_material == rough and floor.active_material == rough
+assert settings.setting(one, "Inside Material").value == core and rock["inside_material"] == "crystal"
+data = (FOLDER / "baked.glb").read_bytes()
+document = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+node = next(node for node in document["nodes"] if node["name"] == rock.name)
+assert node["extras"]["inside_material"] == "crystal"
+made = {}
+for one in document["materials"]:
+    made.setdefault(one["name"], []).append(one)
+print(made)
+tile = document["materials"][document["meshes"][node["mesh"]]["primitives"][0]["material"]]
+assert tile["name"] == "mossy boulder" and all(2 < length < 4 for length in tile["extras"]["tile_size"])
+assert "baseColorTexture" in tile["pbrMetallicRoughness"]
+assert "baseColorTexture" not in made["concrete"][0]["pbrMetallicRoughness"]
+other = next(node for node in document["nodes"] if node["name"] == "floor-colvis")
+other = document["materials"][document["meshes"][other["mesh"]]["primitives"][0]["material"]]
+assert "baseColorTexture" in other["pbrMetallicRoughness"] and "tile_size" not in other.get("extras", {})
+inside = document["materials"][node["extensions"]["SDFENGINE_inside"]["material"]]
+assert inside["name"] == "crystal" and "baseColorTexture" in inside["pbrMetallicRoughness"]
+
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:
-    pack(sys.argv[1])
+    pack("sdfify", sys.argv[1])
 print("SDFify works. Its exports:", copy, tower)

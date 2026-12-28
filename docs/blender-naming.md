@@ -187,7 +187,7 @@ The game draws the materials that Blender puts in the GLB, on every object. It r
 | Alpha | Makes the object see-through. On ordinary objects, it can also cut holes in leaves and fences |
 | Transmission | Counts as see-through too, and as glass |
 
-- **Nodes don't export.** Blender's exporter stores plain numbers and images. Patterns made of nodes, such as Noise Texture, have to be baked into an image first.
+- **Nodes don't export.** Blender's exporter stores plain numbers and images. Patterns made of nodes, such as Noise Texture, have to be baked into images. [SDFify](../tools/sdfify/README.md)'s export does that by itself.
 - **Images** have to be PNG or JPEG, inside the GLB. More than 1024 x 1024 pixels is shrunk to that, so save the download the trouble.
 
 ### Images on carvable objects

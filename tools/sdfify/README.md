@@ -4,7 +4,7 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 
 ## Install
 
-1. Get `sdfify.zip`. To make it yourself, run `cd tools && zip -r sdfify.zip sdfify -x '*__pycache__*'`.
+1. Get `sdfify.zip`. To make it yourself, run `python tools/pack_addons.py`.
 2. In Blender, go to Edit > Preferences > Add-ons, open the menu at the top right, and choose Install from Disk.
 3. Tick SDFify in the list. Its buttons are in the sidebar of the 3D view: press **N** and pick the **SDFengine** tab.
 
@@ -12,7 +12,7 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 
 1. Select one or more objects and press **SDFify**. That adds the SDFify modifier, guesses a cell size, and ends the name in `-mesh-sdf`. Plain boxes and upright cylinders whose material has `concrete`, `stone` or `glass` in its name become `-cuboid-sdf` and `-cylinder-sdf`, which look best for those.
 2. You now see the object as the game will. Change **Cell Size** until it has the detail you want.
-3. Read the box at the top of the tab. It tells how many cells there are and warns about gaps, thin parts and image textures. **Check** looks again after you changed something.
+3. Read the box at the top of the tab. It tells how many cells there are and warns about gaps and thin parts, and says if the material will be baked. **Check** looks again after you changed something.
 4. **Export for SDFengine** saves the scene as a GLB with the right options. Blender's own glTF export works too. Both leave out the preview and save the original shape, which the game converts itself.
 
 ## Skyscrapers
@@ -54,6 +54,15 @@ The game draws most materials as the Principled BSDF says: colour, roughness, me
 - **To see them**, switch the 3D view to Material Preview, the third of the four round buttons at the top right. Solid view has no patterns, but its glass is see-through.
 - **To change a colour**, open the material's Base Color and set the Color in it. That is all the game takes from one of these besides its name. It draws the patterns itself, so changes to other nodes only show in Blender.
 - **Inside Material doesn't show in Blender**, because nothing is broken there yet.
+
+## Your own materials
+
+The export takes any material, also with noise, mixed shaders and other nodes that a GLB can't carry. Those are baked into images while it saves, and your own materials stay as they are. That takes a second or two for each material. Switch off **Bake Materials** in the export's options to skip it.
+
+- **Carvable objects** have no texture mapping in the game, so their materials become tiles that repeat without seams, also the Inside Material. **Tile Size** in the export's options is how many metres one tile covers. It moves a little to fit bricks and other regular patterns. To give one material its own size, add a custom property `tile_size` to it, in metres.
+- **What a tile can't show** is anything that happens once on the object, like moss only at its foot.
+- **Other objects** get images on their own UV map, one set for the whole object. On something as big as the ground that looks blurred, so give it a tile from [GLB Baker](../glb_baker/README.md) instead.
+- **For Godot and other programs**, use the addon [GLB Baker](../glb_baker/README.md), which bakes every object to its own UV map.
 
 ## Settings
 

@@ -1,10 +1,11 @@
 """The buttons, in the sidebar of the 3D view under "SDFengine"."""
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import add_castle, add_skyscraper, checks, holes, names, settings
+from . import add_castle, add_skyscraper, bake, checks, holes, names, settings
+from .baking import models
 
 # What the last check found, by the name of the object.
 _found = {}
@@ -266,6 +267,15 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
     filename_ext = ".glb"
     filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
     selected: BoolProperty(name="Selected Objects Only")
+    bake: BoolProperty(
+        name="Bake Materials", default=True,
+        description="Turn materials that a GLB can't carry into images. Your own materials stay as they are")
+    tile_size: FloatProperty(
+        name="Tile Size", default=4.0, min=0.1, soft_max=20, unit="LENGTH",
+        description="How much of a pattern the images of carvable objects show before they repeat. "
+                    "A material can have its own, in a custom property tile_size")
+    image_size: EnumProperty(name="Image Size", default="512", items=[
+        (str(n), f"{n} x {n}", "") for n in (256, 512, 1024)])
 
     @staticmethod
     def needs_applying():
@@ -276,7 +286,17 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
             or any(m.show_viewport and m != settings.modifier(thing) for m in thing.modifiers)
             for thing in bpy.data.objects)
 
-    def execute(self, _context):
+    def execute(self, context):
+        if not self.bake:
+            return self.save()
+        things = context.selected_objects if self.selected else context.scene.objects
+        with bake.for_export(models.with_copied(things), self.tile_size, int(self.image_size)) as notes:
+            done = self.save()
+        for line in notes:
+            self.report({"WARNING"}, line)
+        return done
+
+    def save(self):
         # SDFify hides its own previews meanwhile, so applying modifiers only counts for the others.
         return bpy.ops.export_scene.gltf(
             filepath=self.filepath, export_format="GLB", export_extras=True, export_cameras=True,
