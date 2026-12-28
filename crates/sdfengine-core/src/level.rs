@@ -8,8 +8,9 @@ use crate::{
     hinges::Hanging,
     mesh::{self, Copies},
     names::{Role, Shape, role},
+    patch_gun::{self, PatchLimits},
     piece::{CELL, Piece},
-    properties::{Properties, read_fade, read_scene_cell},
+    properties::{Properties, read_fade, read_patch_limits, read_scene_cell},
     solid::Solid,
     substance::Substance,
     surface::{self, Surface},
@@ -54,6 +55,8 @@ pub struct Level {
     pub start: Option<(Vec3, Vec3)>,
     /// What the scene says about which debris fades.
     pub fade: OwnFade,
+    /// How big patches of the patchGun can get.
+    pub patch_limits: PatchLimits,
     /// The cell size of carvable objects that don't have their own.
     cell: f32,
 }
@@ -74,6 +77,7 @@ impl Default for Level {
             problems: Vec::new(),
             start: None,
             fade: OwnFade::default(),
+            patch_limits: patch_gun::USUAL_LIMITS,
             cell: CELL,
         }
     }
@@ -230,6 +234,10 @@ impl Level {
             level.report("The scene", &problem);
             OwnFade::default()
         });
+        match read_patch_limits(scene.extras()) {
+            Ok(limits) => level.patch_limits = limits,
+            Err(problem) => level.report("The scene", &problem),
+        }
         match read_scene_cell(scene.extras()) {
             Ok(cell) => level.cell = cell.unwrap_or(CELL),
             Err(problem) => level.report("The scene", &problem),

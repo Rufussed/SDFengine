@@ -141,6 +141,8 @@ Some settings belong to the scene itself and not to an object. The [SDFify addon
 | `cell_size` | Float | Distance between the points of the carving grid, in metres, for every carvable object without its own `cell_size`. From 0.01 to 2, and 0.5 if left out. Water doesn't use it. |
 | `fade_volume` | Float | Loose bits that broke off something and have less material than this shrink to nothing, in cubic metres. 2 if left out, and 0 keeps them all. |
 | `fade_seconds` | Float | How long that takes, from 0.1 to 3600. 6 if left out. |
+| `patch_radius` | Float | How far a patch of the patchGun spreads across a hole, in metres, from 0.5 to 20. 3 if left out, so patches are at most 6 m wide. Bigger holes take several shots. |
+| `patch_depth` | Float | How deep a patch goes into a hole at most, in metres, from 0.5 to 20. This includes what sticks out of the wall. 2.2 if left out, which suits walls of 2 m. |
 
 The game has a bigger `fade_volume` of its own for its castles and skyscrapers. Those count for as long as a scene doesn't set one.
 

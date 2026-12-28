@@ -193,6 +193,7 @@ impl World {
         world.ground = false;
         world.solids = std::mem::take(&mut level.solids);
         world.fade_rule = level.fade.change(FadeRule::USUAL);
+        world.patch_limits = level.patch_limits;
         let block = |carvable: &Carvable| Block {
             shape: carvable.shape,
             substance: carvable.substance(),

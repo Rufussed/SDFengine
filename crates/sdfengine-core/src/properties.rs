@@ -7,6 +7,7 @@ use crate::{
     fluid::Fluid,
     hinges::{Hanging, Side},
     level::Inside,
+    patch_gun::{PatchLimits, USUAL_LIMITS},
 };
 use glam::Vec3;
 use serde_json::Value;
@@ -22,6 +23,8 @@ const CELL_SIZES: std::ops::RangeInclusive<f64> = 0.01..=2.0;
 /// Limits for debris that fades, in cubic metres, and how long that can take, in seconds.
 const FADE_VOLUMES: std::ops::RangeInclusive<f64> = 0.0..=1e6;
 const FADE_SECONDS: std::ops::RangeInclusive<f64> = 0.1..=3600.0;
+/// How big patches may be asked to get, in metres.
+const PATCH_SIZES: std::ops::RangeInclusive<f64> = 0.5..=20.0;
 const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
@@ -142,6 +145,27 @@ pub fn read_fade(extras: &gltf::json::Extras) -> Result<OwnFade, String> {
     Ok(own)
 }
 
+/// Reads two more properties of the scene itself, `patch_radius` and `patch_depth`: how big patches can get.
+/// See `patch_gun.rs`.
+pub fn read_patch_limits(extras: &gltf::json::Extras) -> Result<PatchLimits, String> {
+    let mut limits = USUAL_LIMITS;
+    let Some(raw) = extras else {
+        return Ok(limits);
+    };
+    let all: Value = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+    for (key, limit) in [
+        ("patch_radius", &mut limits.radius),
+        ("patch_depth", &mut limits.depth),
+    ] {
+        if let Some(value) = all.get(key) {
+            let value = value.as_f64().filter(|v| PATCH_SIZES.contains(v));
+            let value = value.ok_or(format!("needs a {key} between 0.5 and 20 metres"))?;
+            *limit = value as f32;
+        }
+    }
+    Ok(limits)
+}
+
 /// The name of a material says what kind it is, as for the outside. The colour is linear.
 fn read_inside(all: &Value) -> Result<Option<Inside>, String> {
     let [name, color] = ["inside_material", "inside_color"].map(|key| all.get(key));
@@ -213,6 +237,22 @@ fn read_fluid(all: &Value) -> Result<Option<Fluid>, String> {
 mod tests {
     use super::*;
     use crate::fade::FadeRule;
+
+    #[test]
+    fn a_scene_can_have_its_own_patch_limits() {
+        let read = |text: &str| {
+            let raw = serde_json::value::RawValue::from_string(text.into()).unwrap();
+            read_patch_limits(&Some(raw))
+        };
+        assert_eq!(read(r#"{"fade_volume": 1}"#), Ok(USUAL_LIMITS));
+        let expected = PatchLimits {
+            radius: 4.5,
+            ..USUAL_LIMITS
+        };
+        assert_eq!(read(r#"{"patch_radius": 4.5}"#), Ok(expected));
+        assert!(read(r#"{"patch_radius": 0}"#).is_err());
+        assert!(read(r#"{"patch_depth": "deep"}"#).is_err());
+    }
 
     #[test]
     fn a_scene_can_have_its_own_fade_rule() {

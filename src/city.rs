@@ -2,6 +2,7 @@
 
 use crate::{
     camera, controls,
+    patches::Growing,
     render::{Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, skin_image},
     sky::{SkyImage, sun_direction},
     surfaces::SurfaceUniform,
@@ -158,6 +159,7 @@ pub fn draw_pieces(
     mut on_screen: ResMut<OnScreen>,
     look: Res<SceneLook>,
     simulation: Res<Simulation>,
+    growing: Res<Growing>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
@@ -192,6 +194,7 @@ pub fn draw_pieces(
         {
             // Debris that fades is drawn from the same grid, only smaller.
             transform.scale = Vec3::splat(body.piece.cell / drawn.cell);
+            growing.shrink(body, &mut transform);
             if drawn.transform != transform {
                 drawn.transform = transform;
                 commands.entity(drawn.entity).insert(transform);
@@ -201,6 +204,7 @@ pub fn draw_pieces(
         }
 
         changed = true;
+        growing.shrink(body, &mut transform);
         let same = drawn
             .values()
             .find(|drawn| Arc::ptr_eq(&drawn.grid, &body.piece.grid));
