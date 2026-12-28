@@ -16,7 +16,7 @@ On a laptop or desktop, click the game to take control:
 
 - **Move the mouse** to look around, and **click** to fire at the crosshair.
 - **WASD** or the **arrow keys** fly. **R** goes straight up and **F** straight down, wherever you look.
-- **1** to **8** go straight to that scene. The number of the scene you are in starts it afresh.
+- **1** to **9** go straight to that scene, and **0** to the tenth. The number of the scene you are in starts it afresh, and so does **Enter**.
 - **+** and **-** go to the next scene and the one before.
 - **Shift** swaps weapons.
 - **Esc** lets go of the mouse.
@@ -32,6 +32,8 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **patchGun** repairs holes. It fires a small white cube, lined up with the axes of the world, that backs off 1 m from what it hits and grows until it fills the hole. It only grows where there is something solid on two opposite sides, so it stops at the face of a wall and never grows into the sky. There it bulges out by 10%. Aimed right through a hole, it comes back to fill that. The patch is stone: it holds up what is above it, and can be broken again. On open ground or a bare wall, the cube pops.
 
 **Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens the seventh at once. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
+
+To play a GLB file of your own, drop it on the page, or start the Linux app with it: `cargo run --release -- my-level.glb`. The Linux app loads the file again whenever it is saved, and leaves you where you are. So with the game and Blender side by side, exporting is all it takes to see a change. Nothing is compiled.
 
 The ball cuts one cylinder, of at least its own radius, out of every tower it passes through. What the tower is made of decides the edges: concrete breaks away in rough lumps, glass in jagged teeth. Undercut a tower and it topples.
 
@@ -81,6 +83,7 @@ The game, at the top of the repository:
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
 | `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next, the one before or one by its number key. |
 | `web/webgpu-check.html` | A page that shows whether a phone can run the water on its graphics chip, and how fast. |
+| `src/files.rs` | Reading the GLB files while the game runs: from the disk in the Linux app, and by download on the web. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
 | `src/weapons.rs` | Which weapon a tap fires. |

@@ -3,7 +3,7 @@
 use crate::{
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
-    controls,
+    controls, files,
     render::MirroredBox,
     sky::SkyShine,
     surfaces::{Pictures, Stack, SurfaceUniform},
@@ -28,8 +28,9 @@ use sdfengine_core::{
 enum Scene {
     /// The city built from `TOWERS`.
     Towers,
-    /// The contents of a GLB file. `docs/blender-naming.md` says how to make one.
-    Glb(&'static [u8]),
+    /// A GLB file in `assets/scenes`. `docs/blender-naming.md` says how to make one. It is read when the
+    /// scene opens, so changing one needs no new build.
+    Glb(&'static str),
 }
 
 /// In the castles, debris fades if it is less than half a block of 4 x 2 x 2 m, which is 16 cubic metres.
@@ -41,42 +42,15 @@ const SKYSCRAPERS: FadeRule = FadeRule::under(12.0);
 /// to one: 1 is the first. Each comes with its fade rule, which counts if its file has none of its own.
 const SCENES: [(Scene, FadeRule); 10] = [
     (Scene::Towers, SKYSCRAPERS),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
-        FadeRule::USUAL,
-    ),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
-        SKYSCRAPERS,
-    ),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene4.glb")),
-        SKYSCRAPERS,
-    ),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene5.glb")),
-        FadeRule::USUAL,
-    ),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene6.glb")),
-        FadeRule::USUAL,
-    ),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
-        CASTLES,
-    ),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene8.glb")),
-        FadeRule::USUAL,
-    ),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene9.glb")),
-        CASTLES,
-    ),
-    (
-        Scene::Glb(include_bytes!("../assets/scenes/scene10.glb")),
-        FadeRule::USUAL,
-    ),
+    (Scene::Glb("scene2.glb"), FadeRule::USUAL),
+    (Scene::Glb("scene3.glb"), SKYSCRAPERS),
+    (Scene::Glb("scene4.glb"), SKYSCRAPERS),
+    (Scene::Glb("scene5.glb"), FadeRule::USUAL),
+    (Scene::Glb("scene6.glb"), FadeRule::USUAL),
+    (Scene::Glb("scene7.glb"), CASTLES),
+    (Scene::Glb("scene8.glb"), FadeRule::USUAL),
+    (Scene::Glb("scene9.glb"), CASTLES),
+    (Scene::Glb("scene10.glb"), FadeRule::USUAL),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -108,10 +82,25 @@ pub struct ScenesPlugin;
 
 impl Plugin for ScenesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<Showing>().add_systems(
             Update,
-            change_scene.before(camera::fly).before(city::draw_pieces),
+            (choose_scene, change_scene)
+                .chain()
+                .before(camera::fly)
+                .before(city::draw_pieces),
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // A file can be named when the game is started.
+            if let Some(path) = std::env::args_os().nth(1) {
+                files::open(path.as_ref());
+            }
+            app.add_systems(Update, open_dropped.before(choose_scene))
+                .add_systems(
+                    Update,
+                    follow_changes.after(choose_scene).before(change_scene),
+                );
+        }
     }
 }
 
@@ -167,12 +156,133 @@ fn stepped(shown: usize, step: isize) -> usize {
     shown.wrapping_add_signed(step.rem_euclid(SCENES.len() as isize)) % SCENES.len()
 }
 
-/// Loads the first scene when the game starts, the next one when the page asks for it or + is
-/// pressed, the one before for -, and any other when its number key is pressed. The key of the scene that is showing starts it afresh.
-fn change_scene(
-    mut current: Local<Option<usize>>,
+/// One of the scenes that the game can show.
+#[derive(Clone, PartialEq, Debug)]
+enum Choice {
+    /// By its index in `SCENES`.
+    Listed(usize),
+    /// By the path of a file that the player opened.
+    Opened(String),
+}
+
+impl Choice {
+    /// The path of its file, for [`files::request`]. The towers have none.
+    fn path(&self) -> Option<String> {
+        match self {
+            Self::Listed(index) => match SCENES[*index].0 {
+                Scene::Towers => None,
+                Scene::Glb(file) => Some(files::listed(file)),
+            },
+            Self::Opened(path) => Some(path.clone()),
+        }
+    }
+
+    /// The fade rule, unless its file has its own. An opened file that is called the same as one of the
+    /// game's is taken for a new version of that.
+    fn fade_rule(&self) -> FadeRule {
+        match self {
+            Self::Listed(index) => SCENES[*index].1,
+            Self::Opened(path) => {
+                let mut known = SCENES.iter();
+                let same = known.find(
+                    |(scene, _)| matches!(scene, Scene::Glb(file) if *file == files::name(path)),
+                );
+                same.map_or(FadeRule::USUAL, |(_, rule)| *rule)
+            }
+        }
+    }
+
+    /// What it is called in messages.
+    fn title(&self) -> String {
+        match self {
+            Self::Listed(index) => format!("Scene {}", index + 1),
+            Self::Opened(path) => files::name(path).to_owned(),
+        }
+    }
+
+    /// The scene that is this many further. An opened file comes before the first one.
+    fn stepped(&self, step: isize) -> Self {
+        Self::Listed(match self {
+            Self::Listed(index) => stepped(*index, step),
+            Self::Opened(_) => stepped(0, step - isize::from(step > 0)),
+        })
+    }
+}
+
+/// The scene that is showing, or on its way.
+#[derive(Resource, Default)]
+struct Showing {
+    scene: Option<Choice>,
+    /// How often one was chosen.
+    chosen: u32,
+    /// Whether it was chosen but isn't there yet.
+    waiting: bool,
+    /// Whether what arrives is a new version of the file that is showing.
+    again: bool,
+}
+
+/// Opens the first scene when the game starts, the next one when the page asks for it or + is
+/// pressed, the one before for -, and any other when its number key is pressed. The key of the scene
+/// that is showing starts it afresh, and so does Enter. The player can also open a file.
+fn choose_scene(
     keys: Res<ButtonInput<KeyCode>>,
     mut presses: MessageReader<KeyboardInput>,
+    mut showing: ResMut<Showing>,
+) {
+    let chosen = chosen_scene(&keys).or_else(|| controls::take_scene(SCENES.len()));
+    let mut step: isize = presses.read().map(|press| scene_step(press, &keys)).sum();
+    if controls::take_next_scene() {
+        step += 1;
+    }
+    let restart = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    let next = match (files::take_opened(), chosen, &showing.scene) {
+        (Some(path), ..) => Choice::Opened(path),
+        (None, Some(index), _) => Choice::Listed(index),
+        (None, None, None) => Choice::Listed(0),
+        (None, None, Some(shown)) if step != 0 => shown.stepped(step),
+        (None, None, Some(shown)) if restart => shown.clone(),
+        _ => return,
+    };
+    if let Some(path) = next.path() {
+        // The Linux app has no time to show this.
+        #[cfg(target_arch = "wasm32")]
+        controls::show_problems(&format!("Loading {}…", next.title()));
+        files::request(&path);
+    }
+    showing.scene = Some(next);
+    showing.chosen += 1;
+    showing.waiting = true;
+    showing.again = false;
+}
+
+/// Opens files that are dropped on the window. Under Wayland, winit 0.30 doesn't tell about those.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_dropped(mut drops: MessageReader<FileDragAndDrop>) {
+    for drop in drops.read() {
+        if let FileDragAndDrop::DroppedFile { path_buf, .. } = drop {
+            files::open(path_buf);
+        }
+    }
+}
+
+/// Reads the file of the scene again when it is saved, for example by an export from Blender.
+#[cfg(not(target_arch = "wasm32"))]
+fn follow_changes(mut showing: ResMut<Showing>, mut watched: Local<(u32, Option<files::Watch>)>) {
+    let path = || showing.scene.as_ref().and_then(Choice::path);
+    if watched.0 != showing.chosen {
+        *watched = (showing.chosen, path().as_deref().map(files::Watch::new));
+    } else if let Some(watch) = &mut watched.1
+        && watch.is_changed()
+        && let Some(path) = path()
+    {
+        files::request(&path);
+        showing.again = true;
+    }
+}
+
+/// Puts the chosen scene in place of the one that is showing, once its file is there.
+fn change_scene(
+    mut showing: ResMut<Showing>,
     old: Query<Entity, With<SceneObject>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -185,33 +295,48 @@ fn change_scene(
     camera: Single<(Entity, &mut Pov)>,
     shine: Res<SkyShine>,
 ) {
-    let (camera, mut pov) = camera.into_inner();
-    let chosen = chosen_scene(&keys).or_else(|| controls::take_scene(SCENES.len()));
-    let mut step: isize = presses.read().map(|press| scene_step(press, &keys)).sum();
-    if controls::take_next_scene() {
-        step += 1;
-    }
-    let next = match (*current, chosen) {
-        (None, chosen) => chosen.unwrap_or(0),
-        (Some(_), Some(chosen)) => chosen,
-        (Some(shown), None) if step != 0 => stepped(shown, step),
-        (Some(_), None) => return,
+    let arrived = files::take_arrived();
+    let Some(scene) = &showing.scene else {
+        return;
     };
-    *current = Some(next);
+    // The level in its file, which the towers don't have.
+    let level = match (scene.path(), arrived) {
+        (None, _) if showing.waiting => None,
+        // Anything else was asked for before the player chose another scene.
+        (Some(path), Some(file)) if file.path == path => {
+            let level = file
+                .contents
+                .and_then(|bytes| Level::from_glb(&bytes).map_err(|problem| problem.to_string()));
+            Some(level.map_err(|problem| format!("{} can't be read: {problem}", scene.title())))
+        }
+        _ => return,
+    };
+    if showing.again
+        && let Some(Err(problem)) = &level
+    {
+        // Better to go on with the old version than with nothing.
+        controls::show_problems(problem);
+        return;
+    }
+    let mut fade_rule = scene.fade_rule();
+    let title = scene.title();
+    let keep_view = showing.again;
+    showing.waiting = false;
 
     for entity in &old {
         commands.entity(entity).despawn();
     }
     on_screen.0.clear();
+    let (camera, mut pov) = camera.into_inner();
     commands.entity(camera).remove::<EnvironmentMapLight>();
-    *pov = Pov::default();
+    if !keep_view {
+        *pov = Pov::default();
+    }
 
     let mut problems = Vec::new();
     *flood = Flood::default();
-    let (scene, fade_rule) = &SCENES[next];
-    let mut fade_rule = *fade_rule;
-    (simulation.0, *look) = match scene {
-        Scene::Towers => {
+    (simulation.0, *look) = match level {
+        None => {
             commands.spawn((
                 Mesh3d(meshes.add(Plane3d::default().mesh().size(20000.0, 20000.0))),
                 MeshMaterial3d(materials.add(StandardMaterial {
@@ -224,10 +349,9 @@ fn change_scene(
             ));
             build_towers(&mut images)
         }
-        Scene::Glb(bytes) => {
-            let mut level = Level::from_glb(bytes).unwrap_or_else(|problem| {
+        Some(level) => {
+            let mut level = level.unwrap_or_else(|problem| {
                 let mut empty = Level::default();
-                let problem = format!("This scene can't be read: {problem}");
                 empty.problems.push(problem);
                 empty
             });
@@ -245,14 +369,15 @@ fn change_scene(
                 ));
             }
             info!(
-                "Scene {}: {} carvable, {} solid, {} drawn as modelled",
-                next + 1,
+                "{title}: {} carvable, {} solid, {} drawn as modelled",
                 level.carvables.len(),
                 level.solids.len(),
                 level.visuals.len(),
             );
             problems.clone_from(&level.problems);
-            if let Some((position, ahead)) = level.start {
+            if let Some((position, ahead)) = level.start
+                && !keep_view
+            {
                 *pov = Pov::looking(position, ahead);
             }
             let spaces = std::mem::take(&mut level.water);
@@ -502,6 +627,22 @@ mod tests {
         assert_eq!(stepped(1, -1), 0);
         assert_eq!(stepped(0, -1), last);
         assert_eq!(stepped(last, 1), 0);
+    }
+
+    #[test]
+    fn opened_files_come_before_the_first_scene() {
+        let opened = Choice::Opened("/levels/mine.glb".into());
+        assert_eq!(opened.stepped(1), Choice::Listed(0));
+        assert_eq!(opened.stepped(-1), Choice::Listed(SCENES.len() - 1));
+    }
+
+    #[test]
+    fn every_scene_has_a_file_that_can_be_read() {
+        let paths = (0..SCENES.len()).filter_map(|index| Choice::Listed(index).path());
+        for path in paths {
+            let bytes = std::fs::read(&path).expect(&path);
+            assert!(Level::from_glb(&bytes).is_ok(), "{path}");
+        }
     }
 
     #[test]

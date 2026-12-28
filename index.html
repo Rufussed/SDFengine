@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <link data-trunk rel="rust" data-wasm-opt="s">
   <link data-trunk rel="copy-file" href="web/webgpu-check.html">
+  <link data-trunk rel="copy-dir" href="assets/scenes">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #9ec2e6; overscroll-behavior: none; }
     #view { position: fixed; inset: 0; }
@@ -97,6 +98,39 @@
     window.showWeapon = (name) => { weapon.textContent = name; };
     // Called from Rust with one line for each object in the scene that couldn't be used as named.
     window.showProblems = (text) => { document.getElementById("problems").textContent = text; };
+
+    // Called from Rust to have the file of a scene, by its address or by the name it was dropped under.
+    // "no-cache" asks the site whether there is a newer one, and only then downloads it again.
+    const dropped = new Map();
+    window.loadScene = async (path) => {
+      try {
+        let bytes = dropped.get(path);
+        if (!bytes) {
+          const answer = await fetch(path, { cache: "no-cache" });
+          if (!answer.ok) throw new Error("the site answered " + answer.status);
+          bytes = new Uint8Array(await answer.arrayBuffer());
+        }
+        rust.scene_arrived(path, bytes);
+      } catch (e) {
+        rust.scene_missing(path, e.message);
+      }
+    };
+    // A GLB file that is dropped on the page opens as a scene.
+    addEventListener("dragover", (e) => e.preventDefault());
+    addEventListener("drop", async (e) => {
+      e.preventDefault();
+      const file = e.dataTransfer.files[0];
+      if (!file || !rust) return;
+      const path = "dropped/" + file.name;
+      try {
+        dropped.clear();
+        dropped.set(path, new Uint8Array(await file.arrayBuffer()));
+        rust.open_scene(path);
+      } catch (problem) {
+        showProblems(file.name + " can't be read: " + problem.message);
+      }
+      game.focus();
+    });
 
     // Ctrl or Cmd with + - or 0 zooms the page. The game would stop the browser from doing that, so
     // it doesn't get to see those.

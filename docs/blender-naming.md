@@ -252,6 +252,16 @@ Nothing is dropped silently. The game lists the object's name and the reason at 
 - **More shapes:** `sphere-sdf` and `pyramid-sdf` are reserved.
 - **Weight** will come from the Blender material or custom properties, not from the name.
 
+## Seeing it in the game
+
+Export with File > Export > SDFengine or glTF 2.0, in the GLB format, to any folder. Then start the Linux app with that file, from the folder of the repository:
+
+    cargo run --release -- ~/levels/my-level.glb
+
+Leave it running. Each time you export to the same file, the game loads it again within a second, and leaves you where you are. **Enter** starts the scene afresh, from its camera. If a new version can't be read, the old one stays and the terminal says why. This works for the scenes of the game too, such as `assets/scenes/scene7.glb`. Under X11 you can also drop a file on the window, but not under Wayland, where the window library of the game (winit 0.30) lacks it.
+
+On the web page, drop the file on the game. To see a new version, drop it again.
+
 ## Adding a scene to the game
 
-Export with File > Export > glTF 2.0, in the GLB format, to `assets/scenes`. Then add the file to `SCENES` in `src/scenes.rs`. `tools/make_scene2.py` makes the sample scene with Blender's Python module.
+Export to `assets/scenes`. A new version of a scene that is already in the game needs nothing else. For a new scene, add the name of the file to `SCENES` in `src/scenes.rs`. `tools/make_scene2.py` makes the sample scene with Blender's Python module.
