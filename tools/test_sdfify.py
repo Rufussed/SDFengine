@@ -516,7 +516,9 @@ block = next(t for t in stones if t.name.startswith("castle-wall-2-0-0-0-"))
 assert near(block.dimensions, (4, 2, 2), 1e-4) and 15.2 < abs(volume(block)) < 15.5, volume(block)
 doors = [t for t in foot.children if "hinge" in t]
 assert sorted(t["hinge"] for t in doors) == ["left", "right"]
-walk = 5 * 2
+walk = 8 * 2
+tops = [t for t in foot.children if "-top-" in t.name]
+assert len(tops) == 4 and all(abs(t.location.z - 0.5 - 12 * 2) < 1e-5 for t in tops)
 floors = [t for t in foot.children if "-floor-" in t.name]
 frames = [t for t in foot.children if "-doorway-" in t.name and "-frame-" in t.name]
 assert len(floors) == 4 and len(frames) == 8 and len({t.data for t in frames}) == 1
@@ -524,13 +526,14 @@ assert all(abs(t.location.z + 0.5 - walk) < 1e-5 for t in floors)
 assert all(near(t.dimensions, (2, 2, 3), 1e-4) and abs(t.location.z - walk) < 1e-5 for t in frames)
 bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "castle.glb"))
 out = nodes_in(FOLDER / "castle.glb")
-stone, planks = out[stones[0].name]["extras"], out[doors[0].name]["extras"]
-assert stone["inside_material"].startswith("stone-") and planks["inside_material"] == "wood inside"
-assert near(planks["inside_color"], materials.fresh_wood(materials.KINDS["wood"].color), 1e-4)
+stone, iron = out[stones[0].name]["extras"], out[doors[0].name]["extras"]
+assert stone["inside_material"].startswith("stone-")
+assert doors[0].name.endswith("-colvis") and near([iron["hinge_friction"], iron["cell_size"]], (30, 0.1), 1e-4)
+assert materials.pattern_node(materials.get("wood")) and materials.pattern_node(materials.get("iron"))
 assert len(out) > 850 and out[doors[0].name]["extras"]["hinge"] == doors[0]["hinge"]
 before = len(bpy.data.objects)
 try:
-    bpy.ops.mesh.sdfify_castle(gate_height=12)
+    bpy.ops.mesh.sdfify_castle(gate_height=16)
     raise SystemExit("It made a gate higher than the wall")
 except RuntimeError as error:
     assert "too high" in str(error), error

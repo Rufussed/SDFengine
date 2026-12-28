@@ -93,6 +93,7 @@ impl World {
         let (contact, body) = self
             .bodies
             .iter()
+            .filter(|body| !body.unbreakable)
             .filter_map(|body| Some((body.first_material(start, dir, reach)?, body)))
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
         let point = start + dir * contact;
@@ -113,7 +114,7 @@ impl World {
         let targets: Vec<u32> = self
             .bodies
             .iter()
-            .filter(|b| hit(b))
+            .filter(|b| !b.unbreakable && hit(b))
             .map(|b| b.id)
             .collect();
         for id in targets {

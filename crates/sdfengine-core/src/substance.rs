@@ -15,6 +15,8 @@ pub enum Substance {
     Concrete,
     /// Light, and splits along its grain, which is upright.
     Wood,
+    /// Heavy, and hard to break.
+    Iron,
     /// Soft, so cuts come out smooth.
     IceCream,
 }
@@ -39,6 +41,7 @@ impl Substance {
             Self::Concrete => 14_000.0,
             Self::Glass => 350.0,
             Self::Wood => 5_000.0,
+            Self::Iron => 100_000.0,
             // Never asked, as nothing rests on it.
             Self::IceCream => 1.0,
         }
@@ -49,6 +52,7 @@ impl Substance {
         match self {
             Self::Concrete | Self::Glass | Self::IceCream => 1.0,
             Self::Wood => 0.3,
+            Self::Iron => 3.2,
         }
     }
 
@@ -56,7 +60,7 @@ impl Substance {
     pub fn toughness(self) -> f32 {
         match self {
             Self::Concrete => 0.4,
-            Self::Glass | Self::Wood | Self::IceCream => 1.0,
+            Self::Glass | Self::Wood | Self::Iron | Self::IceCream => 1.0,
         }
     }
 
@@ -67,6 +71,7 @@ impl Substance {
             Self::Concrete => 0.4,
             Self::Glass => 0.7,
             Self::Wood => 0.5,
+            Self::Iron => 0.0,
             Self::IceCream => 0.0,
         }
     }
@@ -78,7 +83,7 @@ impl Substance {
             Self::Glass => MAX_ROUGHNESS,
             Self::Concrete => 0.9,
             Self::Wood => 0.6,
-            Self::IceCream => return 0.0,
+            Self::Iron | Self::IceCream => return 0.0,
         };
         most * scale_of(radius) * (radius / (6.0 * cell)).min(1.0)
     }
@@ -99,7 +104,7 @@ impl Substance {
             Self::Concrete => lumps(p / scale),
             Self::Glass => teeth(p, centre, axis, radius),
             Self::Wood => splinters(p / scale),
-            Self::IceCream => 0.0,
+            Self::Iron | Self::IceCream => 0.0,
         };
         let roughness = self.roughness(radius, cell);
         let safety = 1.0 - (1.0 - SAFETY) * roughness / (MAX_ROUGHNESS * scale);
@@ -126,7 +131,7 @@ impl Substance {
         let bump = match self {
             Self::Concrete => 0.6 * lumps(p),
             Self::Wood => 0.4 * splinters(p),
-            Self::IceCream => 0.0,
+            Self::Iron | Self::IceCream => 0.0,
             Self::Glass => {
                 let (u, v) = (p.dot(across), p.dot(along));
                 0.45 * zigzag((1.1 * u + 0.6 * v) / TAU) + 0.3 * zigzag((1.9 * v - 0.8 * u) / TAU)

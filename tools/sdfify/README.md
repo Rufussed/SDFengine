@@ -30,20 +30,20 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 
 ## Castles
 
-**Generate > Castle** adds a castle of loose stone blocks at the 3D cursor, some 850 of them, in about 5 seconds: four walls in two rows, round towers at the corners, and a gate in the front (-Y).
+**Generate > Castle** adds a castle of loose stone blocks at the 3D cursor, some 930 of them, in about 5 seconds: four walls in two rows, round towers at the corners, and a gate in the front (-Y).
 
-- **Walls:** the outer row has battlements, cubes and upright blocks in turn. The inner row is lower, and its top is a walkway.
-- **Towers:** their blocks are bent, about as long as the others, so that a whole number of them goes around. The number is always a multiple of four, so that one faces along each wall. A room has a stone floor level with the walkways, a doorway 3 m high and 2 m wide to each of the two, and arrow slits in the two directions that face out. Windows are higher up.
-- **Gate:** a pointed arch in a frame that is a single piece of stone, and two wooden doors that open inwards.
+- **Walls:** the outer row has battlements, cubes and upright blocks in turn. The top of the inner row is a walkway. By default it is as high as the outer row, so the battlements are the cover for whoever walks there.
+- **Towers:** their blocks are bent, about as long as the others, so that a whole number of them goes around. The number is always a multiple of four, so that one faces along each wall. A room has a stone floor level with the walkways, a doorway 3 m high and 2 m wide to each of the two, and arrow slits in the two directions that face out. Windows are higher up. Another round floor is at the very top. It lies on the last ring and is set into the feet of the battlements, which it holds together.
+- **Gate:** a pointed arch in a frame that is a single piece of stone, and two iron doors that open inwards. They are colliders (`-colvis`), so nothing breaks them, but several stones from the trebuchet push them open. **Door Friction** sets how hard that is. If the frame is smashed, they fall.
 - **Bevel** cuts that many cells straight off all edges of the blocks. One cell is the least that shows. If you change the cell size, the size of a block has to be a whole number of cells.
 - **Same blocks, same mesh:** blocks of the same shape and shade share one mesh. Edit it, and all of them change. To change just one, first make its mesh its own with Object > Relations > Make Single User.
 - **Openings are Holes and Insets**, so you can move them, or copy an arrow slit to somewhere else. What falls because of that only falls in the game.
 - **To move or turn all of it**, use the arrows in its middle, called `castle`.
-- **From a script:** `bpy.ops.mesh.sdfify_castle(size=40, courses=8, inner_courses=5, tower_diameter=10)`. `add_castle.py` lists all settings.
+- **From a script:** `bpy.ops.mesh.sdfify_castle(size=40, courses=8, inner_courses=8, tower_diameter=10)`. `add_castle.py` lists all settings.
 
 ## Doors
 
-There is no button for these yet. Add the custom property `hinge` to an object, with the text `left` or `right`: [Doors](../../docs/blender-naming.md#doors).
+There is no button for these yet. Add the custom property `hinge` to an object, with the text `left` or `right`, and `hinge_friction` if it should be hard to turn: [Doors](../../docs/blender-naming.md#doors).
 
 ## Materials
 

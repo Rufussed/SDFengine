@@ -56,7 +56,7 @@ impl World {
         };
         let body = &self.bodies[i];
         let least = LEAST_PIECES * body.piece.least_volume() * body.piece.density;
-        let is_soft = body.is_scoop() || body.is_stone();
+        let is_soft = body.is_scoop() || body.is_stone() || body.unbreakable;
         if strike.speed < LEAST_SPEED || is_soft || body.crack_pause > 0.0 {
             return 0.0;
         }
@@ -182,7 +182,7 @@ impl World {
                 _ => continue,
             };
             let speed = self.closing_speed(contact);
-            if speed < LEAST_SPEED || other.is_laid() {
+            if speed < LEAST_SPEED || other.is_laid() || other.unbreakable {
                 continue;
             }
             let strike = Strike {

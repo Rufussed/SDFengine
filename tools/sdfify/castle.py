@@ -1,9 +1,10 @@
 """Works out the parts of a castle. It knows nothing about Blender: add_castle.py makes the objects.
 
 A square of dry-stacked walls with a round tower at each corner. The walls have an outer row of blocks
-with battlements, and a lower row behind it, whose top is a walkway. The front has a gate: an opening
-with a pointed arch, framed by a single piece of stone, and two wooden doors on hinges. Each tower has a
-room with a stone floor, level with the walkways, and a doorway to each of the two that end there.
+with battlements, and a row behind it that is no higher, whose top is a walkway. The front has a gate:
+an opening with a pointed arch, framed by a single piece of stone, and two iron doors on hinges. Each
+tower has a room with a stone floor, level with the walkways, and a doorway to each of the two that end
+there. Another floor is at the top.
 
 The towers are centred on the line of the inner row, so that doorways, arrow slits and windows all face
 along the walls and can be the same everywhere.
@@ -194,13 +195,23 @@ def gate_parts(plan):
         x = sign * edge / 2
         leaf = tuple((a - x, b - DOOR_GAP) for a, b in leaf[::sign])
         yield Part(f"gate-door-{side}", leaf, -DOOR_THICKNESS / 2, DOOR_THICKNESS / 2,
-                   (x, y + deep - DOOR_THICKNESS / 2, DOOR_GAP), upright=True, look="wood",
+                   (x, y + deep - DOOR_THICKNESS / 2, DOOR_GAP), upright=True, look="iron",
                    cell_size=DOOR_CELL, loose=False, hinge=side)
 
 
 # ---------------------------------------------------------------------------------------------
 # Towers
 # ---------------------------------------------------------------------------------------------
+
+def room_level(plan):
+    """How many courses are below the floor of a tower room. It is level with the walkways, if there are any."""
+    return plan["inner_courses"] or plan["courses"] // 2
+
+
+def window_level(plan):
+    """How many courses are below the windows. They are above the walls, the doorways and the arrow slits."""
+    return max(plan["courses"] + 1, room_level(plan) + 2)
+
 
 def tower_parts(plan, corner):
     """One of the four towers. Corner 0 is at the front right, and they go round from there."""
@@ -236,13 +247,22 @@ def tower_parts(plan, corner):
             place, turn = placing((n + 0.5) * step / 2, plan["tower_courses"] * height + high / 2)
             yield Part(f"tower-{corner}-battlement-{n}", merlon, -high / 2, high / 2, place, turn, bevel=plan["bevel"])
 
+    def disk(name, top):
+        """A round floor, whose edge lies in the blocks around it."""
+        return Part(f"tower-{corner}-{name}", tuple(arc((0, 0), inner + FLOOR_LEDGE, 0, 2 * math.pi)[:-1]),
+                    -FLOOR_THICKNESS / 2, FLOOR_THICKNESS / 2, (*middle, top - FLOOR_THICKNESS / 2), look="floor")
+
+    if plan["tower_tops"]:
+        # It lies on the last ring and holds the feet of the battlements, which look out over it. Without
+        # those it is level with the top of the ring.
+        above = FLOOR_THICKNESS if plan["battlements"] else 0
+        yield disk("top", plan["tower_courses"] * height + above)
+
     # The room, level with the walkways if there are any.
-    level = plan["inner_courses"] or plan["courses"] // 2
+    level = room_level(plan)
     floor = level * height
     if plan["rooms"]:
-        radius = inner + FLOOR_LEDGE
-        yield Part(f"tower-{corner}-floor", tuple(arc((0, 0), radius, 0, 2 * math.pi)[:-1]),
-                   -FLOOR_THICKNESS / 2, FLOOR_THICKNESS / 2, (*middle, floor - FLOOR_THICKNESS / 2), look="floor")
+        yield disk("floor", floor)
         if plan["inner_courses"]:
             # Back along the first wall, and along the second.
             for n, angle in enumerate((outwards + math.pi, outwards + math.pi / 2)):
@@ -259,7 +279,7 @@ def tower_parts(plan, corner):
         half = WINDOW_WIDTH / 2
         window = pointed_arch(half, WINDOW_HEIGHT - arch_height(half, 0))
         for n in range(4):
-            place, turn = placing(n * math.pi / 2, (plan["courses"] + 1) * height + WINDOW_SILL)
+            place, turn = placing(n * math.pi / 2, window_level(plan) * height + WINDOW_SILL)
             yield Part(f"tower-{corner}-window-{n}", window, -deep, deep, place, turn, upright=True, look="hole")
 
 
@@ -291,8 +311,8 @@ def parts(plan):
     return made
 
 
-def plan(*, size=40.0, courses=8, inner_courses=5, battlements=True, gate=True, gate_width=5.0, gate_height=8.0,
-         frame_width=1.2, tower_diameter=10.0, tower_extra=4, rooms=True, arrow_slits=True, windows=True,
+def plan(*, size=40.0, courses=8, inner_courses=8, battlements=True, gate=True, gate_width=5.0, gate_height=8.0,
+         frame_width=1.2, tower_diameter=10.0, tower_extra=4, rooms=True, tower_tops=True, arrow_slits=True, windows=True,
          block_length=4.0, block_height=2.0, block_depth=2.0, cell_size=0.2, bevel=1):
     """Turns wishes into settings for `parts`. `size` is from the outside of one wall to that of the other,
     `courses` counts layers of blocks, and `bevel` is in cells."""
@@ -306,7 +326,7 @@ def plan(*, size=40.0, courses=8, inner_courses=5, battlements=True, gate=True, 
         "radius": radius, "tower_courses": courses + tower_extra,
         # As close to the length of the other blocks as can be, with one facing along each wall.
         "tower_blocks": 4 * max(1, round(2 * math.pi * radius / block_length / 4)),
-        "rooms": rooms, "arrow_slits": arrow_slits, "windows": windows,
+        "rooms": rooms, "tower_tops": tower_tops, "arrow_slits": arrow_slits, "windows": windows,
         "block_length": block_length, "block_height": block_height, "block_depth": block_depth,
         "cell_size": cell_size, "bevel": bevel * cell_size,
         "thickness": thickness,
@@ -345,6 +365,10 @@ def problems(plan):
             yield "The towers are too low for doorways to the walkways"
         if plan["block_depth"] < DOORWAY_WIDTH or plan["tower_blocks"] < 8:
             yield "The blocks are too small for the doorways of the towers, or there are too few around each"
+    if plan["windows"]:
+        top = window_level(plan) * plan["block_height"] + WINDOW_SILL + WINDOW_HEIGHT
+        if top + 0.5 > plan["tower_courses"] * plan["block_height"]:
+            yield "The towers are too low for windows"
     if plan["gate"]:
         top = arch_height(plan["gate_width"] / 2, plan["gate_spring"], plan["frame_width"])
         if plan["gate_spring"] < 1:
