@@ -1,38 +1,29 @@
-"""Makes assets/scenes/scene7.glb: small tanks of water, standing on small blocks.
+"""Makes assets/scenes/scene7.glb: a square castle wall of dry-stacked stone blocks.
 
-Change the numbers below, then run: python3 tools/make_scene7.py
-It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
-runs this script every time it is published.
+The game's wall comes from assets/blender/scene7.blend now, and publishing the website doesn't run
+this script any more. It is here for making a wall of another size without Blender: change the numbers
+below, then run python3 tools/make_scene7.py. That replaces the wall that was exported from Blender.
 
-Everything here is much smaller than the buildings, so it gets finer grids: CELL_SIZE for what can be
-carved, and WATER_CELL_SIZE for the water.
+Nothing joins the blocks but their weight and FRICTION. Shoot at them with the trebuchet.
 """
 
+import random
 from pathlib import Path
 
 from building import add_ground, add_materials
 from glb import Scene
 
 # ---------------------------------------------------------------------------------------------
-# Sizes are in metres. Keep them to whole water cells, so that the tanks don't leak.
+# Sizes are in metres.
 # ---------------------------------------------------------------------------------------------
 
-# x and z of each tank, the width and height of the block under it, and what that is made of. Blocks
-# that are less than 4 m wide, or lower than they are wide, can't carry anything.
-STANDS = [
-    (0, 0, 4, 9, "concrete"),
-    (-9, 2, 4, 6, "blue"),
-    (9, 2, 4, 6, "concrete"),
-    (-4, 9, 4, 4, "concrete"),
-    (5, 10, 4, 4, "blue"),
-]
-WIDTH = 6                   # Of a tank, outside.
-HEIGHT = 5
-WALL = 0.5                  # Thickness of its sides and its bottom.
-WATER_GAP = 0.5             # From the rim down to the water.
-CELL_SIZE = 0.25
-STRENGTH = 300              # Of the blocks. They give way once most of one is carved out.
-WATER_CELL_SIZE = 0.5
+BLOCK_LENGTH = 4
+BLOCK_HEIGHT = 2
+BLOCK_DEPTH = 2             # Also how thick the wall is. Half of BLOCK_LENGTH makes neat corners.
+BLOCKS_WIDE = 10            # Along each of the four sides.
+BLOCKS_HIGH = 10
+FRICTION = 0.6              # 0.6 is rough stone. 0.2 slides like ice, and 1 hardly moves.
+CELL_SIZE = 0.2             # Smaller cells give sharper cracks, but cost more.
 
 # ---------------------------------------------------------------------------------------------
 
@@ -40,25 +31,34 @@ OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene7.glb"
 
 scene = Scene()
 looks = add_materials(scene)
-looks["blue"] = scene.material("blue", (0.20, 0.42, 0.80), 0.1)
 add_ground(scene, looks)
+# Every block gets one of these shades. The game draws "stone" as blocks with worn edges.
+shades = [
+    scene.material(f"stone-{n}", tuple(c * (0.84 + 0.06 * n) for c in (0.43, 0.39, 0.32)), 0.9)
+    for n in range(6)
+]
 
-for number, (x, z, width, height, look) in enumerate(STANDS):
-    def box(name, size, bottom, look, **properties):
-        """A box whose underside is at the given height."""
-        centre = (x, bottom + size[1] / 2, z)
-        scene.box(f"{name}-{number}", size, centre, looks[look], **properties)
+width = BLOCKS_WIDE * BLOCK_LENGTH
+middle = (width - BLOCK_DEPTH) / 2
+pick = random.Random(9)
+count = 0
+for layer in range(BLOCKS_HIGH):
+    y = (layer + 0.5) * BLOCK_HEIGHT
+    # Two sides run all the way to the corners, and the other two fit in between. They take turns, so
+    # that every block lies across the gap between two blocks below.
+    for along_x in (True, False):
+        reaches_corners = along_x == (layer % 2 == 0)
+        blocks = BLOCKS_WIDE if reaches_corners else BLOCKS_WIDE - 1
+        for side in (-middle, middle):
+            for n in range(blocks):
+                at = (n - (blocks - 1) / 2) * BLOCK_LENGTH
+                size = (BLOCK_LENGTH, BLOCK_HEIGHT, BLOCK_DEPTH)
+                x, z = (at, side) if along_x else (side, at)
+                size = size if along_x else (size[2], size[1], size[0])
+                scene.box(f"block-{count}-cuboid-sdf", size, (x, y, z), pick.choice(shades),
+                          friction=FRICTION, cell_size=CELL_SIZE)
+                count += 1
 
-    inside = WIDTH - 2 * WALL
-    floor = height + WALL
-    box("stand-cuboid-sdf", (width, height, width), 0, look,
-        cell_size=CELL_SIZE, strength=STRENGTH)
-    box("tank-cuboid-sdf", (WIDTH, HEIGHT, WIDTH), height, "concrete", cell_size=CELL_SIZE)
-    # Reaches past the rim, so that the tank is open at the top.
-    box("inside-cuboid-sdf-sub", (inside, HEIGHT, inside), floor, "concrete")
-    box("water-complex", (inside, HEIGHT - WALL - WATER_GAP, inside), floor, "water",
-        cell_size=WATER_CELL_SIZE)
-
-scene.camera("start", (0, 19, 37), (0, 6, 3))
+scene.camera("start", (18, 14, 62), (0, 8, 10))
 scene.save(OUTPUT)
-print(f"{OUTPUT.name}: {len(STANDS)} tanks")
+print(f"{OUTPUT.name}: {count} blocks")

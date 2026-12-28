@@ -17,11 +17,13 @@ from glb import Scene
 # Sizes are in metres. Simple water moves in cells of 1 m, so whole numbers work best.
 # ---------------------------------------------------------------------------------------------
 
-WIDTH = 50              # Of the two skyscrapers, both ways.
-STOREYS = 20
-STOREY_HEIGHT = 5       # Their height = STOREYS x STOREY_HEIGHT, here 100 m.
-CORE_WIDTH = 14         # Their concrete core, both ways.
+WIDTH = 40              # Of the two skyscrapers, both ways.
+STOREYS = 12
+STOREY_HEIGHT = 5       # Their height = STOREYS x STOREY_HEIGHT, here 60 m.
+CORE_WIDTH = 8          # Their concrete core, both ways.
 CORE_WALL = 2
+GLASS_THICKNESS = 0.5   # Of their glass walls.
+PILLAR_WIDTH = 3        # Of the pillars at their corners.
 
 GLASS_WIDTH = 18        # Of the glass tower, both ways. Its tank is as wide as its roof.
 GLASS_HEIGHT = 96
@@ -33,7 +35,7 @@ TANK_FLOOR = 2
 WATER_GAP = 0.5         # From the rim down to the water.
 
 # Where the buildings stand: left to right, and front to back.
-SKYSCRAPERS = [(-45, 0), (45, 0)]
+SKYSCRAPERS = [(-40, 0), (40, 0)]
 GLASS_TOWER = (0, -30)
 
 # ---------------------------------------------------------------------------------------------
@@ -52,8 +54,10 @@ for number, (x, z) in enumerate(SKYSCRAPERS, start=1):
     prefix = f"skyscraper-{number}-"
     roof = add_skyscraper(
         scene, looks, x=x, z=z, prefix=prefix, storeys=STOREYS, storey_height=STOREY_HEIGHT,
-        width=WIDTH, depth=WIDTH, floor_thickness=1, glass_thickness=1,
+        width=WIDTH, depth=WIDTH, floor_thickness=1, glass_thickness=GLASS_THICKNESS,
         core_width=CORE_WIDTH, core_depth=CORE_WIDTH, core_wall=CORE_WALL,
+        # As far apart as the building is wide, so only at the corners.
+        pillar_width=PILLAR_WIDTH, pillar_spacing=WIDTH,
     )
     add_tank(scene, looks, x=x, z=z, bottom=roof, prefix=prefix, diameter=TANK_DIAMETER, **tank)
 
@@ -62,6 +66,6 @@ scene.box("solid-cuboid-sdf", (GLASS_WIDTH, GLASS_HEIGHT, GLASS_WIDTH), (x, GLAS
 add_tank(scene, looks, x=x, z=z, bottom=GLASS_HEIGHT, prefix="solid-", diameter=GLASS_WIDTH, **tank)
 
 # High enough to look down into the tanks.
-scene.camera("start", (0, 150, 215), (0, 85, -20))
+scene.camera("start", (0, 125, 185), (0, 55, -15))
 scene.save(OUTPUT)
 print(f"{OUTPUT.name}: {len(SKYSCRAPERS) + 1} buildings with tanks")

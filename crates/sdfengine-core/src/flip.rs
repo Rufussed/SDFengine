@@ -602,7 +602,7 @@ pub mod tests {
 
     /// Five small tanks on blocks, with cells of half a metre.
     fn small_tanks() -> (World, Flip) {
-        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene7.glb"));
+        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene6.glb"));
         let flip = Flip::new(&level.water, &world, level.water_cell).unwrap();
         (world, flip)
     }
@@ -852,7 +852,7 @@ pub mod tests {
     /// Three buildings with a round tank on each, the middle one narrower and behind the others. The
     /// scene has simple water, but its size makes it a good test for this kind too.
     fn big_tanks() -> (World, Flip) {
-        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
+        let (world, level) = from_glb(include_bytes!("../tests/data/tanks.glb"));
         let flip = Flip::new(&level.water, &world, 2.0).unwrap();
         (world, flip)
     }

@@ -745,8 +745,10 @@ pub mod tests {
         tanks.map(Body::bounds).next().unwrap()
     }
 
+    /// Two skyscrapers of 100 m and a solid glass tower of 96 m, each with a full tank on its roof. Not the
+    /// scene in the game, so that its sizes can change.
     fn scene() -> (World, Water) {
-        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
+        let (world, level) = from_glb(include_bytes!("../tests/data/tanks.glb"));
         let water = Water::new(&level.water, &world).unwrap();
         (world, water)
     }
@@ -872,6 +874,31 @@ pub mod tests {
     }
 
     /// The tank on the glass tower drops by 9 m, and lands upright and in one piece.
+    /// Has to hold for any sizes that `tools/make_scene4.py` accepts.
+    #[test]
+    fn the_tanks_in_the_game_stand_and_leak_only_when_they_are_shot() {
+        let (mut world, level) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
+        let mut water = Water::new(&level.water, &world).unwrap();
+        let tanks: Vec<_> = level.water.iter().map(|w| (w.min, w.max)).collect();
+        let in_tanks = |water: &mut Water| -> f32 {
+            tanks.iter().map(|&(lo, hi)| wet_in(water, lo, hi)).sum()
+        };
+        let full = in_tanks(&mut water);
+        assert!(full > 1000.0, "{full}");
+        flow(&mut world, &mut water, 3.0);
+        assert!(world.bodies.iter().all(|b| b.anchored));
+        assert!((in_tanks(&mut water) - full).abs() < 0.01 * full);
+        // Through the wall of the first tank.
+        shoot(
+            &mut world,
+            ((tanks[0].0 + tanks[0].1) * 0.5).with_z(150.0),
+            Vec3::NEG_Z,
+        );
+        flow(&mut world, &mut water, 8.0);
+        let left = in_tanks(&mut water);
+        assert!(left < 0.95 * full, "{left} of {full}");
+    }
+
     #[test]
     fn a_tank_that_lands_upright_keeps_its_water() {
         let (mut world, mut water) = scene();

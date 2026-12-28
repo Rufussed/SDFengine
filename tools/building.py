@@ -36,9 +36,10 @@ def add_skyscraper(scene, looks, *, x=0, z=0, prefix="", storeys, storey_height,
     concrete, glass = looks["concrete"], looks["glass"]
     height = storeys * storey_height
 
-    def cuboid(name, size, bottom, look, dx=0, dz=0):
+    def cuboid(name, size, bottom, look, dx=0, dz=0, **properties):
         """A box whose underside is at the given height."""
-        scene.box(prefix + name, size, (x + dx, bottom + size[1] / 2, z + dz), look)
+        middle = (x + dx, bottom + size[1] / 2, z + dz)
+        scene.box(prefix + name, size, middle, look, **properties)
 
     # The core, hollowed out by a second cuboid.
     cuboid("core-cuboid-sdf", (core_width, height, core_depth), 0, concrete)
@@ -66,14 +67,16 @@ def add_skyscraper(scene, looks, *, x=0, z=0, prefix="", storeys, storey_height,
     # Glass against the edges of the floors, from the ground to the top of the roof. The front and
     # back cover the edges of the sides.
     top = height + floor_thickness
+    # Its grid needs two cells from one face to the other.
+    fine = {"cell_size": glass_thickness / 2} if glass_thickness < 1 else {}
     front = (width + 2 * glass_thickness, top, glass_thickness)
     side = (glass_thickness, top, depth)
     dx = (width + glass_thickness) / 2
     dz = (depth + glass_thickness) / 2
-    cuboid("glass-front-cuboid-sdf", front, 0, glass, dz=dz)
-    cuboid("glass-back-cuboid-sdf", front, 0, glass, dz=-dz)
-    cuboid("glass-left-cuboid-sdf", side, 0, glass, dx=-dx)
-    cuboid("glass-right-cuboid-sdf", side, 0, glass, dx=dx)
+    cuboid("glass-front-cuboid-sdf", front, 0, glass, dz=dz, **fine)
+    cuboid("glass-back-cuboid-sdf", front, 0, glass, dz=-dz, **fine)
+    cuboid("glass-left-cuboid-sdf", side, 0, glass, dx=-dx, **fine)
+    cuboid("glass-right-cuboid-sdf", side, 0, glass, dx=dx, **fine)
     return top
 
 

@@ -14,12 +14,12 @@ use crate::{
 };
 use glam::{Quat, Vec3};
 
-/// Smallest piece of glass that falls as a body of its own, in cubic metres. Walls are 1 m thick, so
-/// the usual limit would lose pieces that are nearly 3 m wide.
+/// Smallest piece of glass that falls as a body of its own. This and the other sizes of panes are in
+/// square metres: see [`per_area`]. The usual limit would lose pieces that are nearly 3 m wide.
 const MIN_GLASS: f32 = 1.0;
 /// A smaller bit than that bursts into shards, unless it is less than this. Then it is only dust.
 const MIN_SHARDS: f32 = 0.2;
-/// Glass bigger than this keeps its hold on the floors when it is cut off, in cubic metres. That is
+/// Glass bigger than this keeps its hold on the floors when it is cut off. That is
 /// a sheet about 40 m square. Cutting a wall in half should not bring down either half.
 const MAX_CUT_OUT: f32 = 1500.0;
 /// Loose things up to this mass are too light to grind glass down when they touch it.
@@ -31,11 +31,16 @@ const PEEL_SPIN: f32 = 0.25;
 
 /// Speed at which squeezed glass bursts out of the wall, at most and at least.
 const BURST_SPEED: (f32, f32) = (8.0, 3.0);
-/// Panes that burst out are broken up until they have at most this many cubic metres, as long as
+/// Panes that burst out are broken up until they have at most this many square metres, as long as
 /// there aren't too many loose things already.
 const PANE: f32 = 60.0;
 /// How many panes one sheet can burst into at a time.
 const MAX_PANES: usize = 2;
+
+/// The volume of a square metre of this glass. Anything thicker than 1 m counts as that.
+pub fn per_area(piece: &Piece) -> f32 {
+    piece.size().min_element().min(1.0)
+}
 
 /// What it looks like when this many cubic metres of glass turn to shards.
 pub fn shards(tower: u32, point: Vec3, out: Vec3, volume: f32) -> Effect {
@@ -60,12 +65,13 @@ impl World {
         if body.part != Some(Part::Cladding) {
             return body.piece.clone().split(body.piece.least_volume()).chunks;
         }
+        let thick = per_area(&body.piece);
         let split = body
             .piece
             .clone()
-            .split(MIN_GLASS.min(body.piece.least_volume()));
+            .split((MIN_GLASS * thick).min(body.piece.least_volume()));
         for (centre, volume) in split.crumbs {
-            if volume >= MIN_SHARDS {
+            if volume >= MIN_SHARDS * thick {
                 let out = self.away_from_building(body, centre).unwrap_or(Vec3::Y);
                 let point = body.to_world(centre);
                 self.effects.push(shards(body.tower, point, out, volume));
@@ -131,9 +137,10 @@ impl World {
     fn break_into_panes(&self, panes: &mut Vec<(Piece, Vec3)>) {
         let most = MAX_PANES.min(self.room_for_rubble());
         while panes.len() < most {
-            let sizes = panes.iter().map(|(piece, _)| piece.mass).enumerate();
+            let sizes = panes.iter().map(|(piece, _)| piece.mass / per_area(piece));
             let Some((i, _)) = sizes
-                .filter(|&(_, mass)| mass > PANE)
+                .enumerate()
+                .filter(|&(_, area)| area > PANE)
                 .max_by(|a, b| a.1.total_cmp(&b.1))
             else {
                 break;
@@ -205,7 +212,7 @@ impl World {
         let Some(glass) = self.bodies.iter().find(|b| b.id == id) else {
             return;
         };
-        if glass.piece.mass > MAX_CUT_OUT {
+        if glass.piece.mass > MAX_CUT_OUT * per_area(&glass.piece) {
             return;
         }
         let bodies = &self.bodies;
