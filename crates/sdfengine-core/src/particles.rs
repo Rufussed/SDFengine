@@ -8,6 +8,9 @@ use std::f32::consts::TAU;
 const MAX_SHARDS: usize = 1500;
 /// Dust covers a lot of the screen, so it is the expensive kind.
 const MAX_DUST: usize = 220;
+/// How thick dust looks everywhere: lower is thinner, and 0 is none. Puffs overlap, so a cloud of many
+/// thins out less than a single one.
+const DUST_DENSITY: f32 = 0.55;
 const MAX_SPRAY: usize = 160;
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const DUST_COLOR: Vec3 = Vec3::new(0.50, 0.48, 0.45);
@@ -139,7 +142,7 @@ impl Particles {
             let kind = Kind::Dust {
                 growth: size * self.range(0.5, 0.9),
                 seed: self.range(0.0, 60.0).floor(),
-                opacity: self.range(0.35, 0.6),
+                opacity: self.range(0.35, 0.6) * DUST_DENSITY,
                 wet: false,
             };
             self.particles.push(Particle {
