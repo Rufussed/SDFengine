@@ -559,6 +559,8 @@ pub struct World {
     pub(crate) hinges: Vec<Hinge>,
     /// The walls of blocks.
     pub(crate) masonry: Masonry,
+    /// The sleeping cluster that `support.rs` looked at last.
+    pub(crate) last_looked_at: u32,
     /// Grid nodes that recent cracks had to go through. More cracks have to wait until they are
     /// paid off, so that a phone isn't asked to break a whole building at once.
     pub crack_cost: f32,
@@ -583,6 +585,7 @@ impl Default for World {
             planned: Vec::new(),
             hinges: Vec::new(),
             masonry: Masonry::default(),
+            last_looked_at: 0,
             crack_cost: 0.0,
             fade_rule: FadeRule::default(),
             next_id: 0,
@@ -996,6 +999,7 @@ impl World {
         }
         self.step_masonry(dt);
         self.tend_hinges();
+        self.wake_hanging();
         for body in &mut self.bodies {
             // For those that stand still as well, or they could only be broken once.
             body.crack_pause = (body.crack_pause - dt).max(0.0);
@@ -1249,22 +1253,27 @@ impl World {
                 {
                     continue;
                 }
-                if body.is_stone() {
-                    found.extend(self.ball_against(a, b));
-                } else if other.is_stone() {
-                    found.extend(self.ball_against(b, a));
-                } else {
-                    self.shell_against(a, b, &mut found);
-                    self.shell_against(b, a, &mut found);
-                }
+                self.against_body(a, b, &mut found);
                 keep_representative(&mut found, &mut contacts);
             }
         }
         contacts
     }
 
+    /// Finds where two bodies touch.
+    pub(crate) fn against_body(&self, a: usize, b: usize, found: &mut Vec<Contact>) {
+        if self.bodies[a].is_stone() {
+            found.extend(self.ball_against(a, b));
+        } else if self.bodies[b].is_stone() {
+            found.extend(self.ball_against(b, a));
+        } else {
+            self.shell_against(a, b, found);
+            self.shell_against(b, a, found);
+        }
+    }
+
     /// Tests body `a` and solid `s` against each other's surface points.
-    fn against_solid(&self, a: usize, s: usize, found: &mut Vec<Contact>) {
+    pub(crate) fn against_solid(&self, a: usize, s: usize, found: &mut Vec<Contact>) {
         let (body, solid) = (&self.bodies[a], &self.solids[s]);
         if body.is_stone() {
             let (distance, normal) = solid.surface(body.position);

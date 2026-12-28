@@ -10,7 +10,8 @@
 //! weight above has used up that energy, or until it is out of the wall and falls.
 //!
 //! After every change, the forces between the blocks nearby are worked out (see [`Trial`]). Whatever they
-//! can't hold up comes loose, and is an ordinary body from then on.
+//! can't hold up comes loose, and is an ordinary body from then on. Once that finds nothing more, all blocks
+//! are checked together, because those nearby may have leaned on some further away.
 
 use crate::{
     physics::{Body, Contact, Effect, World, friction_between},
@@ -54,6 +55,8 @@ const REACH: f32 = 13.0;
 /// How often a trial goes over all joints, and how much of that is done in one step.
 const ROUNDS: usize = 160;
 const ROUNDS_PER_STEP: usize = 20;
+/// The same for a trial of all the blocks there are. It has more to do, but nobody is waiting for it.
+const ROUNDS_PER_STEP_OF_ALL: usize = 5;
 /// What still moves faster than this at the end isn't held, where 1 is free fall.
 const HELD: f32 = 0.12;
 
@@ -65,6 +68,8 @@ pub struct Masonry {
     changed: Vec<u32>,
     /// Where the wall was changed since it was last checked.
     shaken: Vec<Vec3>,
+    /// Whether anything was changed since all blocks were last checked together.
+    is_unsure: bool,
     slides: Vec<Slide>,
     trial: Option<Trial>,
 }
@@ -76,13 +81,13 @@ impl Masonry {
         self.shake(at);
     }
 
-    /// Has the blocks around a place checked. A trial that is still running starts over, as it doesn't know
-    /// about the change, but the places that it was started for still have to be checked as well.
+    /// Has the blocks around a place checked. That starts once any trial that is running for other places is
+    /// done, or nothing would fall for as long as someone keeps shooting. One of all blocks is in no hurry,
+    /// so it makes way and starts over later.
     fn shake(&mut self, at: Vec3) {
         self.shaken.push(at);
-        if let Some(trial) = self.trial.take() {
-            self.shaken.extend(trial.places);
-        }
+        self.is_unsure = true;
+        self.trial.take_if(|trial| trial.is_of_all);
     }
 }
 
@@ -160,11 +165,13 @@ pub struct Strike {
 /// Whether the blocks around a change still hold each other up. This solves for the forces at all their
 /// joints: those push but never pull, and friction limits how much they hold sideways. It takes many
 /// rounds, spread over several steps. Speeds are in units of what free fall gains, so they really are
-/// accelerations. Blocks further away count as fixed.
+/// accelerations. Blocks further away count as fixed. It has copies of all that it needs, so the wall can
+/// change again in the meantime. That gets a trial of its own.
 struct Trial {
-    /// Where the wall was changed, which is what it is for.
-    places: Vec<Vec3>,
+    /// Whether it is about all blocks, and not only those around some changes.
+    is_of_all: bool,
     blocks: Vec<Tried>,
+    joints: Vec<TriedJoint>,
     rows: Vec<Row>,
     rounds: usize,
 }
@@ -178,6 +185,14 @@ struct Tried {
     inv_inertia: Mat3,
     /// Distance from its middle to its furthest corner.
     radius: f32,
+}
+
+/// What a trial found out about a joint.
+struct TriedJoint {
+    ids: [u32; 2],
+    /// Tells it from others between the same two blocks, and from those that they had before a change.
+    points: Vec<Vec3>,
+    forces: Vec<Vec3>,
 }
 
 /// One point of a joint.
@@ -209,11 +224,9 @@ impl World {
         }
         self.renew_joints();
         self.guess_forces();
-        let everywhere = |b: &&Body| b.is_laid();
-        let places = self.bodies.iter().filter(everywhere).map(|b| b.position);
-        self.masonry.shaken = places.collect();
-        while !self.masonry.shaken.is_empty() || self.masonry.trial.is_some() {
-            self.try_masonry(ROUNDS);
+        self.masonry.is_unsure = true;
+        while self.masonry.is_unsure {
+            self.finish_trial();
         }
     }
 
@@ -245,11 +258,8 @@ impl World {
     /// Moves what is sliding, and checks what was changed.
     pub fn step_masonry(&mut self, dt: f32) {
         self.renew_joints();
-        if !self.masonry.slides.is_empty() {
-            self.advance_slides(dt);
-            return;
-        }
-        self.try_masonry(ROUNDS_PER_STEP);
+        self.advance_slides(dt);
+        self.go_on_with_trial();
     }
 
     /// Finds the joints of blocks that changed once more.
@@ -607,21 +617,45 @@ impl World {
         strikes.iter().any(|(_, _, strike)| strike.cracks)
     }
 
-    /// Goes on with the running trial, or starts one if anything changed. Once that is done, lets go of
-    /// whatever isn't held.
-    fn try_masonry(&mut self, rounds: usize) {
-        let mut trial = match self.masonry.trial.take() {
-            Some(trial) => trial,
-            None if self.masonry.shaken.is_empty() => return,
-            None => self.start_trial(),
+    /// Goes on with the running trial for one step, or starts one if anything changed.
+    fn go_on_with_trial(&mut self) {
+        let Some(mut trial) = self.take_trial() else {
+            return;
         };
-        for _ in 0..rounds {
-            trial.go_round(&mut self.masonry.joints);
-        }
-        trial.rounds += rounds;
+        let rounds = if trial.is_of_all {
+            ROUNDS_PER_STEP_OF_ALL
+        } else {
+            ROUNDS_PER_STEP
+        };
+        trial.go_round(rounds);
         if trial.rounds < ROUNDS {
             self.masonry.trial = Some(trial);
-            return;
+        } else {
+            self.let_go(trial);
+        }
+    }
+
+    /// Does all that is left of the running trial, or of the next one, at once.
+    fn finish_trial(&mut self) {
+        if let Some(mut trial) = self.take_trial() {
+            let rounds = ROUNDS - trial.rounds;
+            trial.go_round(rounds);
+            self.let_go(trial);
+        }
+    }
+
+    /// Lets go of whatever isn't held at the end of a trial.
+    fn let_go(&mut self, trial: Trial) {
+        // The next one starts from these forces.
+        let mut found: crate::collections::HashMap<[u32; 2], Vec<TriedJoint>> = Default::default();
+        for joint in trial.joints {
+            found.entry(joint.ids).or_default().push(joint);
+        }
+        for joint in &mut self.masonry.joints {
+            let tried = found.get(&joint.ids).into_iter().flatten();
+            if let Some(same) = tried.into_iter().find(|t| t.points == joint.points) {
+                joint.forces.clone_from(&same.forces);
+            }
         }
         for block in trial.blocks {
             if block.velocity.length() + block.spin.length() * block.radius > HELD {
@@ -630,13 +664,26 @@ impl World {
         }
     }
 
-    fn start_trial(&mut self) -> Trial {
+    /// The running trial, or a new one if there is anything to check: first the blocks around changes, and
+    /// then all of them.
+    fn take_trial(&mut self) -> Option<Trial> {
+        if let Some(trial) = self.masonry.trial.take() {
+            return Some(trial);
+        }
         let shaken = std::mem::take(&mut self.masonry.shaken);
+        if shaken.is_empty() && !std::mem::take(&mut self.masonry.is_unsure) {
+            return None;
+        }
+        Some(self.start_trial(shaken))
+    }
+
+    /// Starts to check the blocks around these places, or all of them if there are none.
+    fn start_trial(&self, shaken: Vec<Vec3>) -> Trial {
         let blocks: Vec<Tried> = (self.bodies.iter())
             .filter(|b| b.is_laid())
             .filter(|b| {
                 let beside = |p: &Vec3| (b.position - p).with_y(0.0).length() < REACH;
-                shaken.iter().any(beside)
+                shaken.is_empty() || shaken.iter().any(beside)
             })
             .map(|b| {
                 let turn = Mat3::from_quat(b.rotation);
@@ -654,15 +701,16 @@ impl World {
         let index: crate::collections::HashMap<u32, usize> =
             blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
         let mut trial = Trial {
-            places: shaken,
+            is_of_all: shaken.is_empty(),
             blocks,
+            joints: Vec::new(),
             rows: Vec::new(),
             rounds: 0,
         };
-        for (joint, j) in self.masonry.joints.iter().enumerate() {
+        for j in &self.masonry.joints {
             let sides = j.ids.map(|id| index.get(&id).copied());
             if sides != [None, None] {
-                trial.add_joint(joint, j, sides);
+                trial.add_joint(j, sides);
             }
         }
         trial
@@ -670,7 +718,8 @@ impl World {
 }
 
 impl Trial {
-    fn add_joint(&mut self, joint: usize, j: &Joint, blocks: [Option<usize>; 2]) {
+    fn add_joint(&mut self, j: &Joint, blocks: [Option<usize>; 2]) {
+        let joint = self.joints.len();
         let (u, v) = j.normal.any_orthonormal_pair();
         let axes = [j.normal, u, v];
         for (point, (&at, &force)) in j.points.iter().zip(&j.forces).enumerate() {
@@ -696,17 +745,30 @@ impl Trial {
             row.push(&mut self.blocks, force);
             self.rows.push(row);
         }
+        self.joints.push(TriedJoint {
+            ids: j.ids,
+            points: j.points.clone(),
+            forces: j.forces.clone(),
+        });
     }
 
-    /// Corrects the force at every point once, forwards and then backwards.
-    fn go_round(&mut self, joints: &mut [Joint]) {
-        let Self { blocks, rows, .. } = self;
-        for row in rows.iter() {
-            row.solve(blocks, &mut joints[row.joint].forces[row.point]);
+    /// Corrects the force at every point, forwards and then backwards, this many times.
+    fn go_round(&mut self, rounds: usize) {
+        let Self {
+            blocks,
+            rows,
+            joints,
+            ..
+        } = self;
+        for _ in 0..rounds {
+            for row in rows.iter() {
+                row.solve(blocks, &mut joints[row.joint].forces[row.point]);
+            }
+            for row in rows.iter().rev() {
+                row.solve(blocks, &mut joints[row.joint].forces[row.point]);
+            }
         }
-        for row in rows.iter().rev() {
-            row.solve(blocks, &mut joints[row.joint].forces[row.point]);
-        }
+        self.rounds += rounds;
     }
 }
 
@@ -1002,12 +1064,37 @@ mod tests {
         shoot(&mut world, 14.0);
         run(&mut world, 3.0);
         // So checking all of it once more finds nothing that isn't held.
+        assert_eq!(count_unheld(&mut world), 0);
+    }
+
+    /// How many more laid blocks a fresh check of all of them lets go of.
+    fn count_unheld(world: &mut World) -> usize {
         let laid = |world: &World| world.bodies.iter().filter(|b| b.is_laid()).count();
-        let standing = laid(&world);
-        let places = world.bodies.iter().filter(|b| b.is_laid());
-        world.masonry.shaken = places.map(|b| b.position).collect();
-        run(&mut world, 3.0);
-        assert_eq!(laid(&world), standing);
+        let before = laid(world);
+        world.masonry.is_unsure = true;
+        while world.masonry.is_unsure {
+            world.finish_trial();
+        }
+        before - laid(world)
+    }
+
+    #[test]
+    fn blocks_fall_while_someone_keeps_shooting() {
+        let mut world = wall(0.6);
+        for n in 0..8 {
+            let x = n as f32 * 4.0 - 14.0;
+            let mut shot = world.launch(Vec3::new(x, 1.0, 30.0), Vec3::NEG_Z, 3.0, 60.0);
+            while !shot.finished() {
+                world.advance_shot(&mut shot, 5.0);
+            }
+        }
+        // Hits come faster than a check takes.
+        for _ in 0..90 {
+            world.masonry.shake(Vec3::new(-15.0, 15.0, 0.0));
+            run(&mut world, 4.0 * DT);
+        }
+        let hangs = |b: &Body| b.is_laid() && b.position.y > 4.0;
+        assert!(!world.bodies.iter().any(hangs));
     }
 
     #[test]
