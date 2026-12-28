@@ -17,6 +17,7 @@ from typing import Callable, NamedTuple
 import bpy
 
 from .nodes import Builder
+from .scene_settings import FOLLOWS
 
 PREFIX = "SDFengine "
 # Goes up when a pattern changes, so that files with an older one get the new one.
@@ -340,6 +341,9 @@ class glTF2ExportUserExtension:
             made.alpha_mode = None
 
     def gather_node_hook(self, made, thing, export_settings):
+        if made.extras:
+            made.extras.pop(FOLLOWS, None)  # Only Blender needs it.
+            made.extras = made.extras or None
         name = thing.get("inside_material") if isinstance(thing, bpy.types.Object) else None
         material = bpy.data.materials.get(name) if isinstance(name, str) else None
         if not material:

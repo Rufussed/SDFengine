@@ -3,6 +3,7 @@
 import math
 
 import bmesh
+import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -122,8 +123,7 @@ def find(thing, mesh):
     if not mesh.faces:
         yield True, "It has no faces"
         return
-    one = settings.modifier(thing)
-    cell = settings.setting(one, "Cell Size").value if one else thing.get("cell_size", 0.5)
+    cell = settings.cell_size(thing, bpy.context.scene)
     shape = names.carvable_shape(thing.name)
     low, high = bounds(mesh)
 

@@ -24,8 +24,9 @@ def build(context, plan):
         thing = made.add(part.name, meshes[size, part.look], z_up(part.middle))
         # A hole has nothing inside.
         inside = None if names.use(thing.name) == "hole" else materials.get(part.look, inside=True)
+        # Without a cell size of its own, a part follows that of the scene.
         # These are plain boxes, which the game draws exactly, so there is no need for the preview.
-        settings.add_modifier(thing, part.cell_size or skyscraper.CELL, preview=False, inside=inside)
+        settings.add_modifier(thing, part.cell_size, preview=False, inside=inside)
         settings.write(thing)
     made.finish(context)
 

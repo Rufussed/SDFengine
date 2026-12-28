@@ -48,6 +48,9 @@ def keep_up(_scene, depsgraph):
         thing = update.id.original
         if isinstance(thing, bpy.types.Object):
             settings.write(thing)
+        elif isinstance(thing, bpy.types.Scene):
+            # Its custom properties can be edited without the panel.
+            settings.follow_all(thing)
 
 
 def _show_again():
@@ -63,6 +66,7 @@ def glTF2_pre_export_callback(export_settings):
     _show_again()  # In case the last export failed.
     if any(scene_settings.is_set(bpy.context.scene, key) for key in scene_settings.SETTINGS):
         export_settings["gltf_extras"] = True
+    settings.follow_all(bpy.context.scene)
     for thing in bpy.data.objects:
         one = settings.modifier(thing)
         if not one:
@@ -84,6 +88,7 @@ def register():
     add_skyscraper.register()
     add_castle.register()
     scene_settings.register()
+    settings.register()
     panel.register()
     bpy.app.handlers.depsgraph_update_post.append(keep_up)
 
@@ -91,6 +96,7 @@ def register():
 def unregister():
     bpy.app.handlers.depsgraph_update_post.remove(keep_up)
     panel.unregister()
+    settings.unregister()
     scene_settings.unregister()
     add_castle.unregister()
     add_skyscraper.unregister()

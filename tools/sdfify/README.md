@@ -70,7 +70,7 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 
 | Setting | What it does |
 | --- | --- |
-| Cell Size | Size of the grid's cells. Half the size takes 8 times the memory. |
+| Cell Size | Size of the grid's cells. Half the size takes 8 times the memory. Grey means that it follows the Cell Size in the [scene settings](#scene-settings). Change it to give the object its own, and use the arrow beside it to follow the scene again. The arrow works on all selected objects. |
 | Preview | Switch it off to see the original. |
 | Show Cells | Shows the box that the grid fills, and its cells, unless there are more than 150 along a side. |
 | Inside Material | What shows where the object is cut or broken. It can have images too. SDFify puts it in the GLB, although no face uses it. |
@@ -86,12 +86,15 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| Cell Size | 0.5 m | Size of the grid's cells in every carvable object that doesn't have its own. |
 | Fade Below | 2 m³ | Loose bits that broke off something and have less material than this shrink away. 0 keeps them all. |
 | Fade Time | 6 s | How long that takes. |
 | Patch Radius | 3 m | A patch of the patchGun gets at most twice this wide, across the hole. |
 | Patch Depth | 2.2 m | How deep it gets at most, along the hole, with the part that bulges out. |
 
 Only what you change is exported, as custom properties of the scene. So a scene that the game has its own number for keeps that, such as the castles with 8 m³. A new skyscraper or castle sets Fade Below to 12 m³ or half a block, unless you have already set it.
+
+When you SDFify something, it follows the scene's Cell Size. Only if you haven't chosen one, and the object is too small for cells of 0.5 m, does it get a finer one of its own. Objects from before version 1.7 and the blocks of a castle have their own too. Fluids don't follow it.
 
 ## Holes and windows
 

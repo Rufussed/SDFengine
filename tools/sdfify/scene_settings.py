@@ -13,6 +13,11 @@ from bpy.props import FloatProperty, StringProperty
 # By the name of the custom property: the label, the default, and what else Blender should know. The defaults
 # are those of the game, so change the two together.
 SETTINGS = {
+    # `CELL` in crates/sdfengine-core/src/piece.rs. Objects can have their own instead, see settings.py.
+    "cell_size": ("Cell Size", 0.5, dict(
+        min=0.01, max=2, precision=3, step=5, unit="LENGTH",
+        description="Size of the grid's cells in every carvable object that doesn't have its own. "
+                    "Half the size takes 8 times the memory")),
     # `FadeRule::USUAL` in crates/sdfengine-core/src/fade.rs.
     "fade_volume": ("Fade Below", 2.0, dict(
         min=0, max=1e6, soft_max=50, precision=2, step=50, unit="VOLUME",
@@ -27,6 +32,12 @@ SETTINGS = {
         min=0.5, max=20, precision=2, step=10, unit="LENGTH",
         description="How deep a patch gets at most, along the hole, with the part that bulges out")),
 }
+
+# The field of an object that holds the cell size it got from the scene. 0 if it has its own. See settings.py.
+FOLLOWS = "sdfengine_follows"
+
+# Functions that are called with the scene after one of its settings changed.
+listeners = []
 
 
 def attribute(key):
@@ -44,20 +55,29 @@ def suggest(scene, key, value):
         scene[key] = value
 
 
+def value(scene, key):
+    """What counts for a scene: its own value or the default."""
+    _, default, options = SETTINGS[key]
+    try:
+        return min(max(float(scene.get(key, default)), options["min"]), options["max"])
+    except (TypeError, ValueError):
+        return default  # Somebody typed a word there. The game reports that.
+
+
+def changed(scene):
+    for listener in listeners:
+        listener(scene)
+
+
 def field(key):
-    label, default, options = SETTINGS[key]
+    label, _, options = SETTINGS[key]
 
-    def get(scene):
-        try:
-            return float(scene.get(key, default))
-        except (TypeError, ValueError):
-            return default  # Somebody typed a word there. The game reports that.
-
-    def set_(scene, value):
+    def set_(scene, new):
         # Blender doesn't keep to the limits itself for fields like this.
-        scene[key] = round(min(max(value, options["min"]), options["max"]), 5)
+        scene[key] = round(min(max(new, options["min"]), options["max"]), 5)
+        changed(scene)
 
-    return FloatProperty(name=label, get=get, set=set_, **options)
+    return FloatProperty(name=label, get=lambda scene: value(scene, key), set=set_, **options)
 
 
 class SDFIFY_OT_reset_setting(bpy.types.Operator):
@@ -72,6 +92,7 @@ class SDFIFY_OT_reset_setting(bpy.types.Operator):
         if self.key not in SETTINGS or not is_set(context.scene, self.key):
             return {"CANCELLED"}
         del context.scene[self.key]
+        changed(context.scene)
         return {"FINISHED"}
 
 
@@ -85,10 +106,10 @@ class SDFIFY_PT_scene(bpy.types.Panel):
         column = self.layout.column()
         for key, (label, _, _) in SETTINGS.items():
             row = column.row(align=True)
-            value = row.row(align=True)
+            shown = row.row(align=True)
             # Defaults are greyed out, but can be changed all the same.
-            value.active = is_set(context.scene, key)
-            value.prop(context.scene, attribute(key), text=label)
+            shown.active = is_set(context.scene, key)
+            shown.prop(context.scene, attribute(key), text=label)
             if is_set(context.scene, key):
                 row.operator(SDFIFY_OT_reset_setting.bl_idname, text="", icon="LOOP_BACK").key = key
         column.label(text="Grey: default, not exported", icon="INFO")

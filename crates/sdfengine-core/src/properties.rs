@@ -62,11 +62,7 @@ impl Properties {
         };
         let all: Value = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
         let mut properties = Self::default();
-        if let Some(size) = all.get("cell_size") {
-            let size = size.as_f64().filter(|size| CELL_SIZES.contains(size));
-            let size = size.ok_or("needs a cell_size between 0.01 and 2 metres")?;
-            properties.cell_size = Some(size as f32);
-        }
+        properties.cell_size = cell_size(&all)?;
         if let Some(strength) = all.get("strength") {
             let strength = strength.as_f64().filter(|s| STRENGTHS.contains(s));
             let strength = strength.ok_or("needs a strength between 1 and 1000000 metres")?;
@@ -108,7 +104,24 @@ impl Properties {
     }
 }
 
-/// Reads the properties of the scene itself: `fade_volume`, below which debris fades, and `fade_seconds`,
+fn cell_size(all: &Value) -> Result<Option<f32>, String> {
+    let Some(size) = all.get("cell_size") else {
+        return Ok(None);
+    };
+    let size = size.as_f64().filter(|size| CELL_SIZES.contains(size));
+    let size = size.ok_or("needs a cell_size between 0.01 and 2 metres")?;
+    Ok(Some(size as f32))
+}
+
+/// Reads the `cell_size` of the scene itself, for carvable objects that have none of their own.
+pub fn read_scene_cell(extras: &gltf::json::Extras) -> Result<Option<f32>, String> {
+    let Some(raw) = extras else {
+        return Ok(None);
+    };
+    cell_size(&serde_json::from_str(raw.get()).map_err(|e| e.to_string())?)
+}
+
+/// Reads the properties of the scene that are about debris: `fade_volume`, below which debris fades, and `fade_seconds`,
 /// how long that takes. See `fade.rs`.
 pub fn read_fade(extras: &gltf::json::Extras) -> Result<OwnFade, String> {
     let Some(raw) = extras else {
@@ -217,6 +230,18 @@ mod tests {
         assert_eq!(changed(small), FadeRule::under(5.0).lasting(3.5));
         assert!(read(r#"{"fade_volume": -1}"#).is_err());
         assert!(read(r#"{"fade_seconds": "fast"}"#).is_err());
+    }
+
+    #[test]
+    fn a_scene_can_have_its_own_cell_size() {
+        let read = |text: &str| {
+            let raw = serde_json::value::RawValue::from_string(text.into()).unwrap();
+            read_scene_cell(&Some(raw))
+        };
+        assert_eq!(read_scene_cell(&None), Ok(None));
+        assert_eq!(read(r#"{"fade_volume": 5}"#), Ok(None));
+        assert_eq!(read(r#"{"cell_size": 0.25}"#), Ok(Some(0.25)));
+        assert!(read(r#"{"cell_size": 3}"#).is_err());
     }
 
     fn read(text: &str) -> Result<Properties, String> {
