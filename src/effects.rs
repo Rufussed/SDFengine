@@ -120,7 +120,9 @@ fn update_cloud(
         particles.burst(&effect, (!concrete).then(|| glass.to_linear().to_vec3()));
     }
     // Capped so that particles don't jump after a slow frame.
-    particles.step(time.delta_secs().min(0.05), &simulation.0);
+    let dt = time.delta_secs().min(0.05);
+    particles.trickle(dt, &simulation.0, |tower| look.dust_color(tower));
+    particles.step(dt, &simulation.0);
 
     let (entity, mut visibility) = cloud.into_inner();
     let vertices = particles.vertices(camera.translation, Mat3::from_quat(camera.rotation));
