@@ -2,6 +2,7 @@
 //! look like. The names decide, as described in `names.rs`. Nothing here depends on the renderer.
 
 use crate::{
+    bonds::Bonds,
     fluid::Fluid,
     names::{Role, Shape, role},
     piece::CELL,
@@ -73,6 +74,8 @@ pub struct Carvable {
     pub crumble: Option<f32>,
     /// How much it resists sliding, if it is a block of a dry-stacked wall.
     pub friction: Option<f32>,
+    /// Which of its sides are fused to what they touch.
+    pub bonds: Bonds,
     /// Whether it looks like cut stone. That is concrete as well, in all other ways.
     pub stone: bool,
 }
@@ -255,6 +258,11 @@ impl Level {
                         strength: properties.strength,
                         crumble: properties.crumble,
                         friction: properties.friction,
+                        bonds: if matrix.determinant() < 0.0 {
+                            properties.bonds.mirrored()
+                        } else {
+                            properties.bonds
+                        },
                         stone: surface.stone,
                         shape: *shape,
                         visible,

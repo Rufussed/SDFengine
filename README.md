@@ -48,6 +48,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/frame.rs` | Whether the columns and walls left in a damaged building can still carry it. |
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
+| `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
 | `src/masonry.rs` | Dry-stacked walls: cracks that end at the edge of a block, blocks that are pushed out, and whether the rest still stands. |
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |

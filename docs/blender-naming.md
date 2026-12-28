@@ -25,6 +25,15 @@ Carvable objects that touch are joined, and hold each other up. `tools/make_scen
 
 All of them act as one structure until carving separates them. Whatever is cut off falls, as one piece until it lands. The building also gives way once too little is left at some height to carry what is above it. Where two objects overlap, columns go before anything flatter, and otherwise the bigger one takes up the space.
 
+To keep two touching objects apart, switch off a side of either with the [custom properties](#custom-properties) `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top` and `bond_bottom`:
+
+- **They still touch.** One rests on the other, and can slide or topple off.
+- **Sides belong to the object** and turn with it: left and right are its own -X and +X, front and back its -Y and +Y, bottom and top its -Z and +Z. Those are the sides that Blender's views show if the object isn't rotated.
+- **One side is enough.** There is no bond if either of the two has the side that faces the other switched off.
+- **An object that goes right through another**, such as a pillar through a floor, touches it with all sides that the other sticks out of. Switch all of those off to part them.
+- **Every other object stays joined.** A wall without a bond to the wall beside it can still be held by the floor.
+- **Weight on a side that isn't joined isn't counted** when the game works out whether the building below can still stand.
+
 ## Dry-stacked walls
 
 Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `tools/make_scene9.py` builds a castle this way.
@@ -79,6 +88,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
+| `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top`, `bond_bottom` | carvable objects | Boolean | Whether that side is joined to what it touches. On if left out. See [Buildings](#buildings). No effect on blocks with `friction`. |
 | `fluid` | water | String | What it is: `water`, `oil`, `honey` or `lava`. Water if left out. No effect yet. |
 | `viscosity` | water | Float | How many times thicker than water. That of the `fluid` if left out. No effect yet. |
 | `density` | water | Float | How many times heavier than water. That of the `fluid` if left out. No effect yet. |

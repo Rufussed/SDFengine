@@ -814,7 +814,7 @@ fn random(id: u32, n: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{level::BoxShape, structure::Block, trebuchet::Stone};
+    use crate::{bonds::Bonds, level::BoxShape, structure::Block, trebuchet::Stone};
 
     const DT: f32 = 1.0 / 60.0;
     const SIZE: Vec3 = Vec3::new(4.0, 2.0, 2.0);
@@ -834,6 +834,7 @@ mod tests {
             strength: None,
             crumble: None,
             friction: Some(friction),
+            bonds: Bonds::default(),
         };
         let blocks: Vec<Block> = (0..HIGH)
             .flat_map(|layer| {
