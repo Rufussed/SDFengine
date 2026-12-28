@@ -79,6 +79,8 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
+| `inside_material` | carvable objects | String | The name of the material [on the inside](#the-inside), such as `concrete`. |
+| `inside_color` | carvable objects | Float Array, 3 long, or a colour | Its Base Color. Grey if left out. |
 | `fluid` | water | String | What it is: `water`, `oil`, `honey` or `lava`. Water if left out. No effect yet. |
 | `viscosity` | water | Float | How many times thicker than water. That of the `fluid` if left out. No effect yet. |
 | `density` | water | Float | How many times heavier than water. That of the `fluid` if left out. No effect yet. |
@@ -101,10 +103,23 @@ If the scene has a camera, the player starts there, looking the same way. Tick C
 | --- | --- | --- | --- |
 | `cuboid-sdf` | Box, any proportions | Add > Mesh > Cube | yes |
 | `cylinder-sdf` | Round column | Add > Mesh > Cylinder, 12 or more vertices | yes, if round and not oval |
-| `cone-sdf` | Cone, pointed or with a flat top | Add > Mesh > Cone, 12 or more vertices | not yet |
-| `prism-sdf` | Straight-sided block with 3 to 8 sides, such as a wedge or a hexagon | Add > Mesh > Cylinder, with Vertices set to the number of sides | not yet |
+| `mesh-sdf` | Anything else: a rock, a statue, a premade asset | anything that makes a closed mesh | yes |
+| `cone-sdf`, `prism-sdf` | Cones, wedges, hexagons | Add > Mesh > Cone or Cylinder | yes, in the same way as `mesh-sdf` |
 
-Until a shape works, it is loaded as if it were `-colvis`, or `-col` if it has that ending too, and the game says so.
+Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp edges and get panes of glass or panels of concrete.
+
+## Any mesh
+
+`rock-mesh-sdf` is put in a box of cells, and each corner of a cell gets its distance to the surface. From then on it is carved, breaks and falls like everything else. The [SDFify addon](../tools/sdfify/README.md) sets all of this up in Blender, with a preview. `tools/make_scene10.py` makes a scene of such objects.
+
+- **Close the mesh.** Small gaps are mended, overlapping parts become one, and it doesn't matter if all normals point inwards. If there are many gaps, the game says so, and parts may be missing or filled in.
+- **Avoid thin parts.** Anything thinner than two cells may break up or vanish. Leaves, railings and cloth won't work.
+- **Edges and small features soften** by up to a cell. The outermost flat sides stay sharp if they are snapped to the cells.
+- **The cells follow the object**, counted from its origin and turned along with it. So corners that you snap to a grid of the same size in Blender are kept exactly.
+- **Set `cell_size`** to about 1/40 of the object's size. Half the size takes 8 times the memory, and the whole box around the object counts.
+- **One material on the outside.** If there are several, the one that covers most of it is used. Image textures aren't.
+- **It gives way to simple shapes** where they overlap, so sink a statue a little into its plinth to join the two.
+- **Holes** can't have this shape yet: `-sub` works for cuboids and cylinders.
 
 ## Rules for names
 
@@ -125,15 +140,19 @@ Until a shape works, it is loaded as if it were `-colvis`, or `-col` if it has t
 
 The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is mirror glass, tinted with the Base Color. If the name of its material has `concrete` in it, it is concrete of that colour instead. With `stone` in it, it is cut stone, with a dark gap around each block.
 
+A `mesh-sdf` has the plain Base Color instead, and is as strong as concrete. If the name of its material has `concrete`, `stone` or `glass` in it, it looks like that, and glass breaks like glass too.
+
+### The inside
+
+Where something is cut or broken, its inside shows. That can be another material, on any carvable object. Give the object the custom properties `inside_material`, the name of the material, and `inside_color`, its Base Color as three numbers. As on the outside, `concrete` or `stone` in the name makes it look like that. Anything else is the plain colour, a little uneven. If both are left out, the inside is up to the outside: rough grey in glass, and a paler or rougher version of the same colour in stone and concrete. SDFify fills these in when you pick a material.
+
 ## How a carvable shape is measured
 
 - **Units:** 1 Blender unit is 1 metre. The exporter's default "+Y Up" setting handles the change of axes.
 - **Size:** the bounds of the mesh, times the object's scale. It makes no difference whether you apply scale.
-- **Axis:** cylinders, cones and prisms run along the object's own Z axis, as Blender creates them. To lay one on its side, rotate the object.
-- **Rotation:** rotate in Object Mode, and **don't apply the rotation**. Once applied, it is baked into the mesh and the game can no longer tell which way the shape was turned.
+- **Axis:** cylinders run along the object's own Z axis, as Blender creates them. To lay one on its side, rotate the object.
+- **Rotation:** rotate in Object Mode, and **don't apply the rotation** of cuboids and cylinders. Once applied, it is baked into the mesh and the game can no longer tell which way the shape was turned. For a `mesh-sdf` it only decides which way the cells run.
 - **Origin:** can be anywhere. The shape is found from the mesh, not from the origin.
-- **Cones:** the radius at each end is read from the mesh. Either end can be the wide one.
-- **Prisms:** the outline is read from the mesh. It must be convex (no inward corners) and the same all the way along.
 - **Detail:** the carving grid has a point every 0.5 m, or as `cell_size` says, and sizes round to whole cells. Avoid parts thinner than two cells. The longest side can be 500 m. Sides over 254 cells are built from several segments, which doesn't show.
 - **Modifiers** are left out of the export unless you apply them or tick "Apply Modifiers".
 
@@ -141,6 +160,7 @@ The game uses the Base Color, Metallic and Roughness of the object's Blender mat
 
 Nothing is dropped silently. The game lists the object's name and the reason at the top of the screen. A carvable object that can't be carved is loaded as a plain `-colvis` or `-col`, and a collider that can't be solid is only drawn. The usual causes:
 
+- a `mesh-sdf` is thinner than its cells everywhere, or is only a surface without an inside
 - the shape word before `sdf` is missing or misspelt, such as `cilinder-sdf`
 - the mesh isn't the shape it claims to be, which the game checks by comparing volumes. Applied rotations end up here
 - a parent's uneven scale skews the object

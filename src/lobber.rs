@@ -4,7 +4,7 @@
 use crate::{
     camera::{self, Pov, Tap},
     city::{self, ICE_CREAM, SceneObject, Simulation},
-    render::{PieceMaterial, grid_image},
+    render::{Look, PieceMaterial, grid_image},
     sky::{SkyImage, sun_direction},
     weapons::{self, Weapon},
 };
@@ -60,9 +60,9 @@ fn fire(
                 piece,
                 images.add(grid_image(piece)),
                 sky.0.clone(),
-                ICE_CREAM,
+                None,
+                Look::of(ICE_CREAM),
                 sun_direction(),
-                Vec3::ZERO,
                 false,
             )),
         )

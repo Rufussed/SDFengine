@@ -7,6 +7,8 @@ pub enum Shape {
     Cylinder,
     Cone,
     Prism,
+    /// Anything else, as long as it is closed.
+    Mesh,
 }
 
 /// What an object is for.
@@ -46,7 +48,8 @@ pub fn role(name: &str) -> Result<Role, String> {
             "cylinder" => Shape::Cylinder,
             "cone" => Shape::Cone,
             "prism" => Shape::Prism,
-            _ => return Err("needs cuboid, cylinder, cone or prism right before sdf".into()),
+            "mesh" => Shape::Mesh,
+            _ => return Err("needs cuboid, cylinder, cone, prism or mesh right before sdf".into()),
         };
         return Ok(if has("sub") {
             Role::Subtracted(shape)
@@ -114,6 +117,11 @@ mod tests {
         assert_eq!(role("cone-sdf-col"), cone(false));
         assert_eq!(role("tip-col-cone-sdf.002"), cone(false));
         assert_eq!(role("cone-sdf-colvis"), cone(true));
+        let mesh = Role::Carvable {
+            shape: Shape::Mesh,
+            visible: true,
+        };
+        assert_eq!(role("statue-mesh-sdf.001"), Ok(mesh));
         assert_eq!(role("column-cone-sdf"), cone(true));
     }
 

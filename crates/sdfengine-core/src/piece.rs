@@ -89,6 +89,17 @@ pub struct Piece {
     pub shell_groups: Vec<Bounds>,
     /// Decides how rough the holes shot in it are.
     pub substance: Substance,
+    /// Where its outside was before anything broke it, if that isn't just the box.
+    pub skin: Option<Arc<Skin>>,
+}
+
+/// The grid of a piece as it was when the level started. What is left of the piece can look up there
+/// whether a point is on the original outside, or on the inside that a cut laid open.
+pub struct Skin {
+    pub dims: UVec3,
+    pub grid: Arc<Vec<f32>>,
+    /// Its corner, relative to that of the tower. See [`Piece::tower_corner`].
+    pub corner: Vec3,
 }
 
 /// What is left of a piece that broke up.
@@ -164,9 +175,62 @@ impl Piece {
             shell: Vec::new(),
             shell_groups: Vec::new(),
             substance: Substance::default(),
+            skin: None,
         };
         piece.recentre();
         piece
+    }
+
+    /// A piece with this grid. Its origin is the middle of the box until it is [recentred](Self::recentre),
+    /// which also works out its mass.
+    pub fn from_grid(dims: UVec3, cell: f32, grid: Vec<f32>) -> Self {
+        assert_eq!(grid.len(), dims.element_product() as usize);
+        Self {
+            cell,
+            dims,
+            grid: Arc::new(grid),
+            min: (dims - 1).as_vec3() * cell * -0.5,
+            tower_corner: Vec3::ZERO,
+            mass: 0.0,
+            density: 1.0,
+            inv_inertia: Mat3::ZERO,
+            shell: Vec::new(),
+            shell_groups: Vec::new(),
+            substance: Substance::default(),
+            skin: None,
+        }
+    }
+
+    /// The part between two nodes, as a piece of its own that isn't recentred yet.
+    pub fn section(&self, lo: UVec3, hi: UVec3) -> Self {
+        let dims = hi - lo + 1;
+        let mut grid = Vec::with_capacity(dims.element_product() as usize);
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                let start = self.index(UVec3::new(lo.x, y, z));
+                grid.extend_from_slice(&self.grid[start..start + dims.x as usize]);
+            }
+        }
+        Self::from_grid(dims, self.cell, grid)
+    }
+
+    /// Remembers what it looks like now as its [`Skin`].
+    pub fn keep_skin(&mut self) {
+        self.skin = Some(Arc::new(Skin {
+            dims: self.dims,
+            grid: self.grid.clone(),
+            corner: self.tower_corner,
+        }));
+    }
+
+    /// Whether any of it is thick enough to hold together.
+    pub fn has_depth(&self) -> bool {
+        self.grid.iter().any(|&d| d <= -self.visible_depth())
+    }
+
+    #[cfg(test)]
+    pub fn node_positions(&self) -> impl Iterator<Item = Vec3> {
+        self.nodes().map(|n| self.position(n))
     }
 
     /// A solid sphere, in a box that leaves a margin of this width around it.
@@ -330,6 +394,17 @@ impl Piece {
             let to_side = Vec2::new(to_side, p.y.abs() - half_size.y);
             to_side.max(Vec2::ZERO).length() + to_side.max_element().min(0.0)
         })
+    }
+
+    /// Subtracts another piece, whose origin is at `centre`. Otherwise as for [`Self::carve_box`].
+    pub fn carve_piece(&mut self, centre: Vec3, rotation: Quat, other: &Piece) -> bool {
+        let to_middle = rotation * other.box_centre();
+        let reach = (self.size().length() + other.size().length()) * 0.5;
+        if (centre + to_middle).distance(self.box_centre()) > reach {
+            return false;
+        }
+        let back = rotation.inverse();
+        self.carve_shape(EVERYWHERE, |p| other.distance(back * (p - centre)))
     }
 
     /// Subtracts everything outside an endless cylinder of this radius along the y axis through
@@ -875,6 +950,7 @@ impl Piece {
                     shell: Vec::new(),
                     shell_groups: Vec::new(),
                     substance: self.substance,
+                    skin: self.skin.clone(),
                 };
                 let mut deleted = Vec::new();
                 let mut grid = Vec::with_capacity(piece.dims.element_product() as usize);

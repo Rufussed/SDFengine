@@ -16,7 +16,7 @@ On a laptop or desktop, click the game to take control:
 
 - **Move the mouse** to look around, and **click** to fire at the crosshair.
 - **WASD** or the **arrow keys** fly. **R** goes straight up and **F** straight down, wherever you look.
-- **1** to **9** go straight to that scene. The number of the scene you are in starts it afresh.
+- **1** to **9** go straight to that scene, and **0** to the tenth. The number of the scene you are in starts it afresh.
 - **Shift** swaps weapons.
 - **Esc** lets go of the mouse.
 
@@ -45,6 +45,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/substance.rs` | How strong concrete and glass are, how much they crumble, and what they do to the shape of a cut. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
+| `src/mesh.rs` | Turns any closed mesh into a grid of distances, so that it can be carved. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/frame.rs` | Whether the columns and walls left in a damaged building can still carry it. |
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
@@ -113,6 +114,8 @@ The seventh scene has five small concrete tanks of water on small blocks. Everyt
 The ninth scene is a square castle wall of 40 x 40 m and 20 m high, made of 380 stone blocks of 4 x 2 x 2 m. They are dry-stacked: only weight and friction hold them. A stone from the trebuchet cracks the block that it lands on along two planes, which cross on the line of the shot at a random angle, so the block falls into up to four wedges. The cracks end at its edges. The stone's momentum goes to whatever is right behind the hit. That slides through the wall until friction, under the weight of everything above, has used up its energy, or until it falls out. So blocks near the top fly off at once, and those near the bottom take several hits. Hitting a bit of a cracked block again cracks only that bit.
 
 After each change, the forces between the blocks nearby are worked out from scratch: they can push on each other but never pull, and friction limits how much they hold sideways. Whatever those forces can't hold up comes loose, which may leave the next ones without support. Blocks that nothing has disturbed cost no time. The sizes and the friction are at the top of `tools/make_scene9.py`.
+
+The tenth scene has odd shapes made in Blender: a monkey's head, a ring, a chess pawn, a boulder and a drop of glass. Any closed mesh can be carved if its name has `mesh-sdf` in it. When the scene loads, its box is filled with distances to its surface, and from then on nothing knows that it was a mesh. Lines through the grid along all three axes tell inside from outside, and they vote, which mends small gaps. Each piece remembers its first grid as its skin. That is how the shader tells the original outside from what a cut laid open, which can have a material of its own. `tools/make_scene10.py` makes this scene with Blender's Python module. To do the same with your own models, use [SDFify](tools/sdfify/README.md), an addon for Blender.
 
 There are two kinds of water, and each scene has one of them. The fourth has `water-simple`, which follows a few rules and is cheap enough for skyscrapers. The others have `water-complex`, which is a simulation.
 

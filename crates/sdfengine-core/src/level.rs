@@ -3,13 +3,14 @@
 
 use crate::{
     fluid::Fluid,
+    mesh,
     names::{Role, Shape, role},
-    piece::CELL,
+    piece::{CELL, Piece},
     properties::Properties,
     solid::Solid,
 };
 use glam::{Mat3, Mat4, Quat, Vec3};
-use std::f32::consts::FRAC_PI_4;
+use std::{f32::consts::FRAC_PI_4, sync::Arc};
 
 /// Longest side of a carvable shape, in metres. Longer ones would take too much memory.
 const MAX_SIDE: f32 = 500.0;
@@ -58,14 +59,51 @@ impl Default for Level {
     }
 }
 
-/// A carvable box or cylinder.
+/// What the surface of a carvable object looks like. The name of its material says so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Finish {
+    /// The colour of the material and nothing else.
+    Plain,
+    Concrete,
+    Stone,
+    Glass,
+}
+
+impl Finish {
+    /// The one that is mentioned in the name of a material.
+    pub fn named(material: &str) -> Self {
+        let name = material.to_lowercase();
+        let known = [
+            ("stone", Self::Stone),
+            ("concrete", Self::Concrete),
+            ("glass", Self::Glass),
+        ];
+        let found = known.into_iter().find(|(word, _)| name.contains(word));
+        found.map_or(Self::Plain, |(_, finish)| finish)
+    }
+}
+
+/// What shows where something is cut or broken.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Inside {
+    /// Linear red, green and blue.
+    pub color: Vec3,
+    pub finish: Finish,
+}
+
+/// A carvable box, cylinder or mesh.
 pub struct Carvable {
+    /// For a mesh, the box around it.
     pub shape: BoxShape,
+    /// The solid mesh, with the middle of that box as its origin.
+    pub mesh: Option<Arc<Piece>>,
     pub visible: bool,
     /// Linear red, green and blue.
     pub color: Vec3,
-    /// Concrete, or else mirror glass.
-    pub concrete: bool,
+    /// What it looks like on the outside. Boxes and cylinders are never plain.
+    pub finish: Finish,
+    /// What it looks like on the inside, if that isn't up to its substance.
+    pub inside: Option<Inside>,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
     /// What it can carry and how it breaks, if that isn't up to its substance. See `Properties`.
@@ -73,8 +111,13 @@ pub struct Carvable {
     pub crumble: Option<f32>,
     /// How much it resists sliding, if it is a block of a dry-stacked wall.
     pub friction: Option<f32>,
-    /// Whether it looks like cut stone. That is concrete as well, in all other ways.
-    pub stone: bool,
+}
+
+impl Carvable {
+    /// Whether it behaves as concrete does, or else as glass.
+    pub fn is_concrete(&self) -> bool {
+        self.finish != Finish::Glass
+    }
 }
 
 /// A box, or the upright cylinder that fits in it.
@@ -104,10 +147,8 @@ pub struct Surface {
     pub metallic: f32,
     pub roughness: f32,
     pub double_sided: bool,
-    /// Whether the material's name has "concrete" or "stone" in it.
-    pub concrete: bool,
-    /// Whether it has "stone" in it.
-    pub stone: bool,
+    /// What the material's name mentions.
+    pub finish: Finish,
 }
 
 /// The triangles of one mesh that share a material. Every three corners make a triangle.
@@ -212,8 +253,24 @@ impl Level {
         }
     }
 
+    /// The cell size of a carvable object, whose box has this volume in cubic metres.
+    fn choose_cell(&mut self, name: &str, volume: f32, properties: &Properties) -> f32 {
+        let cell = properties.cell_size.unwrap_or(CELL);
+        let finest = (volume / MAX_NODES).cbrt();
+        if cell >= finest.min(CELL) {
+            return cell;
+        }
+        self.report(
+            name,
+            &format!("would need too much memory with cells that small, so it gets {finest:.2} m"),
+        );
+        finest
+    }
+
     fn add_object(&mut self, name: &str, matrix: Mat4, parts: Vec<Part>, properties: Properties) {
-        let Some(surface) = parts.first().map(|part| part.surface) else {
+        // Something carvable has one material on the outside, so take the one that covers most of it.
+        let widest = parts.iter().max_by(|a, b| a.area().total_cmp(&b.area()));
+        let Some(surface) = widest.map(|part| part.surface) else {
             return self.report(name, "has no faces");
         };
         let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
@@ -244,22 +301,22 @@ impl Level {
                     instead
                 }
                 Ok(shape) => {
-                    let mut cell = properties.cell_size.unwrap_or(CELL);
-                    let finest = (shape.size.element_product() / MAX_NODES).cbrt();
-                    if cell < finest.min(CELL) {
-                        self.report(name, &format!("would need too much memory with cells that small, so it gets {finest:.2} m"));
-                        cell = finest;
-                    }
+                    let volume = shape.size.element_product();
+                    let cell = self.choose_cell(name, volume, &properties);
                     return self.carvables.push(Carvable {
                         cell,
                         strength: properties.strength,
                         crumble: properties.crumble,
                         friction: properties.friction,
-                        stone: surface.stone,
                         shape: *shape,
+                        mesh: None,
                         visible,
                         color: surface.color,
-                        concrete: surface.concrete,
+                        finish: match surface.finish {
+                            Finish::Plain => Finish::Glass,
+                            named => named,
+                        },
+                        inside: properties.inside,
                     });
                 }
                 Err(problem) => {
@@ -283,13 +340,35 @@ impl Level {
                     "can't be subtracted yet: only cuboids and cylinders can so far",
                 );
             }
-            Ok(Role::Carvable { shape: other, .. }) => {
-                let shape = format!("{other:?}").to_lowercase();
-                self.report(
-                    name,
-                    &format!("can't be carved yet: no {shape} support so far"),
-                );
-                instead
+            Ok(Role::Carvable { .. }) => {
+                let cell = self.choose_cell(name, bounds_volume(&local, matrix), &properties);
+                match solidify(&local, matrix, cell) {
+                    Ok(made) => {
+                        if made.has_gaps {
+                            self.report(
+                                name,
+                                "has gaps in its mesh, so parts of it may be missing or filled in",
+                            );
+                        }
+                        return self.carvables.push(Carvable {
+                            cell,
+                            strength: properties.strength,
+                            crumble: properties.crumble,
+                            friction: properties.friction,
+                            shape: made.shape,
+                            mesh: Some(made.piece),
+                            visible,
+                            color: surface.color,
+                            finish: surface.finish,
+                            inside: properties.inside,
+                        });
+                    }
+                    Err(problem) => {
+                        self.report(name, &format!("can't be carved, because it {problem}"));
+                        // Few meshes would do as colliders, so there's no point in trying.
+                        Role::Visual
+                    }
+                }
             }
             Ok(Role::Fluid { simple }) => {
                 match Solid::from_triangles(&triangles(&local, matrix)) {
@@ -342,10 +421,6 @@ fn read_parts(mesh: &gltf::Mesh, blob: &[u8]) -> Vec<Part> {
                 .and_then(|normals| pick(&normals.map(Vec3::from).collect::<Vec<_>>()))
                 .unwrap_or_else(|| flat_normals(&positions));
             let material = primitive.material();
-            let named = |word| {
-                let name = material.name();
-                name.is_some_and(|name| name.to_lowercase().contains(word))
-            };
             let look = material.pbr_metallic_roughness();
             let [r, g, b, _] = look.base_color_factor();
             (!positions.is_empty()).then(|| Part {
@@ -356,12 +431,18 @@ fn read_parts(mesh: &gltf::Mesh, blob: &[u8]) -> Vec<Part> {
                     metallic: look.metallic_factor(),
                     roughness: look.roughness_factor(),
                     double_sided: material.double_sided(),
-                    concrete: named("concrete") || named("stone"),
-                    stone: named("stone"),
+                    finish: Finish::named(material.name().unwrap_or_default()),
                 },
             })
         })
         .collect()
+}
+
+impl Part {
+    fn area(&self) -> f32 {
+        let twice = |t: &[Vec3]| (t[1] - t[0]).cross(t[2] - t[0]).length();
+        self.positions.chunks_exact(3).map(twice).sum::<f32>() * 0.5
+    }
 }
 
 fn flat_normals(positions: &[Vec3]) -> Vec<Vec3> {
@@ -381,6 +462,42 @@ fn triangles(local: &[Vec3], matrix: Mat4) -> Vec<[Vec3; 3]> {
             if mirrored { [a, c, b] } else { [a, b, c] }
         })
         .collect()
+}
+
+/// The volume of the box around a mesh in cubic metres, along the object's own axes.
+fn bounds_volume(local: &[Vec3], matrix: Mat4) -> f32 {
+    let axes = Mat3::from_mat4(matrix);
+    let first = local.first().copied().unwrap_or_default();
+    let (min, max) = local
+        .iter()
+        .fold((first, first), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+    (max - min).element_product() * axes.determinant().abs()
+}
+
+/// Fills any mesh, on a grid that follows the object's own axes.
+fn solidify(local: &[Vec3], matrix: Mat4, cell: f32) -> Result<mesh::Solidified, &'static str> {
+    // A parent can skew the object. Its shape is right anyway, because the triangles are in world space.
+    let axes = Mat3::from_mat4(matrix);
+    let x = axes.x_axis.normalize_or(Vec3::X);
+    let y = axes.y_axis.reject_from_normalized(x);
+    let y = y.normalize_or(x.any_orthonormal_vector());
+    let rotation = Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize();
+    let (triangles, origin) = (triangles(local, matrix), matrix.w_axis.truncate());
+    let far = |t: &[Vec3; 3]| t.iter().any(|p| !p.is_finite());
+    if triangles.is_empty() || triangles.iter().any(far) {
+        return Err("has no faces that can be used");
+    }
+    let along = mesh::to_object(&triangles, origin, rotation);
+    if mesh::Fit::around(&along, cell)
+        .cells()
+        .as_vec3()
+        .max_element()
+        * cell
+        > MAX_SIDE + 2.0 * cell
+    {
+        return Err("is longer than 500 m");
+    }
+    mesh::solidify(&triangles, origin, rotation, cell)
 }
 
 /// Moves a part to where its object stands.
@@ -489,8 +606,7 @@ mod tests {
                 metallic: 0.0,
                 roughness: 0.5,
                 double_sided: false,
-                concrete: false,
-                stone: false,
+                finish: Finish::Plain,
             },
         }
     }
@@ -520,9 +636,12 @@ mod tests {
         // A box isn't a cylinder.
         assert_eq!(made("hill-cylinder-sdf"), [0, 1, 1, 1]);
         // These can't be carved, but they are still there, and they are reported.
-        assert_eq!(made("hill-cone-sdf"), [0, 1, 1, 1]);
         assert_eq!(made("hill-coone-sdf"), [0, 1, 1, 1]);
-        assert_eq!(made("tip-cone-sdf-col"), [0, 1, 0, 1]);
+        assert_eq!(made("tip-coone-sdf-col"), [0, 1, 1, 1]);
+        // Any closed mesh is fine for these.
+        for name in ["rock-mesh-sdf", "hill-cone-sdf", "wedge-prism-sdf"] {
+            assert_eq!(made(name), [1, 0, 0, 0], "{name}");
+        }
     }
 
     #[test]
@@ -609,6 +728,40 @@ mod tests {
     }
 
     #[test]
+    fn a_mesh_keeps_its_place_and_its_inside() {
+        let matrix = Mat4::from_scale_rotation_translation(
+            Vec3::new(-2.0, 1.0, 1.0),
+            Quat::from_rotation_y(0.4),
+            Vec3::new(5.0, 2.0, -3.0),
+        );
+        let inside = Inside {
+            color: Vec3::X,
+            finish: Finish::Stone,
+        };
+        let properties = Properties {
+            inside: Some(inside),
+            cell_size: Some(0.25),
+            ..Default::default()
+        };
+        let mut level = Level::default();
+        let ring = crate::mesh::tests::ring(3.0, 1.0).concat();
+        level.add_object("ring-mesh-sdf", matrix, vec![part(ring)], properties);
+        assert_eq!(level.problems, Vec::<String>::new());
+        let made = &level.carvables[0];
+        assert_eq!((made.inside, made.finish), (Some(inside), Finish::Plain));
+        let centre = made.shape.centre;
+        assert!(
+            centre.distance(Vec3::new(5.0, 2.0, -3.0)) < 1e-3,
+            "{centre}"
+        );
+        assert!(made.shape.size.distance(Vec3::new(16.0, 2.0, 8.0)) < 1e-3);
+        let piece = made.mesh.as_ref().unwrap();
+        // The hole in the middle, and the thick end of the stretched side.
+        assert!(piece.distance(Vec3::ZERO) > 1.0);
+        assert!(piece.distance(Vec3::X * 6.0) < -0.9);
+    }
+
+    #[test]
     fn the_sample_scene_has_ground_a_block_and_a_tower() {
         let glb = include_bytes!("../../../assets/scenes/scene2.glb");
         let level = Level::from_glb(glb).unwrap();
@@ -635,7 +788,7 @@ mod tests {
     fn the_skyscraper_has_a_hollow_core_floors_and_glass() {
         let level = Level::from_glb(include_bytes!("../tests/data/tower.glb")).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
-        let concrete = level.carvables.iter().filter(|c| c.concrete).count();
+        let concrete = level.carvables.iter().filter(|c| c.is_concrete()).count();
         assert_eq!((concrete, level.carvables.len()), (72, 76));
         assert_eq!((level.cuts.len(), level.solids.len()), (1, 1));
         assert!(level.cuts[0].size.distance(Vec3::new(26.0, 346.0, 26.0)) < 1e-2);
@@ -653,7 +806,7 @@ mod tests {
         let tanks: Vec<_> = level.carvables.iter().filter(|c| c.shape.round).collect();
         assert_eq!(tanks.len(), 3);
         for tank in tanks {
-            assert!(tank.concrete);
+            assert!(tank.is_concrete());
             let width = tank.shape.size.x;
             assert!((width - 30.0).abs() < 1e-3 || (width - 18.0).abs() < 1e-3);
         }

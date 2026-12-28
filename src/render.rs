@@ -12,7 +12,7 @@ use bevy::{
     },
     shader::{ShaderRef, load_shader_library},
 };
-use sdfengine_core::piece::Piece;
+use sdfengine_core::piece::{Piece, Skin};
 
 const SHADER: &str = "embedded://sdfengine/piece.wesl";
 
@@ -55,6 +55,12 @@ pub struct PieceUniform {
     tube: Vec3,
     /// Direction from the scene towards the sun.
     sun: Vec3,
+    /// See [`Look::inside`]. The last part is negative if there is none.
+    inside: Vec4,
+    /// Number of nodes in the skin, and where it starts within the original tower. See
+    /// [`sdfengine_core::piece::Skin`].
+    skin_dims: Vec3,
+    skin_corner: Vec3,
     mirrored: [MirroredBox; MAX_MIRRORED],
 }
 
@@ -83,35 +89,66 @@ pub struct PieceMaterial {
     #[texture(3)]
     #[sampler(4)]
     sky: Handle<Image>,
+    /// The grid it had at first, or any other if it has no skin.
+    #[texture(5, dimension = "3d")]
+    skin: Handle<Image>,
     /// Whether it can be drawn as an ordinary box, which is a lot faster. True if it is undamaged,
     /// and any openings it was built with are filled by other pieces.
     plain: bool,
 }
 
+/// What decides how a piece is drawn, besides its shape.
+#[derive(Clone, Copy)]
+pub struct Look {
+    /// As for [`PieceUniform`].
+    pub color: Color,
+    /// The same for where it is cut or broken, if that has a colour of its own.
+    pub inside: Option<Color>,
+    /// For round towers, and zero for others: the outer radius, the radius of the space inside, and
+    /// the height at which that space starts. For stone blocks, it is the size they were cut to.
+    pub tube: Vec3,
+}
+
+impl Look {
+    /// The same colour all over, of something that isn't round.
+    pub fn of(color: Color) -> Self {
+        Self {
+            color,
+            inside: None,
+            tube: Vec3::ZERO,
+        }
+    }
+}
+
 impl PieceMaterial {
-    /// `tube` is for round towers, and zero for others: the outer radius, the radius of the space
-    /// inside, and the height at which that space starts. For stone blocks, it is the size they were cut to.
+    /// `skin` is the texture of the piece's [`Skin`](sdfengine_core::piece::Skin), if it has one.
     pub fn new(
         piece: &Piece,
         grid: Handle<Image>,
         sky: Handle<Image>,
-        color: Color,
+        skin: Option<Handle<Image>>,
+        look: Look,
         sun: Vec3,
-        tube: Vec3,
         plain: bool,
     ) -> Self {
+        let first = piece.skin.as_ref();
+        let inside = look.inside.map(|color| color.to_linear().to_vec4());
         Self {
             uniform: PieceUniform {
-                color: color.to_linear().to_vec4(),
+                color: look.color.to_linear().to_vec4(),
                 half_size: piece.size() * 0.5,
                 cell: piece.cell,
                 tower_corner: piece.tower_corner,
                 mirrored_count: 0,
                 dims: piece.dims.as_vec3(),
-                tube,
+                tube: look.tube,
                 sun,
+                inside: inside.unwrap_or(Vec4::NEG_ONE),
+                skin_dims: first.map_or(Vec3::ZERO, |skin| skin.dims.as_vec3()),
+                skin_corner: first.map_or(Vec3::ZERO, |skin| skin.corner),
                 mirrored: [default(); MAX_MIRRORED],
             },
+            skin: skin.unwrap_or_else(|| grid.clone()),
             grid,
             sky,
             plain,
@@ -171,6 +208,11 @@ pub fn grid_image(piece: &Piece) -> Image {
         return image_of(UVec3::ONE, &piece.grid[..1]);
     }
     image_of(piece.dims, &piece.grid)
+}
+
+/// The same for the grid it had at first.
+pub fn skin_image(skin: &Skin) -> Image {
+    image_of(skin.dims, &skin.grid)
 }
 
 fn image_of(dims: UVec3, grid: &[f32]) -> Image {

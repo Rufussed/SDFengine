@@ -14,6 +14,7 @@ use crate::{
     substance::Substance,
 };
 use glam::{Mat3, Quat, UVec3, Vec2, Vec3};
+use std::sync::Arc;
 
 /// Boxes with more grid cells than this along a side are built from several segments, because a
 /// browser can only draw grids of up to 256 nodes...
@@ -86,9 +87,15 @@ pub enum Part {
     Scoop,
 }
 
-/// A carvable box or cylinder to build with.
+/// A carvable box, cylinder or mesh to build with.
+#[derive(Clone)]
 pub struct Block {
+    /// For a mesh, the box around it.
     pub shape: BoxShape,
+    /// The solid mesh, with the middle of that box as its origin.
+    pub mesh: Option<Arc<Piece>>,
+    /// Whether its pieces should remember where the outside was. See [`crate::piece::Skin`].
+    pub keep_skin: bool,
     /// Concrete can carry things. Glass only hangs on them, unless it is very thick.
     pub concrete: bool,
     /// Distance between the nodes of its carving grid, in metres.
@@ -129,6 +136,9 @@ impl Weld {
     }
 }
 
+/// Something that takes up space in others: its box, and what it is if not just that.
+type Filling<'a> = (&'a BoxShape, Option<&'a Piece>);
+
 impl World {
     /// Builds what is in a level, except for its water. Carvable shape number i becomes tower i. The
     /// solids move into the world, and the rest of the level stays, for drawing it.
@@ -138,7 +148,9 @@ impl World {
         world.solids = std::mem::take(&mut level.solids);
         let block = |carvable: &Carvable| Block {
             shape: carvable.shape,
-            concrete: carvable.concrete,
+            concrete: carvable.is_concrete(),
+            mesh: carvable.mesh.clone(),
+            keep_skin: carvable.mesh.is_some() || carvable.inside.is_some(),
             cell: carvable.cell,
             strength: carvable.strength,
             crumble: carvable.crumble,
@@ -158,12 +170,14 @@ impl World {
             // Pillars go through floors, however big those are.
             let rank = |i: usize| {
                 let size = blocks[i].shape.size;
-                (size.y >= size.x.min(size.z), volume(i))
+                // A mesh makes way for simple shapes, so that a rock can be sunk into the floor.
+                let simple = blocks[i].mesh.is_none();
+                (simple, size.y >= size.x.min(size.z), volume(i))
             };
             let bigger = (0..blocks.len())
                 .filter(|&j| rank(j) > rank(i) || (rank(j) == rank(i) && j < i))
-                .map(|j| &blocks[j].shape);
-            let bigger: Vec<&BoxShape> = bigger.collect();
+                .map(|j| (&blocks[j].shape, blocks[j].mesh.as_deref()));
+            let bigger: Vec<Filling> = bigger.collect();
             self.add_block(i as u32, block, &bigger, cuts);
         }
 
@@ -206,7 +220,7 @@ impl World {
     }
 
     /// `fillings` are the other blocks that take up some of its space, and `cuts` stay empty.
-    fn add_block(&mut self, tower: u32, block: &Block, fillings: &[&BoxShape], cuts: &[BoxShape]) {
+    fn add_block(&mut self, tower: u32, block: &Block, fillings: &[Filling], cuts: &[BoxShape]) {
         let shape = block.shape;
         let cell = block.cell;
         let cells = (shape.size / cell).round().as_uvec3().max(UVec3::ONE);
@@ -227,7 +241,10 @@ impl World {
                 for x in 0..segments.x {
                     let n = UVec3::new(x, y, z);
                     let (lo, hi) = (cells * n / segments, cells * (n + 1) / segments);
-                    let mut piece = Piece::with_cell((hi - lo).as_vec3() * cell, cell);
+                    let mut piece = match &block.mesh {
+                        Some(mesh) => mesh.section(lo, hi),
+                        None => Piece::with_cell((hi - lo).as_vec3() * cell, cell),
+                    };
                     piece.tower_corner = lo.as_vec3() * cell;
                     piece.substance = if block.concrete {
                         Substance::Concrete
@@ -238,18 +255,21 @@ impl World {
                     let mut position = shape.centre + shape.rotation * middle;
 
                     let back = shape.rotation.inverse();
-                    let mut cut = false;
+                    let mut cut = block.mesh.is_some();
                     if shape.round {
                         let radius = shape.size.x * 0.5;
                         cut = piece.make_round(back * (shape.centre - position), radius);
                     }
                     // Whatever the cuts still take away after the fillings can be looked into.
-                    let mut has_opening = shape.round;
-                    let holes = fillings.iter().map(|&hole| (hole, false));
-                    for (hole, is_cut) in holes.chain(cuts.iter().map(|cut| (cut, true))) {
+                    let mut has_opening = shape.round || block.mesh.is_some();
+                    let holes = fillings.iter().map(|&(hole, mesh)| (hole, mesh, false));
+                    let cuts = cuts.iter().map(|cut| (cut, None, true));
+                    for (hole, mesh, is_cut) in holes.chain(cuts) {
                         let centre = back * (hole.centre - position);
                         let (turn, half) = (back * hole.rotation, hole.size * 0.5);
-                        let removed = if hole.round {
+                        let removed = if let Some(mesh) = mesh {
+                            piece.carve_piece(centre, turn, mesh)
+                        } else if hole.round {
                             piece.carve_round(centre, turn, half)
                         } else {
                             piece.carve_box(centre, turn, half)
@@ -273,6 +293,9 @@ impl World {
                             piece.recentre();
                         }
                         position += shape.rotation * (before - piece.min);
+                        if block.keep_skin && piece.skin.is_none() {
+                            piece.keep_skin();
+                        }
                         if piece.mass <= 0.0 {
                             continue;
                         }
@@ -981,7 +1004,14 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
     let lo = (middle - half).max(a.piece.min);
     let hi = (middle + half).min(a.piece.min + a.piece.size());
     let span = (hi - lo).max(Vec3::ZERO);
-    let steps = (span / WELD_SPACING).ceil().as_uvec3();
+    // Meshes can be small, or touch with only a part of their box.
+    let is_mesh = a.piece.skin.is_some() || b.piece.skin.is_some();
+    let spacing = if is_mesh {
+        (span.max_element() / 8.0).clamp(0.05, WELD_SPACING)
+    } else {
+        WELD_SPACING
+    };
+    let steps = (span / spacing).ceil().as_uvec3();
     let flat = span.min_element() < FLAT;
     let mut points = Vec::new();
     for z in 0..=steps.z {
@@ -1208,6 +1238,40 @@ pub mod tests {
             .map(|b| b.position.xz().length())
             .fold(0.0, f32::max);
         assert!(furthest > 60.0, "{furthest}");
+    }
+
+    #[test]
+    fn odd_shapes_stand_and_break_like_everything_else() {
+        let (mut world, level) = from_glb(include_bytes!("../../../assets/scenes/scene10.glb"));
+        assert_eq!(level.problems, Vec::<String>::new());
+        let count = world.bodies.len();
+        // The boulder rocks to and fro before it finds its place.
+        run(&mut world, 10.0);
+        assert_eq!(world.bodies.len(), count);
+        assert!(world.bodies.iter().all(|b| b.asleep || b.anchored));
+
+        // The ring stands on a plinth. Shoot through both of its sides, and the upper half comes down.
+        let of_ring = |c: &Carvable| c.mesh.is_some() && c.shape.size.y < 4.5;
+        let ring = level.carvables.iter().position(of_ring).unwrap() as u32;
+        let height = |world: &World| {
+            let tops = world.bodies.iter().filter(|b| b.tower == ring);
+            tops.map(|b| b.bounds().1.y).fold(0.0, f32::max)
+        };
+        assert!(height(&world) > 22.0);
+        let middle = level.carvables[ring as usize].shape;
+        for side in [-8.0, 8.0] {
+            let target = middle.centre + middle.rotation * Vec3::X * side;
+            shoot(&mut world, target + Vec3::Z * 40.0, Vec3::NEG_Z);
+        }
+        run(&mut world, 6.0);
+        assert!(height(&world) < 16.0, "{}", height(&world));
+        let pieces = world.bodies.iter().filter(|b| b.tower == ring);
+        assert!(pieces.clone().count() >= 2);
+        assert!(
+            pieces
+                .clone()
+                .all(|b| b.piece.skin.is_some() && b.position.is_finite())
+        );
     }
 
     /// A building of 70 x 70 x 210 m, with pillars that run through its floors.

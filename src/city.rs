@@ -2,7 +2,7 @@
 
 use crate::{
     camera,
-    render::{MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image},
+    render::{Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, skin_image},
     sky::{SkyImage, sun_direction},
 };
 use bevy::{
@@ -12,6 +12,7 @@ use bevy::{
 };
 use sdfengine_core::{
     physics::{Body, World as Physics},
+    piece::Skin,
     scoops,
     structure::Part,
     substance::Substance,
@@ -38,6 +39,8 @@ pub const ICE_CREAM: Color = Color::linear_rgba(0.62, 0.62, 0.62, 0.25);
 
 /// The alpha that tells the shader to draw cut stone.
 pub const STONE_ALPHA: f32 = 0.05;
+/// The alpha that tells the shader to draw nothing but the colour.
+pub const PLAIN_ALPHA: f32 = 0.25;
 /// The colour of trebuchet stones.
 pub const STONE: Color = Color::linear_rgba(0.16, 0.15, 0.14, STONE_ALPHA);
 
@@ -55,6 +58,9 @@ pub struct SceneLook {
     /// Tints of the mirror glass, one for each tower. `None` makes a tower invisible.
     /// With an alpha of 0 it is the colour of concrete instead, and with `STONE_ALPHA` that of stone.
     pub tints: Vec<Option<Color>>,
+    /// What each tower looks like where it is cut or broken, if that isn't up to its tint. In the same
+    /// way, but with `PLAIN_ALPHA` for a plain colour.
+    pub insides: Vec<Option<Color>>,
     /// The shape of each round tower, or the size of each stone block, as for [`PieceMaterial::new`].
     pub tubes: Vec<Vec3>,
     /// Indestructible boxes that show up in reflections.
@@ -102,6 +108,9 @@ pub struct Drawn {
     /// The grid on the graphics card, and the one it was made from. Copies of a piece share both.
     image: Handle<Image>,
     grid: Arc<Vec<f32>>,
+    /// The same for the grid it had at first, if it remembers that. All that is left of a piece shares
+    /// these.
+    skin: Option<(Arc<Skin>, Handle<Image>)>,
 }
 
 /// When a collapse is too much for a phone, it plays in slow motion instead of stuttering ever more.
@@ -167,6 +176,17 @@ pub fn draw_pieces(
             || images.add(grid_image(&body.piece)),
             |same| same.image.clone(),
         );
+        let skin = body.piece.skin.as_ref().map(|skin| {
+            let mut known = drawn.values().filter_map(|drawn| drawn.skin.as_ref());
+            let same = known.find(|(other, _)| Arc::ptr_eq(&other.grid, &skin.grid));
+            let skin_image = match same {
+                Some((_, image)) => image.clone(),
+                // Nothing was cut from it yet.
+                None if Arc::ptr_eq(&skin.grid, &body.piece.grid) => image.clone(),
+                None => images.add(skin_image(skin)),
+            };
+            (skin.clone(), skin_image)
+        });
         // Scoops, trebuchet stones and blocks of a wall that were never cut look alike, and can be drawn
         // together if they have the same colour.
         let alike = body.is_scoop() || body.is_stone() || (whole && body.friction.is_some());
@@ -179,9 +199,13 @@ pub fn draw_pieces(
                     &body.piece,
                     image.clone(),
                     sky.0.clone(),
-                    tint,
+                    skin.as_ref().map(|(_, image)| image.clone()),
+                    Look {
+                        color: tint,
+                        inside: look.insides.get(body.tower as usize).copied().flatten(),
+                        tube,
+                    },
                     sun_direction(),
-                    tube,
                     filled || whole,
                 );
                 let mesh = Cuboid::from_size(body.piece.size());
@@ -218,6 +242,7 @@ pub fn draw_pieces(
                 material,
                 image,
                 grid: body.piece.grid.clone(),
+                skin,
             },
         );
     }

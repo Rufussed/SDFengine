@@ -12,7 +12,7 @@ use bevy::{
 };
 use sdfengine_core::{
     flip::Flip,
-    level::{BoxShape, Level, Visual},
+    level::{BoxShape, Finish, Level, Visual},
     physics::World as Physics,
     water_simple::Water,
 };
@@ -25,9 +25,9 @@ enum Scene {
 }
 
 /// The Next button goes through these in order, and then starts again. The number keys go straight
-/// to one: 1 is the first. The sixth and the eighth are the same as the fifth and the seventh: they are
+/// to one: 1 is the first, and 0 the tenth. The sixth and the eighth are the same as the fifth and the seventh: they are
 /// left over from comparing kinds of water.
-const SCENES: [Scene; 9] = [
+const SCENES: [Scene; 10] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
@@ -37,6 +37,7 @@ const SCENES: [Scene; 9] = [
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene9.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene10.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -75,8 +76,8 @@ impl Plugin for ScenesPlugin {
     }
 }
 
-/// The number keys in order, each in the row above the letters and on the number pad.
-const NUMBER_KEYS: [[KeyCode; 2]; 9] = [
+/// The number keys in order, with 0 as the tenth, each in the row above the letters and on the number pad.
+const NUMBER_KEYS: [[KeyCode; 2]; 10] = [
     [KeyCode::Digit1, KeyCode::Numpad1],
     [KeyCode::Digit2, KeyCode::Numpad2],
     [KeyCode::Digit3, KeyCode::Numpad3],
@@ -86,6 +87,7 @@ const NUMBER_KEYS: [[KeyCode; 2]; 9] = [
     [KeyCode::Digit7, KeyCode::Numpad7],
     [KeyCode::Digit8, KeyCode::Numpad8],
     [KeyCode::Digit9, KeyCode::Numpad9],
+    [KeyCode::Digit0, KeyCode::Numpad0],
 ];
 
 /// The index in `SCENES` that a number key was just pressed for. Keys without a scene do nothing.
@@ -200,21 +202,23 @@ fn build_level(mut level: Level) -> (Physics, SceneLook) {
     let mut look = SceneLook::default();
     let physics = Physics::from_level(&mut level);
     for carvable in level.carvables {
-        look.tubes.push(if carvable.stone {
+        look.tubes.push(if carvable.mesh.is_some() {
+            Vec3::ZERO
+        } else if carvable.finish == Finish::Stone {
             carvable.shape.size
         } else {
             tube(&carvable.shape, &level.cuts)
         });
-        let [r, g, b] = carvable.color.to_array();
-        let tint = if carvable.stone {
-            Color::linear_rgba(r, g, b, city::STONE_ALPHA)
-        } else if carvable.concrete {
-            // See `SceneLook::tints`.
-            Color::linear_rgba(r, g, b, 0.0)
-        } else {
-            Color::linear_rgb(r, g, b)
-        };
+        let tint = coded_color(carvable.color, carvable.finish);
         look.tints.push(carvable.visible.then_some(tint));
+        look.insides.push(carvable.inside.map(|inside| {
+            // There is no mirror on the inside.
+            let finish = match inside.finish {
+                Finish::Glass => Finish::Plain,
+                other => other,
+            };
+            coded_color(inside.color, finish)
+        }));
     }
     for visual in level.visuals {
         let Some(shape) = visual.mirrored else {
@@ -228,6 +232,17 @@ fn build_level(mut level: Level) -> (Physics, SceneLook) {
         });
     }
     (physics, look)
+}
+
+/// The alpha says what else there is to draw than the colour. See [`SceneLook::tints`].
+fn coded_color(color: Vec3, finish: Finish) -> Color {
+    let alpha = match finish {
+        Finish::Plain => city::PLAIN_ALPHA,
+        Finish::Concrete => 0.0,
+        Finish::Stone => city::STONE_ALPHA,
+        Finish::Glass => 1.0,
+    };
+    Color::linear_rgba(color.x, color.y, color.z, alpha)
 }
 
 /// Describes a round tower to the shader, with the hole down its middle if it has one.

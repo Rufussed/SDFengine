@@ -60,6 +60,7 @@ pub mod water_surface;
 // Levels from Blender.
 pub mod fluid;
 pub mod level;
+pub mod mesh;
 mod names;
 mod properties;
 

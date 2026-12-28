@@ -1,7 +1,11 @@
 //! Custom properties that objects have been given in Blender. They are exported along with the
 //! object if Custom Properties is ticked. `docs/blender-naming.md` lists them for modellers.
 
-use crate::fluid::Fluid;
+use crate::{
+    fluid::Fluid,
+    level::{Finish, Inside},
+};
+use glam::Vec3;
 use serde_json::Value;
 
 /// Strengths have to be in this range, in metres.
@@ -26,6 +30,8 @@ pub struct Properties {
     /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
     /// slide it, as a share of what presses on it. See `masonry.rs`.
     pub friction: Option<f32>,
+    /// `inside_material` and `inside_color`: what it looks like where it is cut or broken.
+    pub inside: Option<Inside>,
     /// `fluid`, `viscosity` and `density`: what a space is full of. The first names one of the usual
     /// fluids, and the other two replace its numbers. `None` if none of them is there.
     pub fluid: Option<Fluid>,
@@ -58,9 +64,44 @@ impl Properties {
             let friction = friction.ok_or("needs a friction between 0 and 5")?;
             properties.friction = Some(friction as f32);
         }
+        properties.inside = read_inside(&all)?;
         properties.fluid = read_fluid(&all)?;
         Ok(properties)
     }
+}
+
+/// The name of a material says what kind it is, as for the outside. The colour is linear.
+fn read_inside(all: &Value) -> Result<Option<Inside>, String> {
+    let [name, color] = ["inside_material", "inside_color"].map(|key| all.get(key));
+    if name.or(color).is_none() {
+        return Ok(None);
+    }
+    let finish = match name {
+        Some(name) => Finish::named(
+            name.as_str()
+                .ok_or("needs an inside_material that is a name")?,
+        ),
+        None => Finish::Plain,
+    };
+    let color = match color {
+        Some(color) => {
+            let parts = color
+                .as_array()
+                .filter(|parts| matches!(parts.len(), 3 | 4));
+            let parts = parts.into_iter().flatten().take(3);
+            let parts: Vec<f32> = parts
+                .filter_map(|part| part.as_f64())
+                .filter(|part| (0.0..=1.0).contains(part))
+                .map(|part| part as f32)
+                .collect();
+            let [r, g, b] = parts[..] else {
+                return Err("needs an inside_color of three numbers from 0 to 1".into());
+            };
+            Vec3::new(r, g, b)
+        }
+        None => Vec3::splat(0.4),
+    };
+    Ok(Some(Inside { color, finish }))
 }
 
 fn read_fluid(all: &Value) -> Result<Option<Fluid>, String> {
@@ -107,6 +148,25 @@ mod tests {
         assert!(read(r#"{"friction": -1}"#).is_err());
         assert!(read(r#"{"cell_size": 0}"#).is_err());
         assert!(read(r#"{"cell_size": "small"}"#).is_err());
+    }
+
+    #[test]
+    fn the_inside_has_a_material_of_its_own() {
+        let inside = |text| read(text).map(|p| p.inside);
+        assert_eq!(inside(r#"{"strength": 1}"#), Ok(None));
+        let red = r#"{"inside_material": "Red Concrete", "inside_color": [0.5, 0.25, 0]}"#;
+        let expected = Inside {
+            color: Vec3::new(0.5, 0.25, 0.0),
+            finish: Finish::Concrete,
+        };
+        assert_eq!(inside(red), Ok(Some(expected)));
+        let plain = inside(r#"{"inside_color": [1, 0, 0, 1]}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!((plain.color, plain.finish), (Vec3::X, Finish::Plain));
+        assert!(inside(r#"{"inside_color": [1, 0]}"#).is_err());
+        assert!(inside(r#"{"inside_color": [2, 0, 0]}"#).is_err());
+        assert!(inside(r#"{"inside_material": 3}"#).is_err());
     }
 
     #[test]

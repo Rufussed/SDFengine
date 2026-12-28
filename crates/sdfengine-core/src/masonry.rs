@@ -829,6 +829,8 @@ mod tests {
                 rotation: Quat::IDENTITY,
                 round: false,
             },
+            mesh: None,
+            keep_skin: false,
             concrete: true,
             cell: 0.2,
             strength: None,

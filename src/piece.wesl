@@ -37,6 +37,12 @@ struct Piece {
     // For stone blocks, the size they were cut to.
     tube: vec3<f32>,
     sun: vec3<f32>,
+    // The colour where it is cut or broken, with the last part as above. Negative there if that is up
+    // to the outside.
+    inside: vec4<f32>,
+    // The grid that `skin` holds. Zero if there is none.
+    skin_dims: vec3<f32>,
+    skin_corner: vec3<f32>,
     mirrored: array<MirroredBox, 24>,
 }
 
@@ -45,6 +51,8 @@ struct Piece {
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var grid_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var sky_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var sky_sampler: sampler;
+// The grid as it was before anything broke, to tell the original outside from what a cut laid open.
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var skin: texture_3d<f32>;
 
 const MAX_STEPS: i32 = 64;
 // Glass panels are 1 m wide and 2 m tall, in dark grey frames.
@@ -284,9 +292,21 @@ fn on_tube(pattern: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     return vec3(0.0);
 }
 
+// Whether a point on a surface that isn't a side of the box was on the outside from the start. The
+// surface that is left of that is still where the old grid says.
+@if(!PREPASS_PIPELINE)
+fn on_skin(pattern: vec3<f32>) -> bool {
+    if piece.skin_dims.x == 0.0 {
+        return false;
+    }
+    let node = (pattern - piece.skin_corner) / piece.cell;
+    let old = textureSampleLevel(skin, grid_sampler, (node + 0.5) / piece.skin_dims, 0.0).r;
+    return old > -0.12 * piece.cell;
+}
+
 // Concrete as it was cast, or broken. `blur` is the size of the pixel on the surface.
 @if(!PREPASS_PIPELINE)
-fn concrete(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
+fn concrete(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
     // Stains, and streaks where rain ran down.
     let stains = noise(pattern * 0.13) * 0.6 + noise(pattern * 0.6 + 31.0) * 0.4;
     let streaks = noise(pattern * vec3(1.3, 0.05, 1.3) + 7.0);
@@ -299,6 +319,10 @@ fn concrete(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> v
         shade *= 0.62 + 0.7 * grain;
     } else {
         shade *= 0.93 + 0.14 * grain;
+        if piece.skin_dims.x > 0.0 && piece.tube.x == 0.0 && max(abs(normal.x), max(abs(normal.y), abs(normal.z))) < 0.999 {
+            // Curved concrete was cast in one go.
+            return color * shade;
+        }
         let at = select(on_face(pattern, normal), rolled.xy, rolled.z > 0.0);
         let joint_x = line_coverage(at.x / CAST.x, JOINT_WIDTH / CAST.x, blur / CAST.x);
         let joint_y = line_coverage(at.y / CAST.y, JOINT_WIDTH / CAST.y, blur / CAST.y);
@@ -306,24 +330,28 @@ fn concrete(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> v
         let from_hole = abs(fract(at / CAST) - 0.5) * CAST - CAST * 0.3;
         shade *= 1.0 - 0.5 * near * (1.0 - smoothstep(0.05, 0.05 + blur + 0.02, length(from_hole)));
     }
-    return piece.color.rgb * shade;
+    return color * shade;
 }
 
 // A block of cut stone with worn edges, or stone where it broke. An alpha of 0.05 stands for it.
 @if(!PREPASS_PIPELINE)
-fn stone(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
+fn stone(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
     // Blocks of the same shade look the same, so at least the shades differ.
     let p = pattern + floor(piece.color.r * 1000.0) * 1.7;
     let near = clamp(1.0 - blur * 2.5, 0.0, 1.0);
     let grain = mix(0.5, noise(p * 6.0) * 0.6 + noise(p * 17.0) * 0.4, near);
     let patches = noise(p * 0.7) * 0.6 + noise(p * 2.1 + 31.0) * 0.4;
-    if piece.tube.x == 0.0 {
-        // A trebuchet stone, which is rough all over.
-        return piece.color.rgb * (0.6 + 0.8 * grain);
+    if broken && piece.inside.a >= 0.0 {
+        // Its colour was chosen for it.
+        return color * (0.7 + 0.6 * grain);
+    }
+    if piece.tube.x == 0.0 && !(broken && piece.skin_dims.x > 0.0) {
+        // A trebuchet stone, or a mesh, which are rough all over.
+        return color * (0.6 + 0.8 * grain);
     }
     if broken {
         // Fresh stone is paler and has no stains.
-        return mix(piece.color.rgb, vec3(0.62, 0.59, 0.54), 0.45) * (0.7 + 0.6 * grain);
+        return mix(color, vec3(0.62, 0.59, 0.54), 0.45) * (0.7 + 0.6 * grain);
     }
     let shade = (0.68 + 0.4 * patches) * (0.8 + 0.4 * grain);
     // Dark gaps between the blocks, a little uneven.
@@ -332,7 +360,7 @@ fn stone(pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3
     let to_edge = min(to_edges.x, min(to_edges.y, to_edges.z));
     let gap = 0.05 + 0.05 * noise(p * 3.0);
     let worn = mix(0.3, 1.0, smoothstep(gap - blur * 0.5, gap + 0.08 + blur * 0.5, to_edge));
-    return piece.color.rgb * shade * worn;
+    return color * shade * worn;
 }
 
 @if(!PREPASS_PIPELINE)
@@ -354,7 +382,13 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     // Size of one pixel at a distance of 1 m.
     let pixel = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
     var color: vec3<f32>;
-    if piece.color.a < 0.5 {
+    // Whether this is a surface that wasn't there at first.
+    let fresh = hit.carved && !on_skin(pattern);
+    var look = piece.color;
+    if fresh && piece.inside.a >= 0.0 {
+        look = piece.inside;
+    }
+    if look.a < 0.5 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let world_normal = (m * vec4(normal, 0.0)).xyz;
         let world_p = vec4(eye + ray * hit.t, 1.0);
@@ -367,19 +401,22 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         // Undersides and the inside of the building get less of the sky.
         let ambient = vec3(0.75, 0.85, 1.0) * mix(0.22, 0.55, 0.5 + 0.5 * world_normal.y);
         let light = ambient + vec3(1.0, 0.95, 0.85) * direct * 1.5;
-        var surface = piece.color.rgb;
-        if piece.color.a > 0.02 && piece.color.a < 0.1 {
-            surface = stone(pattern, normal, hit.carved, blur);
+        var surface = look.rgb;
+        if look.a > 0.02 && look.a < 0.1 {
+            surface = stone(look.rgb, pattern, normal, fresh, blur);
             // Cracks show as dark lines, also where they haven't opened yet.
             let to_crack = -distance_at(p);
             if !hit.carved && piece.tube.x > 0.0 {
                 surface *= mix(0.2, 1.0, smoothstep(0.015, 0.06 + blur * 0.5, to_crack));
             }
-        } else if piece.color.a < 0.1 {
-            surface = concrete(pattern, normal, hit.carved, blur);
+        } else if look.a < 0.1 {
+            surface = concrete(look.rgb, pattern, normal, fresh, blur);
+        } else if fresh && piece.skin_dims.x + piece.inside.a > 0.0 {
+            // A plain colour, but rough where it broke.
+            surface *= 0.7 + 0.5 * noise(pattern / piece.cell * 0.9);
         }
         color = to_screen(surface * light * 1.6);
-    } else if hit.carved {
+    } else if fresh {
         let normal = carved_normal(p);
         let sun = to_local_dir(m, piece.sun);
         let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
@@ -394,7 +431,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let ambient = mix(0.22, 0.45, 0.5 + 0.5 * dot(normal, up)) * open;
         color = grey * (direct * 0.9 + ambient);
     } else {
-        let normal = hit.face_normal;
+        let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let facing = max(-dot(dir, normal), 0.02);
         let at = on_face(pattern, normal);
         let slant = on_face(dir, normal) / facing;
@@ -403,14 +440,18 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let panel = vec3(floor(at / PANEL + 0.5 * FRAME_WIDTH / PANEL), dot(normal, vec3(1.0, 2.0, 3.0)));
         let tilt = vec3(hash(panel), hash(panel + 7.7), hash(panel + 13.3)) - 0.5;
         let steady = clamp(1.0 - blur.x, 0.0, 1.0);
-        let mirrored = reflect(dir, normalize(normal + tilt * 0.012 * steady));
+        // Glass that isn't a box is one piece, without panels.
+        let panels = piece.skin_dims.x == 0.0 || piece.tube.x > 0.0;
+        let bent = select(vec3(0.0), tilt * 0.012 * steady, panels);
+        let mirrored = reflect(dir, normalize(normal + bent));
         let world_dir = (m * vec4(mirrored, 0.0)).xyz;
         let world_p = eye + ray * hit.t;
         // Glass is tinted seen straight on, and a clean mirror at a glancing angle.
         let glancing = pow(1.0 - facing, 5.0);
         let tint = mix(glass_tint(piece.color.rgb), vec3(1.0), glancing);
         let glass = surroundings(world_p, world_dir, pixel) * tint;
-        color = mix(to_screen(glass), FRAME_COLOR, frame_coverage(at, blur));
+        let frame = select(0.0, frame_coverage(at, blur), panels);
+        color = mix(to_screen(glass), FRAME_COLOR, frame);
     }
 
     var out: ColorOutput;
