@@ -74,6 +74,9 @@ const MASSIVE: f32 = 5_000.0;
 /// They are crushed this far to either side of the hit. Less than the whole width of a column, so
 /// that a building sinks in on one side and starts to lean.
 const CRUSH_REACH: f32 = 10.0;
+/// The end of a column is only crushed under something at least this many times heavier than what that
+/// grinds away.
+const CRUSH_WEIGHT: f32 = 2.0;
 /// Speed that a falling building keeps when a column is crushed.
 const CRUSH_KEEPS: f32 = 0.85;
 /// Each one costs time, and what is left out is still there in the next step.
@@ -677,6 +680,22 @@ impl World {
                 }) else {
                     continue;
                 };
+                if body.part == Some(Part::Column) {
+                    // Only a building that comes down can grind the end of a column away, if it is a lot
+                    // heavier than what that takes. Nothing else may make so much vanish, such as a stone
+                    // that falls on the edge of a hole.
+                    let sides = [Some(contact.a), contact.b].into_iter().flatten();
+                    let clusters = sides.map(|i| self.bodies[i].cluster);
+                    let is_building = |cluster: u32| {
+                        let weight = weights.get(&cluster).copied().unwrap_or(0.0);
+                        let count = counts.get(&cluster).copied().unwrap_or(0);
+                        (count >= TOP_HEAVY || weight >= MASSIVE)
+                            && weight >= CRUSH_WEIGHT * crushed_mass(&body.piece)
+                    };
+                    if !clusters.into_iter().any(is_building) {
+                        continue;
+                    }
+                }
                 let point = body.to_local(contact.point);
                 let known = hits
                     .iter()
@@ -1092,6 +1111,17 @@ impl World {
     }
 }
 
+/// About how much of a column is ground away when its end is crushed.
+fn crushed_mass(piece: &Piece) -> f32 {
+    let size = piece.size();
+    let lost = size.min(Vec3::new(
+        2.0 * CRUSH_REACH,
+        COLUMN_CRUSH_DEPTH,
+        2.0 * CRUSH_REACH,
+    ));
+    piece.mass * lost.element_product() / size.element_product()
+}
+
 /// Joins two bodies if they touch.
 /// What is set into a wall of loose blocks becomes one of them, because there is nothing to fuse it to.
 fn join_walls(blocks: &[Block]) -> Vec<Block> {
@@ -1226,6 +1256,7 @@ fn measure_contact(lo: Vec3, hi: Vec3, steps: UVec3, middle: Vec3) -> (f32, Vec3
 pub mod tests {
     use super::*;
     use crate::physics::Shot;
+    use crate::trebuchet;
 
     use glam::Vec3Swizzles;
 
@@ -1514,6 +1545,22 @@ pub mod tests {
             run(&mut world, 1.0);
             assert_eq!(standing(&world), 1 + things.len(), "{things:?}");
         }
+    }
+
+    #[test]
+    fn only_a_falling_building_grinds_things_away() {
+        // A stone falls on the edge of a wall with a window in it, too slowly to break anything.
+        let hole = Vec3::new(3.0, 2.0, 2.0);
+        let mut world = wall_with(&[(hole.with_z(0.1), false)], Some(hole));
+        let mass = |world: &World| world.bodies.iter().map(|b| b.piece.mass).sum::<f32>();
+        let before = mass(&world);
+        let stone = trebuchet::template().clone();
+        let weight = stone.mass;
+        let i = world.place(stone, Vec3::new(1.0, 9.1, 0.0), Quat::IDENTITY, false);
+        world.bodies[i].tower = trebuchet::TOWER;
+        world.bodies[i].velocity = Vec3::NEG_Y * 8.0;
+        run(&mut world, 2.0);
+        assert!((mass(&world) - weight - before).abs() < 0.01);
     }
 
     #[test]
