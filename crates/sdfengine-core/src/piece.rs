@@ -118,7 +118,7 @@ pub struct Split {
 }
 
 /// The area of a shape that has no end.
-const EVERYWHERE: Bounds = (Vec3::NEG_INFINITY, Vec3::INFINITY);
+pub(crate) const EVERYWHERE: Bounds = (Vec3::NEG_INFINITY, Vec3::INFINITY);
 
 /// Points that are looked at together, to skip those that can't touch something.
 const GROUP: usize = 16;
@@ -466,7 +466,7 @@ impl Piece {
     /// Subtracts any shape, given by the distance to it from a point relative to the centre of mass,
     /// negative inside. It has to be at least [`BAND`] away from everything outside `area`. Leaves the
     /// piece as it was if that removes nothing.
-    fn carve_shape(&mut self, (lo, hi): Bounds, shape: impl Fn(Vec3) -> f32) -> bool {
+    pub(crate) fn carve_shape(&mut self, (lo, hi): Bounds, shape: impl Fn(Vec3) -> f32) -> bool {
         let last = (self.dims - 1).as_vec3();
         let lo = ((lo - self.min) / self.cell).floor().max(Vec3::ZERO);
         let hi = ((hi - self.min) / self.cell).ceil().min(last);

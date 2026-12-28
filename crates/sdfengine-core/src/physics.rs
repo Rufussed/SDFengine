@@ -36,7 +36,7 @@ const ROUNDING: f32 = 0.01;
 /// Approach speed that knocks a sleeping body awake.
 const WAKE_SPEED: f32 = 1.0;
 /// A piece can crack when something hits it faster than this at one spot...
-const CRACK_SPEED: f32 = 10.0;
+pub(crate) const CRACK_SPEED: f32 = 10.0;
 /// ...or faster than this when the hit is spread along more than `SPREAD` of its length.
 const FLAT_CRACK_SPEED: f32 = 25.0;
 const SPREAD: f32 = 0.4;
@@ -56,7 +56,7 @@ const MAX_CRACKS_PER_STEP: usize = 2;
 /// Grid nodes that may be cracked per step, on average.
 const CRACK_BUDGET: f32 = 20_000.0;
 /// How much of its speed a stone keeps when it bounces off something, and how fast it has to be.
-const BOUNCE: f32 = 0.2;
+pub(crate) const BOUNCE: f32 = 0.2;
 const BOUNCE_SPEED: f32 = 1.5;
 /// How quickly stones that roll slow down, in radians per second squared.
 const ROLLING: f32 = 3.0;
@@ -962,7 +962,7 @@ impl World {
         }
 
         let mut contacts = self.find_contacts();
-        // Ice cream is too soft to break anything.
+        // Scoops of ice cream are meant to build things up, so they don't break anything.
         let hard = self.sort_contacts(&mut contacts);
         for c in &contacts[..hard] {
             let speed = self.closing_speed(c);
@@ -979,7 +979,7 @@ impl World {
         // What gets crushed doesn't push back, so this comes before the contacts are resolved.
         let mut hard = hard;
         // Both, whatever the first one finds.
-        let broke = self.stones_hit(&contacts[..hard]);
+        let broke = self.stones_hit(&contacts);
         if broke {
             contacts = self.find_contacts();
             hard = self.sort_contacts(&mut contacts);
@@ -988,7 +988,7 @@ impl World {
             contacts = self.find_contacts();
             hard = self.sort_contacts(&mut contacts);
         }
-        if self.squash(&contacts[hard..])
+        if self.break_scoops(&contacts[hard..])
             || self.shock(&contacts[..hard])
             || self.crush(&contacts[..hard])
         {
@@ -1137,6 +1137,10 @@ impl World {
         contacts.sort_by_key(soft);
         let hard = contacts.partition_point(|c| !soft(c));
         for contact in &mut contacts[hard..] {
+            let mut sides = [Some(contact.a), contact.b].into_iter().flatten();
+            if sides.any(|i| self.bodies[i].is_stone()) {
+                continue;
+            }
             // Scoops stay as deep in things as they are, instead of being pushed out.
             contact.depth = contact.depth.min(SLOP);
         }
