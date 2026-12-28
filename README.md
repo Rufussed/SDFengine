@@ -17,6 +17,7 @@ On a laptop or desktop, click the game to take control:
 - **Move the mouse** to look around, and **click** to fire at the crosshair.
 - **WASD** or the **arrow keys** fly. **R** goes straight up and **F** straight down, wherever you look.
 - **1** to **9** go straight to that scene, and **0** to the tenth. The number of the scene you are in starts it afresh.
+- **+** and **-** go to the next scene and the one before.
 - **Shift** swaps weapons.
 - **Esc** lets go of the mouse.
 
@@ -73,7 +74,7 @@ The game, at the top of the repository:
 | File | What it does |
 | --- | --- |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
-| `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next or to one by its number key. |
+| `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next, the one before or one by its number key. |
 | `web/webgpu-check.html` | A page that shows whether a phone can run the water on its graphics chip, and how fast. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |

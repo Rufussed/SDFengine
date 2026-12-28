@@ -92,6 +92,10 @@
     // Called from Rust with one line for each object in the scene that couldn't be used as named.
     window.showProblems = (text) => { document.getElementById("problems").textContent = text; };
 
+    // Ctrl or Cmd with + - or 0 zooms the page. The game would stop the browser from doing that, so
+    // it doesn't get to see those.
+    addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && "+-=_0".includes(e.key)) e.stopPropagation(); }, true);
+
     // Clicking captures the mouse, so that it can turn the camera without leaving the window.
     const game = document.getElementById("game");
     game.addEventListener("click", (e) => {
