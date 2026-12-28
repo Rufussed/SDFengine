@@ -51,6 +51,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/frame.rs` | Whether the columns and walls left in a damaged building can still carry it. |
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
 | `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
+| `src/rubble.rs` | The lumps that crushed columns leave. |
 | `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |
 | `src/touch.rs` | Where exactly a trebuchet stone touches a cut or odd shape. |
 | `src/masonry.rs` | Dry-stacked walls: cracks that end at the edge of a block, blocks that are pushed out, and whether the rest still stands. |

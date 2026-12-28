@@ -12,6 +12,7 @@ use crate::{
     level::{BoxShape, Carvable, Cut, Level},
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
     piece::{Burden, Piece},
+    rubble::{LUMP, is_lump},
     substance::Substance,
 };
 use glam::{Mat3, Quat, UVec3, Vec2, Vec3};
@@ -54,14 +55,14 @@ const GLASS_CRUSH_SPEED: f32 = 1.0;
 const SHEAR_SPEED: f32 = 1.5;
 const SHEAR_WEIGHT: f32 = 2.0;
 /// Glass, floors and rubble can't hold up something this many times heavier, however gently it
-/// comes down. Rubble is broken up, and only turns to dust once it is small.
+/// comes down. Rubble is broken up, and glass turns to dust once it is small.
 const HOPELESS_WEIGHT: f32 = 20.0;
-/// Rubble under a building and glass that lands hard break into quarters, until they are down to this
-/// many cubic metres.
-const RUBBLE: f32 = 12.0;
-/// Bits this small are ground to dust under a building, or to shards if they are panes of glass.
-const DUST: f32 = 4.0;
+/// Glass under a building or that lands hard breaks into quarters, until it is down to this many cubic
+/// metres. For concrete that is [`LUMP`].
+const PANE_RUBBLE: f32 = 12.0;
+/// Bits of glass this small are ground to shards under a building, or to dust if it is solid glass.
 const PANE_DUST: f32 = 2.0;
+const DUST: f32 = 4.0;
 /// How much of a column, or of a sheet of glass, goes at a time, in metres.
 const COLUMN_CRUSH_DEPTH: f32 = 6.0;
 const GLASS_CRUSH_DEPTH: f32 = 3.0;
@@ -259,11 +260,15 @@ impl World {
                 }
             }
         }
-        // A box that touches no other is an ordinary body.
+        // A box that touches no other is an ordinary body, unless it is planted in the ground.
         for i in 0..self.bodies.len() {
             let id = self.bodies[i].id;
-            if self.welds.iter().any(|weld| weld.ids.contains(&id)) {
-                let grounded = self.is_grounded(&self.bodies[i]);
+            let body = &self.bodies[i];
+            // It can be switched off, like the bond with anything else.
+            let holds = blocks[body.tower as usize].bonds.hold_below(body.rotation);
+            let planted = holds && !body.is_laid() && self.is_sunk(body);
+            if planted || self.welds.iter().any(|weld| weld.ids.contains(&id)) {
+                let grounded = holds && self.is_grounded(body);
                 let body = &mut self.bodies[i];
                 // A segment does what the whole box does, whatever its own proportions.
                 let size = blocks[body.tower as usize].shape.size;
@@ -275,7 +280,7 @@ impl World {
                     Part::Slab
                 };
                 body.part = Some(part);
-                body.founded = grounded && part != Part::Cladding;
+                body.founded = planted || (grounded && part != Part::Cladding);
             }
         }
         self.regroup();
@@ -650,6 +655,10 @@ impl World {
                 let Some(body) = index.map(|i| &self.bodies[i]) else {
                     continue;
                 };
+                // Rubble this small stays as it is, whatever lands on it.
+                if is_lump(body) {
+                    continue;
+                }
                 let weight = weights.get(&body.cluster).copied().unwrap_or(0.0);
                 let hopeless = body.piece.mass * HOPELESS_WEIGHT < heaviest && speed > 0.0;
                 if body.part.is_some() && !body.anchored && weight * HOPELESS_WEIGHT < heaviest {
@@ -735,7 +744,7 @@ impl World {
                 Some(Part::Cladding) => PANE_DUST,
                 _ => DUST,
             };
-            let small = |b: &Body| b.id == id && b.piece.mass <= least(b);
+            let small = |b: &Body| b.id == id && !b.is_concrete() && b.piece.mass <= least(b);
             if self.bodies.iter().any(small) {
                 self.grind(id);
                 crushed = true;
@@ -777,10 +786,7 @@ impl World {
             });
             let cluster = body.cluster;
             self.crack_cost += body.piece.grid.len() as f32;
-            let area = self.bodies[i].bounds();
-            self.carve(i, area, &mut Vec::new(), |body| {
-                body.piece.carve_box(point, Quat::IDENTITY, half)
-            });
+            self.crumble_away(id, &[(point, half)]);
             crushed |= self.needs_regrouping();
             if column {
                 for body in self.bodies.iter_mut().filter(|b| b.cluster == cluster) {
@@ -930,20 +936,16 @@ impl World {
             };
             let half = Vec3::new(CRUSH_REACH, COLUMN_CRUSH_DEPTH, CRUSH_REACH);
             let body = &self.bodies[i];
-            if body.part == Some(Part::Cladding) {
-                let boxes: Vec<_> = points.iter().map(|&p| (body.to_local(p), half)).collect();
-                broke |= self.burst(id, &boxes, centre);
+            if is_lump(body) {
+                // Losing what stands on it is enough.
                 continue;
             }
-            let area = body.bounds();
-            broke |= self.carve(i, area, &mut Vec::new(), |body| {
-                let mut removed = false;
-                for point in points {
-                    let point = body.to_local(point);
-                    removed |= body.piece.carve_box(point, Quat::IDENTITY, half);
-                }
-                removed
-            });
+            let boxes: Vec<_> = points.iter().map(|&p| (body.to_local(p), half)).collect();
+            broke |= if body.part == Some(Part::Cladding) {
+                self.burst(id, &boxes, centre)
+            } else {
+                self.crumble_away(id, &boxes)
+            };
         }
         broke
     }
@@ -985,7 +987,12 @@ impl World {
         };
         let body = &self.bodies[i];
         let busy = self.crack_cost > 0.0 || body.crack_pause > 0.0 || self.too_much_rubble();
-        if body.piece.mass <= RUBBLE || busy {
+        let least = if body.is_concrete() {
+            LUMP
+        } else {
+            PANE_RUBBLE
+        };
+        if body.piece.mass <= least || busy {
             return false;
         }
         let mut old = self.bodies.swap_remove(i);
@@ -1256,6 +1263,7 @@ fn measure_contact(lo: Vec3, hi: Vec3, steps: UVec3, middle: Vec3) -> (f32, Vec3
 pub mod tests {
     use super::*;
     use crate::physics::Shot;
+    use crate::solid::Solid;
     use crate::trebuchet;
 
     use glam::Vec3Swizzles;
@@ -1561,6 +1569,83 @@ pub mod tests {
         world.bodies[i].velocity = Vec3::NEG_Y * 8.0;
         run(&mut world, 2.0);
         assert!((mass(&world) - weight - before).abs() < 0.01);
+    }
+
+    /// A single post of 1 x 6 x 1 m, sunk this deep into a flat ground plane.
+    fn post(sunk: f32, round_foot: bool, bonds: Bonds) -> World {
+        let size = Vec3::new(1.0, 6.0, 1.0);
+        let mesh = round_foot.then(|| {
+            // A ball with a post on it, so only the very bottom goes deep.
+            let mut mesh = Piece::with_cell(size.with_x(5.0).with_z(5.0), 0.25);
+            let keep = |p: Vec3| {
+                let ball = p.distance(Vec3::NEG_Y * 0.5) - 2.5;
+                let post = (p.x.abs() - 0.5).max(p.z.abs() - 0.5).max(-0.5 - p.y);
+                ball.min(post).clamp(-4.0, 4.0)
+            };
+            let grid = mesh.node_positions().map(keep).collect();
+            mesh = Piece::from_grid(mesh.dims, mesh.cell, grid);
+            Arc::new(mesh)
+        });
+        let size = mesh.as_ref().map_or(size, |mesh| mesh.size());
+        let block = Block {
+            shape: BoxShape {
+                centre: Vec3::Y * (3.0 - sunk),
+                size,
+                rotation: Quat::from_rotation_y(0.4),
+                round: false,
+            },
+            cell: mesh.as_ref().map_or(0.25, |mesh| mesh.cell),
+            keep_skin: mesh.is_some(),
+            mesh,
+            concrete: true,
+            strength: None,
+            crumble: None,
+            friction: None,
+            bonds,
+            inset: false,
+        };
+        let corner = |x: f32, z: f32| Vec3::new(x, 0.0, z) * 50.0;
+        let [a, b, c, d] = [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.)].map(|(x, z)| corner(x, z));
+        let mut world = World::default();
+        world.ground = false;
+        world.solids = vec![Solid::from_triangles(&[[a, b, c], [a, c, d]]).unwrap()];
+        world.build(&[block], &[]);
+        world
+    }
+
+    #[test]
+    fn what_is_sunk_into_the_ground_stays_planted() {
+        // Even deeper than the ground plane is thick.
+        for (sunk, round_foot) in [(0.7, false), (2.5, false), (5.0, false), (0.7, true)] {
+            let mut world = post(sunk, round_foot, Bonds::default());
+            assert_eq!(standing(&world), 1, "{sunk} {round_foot}");
+            let before = world.bodies[0].position;
+            run(&mut world, 3.0);
+            assert_eq!(world.bodies[0].position, before);
+        }
+        // Not if it only stands there, or if that side isn't to be fused.
+        assert_eq!(standing(&post(0.0, false, Bonds::default())), 0);
+        assert_eq!(standing(&post(0.3, false, Bonds::default())), 0);
+        let mut loose = Bonds::default();
+        loose.off[2] = true;
+        assert_eq!(standing(&post(0.7, false, loose)), 0);
+    }
+
+    #[test]
+    fn a_planted_post_leaves_its_stump_when_it_is_cut() {
+        let mut world = post(1.0, false, Bonds::default());
+        let mut shot = world.launch(Vec3::new(0.0, 2.5, 20.0), Vec3::NEG_Z, 1.0, 40.0);
+        while !shot.finished() {
+            world.advance_shot(&mut shot, 5.0);
+        }
+        assert_eq!(world.bodies.len(), 2);
+        run(&mut world, 4.0);
+        let stump = |b: &&Body| b.anchored;
+        assert_eq!(world.bodies.iter().filter(stump).count(), 1);
+        let (lo, hi) = world.bodies.iter().find(stump).unwrap().bounds();
+        assert!(lo.y < -0.9 && hi.y < 2.0, "{lo} {hi}");
+        let top = world.bodies.iter().find(|b| !b.anchored).unwrap();
+        assert!(top.position.y < 3.0, "{}", top.position);
     }
 
     #[test]

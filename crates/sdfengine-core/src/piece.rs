@@ -228,6 +228,18 @@ impl Piece {
         }));
     }
 
+    /// The nodes inside it, each with the radius of a ball around it that is all material.
+    pub fn solid_balls(&self) -> impl Iterator<Item = (Vec3, f32)> {
+        let inside = self
+            .nodes()
+            .zip(self.grid.iter())
+            .filter(|(_, d)| **d <= 0.0);
+        inside.map(|(n, d)| {
+            let p = self.position(n);
+            (p, -d.max(self.to_faces(p)))
+        })
+    }
+
     /// Whether any of it is thick enough to hold together.
     pub fn has_depth(&self) -> bool {
         self.grid.iter().any(|&d| d <= -self.visible_depth())

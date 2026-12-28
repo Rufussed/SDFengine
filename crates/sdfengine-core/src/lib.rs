@@ -41,6 +41,7 @@ mod impact;
 mod masonry;
 mod movers;
 pub mod physics;
+mod rubble;
 pub mod solid;
 mod strain;
 pub mod structure;

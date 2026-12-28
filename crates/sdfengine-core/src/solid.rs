@@ -6,6 +6,8 @@ use glam::{IVec3, Vec3};
 
 /// A flat mesh has no inside, so it is treated as being this thick, in metres, behind its front.
 const FLAT_THICKNESS: f32 = 4.0;
+/// Something that is this deep in a solid is planted there, and stays. In metres.
+pub const PLANTED: f32 = 0.5;
 /// Distance between the points along the edges that are tested against carvable pieces.
 const POINT_SPACING: f32 = 2.0;
 

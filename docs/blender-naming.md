@@ -34,6 +34,14 @@ To keep two touching objects apart, switch off a side of either with the [custom
 - **Every other object stays joined.** A wall without a bond to the wall beside it can still be held by the floor.
 - **Weight on a side that isn't joined isn't counted** when the game works out whether the building below can still stand.
 
+## Planted in the ground
+
+Sink a carvable object more than half a metre into the ground, and it is planted there like a post. It needs no neighbours for that. It stays until it is cut or broken off, and then the stump stays.
+
+- **Any shape**, `mesh-sdf` too, and any indestructible object (`-col` or `-colvis`), not just the ground. What counts is how deep its material goes, so a round bottom has to be sunk a bit further than a flat one.
+- **To leave it loose**, switch off the side that faces the ground, usually `bond_bottom`. In a building, that object then doesn't hold the others up either.
+- **An object that only stands on the ground** can still be knocked over, unless it is joined to others.
+
 ## Dry-stacked walls
 
 Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. `assets/blender/scene9.blend` is a castle built this way, from instances of one block.

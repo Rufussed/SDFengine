@@ -5,7 +5,7 @@
 //! neighbour, and can slide or topple off.
 
 use crate::level::BoxShape;
-use glam::Mat3;
+use glam::{Mat3, Quat, Vec3};
 
 /// The custom property of each side, with the axis of the object that it faces along and the direction
 /// on that. Front and back are as Blender's views show them, with its y axis turned to -z.
@@ -33,6 +33,15 @@ impl Bonds {
     pub fn mirrored(mut self) -> Self {
         self.off.swap(0, 1);
         self
+    }
+
+    /// Whether the side that faces the ground is fused, if the object is turned like this.
+    pub fn hold_below(&self, rotation: Quat) -> bool {
+        let down = rotation.inverse() * Vec3::NEG_Y;
+        let sides = SIDES.iter().zip(self.off);
+        let lowest = sides
+            .max_by(|((_, a, x), _), ((_, b, y), _)| (down[*a] * x).total_cmp(&(down[*b] * y)));
+        lowest.is_some_and(|(_, off)| !off)
     }
 
     /// Whether the side of `own` that `other` is on is fused. If it reaches in from several sides, one
@@ -100,7 +109,6 @@ fn sides_towards(own: &BoxShape, other: &BoxShape) -> ([bool; 6], bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Quat, Vec3};
 
     fn cuboid(centre: Vec3, size: Vec3) -> BoxShape {
         BoxShape {
@@ -160,5 +168,15 @@ mod tests {
         // The same at the corner of the floor, level with its edges.
         let pillar = cuboid(Vec3::new(-8.5, 5.0, -8.7), Vec3::new(1.0, 10.0, 1.0));
         assert_eq!(names(&pillar, &floor), ["right", "front"]);
+    }
+
+    #[test]
+    fn the_side_that_faces_the_ground_turns_with_the_object() {
+        let mut bonds = Bonds::default();
+        bonds.off[2] = true;
+        assert!(!bonds.hold_below(Quat::from_rotation_y(1.0)));
+        // Upside down, and on its side.
+        assert!(bonds.hold_below(Quat::from_rotation_x(3.1)));
+        assert!(bonds.hold_below(Quat::from_rotation_z(1.5)));
     }
 }

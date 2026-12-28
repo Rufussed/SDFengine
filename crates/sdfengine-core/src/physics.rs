@@ -9,7 +9,7 @@ use crate::{
     masonry::Masonry,
     movers::{self, Mover},
     piece::{Piece, Snap, points_in_groups, points_within},
-    solid::Solid,
+    solid::{PLANTED, Solid},
     strain::Break,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
@@ -712,7 +712,26 @@ impl World {
         }
     }
 
-    /// Whether the bottom of a body is on the ground or on top of a solid.
+    /// Whether a body goes deep enough into the ground, or into a solid, to be planted there.
+    pub fn is_sunk(&self, body: &Body) -> bool {
+        let (lo, hi) = body.bounds();
+        if self.ground && lo.y < -PLANTED {
+            return true;
+        }
+        let near = |s: &&Solid| s.min.cmple(hi).all() && s.max.cmpge(lo).all();
+        let solids: Vec<&Solid> = self.solids.iter().filter(near).collect();
+        // Each node is the middle of a ball that is full of material.
+        !solids.is_empty()
+            && body.piece.solid_balls().any(|(p, radius)| {
+                let p = body.to_world(p);
+                solids.iter().any(|solid| {
+                    let (distance, _) = solid.surface(p);
+                    distance < 0.0 && distance - radius < -PLANTED
+                })
+            })
+    }
+
+    /// Whether the bottom of a body is on the ground or on top of a solid, or some of it is planted.
     pub fn is_grounded(&self, body: &Body) -> bool {
         const NEAR: f32 = 0.5;
         (self.ground && body.bounds().0.y < NEAR)
@@ -720,7 +739,7 @@ impl World {
                 let p = body.to_world(p);
                 self.solids.iter().any(|solid| {
                     let (distance, normal) = solid.surface(p);
-                    distance < NEAR && normal.y > 0.7
+                    distance < NEAR && normal.y > 0.7 || distance < -PLANTED
                 })
             })
     }

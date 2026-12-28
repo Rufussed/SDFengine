@@ -18,6 +18,7 @@ use crate::{
     movers::Mover,
     physics::{Body, CRACK_PAUSE, Contact, Effect, GRAVITY, World},
     piece::{Bounds, Piece},
+    solid::PLANTED,
 };
 use glam::{Mat3, Vec3};
 
@@ -483,7 +484,7 @@ impl World {
         (self.ground && middle.y - half.y < NEAR)
             || self.solids.iter().any(|solid| {
                 let (distance, normal) = solid.surface(middle);
-                distance - half.dot(normal.abs()) < NEAR && normal.y > 0.7
+                (distance - half.dot(normal.abs()) < NEAR && normal.y > 0.7) || distance < -PLANTED
             })
     }
 
