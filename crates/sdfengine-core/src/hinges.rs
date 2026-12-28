@@ -60,6 +60,13 @@ pub struct Hinge {
     closed: Quat,
 }
 
+impl Hinge {
+    /// Whether a body is the door, or what it hangs on.
+    pub(crate) fn involves(&self, id: u32) -> bool {
+        self.door == id || self.holder == Some(id)
+    }
+}
+
 /// A point of the door that stays at a point of the holder, both relative to their centres of mass. If the
 /// holder never moves, that is a place in the world.
 #[derive(Clone, Copy)]

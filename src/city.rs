@@ -1,7 +1,7 @@
 //! Everything carvable: running its physics, and showing the result. `scenes.rs` puts it there.
 
 use crate::{
-    camera,
+    camera, controls,
     render::{Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, skin_image},
     sky::{SkyImage, sun_direction},
     surfaces::SurfaceUniform,
@@ -107,6 +107,8 @@ pub struct OnScreen(pub HashMap<u32, Drawn>);
 pub struct Drawn {
     entity: Entity,
     version: u32,
+    /// The distance between grid nodes when it was uploaded. Fading debris has less than that by now.
+    cell: f32,
     /// See [`PieceMaterial`].
     plain: bool,
     /// Whether nothing was ever cut from it.
@@ -134,6 +136,9 @@ fn slow_down_when_busy(mut time: ResMut<Time<Virtual>>) {
 }
 
 pub fn step(mut simulation: ResMut<Simulation>, time: Res<Time>) {
+    if let Some(rule) = controls::fade_rule() {
+        simulation.0.fade_rule = rule;
+    }
     simulation.0.step(time.delta_secs());
 }
 
@@ -166,7 +171,7 @@ pub fn draw_pieces(
             continue;
         };
         let centre = body.position + body.rotation * body.piece.box_centre();
-        let transform = Transform::from_translation(centre).with_rotation(body.rotation);
+        let mut transform = Transform::from_translation(centre).with_rotation(body.rotation);
         let tube = look.tube(body.tower);
         let floor = body.part == Some(Part::Slab) && !body.has_opening;
         // The column through a floor fills the hole for it, for as long as the floor hangs on that.
@@ -175,6 +180,8 @@ pub fn draw_pieces(
             && drawn.version == body.version
             && (drawn.plain == filled || drawn.whole)
         {
+            // Debris that fades is drawn from the same grid, only smaller.
+            transform.scale = Vec3::splat(body.piece.cell / drawn.cell);
             if drawn.transform != transform {
                 drawn.transform = transform;
                 commands.entity(drawn.entity).insert(transform);
@@ -259,6 +266,7 @@ pub fn draw_pieces(
             Drawn {
                 entity,
                 version: body.version,
+                cell: body.piece.cell,
                 plain: filled || whole,
                 tint,
                 surfaces,

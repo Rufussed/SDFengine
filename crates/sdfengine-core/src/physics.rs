@@ -6,6 +6,7 @@
 use crate::collections::HashMap;
 use crate::{
     blocks::Blocks,
+    fade::FadeRule,
     hinges::{Hinge, HingeRow},
     masonry::Masonry,
     movers::{self, Mover},
@@ -121,6 +122,8 @@ pub struct Body {
     pub has_opening: bool,
     /// Mass of the water that weighs on it. Only the simulated kind does.
     pub water_load: f32,
+    /// How much of its size is left. Less than 1 once it fades, see `fade.rs`.
+    pub scale: f32,
     still_for: f32,
     /// Where it was a while ago, and the seconds since then. See `World::settle`.
     was_at: (Vec3, Quat),
@@ -538,6 +541,8 @@ pub struct World {
     /// Grid nodes that recent cracks had to go through. More cracks have to wait until they are
     /// paid off, so that a phone isn't asked to break a whole building at once.
     pub crack_cost: f32,
+    /// Which debris disappears, and how fast.
+    pub fade_rule: FadeRule,
     next_id: u32,
 }
 
@@ -558,6 +563,7 @@ impl Default for World {
             hinges: Vec::new(),
             masonry: Masonry::default(),
             crack_cost: 0.0,
+            fade_rule: FadeRule::default(),
             next_id: 0,
         }
     }
@@ -600,6 +606,7 @@ impl World {
             blocks: OnceLock::new(),
             has_opening: false,
             water_load: 0.0,
+            scale: 1.0,
             still_for: 0.0,
             was_at: (position, rotation),
             drifted_for: 0.0,
@@ -792,6 +799,10 @@ impl World {
 
     /// Puts the chunks of a broken body in its place, moving as they did when they were part of it.
     pub fn replace(&mut self, old: Body, mut chunks: Vec<(Piece, Vec3)>, ids: &mut Vec<u32>) {
+        if old.is_fading() {
+            // Nothing that is left of it would be worth keeping.
+            chunks.clear();
+        }
         // Anything leaning on this body may have just lost its support.
         let (lo, hi) = old.bounds();
         self.wake_near(lo, hi);
@@ -829,6 +840,7 @@ impl World {
                 has_opening: old.has_opening,
                 // Until the water has found out what is left to rest on.
                 water_load: if n == 0 { old.water_load } else { 0.0 },
+                scale: 1.0,
                 still_for: 0.0,
                 was_at: (old.position + offset, old.rotation),
                 drifted_for: 0.0,
@@ -943,6 +955,7 @@ impl World {
 
     pub fn step(&mut self, dt: f32) {
         self.bodies.retain(|body| body.position.y > ABYSS);
+        self.fade_debris(dt);
         self.crack_cost = (self.crack_cost - CRACK_BUDGET).max(0.0);
         if self.needs_regrouping() {
             self.regroup();
@@ -1052,6 +1065,7 @@ impl World {
                 }
             }
         }
+        self.wake_above_fading(&contacts);
         self.solve(&contacts, dt);
     }
 

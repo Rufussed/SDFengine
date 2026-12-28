@@ -3,6 +3,7 @@
 //! this is in `index.html`.
 
 use bevy::math::Vec2;
+use sdfengine_core::fade::FadeRule;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -13,6 +14,7 @@ static HELD: Mutex<Vec2> = Mutex::new(Vec2::ZERO);
 static MOUSE_CAPTURED: AtomicBool = AtomicBool::new(false);
 static NEXT_SCENE: AtomicBool = AtomicBool::new(false);
 static SCENE: AtomicUsize = AtomicUsize::new(0);
+static FADE_RULE: Mutex<Option<FadeRule>> = Mutex::new(None);
 static SWAP_WEAPON: AtomicBool = AtomicBool::new(false);
 
 /// Called by the page whenever a button is pressed or released. Each axis is -1, 0 or 1.
@@ -58,6 +60,26 @@ pub fn go_to_scene(number: usize) {
 pub fn take_scene(count: usize) -> Option<usize> {
     let number = SCENE.swap(0, Ordering::Relaxed);
     number.checked_sub(1).filter(|index| *index < count)
+}
+
+/// Called by the page if its address has numbers for the fade rule, as in `?fade=1,2,6`: the thickness and
+/// the length below which debris fades, in metres, and the seconds that it takes.
+#[wasm_bindgen]
+pub fn set_fade_rule(thickness: f32, length: f32, seconds: f32) {
+    let rule = FadeRule {
+        thickness,
+        length,
+        seconds,
+    };
+    let sensible = [thickness, length, seconds].iter().all(|n| n.is_finite()) && seconds > 0.0;
+    if sensible && let Ok(mut known) = FADE_RULE.lock() {
+        *known = Some(rule);
+    }
+}
+
+/// The fade rule from the page's address, if there is one.
+pub fn fade_rule() -> Option<FadeRule> {
+    FADE_RULE.lock().ok().and_then(|rule| *rule)
 }
 
 /// Called by the page when the weapon button is pressed.

@@ -62,7 +62,11 @@
       if (note.dataset.error) return;
       rust = window.wasmBindings;
       // An address that ends in ?scene=7 opens the seventh scene.
-      rust.go_to_scene(Number(new URLSearchParams(location.search).get("scene")) || 0);
+      const address = new URLSearchParams(location.search);
+      rust.go_to_scene(Number(address.get("scene")) || 0);
+      // One with ?fade=2,4,6 makes debris of up to 2 x 2 x 4 m fade, in 6 seconds. See fade.rs.
+      const fade = (address.get("fade") ?? "").split(",").map(Number);
+      if (fade.length === 3) rust.set_fade_rule(...fade);
       document.getElementById("pad").hidden = false;
       document.getElementById("actions").hidden = false;
       if (!note.dataset.error) note.textContent = help;
