@@ -47,6 +47,7 @@ mod rubble;
 pub mod solid;
 mod strain;
 pub mod structure;
+mod support;
 
 // What weapons shoot besides the plain cut of `physics::Shot`.
 pub mod bullets;
