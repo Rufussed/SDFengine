@@ -166,6 +166,7 @@ mod tests {
             keep_skin: false,
             substance: Substance::Concrete,
             hinge: None,
+            unbreakable: false,
             cell: 0.5,
             strength: None,
             crumble: None,

@@ -39,6 +39,10 @@ pub const ICE_CREAM: Color = Color::linear_rgba(0.62, 0.62, 0.62, 0.25);
 
 /// The alpha that tells the shader to draw cut stone.
 pub const STONE_ALPHA: f32 = 0.05;
+/// The alpha that tells the shader to draw wooden planks.
+pub const WOOD_ALPHA: f32 = 0.15;
+/// The alpha that tells the shader to draw riveted iron plates.
+pub const IRON_ALPHA: f32 = 0.2;
 /// The alpha that tells the shader to draw nothing but the colour.
 pub const PLAIN_ALPHA: f32 = 0.25;
 /// The colour of trebuchet stones.
@@ -48,8 +52,6 @@ pub const STONE: Color = Color::linear_rgb(0.16, 0.15, 0.14);
 #[derive(Resource, Default)]
 pub struct Simulation(pub Physics);
 
-/// The alpha that tells the shader to draw wooden planks.
-pub const WOOD_ALPHA: f32 = 0.15;
 /// Marks everything that goes away when the scene changes.
 #[derive(Component)]
 pub struct SceneObject;
@@ -58,8 +60,8 @@ pub struct SceneObject;
 #[derive(Resource, Default)]
 pub struct SceneLook {
     /// Tints of the mirror glass, one for each tower. `None` makes a tower invisible.
-    /// With an alpha of 0 it is the colour of concrete instead, and with `STONE_ALPHA` or `WOOD_ALPHA` that of
-    /// stone or wood.
+    /// With an alpha of 0 it is the colour of concrete instead, and with `STONE_ALPHA`, `WOOD_ALPHA` or
+    /// `IRON_ALPHA` that of stone, wood or iron.
     pub tints: Vec<Option<Color>>,
     /// What each tower looks like where it is cut or broken, if that isn't up to its tint. In the same
     /// way, but with `PLAIN_ALPHA` for a plain colour.

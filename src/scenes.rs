@@ -315,6 +315,7 @@ fn coded_color(color: Vec3, finish: Finish) -> Color {
         Finish::Concrete => 0.0,
         Finish::Stone => city::STONE_ALPHA,
         Finish::Wood => city::WOOD_ALPHA,
+        Finish::Iron => city::IRON_ALPHA,
         Finish::Glass => 1.0,
     };
     Color::linear_rgba(color.x, color.y, color.z, alpha)

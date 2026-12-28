@@ -9,7 +9,7 @@ use crate::collections::{HashMap, HashSet};
 use crate::{
     bonds::{Bonds, are_bonded},
     glazing,
-    hinges::Side,
+    hinges::Hanging,
     level::{BoxShape, Carvable, Cut, Level},
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
     piece::{Burden, Piece},
@@ -118,8 +118,10 @@ pub struct Block {
     pub bonds: Bonds,
     /// Whether it is set into what it overlaps, like a window into a wall.
     pub inset: bool,
-    /// The side that it hangs on, if it is a door.
-    pub hinge: Option<Side>,
+    /// How it hangs, if it is a door.
+    pub hinge: Option<Hanging>,
+    /// Whether nothing can cut or break it.
+    pub unbreakable: bool,
 }
 
 /// Two bodies that hold on to each other.
@@ -201,6 +203,7 @@ impl World {
             bonds: carvable.bonds,
             inset: carvable.inset,
             hinge: carvable.hinge,
+            unbreakable: carvable.unbreakable,
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
@@ -303,11 +306,11 @@ impl World {
 
     /// Hangs up what has a `hinge`. What finds nothing to hang on is an ordinary body.
     fn hang_doors(&mut self, blocks: &[Block]) {
-        let doors: Vec<(u32, Side)> = (self.bodies.iter())
+        let doors: Vec<(u32, Hanging)> = (self.bodies.iter())
             .filter_map(|b| Some((b.id, blocks[b.tower as usize].hinge?)))
             .collect();
-        for (door, side) in doors {
-            self.hang_door(door, side);
+        for (door, hanging) in doors {
+            self.hang_door(door, hanging);
         }
     }
 
@@ -422,6 +425,7 @@ impl World {
                         body.tower = tower;
                         body.strength = block.strength;
                         body.crumble = block.crumble;
+                        body.unbreakable = block.unbreakable;
                         body.has_opening = has_opening;
                         if block.friction.is_some() {
                             body.friction = block.friction;
@@ -1006,7 +1010,7 @@ impl World {
         } else {
             PANE_RUBBLE
         };
-        if body.piece.mass <= least || busy {
+        if body.piece.mass <= least || busy || body.unbreakable {
             return false;
         }
         let mut old = self.bodies.swap_remove(i);
@@ -1519,6 +1523,7 @@ pub mod tests {
                 Substance::Glass
             },
             hinge: None,
+            unbreakable: false,
             cell: if inset { 0.1 } else { 0.25 },
             strength: None,
             crumble: None,
@@ -1618,6 +1623,7 @@ pub mod tests {
             mesh,
             substance: Substance::Concrete,
             hinge: None,
+            unbreakable: false,
             strength: None,
             crumble: None,
             friction: None,
@@ -1694,6 +1700,7 @@ pub mod tests {
                 keep_skin: false,
                 substance: Substance::Concrete,
                 hinge: None,
+                unbreakable: false,
                 cell: 0.5,
                 strength: None,
                 crumble: None,

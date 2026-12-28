@@ -1,4 +1,4 @@
-"""Materials that look in Blender as the game draws them: concrete, glass, stone and wood, each with one
+"""Materials that look in Blender as the game draws them: concrete, glass, stone, wood and iron, each with one
 for the outside and one for where it is cut or broken.
 
 The game doesn't take these from the file, as it does other materials. It goes by the names, and has its own patterns in
@@ -181,6 +181,32 @@ def wood(t, inside):
     return {"Color": t.mix(t.math("LESS_THAN", t.facing[2], 0.5), plain, banded)}
 
 
+def iron(t, inside):
+    """Plates with riveted straps over their joints, a little rusty."""
+    grain = t.noise(t.at, 23.0)
+    if inside:
+        return {"Color": t.scale(t.color, t.between(grain, 0.9, 1.3))}
+    rust = t.smooth(t.math("ADD", t.math("MULTIPLY", t.noise(t.at, (1.9, 1.9, 0.7)), 0.7),
+                           t.math("MULTIPLY", t.noise(t.at, 7.0), 0.3)), 0.55, 0.85)
+    rusty = t.mix(t.math("MULTIPLY", rust, 0.55), t.color, (0.16, 0.062, 0.028, 1.0))
+    metal = t.scale(rusty, t.between(grain, 0.8, 1.2))
+    across, up = t.on_face()
+    # How far it is from the middle of the nearest upright strap, and of the nearest level one.
+    off = [t.math("PINGPONG", along, plate / 2) for along, plate in ((across, 1.2), (up, 1.5))]
+    nearest = t.math("MINIMUM", *off)
+    strap = t.math("LESS_THAN", nearest, 0.1)
+    edge = t.math("ABSOLUTE", t.math("SUBTRACT", nearest, 0.1))
+    # Rivets go along each strap.
+    along = t.between(t.math("LESS_THAN", off[0], off[1]), across, up)
+    from_next = t.math("SUBTRACT", 0.15, t.math("PINGPONG", along, 0.15))
+    from_rivet = t.math("SQRT", t.math("ADD", t.math("POWER", nearest, 2.0), t.math("POWER", from_next, 2.0)))
+    shade = t.math("MULTIPLY", t.between(strap, 1.0, 1.35),
+                   t.math("MULTIPLY", t.between(t.smooth(edge, 0.012, 0.03), 0.4, 1.0),
+                          t.between(t.smooth(from_rivet, 0.06, 0.085), 0.45, 1.0)))
+    shade = t.between(t.math("LESS_THAN", from_rivet, 0.05), shade, 2.2)
+    return {"Color": t.mix(t.math("LESS_THAN", t.facing[2], 0.5), metal, t.scale(metal, shade))}
+
+
 def paler(color, pale, share):
     return tuple(c * (1 - share) + p * share for c, p in zip(color, pale))
 
@@ -208,6 +234,7 @@ KINDS = {
     "glass": Kind(glass, (0.42, 0.66, 0.80), 0.03, see_through=0.35),
     "stone": Kind(stone, (0.50, 0.46, 0.38), 0.95, inner_color=fresh_stone),
     "wood": Kind(wood, (0.23, 0.13, 0.065), 0.8, inner_color=fresh_wood),
+    "iron": Kind(iron, (0.085, 0.088, 0.095), 0.6),
 }
 
 

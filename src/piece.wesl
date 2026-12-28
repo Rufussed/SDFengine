@@ -82,6 +82,12 @@ const JOINT_WIDTH: f32 = 0.05;
 const PLANK: f32 = 0.3;
 const BANDS: vec2<f32> = vec2<f32>(0.9, 2.2);
 const BAND_WIDTH: f32 = 0.18;
+// Iron plates are this big, in metres, with a strap over every joint. The rivets on those are this far apart,
+// and have this radius.
+const PLATES: vec2<f32> = vec2<f32>(1.2, 1.5);
+const STRAP_WIDTH: f32 = 0.2;
+const RIVETS: f32 = 0.3;
+const RIVET: f32 = 0.05;
 const FRAME_COLOR: vec3<f32> = vec3<f32>(0.035, 0.037, 0.042);
 
 struct Hit {
@@ -527,6 +533,37 @@ fn wood(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, b
     return color * (0.6 + 0.8 * grain);
 }
 
+// Iron plates with riveted straps over their joints, a little rusty. An alpha of 0.2 stands for it.
+@if(!PREPASS_PIPELINE)
+fn iron(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, blur: f32) -> vec3<f32> {
+    let near = clamp(1.0 - blur * 2.5, 0.0, 1.0);
+    let grain = mix(0.5, noise(pattern * 23.0), near);
+    if broken {
+        return color * (0.9 + 0.4 * grain);
+    }
+    let rust = smoothstep(0.55, 0.85, noise(pattern * vec3(1.9, 0.7, 1.9)) * 0.7 + noise(pattern * 7.0) * 0.3);
+    let metal = mix(color, vec3(0.16, 0.062, 0.028), 0.55 * rust) * (0.8 + 0.4 * grain);
+    if abs(normal.y) >= 0.5 {
+        return metal;
+    }
+    let at = on_face(pattern, normal);
+    // How far it is from the middle of the nearest upright strap, and of the nearest level one.
+    let off = abs(at - PLATES * round(at / PLATES));
+    let strap = max(
+        line_coverage(at.x / PLATES.x, STRAP_WIDTH / PLATES.x, blur / PLATES.x),
+        line_coverage(at.y / PLATES.y, STRAP_WIDTH / PLATES.y, blur / PLATES.y));
+    let edge = abs(min(off.x, off.y) - 0.5 * STRAP_WIDTH);
+    let groove = 1.0 - smoothstep(0.012, 0.03 + blur, edge);
+    // Rivets go along each strap. They are light on top and dark around, as if they stuck out.
+    let along = select(at.x, at.y, off.x < off.y);
+    let place = vec2(min(off.x, off.y), along - RIVETS * (floor(along / RIVETS) + 0.5));
+    let from_rivet = length(place);
+    let rivet = 1.0 - smoothstep(RIVET - blur, RIVET + blur + 0.005, from_rivet);
+    let ring = 1.0 - smoothstep(RIVET + 0.01, RIVET + 0.035 + blur, from_rivet);
+    let shade = mix(1.0, 1.35, strap) * (1.0 - 0.6 * groove * near) * (1.0 - 0.55 * ring * near);
+    return metal * mix(shade, 2.2, rivet * near);
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
@@ -595,8 +632,10 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             if !hit.carved && (piece.tube.x > 0.0 || in_skin(pattern) > to_crack + 0.02) {
                 surface *= mix(0.2, 1.0, smoothstep(0.015, 0.06 + blur * 0.5, to_crack));
             }
-        } else if look.a > 0.1 && look.a < 0.2 {
+        } else if look.a > 0.1 && look.a < 0.175 {
             surface = wood(look.rgb, pattern, normal, fresh, blur);
+        } else if look.a > 0.1 && look.a < 0.225 {
+            surface = iron(look.rgb, pattern, normal, fresh, blur);
         } else if look.a < 0.1 {
             surface = concrete(look.rgb, pattern, normal, fresh, blur);
         } else if fresh && piece.skin_dims.x + piece.inside.a > 0.0 {

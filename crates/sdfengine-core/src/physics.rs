@@ -114,6 +114,8 @@ pub struct Body {
     /// How much it resists sliding, if that isn't as usual. Only blocks for dry-stacked walls have
     /// this. See `masonry.rs`.
     pub friction: Option<f32>,
+    /// Whether nothing can cut or break it. It can still be pushed about, like an iron door.
+    pub unbreakable: bool,
     /// The highest load that it was found to bear in its present shape. See `strain.rs`.
     pub borne: f32,
     /// What `strain.rs` needs to know about its shape, once that has asked for it.
@@ -158,6 +160,22 @@ impl Body {
 
     pub fn velocity_at(&self, p: Vec3) -> Vec3 {
         self.velocity + self.spin.cross(p - self.position)
+    }
+
+    /// How far a ball gets before it touches this body, and which way that faces there.
+    fn stops_ball(&self, origin: Vec3, dir: Vec3, radius: f32, range: f32) -> Option<(f32, Vec3)> {
+        /// Counts as touching, in metres.
+        const CLOSE: f32 = 0.02;
+        let mut gone = 0.0;
+        while gone < range {
+            let at = self.to_local(origin + dir * gone);
+            let gap = self.piece.distance(at) - radius;
+            if gap < CLOSE {
+                return Some((gone, self.rotation * self.piece.clearance(at).1));
+            }
+            gone += gap;
+        }
+        None
     }
 
     /// Whether it moves enough to push water around.
@@ -243,7 +261,10 @@ impl Body {
 
     /// Whether it is made of concrete or something else that can carry a building, and not of glass.
     pub fn is_concrete(&self) -> bool {
-        matches!(self.piece.substance, Substance::Concrete | Substance::Wood)
+        matches!(
+            self.piece.substance,
+            Substance::Concrete | Substance::Wood | Substance::Iron
+        )
     }
 
     /// Its shape as `strain.rs` sees it.
@@ -602,6 +623,7 @@ impl World {
             strength: None,
             crumble: None,
             friction: None,
+            unbreakable: false,
             borne: 0.0,
             blocks: OnceLock::new(),
             has_opening: false,
@@ -652,7 +674,8 @@ impl World {
         centre
     }
 
-    /// Prepares a shot. Solids never move, so where one stops the shot is known from the start.
+    /// Prepares a shot. Solids never move, and doors that can't be broken hardly do, so where one stops the
+    /// shot is known from the start.
     pub fn launch(&self, origin: Vec3, dir: Vec3, radius: f32, range: f32) -> Shot {
         let mut shot = Shot::new(origin, dir, radius, range);
         if let Some((distance, normal)) = self.first_solid(origin, dir, radius, range) {
@@ -670,9 +693,10 @@ impl World {
         radius: f32,
         range: f32,
     ) -> Option<(f32, Vec3)> {
-        self.solids
-            .iter()
-            .filter_map(|solid| solid.stops_ball(origin, dir, radius))
+        let solids = (self.solids.iter()).filter_map(|s| s.stops_ball(origin, dir, radius));
+        let bodies = self.bodies.iter().filter(|b| b.unbreakable);
+        solids
+            .chain(bodies.filter_map(|b| b.stops_ball(origin, dir, radius, range)))
             .filter(|(distance, _)| *distance < range)
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
@@ -766,7 +790,8 @@ impl World {
         cut: impl FnOnce(&mut Body) -> bool,
     ) -> bool {
         // Stones are plain balls, without a grid to cut.
-        if self.bodies[index].is_stone() || !cut(&mut self.bodies[index]) {
+        let lasts = self.bodies[index].is_stone() || self.bodies[index].unbreakable;
+        if lasts || !cut(&mut self.bodies[index]) {
             return false;
         }
         self.changed.push(area);
@@ -835,6 +860,7 @@ impl World {
                 strength: old.strength,
                 crumble: old.crumble,
                 friction: old.friction,
+                unbreakable: old.unbreakable,
                 borne: 0.0,
                 blocks: OnceLock::new(),
                 has_opening: old.has_opening,
@@ -934,7 +960,11 @@ impl World {
                 // The energy of a hit goes up with the square of its speed.
                 let hardness = (body.strength() / body.piece.substance.strength()).sqrt();
                 let hardness = hardness.clamp(*HARDNESSES.start(), *HARDNESSES.end());
-                if body.crack_pause > 0.0 || known || speed < CRACK_SPEED * hardness {
+                if body.unbreakable
+                    || body.crack_pause > 0.0
+                    || known
+                    || speed < CRACK_SPEED * hardness
+                {
                     continue;
                 }
                 let plane = body.crack_plane(&hits, hardest, speed / hardness);
