@@ -25,6 +25,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "webgpu",
 ] }
 half = "2"
+# For the images in GLB files. Bevy uses the same.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 sdfengine-core = { path = "crates/sdfengine-core", features = ["gpu"] }
 wasm-bindgen = "0.2"
 zune-jpeg = "0.5"

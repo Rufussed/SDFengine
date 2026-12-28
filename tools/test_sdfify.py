@@ -28,15 +28,19 @@ def pack(target):
             file.write(path, f"sdfify/{path.name}")
 
 
-def nodes_in(path):
+def contents(path):
     data = Path(path).read_bytes()
     length = struct.unpack_from("<I", data, 12)[0]
-    document = json.loads(data[20:20 + length])
-    for node in document["nodes"]:
+    return json.loads(data[20:20 + length])
+
+
+def nodes_in(path):
+    file = contents(path)
+    for node in file["nodes"]:
         if "mesh" in node:
-            first = document["meshes"][node["mesh"]]["primitives"][0]
-            node["corners"] = document["accessors"][first["attributes"]["POSITION"]]["count"]
-    return {node["name"]: node for node in document["nodes"]}
+            first = file["meshes"][node["mesh"]]["primitives"][0]
+            node["corners"] = file["accessors"][first["attributes"]["POSITION"]]["count"]
+    return {node["name"]: node for node in file["nodes"]}
 
 
 def select(*things):
@@ -231,6 +235,9 @@ for file in ("a.glb", "b.glb"):
     assert not any("sdfify" in key.lower() for key in out["extras"])
     # That of the subdivided monkey, not of the preview.
     assert 1900 < out["corners"] < 9000, out["corners"]
+# The whole material of the inside is in the file, although no face has it.
+for file in ("a.glb", "b.glb"):
+    assert "red flesh" in [m["name"] for m in contents(FOLDER / file)["materials"]]
 assert one.show_viewport
 copy = FOLDER / "a.glb"
 

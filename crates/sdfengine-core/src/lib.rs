@@ -68,6 +68,7 @@ pub mod level;
 pub mod mesh;
 mod names;
 mod properties;
+pub mod surface;
 
 /// The vectors and rotations that everything here uses.
 pub use glam;

@@ -4,6 +4,7 @@ use crate::{
     camera,
     render::{Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, skin_image},
     sky::{SkyImage, sun_direction},
+    surfaces::SurfaceUniform,
 };
 use bevy::{
     light::NotShadowCaster,
@@ -65,6 +66,11 @@ pub struct SceneLook {
     pub insides: Vec<Option<Color>>,
     /// The shape of each round tower, or the size of each stone block, as for [`PieceMaterial::new`].
     pub tubes: Vec<Vec3>,
+    /// The material from the scene's file on the outside of each tower, and where it is cut or broken. See
+    /// [`Look::outside`].
+    pub surfaces: Vec<[SurfaceUniform; 2]>,
+    /// The images of those materials.
+    pub images: Handle<Image>,
     /// Indestructible boxes that show up in reflections.
     pub mirrored: Vec<MirroredBox>,
 }
@@ -76,6 +82,12 @@ impl SceneLook {
             return Some(ICE_CREAM);
         }
         self.tints.get(tower as usize).copied().flatten()
+    }
+
+    /// The materials of a tower from the scene's file, outside and inside.
+    fn surfaces(&self, tower: u32) -> [SurfaceUniform; 2] {
+        let known = self.surfaces.get(tower as usize).copied();
+        known.unwrap_or([SurfaceUniform::NONE; 2])
     }
 
     /// The shape of a round tower, or zero if it isn't round.
@@ -101,6 +113,8 @@ pub struct Drawn {
     whole: bool,
     /// What it is tinted with. See [`SceneLook::tints`].
     tint: Color,
+    /// See [`SceneLook::surfaces`].
+    surfaces: [SurfaceUniform; 2],
     /// The same for its inside.
     inside: Option<Color>,
     transform: Transform,
@@ -190,7 +204,8 @@ pub fn draw_pieces(
             (skin.clone(), skin_image)
         });
         // Scoops and blocks of a wall that were never cut look alike, and can be drawn together if they
-        // have the same colour.
+        // have the same colour and material.
+        let surfaces = look.surfaces(body.tower);
         let untouched = whole || body.version == 0;
         let inside = look.insides.get(body.tower as usize).copied().flatten();
         let alike = body.is_scoop() || (untouched && body.friction.is_some());
@@ -198,6 +213,7 @@ pub fn draw_pieces(
             alike
                 && Arc::ptr_eq(&drawn.grid, &body.piece.grid)
                 && (drawn.tint, drawn.inside) == (tint, inside)
+                && drawn.surfaces == surfaces
         });
         let (mesh, material) = twin.map_or_else(
             || {
@@ -210,6 +226,9 @@ pub fn draw_pieces(
                         color: tint,
                         inside,
                         tube,
+                        outside: surfaces[0],
+                        within: surfaces[1],
+                        images: look.images.clone(),
                     },
                     sun_direction(),
                     filled || whole,
@@ -242,6 +261,7 @@ pub fn draw_pieces(
                 version: body.version,
                 plain: filled || whole,
                 tint,
+                surfaces,
                 inside,
                 whole,
                 transform,
@@ -285,10 +305,11 @@ pub fn draw_pieces(
             .chain(pieces)
             .take(MAX_MIRRORED)
             .collect();
-        let glass = bodies
-            .iter()
-            .filter(|body| body.piece.substance == Substance::Glass);
-        for drawn in glass.filter_map(|body| drawn.get(&body.id)) {
+        let mirrors = bodies.iter().filter(|body| {
+            body.piece.substance == Substance::Glass
+                || look.surfaces(body.tower).iter().any(|s| s.is_shiny())
+        });
+        for drawn in mirrors.filter_map(|body| drawn.get(&body.id)) {
             if let Some(mut material) = materials.get_mut(&drawn.material) {
                 material.reflect(&boxes);
             }

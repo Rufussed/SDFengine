@@ -107,11 +107,14 @@ def thin_share(mesh, cell):
     return thin, typical
 
 
-def uses_image(thing):
+def uses_nodes(thing):
+    """Whether its colour comes from nodes that the exporter can't store, other than our own."""
     for slot in thing.material_slots:
         if slot.material and slot.material.node_tree and not materials.pattern_node(slot.material):
             for node in slot.material.node_tree.nodes:
-                if node.type == "BSDF_PRINCIPLED" and node.inputs["Base Color"].is_linked:
+                links = node.inputs["Base Color"].links if node.type == "BSDF_PRINCIPLED" else ()
+                # The exporter also knows an image that is mixed with a colour.
+                if links and links[0].from_node.type not in {"TEX_IMAGE", "MIX", "MIX_RGB", "RGB"}:
                     return True
     return False
 
@@ -170,7 +173,7 @@ def find(thing, mesh):
                          f"them anyway. Press Show in Copies ({len(hidden) + len(empties)})")
     if names.use(thing.name) == "hole":
         return  # Its materials don't show.
-    if uses_image(thing):
-        yield True, "Its Base Color comes from an image or nodes. The game only takes a plain colour"
+    if uses_nodes(thing):
+        yield True, "Its Base Color comes from nodes that the exporter can't store. Bake them into an image"
     if len({slot.material for slot in thing.material_slots}) > 1:
         yield False, "Several materials: the game uses the one that covers the most"

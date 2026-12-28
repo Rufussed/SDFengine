@@ -1,4 +1,5 @@
-// The sky photograph, packed by tools/make_sky.py. Shared by the background and the mirrors.
+// The sky photograph, packed by tools/make_sky.py, and other sums with light. Shared by the background,
+// the mirrors and the materials.
 
 const PI: f32 = 3.14159265;
 // These two undo the packing, so they must match tools/make_sky.py.
@@ -26,4 +27,8 @@ fn unpack_sky(stored: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
 // Fits any amount of light into what a screen can show.
 fn to_screen(light: vec3<f32>) -> vec3<f32> {
     return 1.0 - exp(-light);
+}
+
+fn srgb_to_linear(color: vec3<f32>) -> vec3<f32> {
+    return select(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, color <= vec3(0.04045));
 }

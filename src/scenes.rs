@@ -5,19 +5,22 @@ use crate::{
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
     controls,
     render::MirroredBox,
+    sky::SkyShine,
+    surfaces::{Pictures, Stack, SurfaceUniform},
     water_view::Flood,
 };
 use bevy::{
     asset::RenderAssetUsages,
     input::keyboard::{Key, KeyboardInput},
+    light::EnvironmentMapLight,
     mesh::PrimitiveTopology,
     prelude::*,
-    render::render_resource::Face,
 };
 use sdfengine_core::{
     flip::Flip,
-    level::{BoxShape, Cut, Finish, Inside, Level, Visual},
+    level::{BoxShape, Cut, Finish, Level, Visual},
     physics::World as Physics,
+    surface::Surface,
     water_simple::Water,
 };
 
@@ -30,7 +33,7 @@ enum Scene {
 
 /// The Next button goes through these in order, and then starts again. The number keys go straight
 /// to one: 1 is the first.
-const SCENES: [Scene; 9] = [
+const SCENES: [Scene; 10] = [
     Scene::Towers,
     Scene::Glb(include_bytes!("../assets/scenes/scene2.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene3.glb")),
@@ -40,6 +43,7 @@ const SCENES: [Scene; 9] = [
     Scene::Glb(include_bytes!("../assets/scenes/scene7.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene8.glb")),
     Scene::Glb(include_bytes!("../assets/scenes/scene9.glb")),
+    Scene::Glb(include_bytes!("../assets/scenes/scene10.glb")),
 ];
 
 /// x, z, width, height, depth and turn of each tower.
@@ -140,12 +144,15 @@ fn change_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     mut simulation: ResMut<Simulation>,
     mut look: ResMut<SceneLook>,
     mut on_screen: ResMut<OnScreen>,
     mut flood: ResMut<Flood>,
-    mut pov: Single<&mut Pov>,
+    camera: Single<(Entity, &mut Pov)>,
+    shine: Res<SkyShine>,
 ) {
+    let (camera, mut pov) = camera.into_inner();
     let chosen = chosen_scene(&keys).or_else(|| controls::take_scene(SCENES.len()));
     let mut step: isize = presses.read().map(|press| scene_step(press, &keys)).sum();
     if controls::take_next_scene() {
@@ -163,7 +170,8 @@ fn change_scene(
         commands.entity(entity).despawn();
     }
     on_screen.0.clear();
-    **pov = Pov::default();
+    commands.entity(camera).remove::<EnvironmentMapLight>();
+    *pov = Pov::default();
 
     let mut problems = Vec::new();
     *flood = Flood::default();
@@ -179,17 +187,24 @@ fn change_scene(
                 })),
                 SceneObject,
             ));
-            build_towers()
+            build_towers(&mut images)
         }
         Scene::Glb(bytes) => {
-            let mut level = Level::from_glb(bytes).unwrap_or_else(|problem| Level {
-                problems: vec![format!("This scene can't be read: {problem}")],
-                ..default()
+            let mut level = Level::from_glb(bytes).unwrap_or_else(|problem| {
+                let mut empty = Level::default();
+                let problem = format!("This scene can't be read: {problem}");
+                empty.problems.push(problem);
+                empty
             });
+            let mut pictures = Pictures::of(&mut level);
+            if level.visuals.iter().any(|visual| mirrors(&visual.surface)) {
+                commands.entity(camera).insert(shine.light());
+            }
             for visual in &level.visuals {
+                let material = pictures.material(&visual.surface, &mut images);
                 commands.spawn((
                     Mesh3d(meshes.add(visual_mesh(visual))),
-                    MeshMaterial3d(materials.add(visual_material(visual))),
+                    MeshMaterial3d(materials.add(material)),
                     SceneObject,
                 ));
             }
@@ -202,11 +217,11 @@ fn change_scene(
             );
             problems.clone_from(&level.problems);
             if let Some((position, ahead)) = level.start {
-                **pov = Pov::looking(position, ahead);
+                *pov = Pov::looking(position, ahead);
             }
             let spaces = std::mem::take(&mut level.water);
             let (simple, cell) = (level.simple_water, level.water_cell);
-            let (physics, look) = build_level(level);
+            let (physics, look) = build_level(level, &pictures, &mut images);
             if !spaces.is_empty() {
                 let made = if simple {
                     Water::new(&spaces, &physics).map(|water| flood.simple = Some(water))
@@ -223,20 +238,26 @@ fn change_scene(
     controls::show_problems(&problems.join("\n"));
 }
 
-fn build_towers() -> (Physics, SceneLook) {
+fn build_towers(images: &mut Assets<Image>) -> (Physics, SceneLook) {
     let mut physics = Physics::default();
     for [x, z, width, height, depth, turn] in TOWERS {
         physics.add_tower(x, z, Vec3::new(width, height, depth), turn);
     }
     let look = SceneLook {
         tints: TOWER_COLORS.map(Some).to_vec(),
+        images: images.add(Stack::new(&Pictures::none()).image()),
         ..default()
     };
     (physics, look)
 }
 
-fn build_level(mut level: Level) -> (Physics, SceneLook) {
+fn build_level(
+    mut level: Level,
+    pictures: &Pictures,
+    images: &mut Assets<Image>,
+) -> (Physics, SceneLook) {
     let mut look = SceneLook::default();
+    let mut stack = Stack::new(pictures);
     let physics = Physics::from_level(&mut level);
     for carvable in level.carvables {
         look.tubes.push(if carvable.mesh.is_some() {
@@ -246,12 +267,23 @@ fn build_level(mut level: Level) -> (Physics, SceneLook) {
         } else {
             tube(&carvable.shape, &level.cuts)
         });
-        let tint = coded_color(carvable.color, carvable.finish);
+        let surface = carvable.surface;
+        let tint = if surface.is_own() {
+            // Shards, dust and mirrors only know this one colour.
+            coded_color(stack.average(&surface), Finish::Plain)
+        } else {
+            coded_color(surface.color, surface.finish)
+        };
         look.tints.push(carvable.visible.then_some(tint));
         // Glass is glass all the way through, unless something else is asked for.
-        let glass_in_glass =
-            |inside: &Inside| (carvable.finish, inside.finish) == (Finish::Glass, Finish::Glass);
+        let glass_in_glass = |inside: &Surface| {
+            [surface, *inside].map(|s| (s.finish, s.is_own())) == [(Finish::Glass, false); 2]
+        };
         let inside = carvable.inside.filter(|inside| !glass_in_glass(inside));
+        look.surfaces.push([
+            stack.add(&surface),
+            inside.map_or(SurfaceUniform::NONE, |inside| stack.add(&inside)),
+        ]);
         look.insides.push(inside.map(|inside| {
             // Other things have no mirror on the inside.
             let finish = match inside.finish {
@@ -261,6 +293,7 @@ fn build_level(mut level: Level) -> (Physics, SceneLook) {
             coded_color(inside.color, finish)
         }));
     }
+    look.images = images.add(stack.image());
     for visual in level.visuals {
         let Some(shape) = visual.mirrored else {
             continue;
@@ -269,7 +302,7 @@ fn build_level(mut level: Level) -> (Physics, SceneLook) {
             centre: shape.centre.extend(0.0),
             half_size: (shape.size * 0.5).extend(0.0),
             rotation: Vec4::from(shape.rotation),
-            color: visual.surface.color.extend(0.0),
+            color: stack.average(&visual.surface).extend(0.0),
         });
     }
     (physics, look)
@@ -306,7 +339,50 @@ fn tube(shape: &BoxShape, cuts: &[Cut]) -> Vec3 {
     })
 }
 
+/// Whether the sky shows in something that is drawn as it was modelled.
+fn mirrors(surface: &Surface) -> bool {
+    surface.metallic > 0.0 || surface.roughness < 0.4
+}
+
 fn visual_mesh(visual: &Visual) -> Mesh {
+    let mesh = plain_mesh(visual);
+    if visual.uvs.is_empty() {
+        return mesh;
+    }
+    let uvs: Vec<[f32; 2]> = visual.uvs.iter().map(Vec2::to_array).collect();
+    mesh.with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents(visual))
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+}
+
+/// Which way the images go across a mesh at each corner, for normal maps. The last part is the side on
+/// which their upper edge is.
+fn tangents(visual: &Visual) -> Vec<[f32; 4]> {
+    let triangles = visual.positions.chunks_exact(3);
+    let mut found = Vec::with_capacity(visual.positions.len());
+    for ((p, uv), normals) in triangles
+        .zip(visual.uvs.chunks_exact(3))
+        .zip(visual.normals.chunks_exact(3))
+    {
+        let (a, b) = (p[1] - p[0], p[2] - p[0]);
+        let (s, t) = (uv[1] - uv[0], uv[2] - uv[0]);
+        let turned = s.perp_dot(t).signum();
+        let across = (a * t.y - b * s.y) * turned;
+        let up = -(b * s.x - a * t.x) * turned;
+        for &normal in normals {
+            let across = across.reject_from_normalized(normal);
+            let across = across.normalize_or(normal.any_orthonormal_vector());
+            let side = normal.cross(across).dot(up);
+            found.push(
+                across
+                    .extend(if side < 0.0 { -1.0 } else { 1.0 })
+                    .to_array(),
+            );
+        }
+    }
+    found
+}
+
+fn plain_mesh(visual: &Visual) -> Mesh {
     let normals: Vec<[f32; 3]> = visual.normals.iter().map(Vec3::to_array).collect();
     let positions: Vec<[f32; 3]> = visual.positions.iter().map(Vec3::to_array).collect();
     Mesh::new(
@@ -317,22 +393,26 @@ fn visual_mesh(visual: &Visual) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
-fn visual_material(visual: &Visual) -> StandardMaterial {
-    let surface = visual.surface;
-    let [r, g, b] = surface.color.to_array();
-    StandardMaterial {
-        base_color: Color::linear_rgb(r, g, b),
-        metallic: surface.metallic,
-        perceptual_roughness: surface.roughness,
-        double_sided: surface.double_sided,
-        cull_mode: (!surface.double_sided).then_some(Face::Back),
-        ..default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn images_go_across_and_up() {
+        // Images start at their upper left corner, so v goes down.
+        let mut visual = Visual {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            normals: vec![Vec3::Z; 3],
+            uvs: vec![Vec2::Y, Vec2::ONE, Vec2::ZERO],
+            surface: Surface::default(),
+            mirrored: None,
+        };
+        assert_eq!(tangents(&visual), [[1.0, 0.0, 0.0, 1.0]; 3]);
+        // Mirrored.
+        visual.uvs = vec![Vec2::ONE, Vec2::Y, Vec2::X];
+        assert_eq!(tangents(&visual), [[-1.0, 0.0, 0.0, -1.0]; 3]);
+    }
+
     use bevy::input::ButtonState;
 
     fn press(key_code: KeyCode, typed: &str) -> KeyboardInput {
