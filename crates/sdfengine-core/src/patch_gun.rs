@@ -387,7 +387,7 @@ impl World {
                 tower: Some(tower),
                 point: middle,
                 out: -cube.dir,
-                glass: true,
+                glass: false,
             });
             return;
         };
