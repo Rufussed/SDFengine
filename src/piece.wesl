@@ -3,11 +3,15 @@
 //
 // PLAIN is for undamaged pieces, where no ray has to march. It draws the near side of the box and
 // leaves the depth alone, which lets the graphics card skip whatever is hidden behind other pieces.
+//
+// OWN_LOOK is for pieces with a material that comes from a file.
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
 import sdfengine::noise::{hash, noise};
+import sdfengine::surface::{Surface, sample_surface, reflected, highlight};
+
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::prepass::io::VertexOutput;
@@ -43,6 +47,9 @@ struct Piece {
     // The grid that `skin` holds. Zero if there is none.
     skin_dims: vec3<f32>,
     skin_corner: vec3<f32>,
+    // The material from the file for the outside and for the inside, if that is what they look like.
+    outside: Surface,
+    within: Surface,
     mirrored: array<MirroredBox, 24>,
 }
 
@@ -437,6 +444,49 @@ fn stone(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, 
     return color * shade * worn;
 }
 
+// How much light a surface gets, without the sun: less on undersides and inside a building.
+@if(!PREPASS_PIPELINE)
+fn ambient_light(world_normal: vec3<f32>) -> vec3<f32> {
+    return vec3(0.75, 0.85, 1.0) * mix(0.22, 0.55, 0.5 + 0.5 * world_normal.y);
+}
+
+// How much of the sun gets to a surface, from 0 to 1.
+@if(!PREPASS_PIPELINE)
+fn sunlight(world_p: vec3<f32>, world_normal: vec3<f32>, pixel_at: vec2<f32>) -> f32 {
+    if dot(world_normal, piece.sun) <= 0.0 {
+        return 0.0;
+    }
+    let at = vec4(world_p, 1.0);
+    let depth = (view.view_from_world * at).z;
+    return fetch_directional_shadow(0u, at, world_normal, depth, pixel_at);
+}
+
+// A material from the file, lit by the sun and the sky. The last part is the opacity.
+@if(!PREPASS_PIPELINE && OWN_LOOK)
+fn own_look(surface: Surface, m: mat4x4<f32>, world_p: vec3<f32>, ray: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, rough: f32, blur: f32, pixel: f32, pixel_at: vec2<f32>) -> vec4<f32> {
+    let found = sample_surface(surface, pattern, normal, blur);
+    let color = found.color * rough;
+    let smooth_normal = (m * vec4(normal, 0.0)).xyz;
+    let world_normal = normalize((m * vec4(found.normal, 0.0)).xyz);
+    let sun = vec3(1.0, 0.95, 0.85) * 2.4 * sunlight(world_p, smooth_normal, pixel_at);
+    let facing = max(-dot(ray, world_normal), 0.02);
+
+    let matte = color * (1.0 - found.metallic) * (ambient_light(world_normal) * 1.6 + sun * max(dot(world_normal, piece.sun), 0.0));
+    let shine = reflected(color, found.metallic, found.roughness, facing);
+    // Rough surfaces mirror a blur of everything around them, which isn't worth a look at the sky.
+    let mirrored = reflect(ray, world_normal);
+    var around = ambient_light(mirrored) * 1.6;
+    let sharp = 1.0 - smoothstep(0.05, 0.4, found.roughness);
+    if sharp > 0.0 {
+        around = mix(around, surroundings(world_p + smooth_normal * 0.05, mirrored, pixel), sharp);
+    }
+    let gleam = sun * highlight(world_normal, -ray, piece.sun, found.roughness);
+    let light = matte + shine * (around + gleam) + found.glow;
+    // What is mirrored doesn't fade along with the rest.
+    let opacity = clamp(mix(found.opacity, 1.0, max(shine.r, max(shine.g, shine.b))), 0.0, 1.0);
+    return vec4(to_screen(light), opacity);
+}
+
 // Upright planks with dark gaps between them and iron bands across, or splinters where they broke. An alpha
 // of 0.15 stands for it.
 @if(!PREPASS_PIPELINE)
@@ -490,19 +540,34 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     if fresh && piece.inside.a >= 0.0 {
         look = piece.inside;
     }
-    if look.a < 0.5 {
+    var own = false;
+    @if(OWN_LOOK) {
+        // The inside is up to the outside, unless it has a material.
+        var surface_of = piece.outside;
+        if fresh && piece.inside.a >= 0.0 {
+            surface_of = piece.within;
+        }
+        own = surface_of.layers.w > 0.0;
+        if own {
+            let normal = select(hit.face_normal, carved_normal(p), hit.carved);
+            let blur = hit.t * pixel / sqrt(max(-dot(dir, normal), 0.05));
+            // Without an image, it is at least uneven where it broke.
+            let uneven = fresh && surface_of.layers.x < 0.0 && surface_of.color.a == 1.0;
+            let rough = select(1.0, 0.7 + 0.5 * noise(pattern / piece.cell * 0.9), uneven);
+            let made = own_look(surface_of, m, eye + ray * hit.t, ray, pattern, normal, rough, blur, pixel, in.position.xy);
+            color = made.rgb;
+            opacity = made.a;
+        }
+    }
+    if own {
+        // Drawn already.
+    } else if look.a < 0.5 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let world_normal = (m * vec4(normal, 0.0)).xyz;
-        let world_p = vec4(eye + ray * hit.t, 1.0);
+        let world_p = eye + ray * hit.t;
         let blur = hit.t * pixel / max(-dot(dir, normal), 0.05);
-        var direct = max(dot(world_normal, piece.sun), 0.0);
-        if direct > 0.0 {
-            let depth = (view.view_from_world * world_p).z;
-            direct *= fetch_directional_shadow(0u, world_p, world_normal, depth, in.position.xy);
-        }
-        // Undersides and the inside of the building get less of the sky.
-        let ambient = vec3(0.75, 0.85, 1.0) * mix(0.22, 0.55, 0.5 + 0.5 * world_normal.y);
-        let light = ambient + vec3(1.0, 0.95, 0.85) * direct * 1.5;
+        let direct = max(dot(world_normal, piece.sun), 0.0) * sunlight(world_p, world_normal, in.position.xy);
+        let light = ambient_light(world_normal) + vec3(1.0, 0.95, 0.85) * direct * 1.5;
         var surface = look.rgb;
         if look.a > 0.02 && look.a < 0.1 {
             surface = stone(look.rgb, pattern, normal, fresh, blur);

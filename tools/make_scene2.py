@@ -41,6 +41,6 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.mesh.primitive_plane_add(size=2000)
 add("ground-colvis", material("ground", (0.214, 0.274, 0.196), 1.0))
 cuboid("block-colvis", -16, 0, (16, 16, 26), material("black", (0.004, 0.004, 0.004), 0.5), 0.3)
-cuboid("tower-cuboid-sdf", 14, 0, (14, 14, 56), material("green", (0.02, 0.45, 0.06), 0.2), -0.2)
+cuboid("tower-cuboid-sdf", 14, 0, (14, 14, 56), material("green glass", (0.02, 0.45, 0.06), 0.2), -0.2)
 
 bpy.ops.export_scene.gltf(filepath=str(OUTPUT), export_format="GLB")

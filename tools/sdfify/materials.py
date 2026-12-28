@@ -1,7 +1,7 @@
 """Materials that look in Blender as the game draws them: concrete, glass, stone and wood, each with one
 for the outside and one for where it is cut or broken.
 
-The game doesn't take these from the file. It goes by the names, and has its own patterns in
+The game doesn't take these from the file, as it does other materials. It goes by the names, and has its own patterns in
 src/piece.wesl. The nodes here follow those, so change the two together. All that the game gets is
 the colour that a pattern starts from, which is the input "Color" of its node.
 
@@ -298,8 +298,12 @@ def is_plain(material, color):
 
 
 class glTF2ExportUserExtension:
-    """Blender's glTF exporter calls this for every material. It can't store patterns, so the file would
-    have white instead."""
+    """Blender's glTF exporter calls this for every material and object. It can't store patterns, so the
+    file would have white instead. And it leaves out materials that no face has, such as those of the
+    inside."""
+
+    # Where the material of the inside hangs on its object, so that it gets into the file.
+    INSIDE = "SDFENGINE_inside"
 
     def gather_material_hook(self, made, material, _export_settings):
         surface = made.pbr_metallic_roughness
@@ -307,3 +311,17 @@ class glTF2ExportUserExtension:
             surface.base_color_factor = [*base_color(material), 1.0]
             surface.metallic_factor = 0.0
             made.alpha_mode = None
+
+    def gather_node_hook(self, made, thing, export_settings):
+        name = thing.get("inside_material") if isinstance(thing, bpy.types.Object) else None
+        material = bpy.data.materials.get(name) if isinstance(name, str) else None
+        if not material:
+            return
+        # These belong to the exporter, and are only there while it runs.
+        from io_scene_gltf2.blender.exp.material.materials import gather_material
+        from io_scene_gltf2.io.com.gltf2_io_extensions import Extension
+        export_settings["current_paths"] = {}
+        inside = gather_material(material, export_settings)[1]
+        if inside:
+            made.extensions = made.extensions or {}
+            made.extensions[self.INSIDE] = Extension(self.INSIDE, {"material": inside}, required=False)

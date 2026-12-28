@@ -1064,7 +1064,8 @@ mod tests {
         let mut world = wall(0.6);
         hit(&mut world, 0.2, 7.0);
         let broken: Vec<&Body> = world.bodies.iter().filter(|b| b.version > 0).collect();
-        assert!((2..=4).contains(&broken.len()), "{} bits", broken.len());
+        // Up to four wedges. The stone follows them out, and may break some of them again.
+        assert!((2..=8).contains(&broken.len()), "{} bits", broken.len());
         assert!(broken.iter().all(|b| b.tower == broken[0].tower));
         let volume: f32 = broken.iter().map(|b| b.piece.mass).sum();
         assert!((volume - 16.0).abs() < 1.0, "{volume} m3 left");

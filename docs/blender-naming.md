@@ -153,7 +153,7 @@ Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp ed
 - **Edges and small features soften** by up to a cell. The outermost flat sides stay sharp if they are snapped to the cells.
 - **The cells follow the object**, counted from its origin and turned along with it. So corners that you snap to a grid of the same size in Blender are kept exactly.
 - **Set `cell_size`** to about 1/40 of the object's size. Half the size takes 8 times the memory, and the whole box around the object counts.
-- **One material on the outside.** If there are several, the one that covers most of it is used. Image textures aren't.
+- **One material on the outside.** If there are several, the one that covers most of it is used.
 - **It gives way to simple shapes** where they overlap, so sink a statue a little into its plinth to join the two.
 
 ## Rules for names
@@ -171,15 +171,45 @@ Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp ed
 - **Flat meshes** such as a ground plane are solid on the side they face, and count as 4 m thick behind it. Use a box for a thin platform that things can go under.
 - **There is no ground unless you add one.** Whatever falls off the edge is gone.
 
-## Colours
+## Materials
 
-The game uses the Base Color, Metallic and Roughness of the object's Blender material. Image textures aren't supported yet. A carvable object is glass, tinted with the Base Color: see-through where it is thin, a mirror where it is many metres thick, and the same inside. If the name of its material has `concrete` in it, it is concrete of that colour instead. With `stone` in it, it is cut stone, with a dark gap around each block. With `wood` in it, it is upright planks with iron bands, a third as heavy as stone.
+The game draws the materials that Blender puts in the GLB, on every object. It reads these inputs of the **Principled BSDF**, each as a number or as an image:
 
-A `mesh-sdf` has the plain Base Color instead, and is as strong as concrete. If the name of its material has `concrete`, `stone`, `wood` or `glass` in it, it looks like that, and glass breaks like glass too.
+| Input | Notes |
+| --- | --- |
+| Base Color | |
+| Metallic and Roughness | Smooth metal mirrors the sky and other buildings |
+| Normal | Through a Normal Map node, with its strength |
+| Emission | It glows, but doesn't light up other things |
+| Alpha | Makes the object see-through. On ordinary objects, it can also cut holes in leaves and fences |
+| Transmission | Counts as see-through too, and as glass |
+
+- **Nodes don't export.** Blender's exporter stores plain numbers and images. Patterns made of nodes, such as Noise Texture, have to be baked into images. [SDFify](../tools/sdfify/README.md)'s export does that by itself.
+- **Images** have to be PNG or JPEG, inside the GLB. More than 1024 x 1024 pixels is shrunk to that, so save the download the trouble.
+
+### Images on carvable objects
+
+Something that can be cut open has no texture mapping, so images are laid on from three sides, and go on through the inside. Up stays up on walls.
+
+- **Use images that repeat** without a seam, such as bricks, wood or rock. An image that was painted to fit one model, such as a face, won't line up.
+- **Their size** follows the UV map: the game measures how many metres the image covers there on average. To set it yourself, give the object the custom property `texture_size`, the metres that one image covers. A material can say it too, with `tile_size`, a width and a height in metres. Without a UV map, it is 2 m.
+
+Ordinary objects keep their own UV map.
+
+### Concrete, stone, wood and glass
+
+If the name of the material contains one of these words, that is what a carvable object is made of. It decides how heavy and strong it is, and how it breaks. Anything else is as strong as concrete.
+
+If such a material has no images, the game also draws its own version, starting from the Base Color. Concrete is cast in panels, and stone is cut into blocks with dark gaps between them. Wood is upright planks with iron bands. Glass has panes, is see-through where it is thin, and a mirror where it is many metres thick.
 
 ### The inside
 
-Where something is cut or broken, its inside shows. That can be another material, on any carvable object. Give the object the custom properties `inside_material`, the name of the material, and `inside_color`, its Base Color as three numbers. As on the outside, `concrete` or `stone` in the name makes it look like that, and so does `glass` if the outside is glass too. Anything else is the plain colour, a little uneven. If both are left out, the inside is up to the outside: rough grey in glass, and a paler or rougher version of the same colour in stone and concrete. SDFify fills these in when you pick a material.
+Where something is cut or broken, its inside shows. That can be another material, on any carvable object. SDFify's Inside Material does all of this:
+
+- `inside_material` is the custom property with the name of the material. If the GLB has a material of that name, that is what shows, images included. Blender only exports materials that some face uses, which SDFify takes care of.
+- `inside_color` is its Base Color as three numbers, in case the material isn't in the file.
+
+If both are left out, the inside is up to the outside: the same glass, a paler or rougher version of stone and concrete, and the same images.
 
 ## How a carvable shape is measured
 
@@ -205,7 +235,7 @@ Nothing is dropped silently. The game lists the object's name and the reason at 
 
 - **Compound objects:** parenting one object to another in Blender will mean "these are one body", for example an iron pyramid parented to `column-cylinder-sdf`. The names above won't need to change.
 - **More shapes:** `sphere-sdf` and `pyramid-sdf` are reserved.
-- **Material and weight** will come from the Blender material or custom properties, not from the name.
+- **Weight** will come from the Blender material or custom properties, not from the name.
 
 ## Adding a scene to the game
 

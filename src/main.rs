@@ -12,6 +12,7 @@ mod rifle;
 mod scenes;
 mod shots;
 mod sky;
+mod surfaces;
 mod trebuchet;
 mod water_view;
 mod weapons;

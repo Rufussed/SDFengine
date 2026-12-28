@@ -5,7 +5,7 @@ use crate::{
     bonds::{Bonds, SIDES},
     fluid::Fluid,
     hinges::Side,
-    level::{Finish, Inside},
+    level::Inside,
 };
 use glam::Vec3;
 use serde_json::Value;
@@ -13,6 +13,8 @@ use serde_json::Value;
 /// Strengths have to be in this range, in metres.
 const STRENGTHS: std::ops::RangeInclusive<f64> = 1.0..=1e6;
 const CRUMBLES: std::ops::RangeInclusive<f64> = 0.0..=1.0;
+/// Images can't be smaller or bigger than this, in metres.
+const TEXTURE_SIZES: std::ops::RangeInclusive<f64> = 0.01..=1000.0;
 const FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=5.0;
 /// Cells can't be smaller or bigger than this, in metres.
 const CELL_SIZES: std::ops::RangeInclusive<f64> = 0.01..=2.0;
@@ -20,7 +22,7 @@ const CELL_SIZES: std::ops::RangeInclusive<f64> = 0.01..=2.0;
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
 const DENSITIES: std::ops::RangeInclusive<f64> = 0.01..=20.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Properties {
     /// `cell_size`: how fine the object's grid is, in metres. For water, that of the simulation.
     pub cell_size: Option<f32>,
@@ -36,6 +38,8 @@ pub struct Properties {
     pub hinge: Option<Side>,
     /// `inside_material` and `inside_color`: what it looks like where it is cut or broken.
     pub inside: Option<Inside>,
+    /// `texture_size`: how many metres an image covers on it, if that isn't up to its texture mapping.
+    pub texture_size: Option<f32>,
     /// `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top` and `bond_bottom`: whether that
     /// side is fused to what it touches.
     pub bonds: Bonds,
@@ -71,6 +75,11 @@ impl Properties {
             let friction = friction.ok_or("needs a friction between 0 and 5")?;
             properties.friction = Some(friction as f32);
         }
+        if let Some(size) = all.get("texture_size") {
+            let size = size.as_f64().filter(|size| TEXTURE_SIZES.contains(size));
+            let size = size.ok_or("needs a texture_size between 0.01 and 1000 metres")?;
+            properties.texture_size = Some(size as f32);
+        }
         if let Some(hinge) = all.get("hinge") {
             let side = hinge.as_str().and_then(Side::named);
             properties.hinge = Some(side.ok_or("needs a hinge that is left or right")?);
@@ -93,12 +102,11 @@ fn read_inside(all: &Value) -> Result<Option<Inside>, String> {
     if name.or(color).is_none() {
         return Ok(None);
     }
-    let finish = match name {
-        Some(name) => Finish::named(
-            name.as_str()
-                .ok_or("needs an inside_material that is a name")?,
-        ),
-        None => Finish::Plain,
+    let material = match name {
+        Some(name) => name
+            .as_str()
+            .ok_or("needs an inside_material that is a name")?,
+        None => "",
     };
     let color = match color {
         Some(color) => {
@@ -118,7 +126,10 @@ fn read_inside(all: &Value) -> Result<Option<Inside>, String> {
         }
         None => Vec3::splat(0.4),
     };
-    Ok(Some(Inside { color, finish }))
+    Ok(Some(Inside {
+        material: material.into(),
+        color,
+    }))
 }
 
 /// A checkbox. Old versions of Blender only have numbers, so 1 and 0 will do as well.
@@ -183,13 +194,13 @@ mod tests {
         let red = r#"{"inside_material": "Red Concrete", "inside_color": [0.5, 0.25, 0]}"#;
         let expected = Inside {
             color: Vec3::new(0.5, 0.25, 0.0),
-            finish: Finish::Concrete,
+            material: "Red Concrete".into(),
         };
         assert_eq!(inside(red), Ok(Some(expected)));
         let plain = inside(r#"{"inside_color": [1, 0, 0, 1]}"#)
             .unwrap()
             .unwrap();
-        assert_eq!((plain.color, plain.finish), (Vec3::X, Finish::Plain));
+        assert_eq!((plain.color, plain.material), (Vec3::X, String::new()));
         assert!(inside(r#"{"inside_color": [1, 0]}"#).is_err());
         assert!(inside(r#"{"inside_color": [2, 0, 0]}"#).is_err());
         assert!(inside(r#"{"inside_material": 3}"#).is_err());

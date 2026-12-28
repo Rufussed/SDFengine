@@ -6,7 +6,7 @@ import bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import holes, materials, names, settings
+from . import bake, holes, names, settings
 
 # As in crates/sdfengine-core/src/level.rs.
 MAX_POINTS = 4_000_000
@@ -107,15 +107,6 @@ def thin_share(mesh, cell):
     return thin, typical
 
 
-def uses_image(thing):
-    for slot in thing.material_slots:
-        if slot.material and slot.material.node_tree and not materials.pattern_node(slot.material):
-            for node in slot.material.node_tree.nodes:
-                if node.type == "BSDF_PRINCIPLED" and node.inputs["Base Color"].is_linked:
-                    return True
-    return False
-
-
 def check(thing, context):
     """Lines to show, each with whether it is a problem."""
     if thing.type != "MESH":
@@ -170,7 +161,7 @@ def find(thing, mesh):
                          f"them anyway. Press Show in Copies ({len(hidden) + len(empties)})")
     if names.use(thing.name) == "hole":
         return  # Its materials don't show.
-    if uses_image(thing):
-        yield True, "Its Base Color comes from an image or nodes. The game only takes a plain colour"
+    if any(bake.baked_by(slot.material) for slot in thing.material_slots):
+        yield False, "Its material has nodes that a GLB can't store. The export bakes them into images"
     if len({slot.material for slot in thing.material_slots}) > 1:
         yield False, "Several materials: the game uses the one that covers the most"

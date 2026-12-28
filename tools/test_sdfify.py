@@ -23,15 +23,19 @@ from pack_addons import TOOLS, pack  # noqa: E402
 sys.path = [path for path in sys.path if Path(path or ".").resolve() != TOOLS]
 
 
-def nodes_in(path):
+def contents(path):
     data = Path(path).read_bytes()
     length = struct.unpack_from("<I", data, 12)[0]
-    document = json.loads(data[20:20 + length])
-    for node in document["nodes"]:
+    return json.loads(data[20:20 + length])
+
+
+def nodes_in(path):
+    file = contents(path)
+    for node in file["nodes"]:
         if "mesh" in node:
-            first = document["meshes"][node["mesh"]]["primitives"][0]
-            node["corners"] = document["accessors"][first["attributes"]["POSITION"]]["count"]
-    return {node["name"]: node for node in document["nodes"]}
+            first = file["meshes"][node["mesh"]]["primitives"][0]
+            node["corners"] = file["accessors"][first["attributes"]["POSITION"]]["count"]
+    return {node["name"]: node for node in file["nodes"]}
 
 
 def select(*things):
@@ -226,6 +230,9 @@ for file in ("a.glb", "b.glb"):
     assert not any("sdfify" in key.lower() for key in out["extras"])
     # That of the subdivided monkey, not of the preview.
     assert 1900 < out["corners"] < 9000, out["corners"]
+# The whole material of the inside is in the file, although no face has it.
+for file in ("a.glb", "b.glb"):
+    assert "red flesh" in [m["name"] for m in contents(FOLDER / file)["materials"]]
 assert one.show_viewport
 copy = FOLDER / "a.glb"
 
@@ -581,11 +588,8 @@ assert "baseColorTexture" not in made["concrete"][0]["pbrMetallicRoughness"]
 other = next(node for node in document["nodes"] if node["name"] == "floor-colvis")
 other = document["materials"][document["meshes"][other["mesh"]]["primitives"][0]["material"]]
 assert "baseColorTexture" in other["pbrMetallicRoughness"] and "tile_size" not in other.get("extras", {})
-# The inside gets into the file with the hook for it.
-if "crystal" in made:
-    assert "baseColorTexture" in made["crystal"][0]["pbrMetallicRoughness"]
-else:
-    print("NO INSIDE IN THE FILE YET")
+inside = document["materials"][node["extensions"]["SDFENGINE_inside"]["material"]]
+assert inside["name"] == "crystal" and "baseColorTexture" in inside["pbrMetallicRoughness"]
 
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:

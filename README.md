@@ -28,7 +28,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **singularityLauncher** launches a black ball with white swirls that flies 1000 m and cuts through everything on the way.
 - **autoRifle** fires one round, which stops 2 m into what it hits and leaves a small hole.
 - **icecreamLobber** lobs a white scoop, 2 m across, that flies in an arc and sticks to what it hits. Aimed up at 45 degrees it gets 50 m higher than you are. Scoops stick to each other too, so they pile up.
-- **trebuchet** throws a 2 m ball of solid stone along the same arc. It hands its momentum to what it hits, and bounces back a little. In glass and concrete it leaves the pattern of a bullet in thick glass: two planes that cross on the line of the shot, 10 m wide, and a ring of 4 m radius, all 5 m deep. Anything thinner is knocked out within the ring, and anything thicker only cracks at first: the next hit on the same spot leaves a crater. Made for the castle of the seventh scene.
+- **trebuchet** throws a 2 m ball along the same arc, three times as heavy as stone of that size. It hands its momentum to what it hits, and bounces back a little. In glass and concrete it leaves the pattern of a bullet in thick glass: two planes that cross on the line of the shot, 10 m wide, and a ring of 4 m radius, all 5 m deep. Anything thinner is knocked out within the ring, and anything thicker only cracks at first: the next hit on the same spot leaves a crater. Made for the castle of the seventh scene.
 
 **Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens the seventh at once. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -87,6 +87,7 @@ The game, at the top of the repository:
 | `src/trebuchet.rs` | The trebuchet: firing and drawing its stones. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
+| `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
 | `src/effects.rs`, `src/particle.wesl` | Draws the glass shards and dust as one mesh. |
@@ -124,6 +125,8 @@ After each change, the forces between the blocks nearby are worked out from scra
 The eighth scene has odd shapes made in Blender: a monkey's head, a ring, a chess pawn, a boulder and a drop of glass. Any closed mesh can be carved if its name has `mesh-sdf` in it. When the scene loads, its box is filled with distances to its surface, and from then on nothing knows that it was a mesh. Lines through the grid along all three axes tell inside from outside, and they vote, which mends small gaps. Each piece remembers its first grid as its skin. That is how the shader tells the original outside from what a cut laid open, which can have a material of its own. `tools/make_scene8.py` makes this scene with Blender's Python module. To do the same with your own models, use [SDFify](tools/sdfify/README.md), an addon for Blender.
 
 The ninth scene is a castle that SDFify generates: some 850 loose blocks with cut edges, laid without mortar, in two rows with battlements and a walkway. The round corner towers have wedge-shaped blocks, a room with a stone floor and doorways to the walkways. The gate has a pointed stone arch and two wooden doors. Shoot at one side of a door with the autoRifle and it swings open into the yard; a stone from the trebuchet smashes it. Blocks of the same shape share one grid until something breaks them, so all of it takes about as much memory as a single tower of the first scene. `tools/make_scene9.py` makes it.
+
+The tenth scene shows materials that come straight from Blender, on things to break: brick with rubble inside, wood, painted metal with gold inside, a mirror ball, a ball of rock that is molten inside, and jelly to look through. The photographs are from [Poly Haven](https://polyhaven.com) (CC0). `tools/make_scene10.py` makes it.
 
 There are two kinds of water, and each scene has one of them. The fourth has `water-simple`, which follows a few rules and is cheap enough for skyscrapers. The others have `water-complex`, which is a simulation.
 

@@ -220,7 +220,7 @@ mod tests {
     use super::*;
     use crate::{
         physics::Body,
-        structure::tests::skyscraper,
+        structure::{Part, tests::skyscraper},
         trebuchet::{RADIUS, Stone},
     };
 
@@ -302,7 +302,9 @@ mod tests {
         for x in [-20.0, 0.0, 20.0] {
             let at = Vec3::new(x, 93.0, 50.0);
             throw(&mut world, at + Vec3::Z * 25.0, at);
-            let glass = |b: &&Body| b.anchored && b.version > 0;
+            // The stone goes on, and breaks a floor as well.
+            let is_sheet = |b: &Body| b.part == Some(Part::Cladding);
+            let glass = |b: &&Body| b.anchored && b.version > 0 && is_sheet(b);
             versions.push(world.bodies.iter().find(glass).unwrap().version);
             for _ in 0..30 {
                 world.step(DT);

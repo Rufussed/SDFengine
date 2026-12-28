@@ -17,8 +17,9 @@ use glam::{Quat, Vec3};
 use std::sync::OnceLock;
 
 pub const RADIUS: f32 = 1.0;
-/// As heavy as concrete and the blocks of a wall, for its size.
-const DENSITY: f32 = 1.0;
+/// Three times that of concrete and the blocks of a wall. It decides how hard stones hit, but not how
+/// they fly.
+const DENSITY: f32 = 3.0;
 /// Flying stones are checked this often along their way, in metres.
 const STRIDE: f32 = 0.15;
 /// Distance between the nodes of a stone's grid, and the empty space around it in that.

@@ -12,7 +12,7 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 
 1. Select one or more objects and press **SDFify**. That adds the SDFify modifier, guesses a cell size, and ends the name in `-mesh-sdf`. Plain boxes and upright cylinders whose material has `concrete`, `stone` or `glass` in its name become `-cuboid-sdf` and `-cylinder-sdf`, which look best for those.
 2. You now see the object as the game will. Change **Cell Size** until it has the detail you want.
-3. Read the box at the top of the tab. It tells how many cells there are and warns about gaps, thin parts and image textures. **Check** looks again after you changed something.
+3. Read the box at the top of the tab. It tells how many cells there are and warns about gaps and thin parts, and says if the material will be baked. **Check** looks again after you changed something.
 4. **Export for SDFengine** saves the scene as a GLB with the right options. Blender's own glTF export works too. Both leave out the preview and save the original shape, which the game converts itself.
 
 ## Skyscrapers
@@ -47,10 +47,12 @@ There is no button for these yet. Add the custom property `hinge` to an object, 
 
 ## Materials
 
+The game draws most materials as the Principled BSDF says: colour, roughness, metalness, transparency, glow, and images for all of these and for normals. [Naming objects in Blender](../../docs/blender-naming.md#materials) says what it takes and how big images turn out. Concrete, glass, stone and wood without an image are different, because the game has patterns of its own for them.
+
 `materials.py` makes concrete, glass, stone and wood that look nearly the same in Blender as in the game: joints and stains in concrete, framed panes you can see through, worn edges on stone, and planks with iron bands. Each has a second material for the inside, such as `concrete inside`. A tower and a castle come with them.
 
 - **To see them**, switch the 3D view to Material Preview, the third of the four round buttons at the top right. Solid view has no patterns, but its glass is see-through.
-- **To change a colour**, open the material's Base Color and set the Color in it. That is all the game takes from a material besides its name. It draws the patterns itself, so changes to other nodes only show in Blender.
+- **To change a colour**, open the material's Base Color and set the Color in it. That is all the game takes from one of these besides its name. It draws the patterns itself, so changes to other nodes only show in Blender.
 - **Inside Material doesn't show in Blender**, because nothing is broken there yet.
 
 ## Your own materials
@@ -59,7 +61,7 @@ The export takes any material, also with noise, mixed shaders and other nodes th
 
 - **Carvable objects** have no texture mapping in the game, so their materials become tiles that repeat without seams, also the Inside Material. **Tile Size** in the export's options is how many metres one tile covers. It moves a little to fit bricks and other regular patterns. To give one material its own size, add a custom property `tile_size` to it, in metres.
 - **What a tile can't show** is anything that happens once on the object, like moss only at its foot.
-- **Other objects** get images on their own UV map.
+- **Other objects** get images on their own UV map, one set for the whole object. On something as big as the ground that looks blurred, so give it a tile from [GLB Baker](../glb_baker/README.md) instead.
 - **For Godot and other programs**, use the addon [GLB Baker](../glb_baker/README.md), which bakes every object to its own UV map.
 
 ## Settings
@@ -71,7 +73,7 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 | Cell Size | Size of the grid's cells. Half the size takes 8 times the memory. |
 | Preview | Switch it off to see the original. |
 | Show Cells | Shows the box that the grid fills, and its cells, unless there are more than 150 along a side. |
-| Inside Material | What shows where the object is cut or broken. |
+| Inside Material | What shows where the object is cut or broken. It can have images too. SDFify puts it in the GLB, although no face uses it. |
 | Strength, Crumble | How much it carries, and into how many pieces it breaks. Unticked, that is up to the outside material. |
 | Loose Block | Not joined to what it touches, like a stone in a dry wall. Friction says how much it takes to slide it. |
 | Bonds | The sides that are joined to what they touch. Laid out as an unfolded cube, in the object's own directions: Front is what Blender's front view shows if the object isn't turned. |

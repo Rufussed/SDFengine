@@ -11,8 +11,9 @@ use crate::{
     properties::Properties,
     solid::Solid,
     substance::Substance,
+    surface::{self, Surface},
 };
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use std::{f32::consts::FRAC_PI_4, sync::Arc};
 
 /// Longest side of a carvable shape, in metres. Longer ones would take too much memory.
@@ -42,6 +43,10 @@ pub struct Level {
     pub fluid: Option<Fluid>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
+    /// The images that surfaces refer to, as PNG or JPEG files. Those that weren't in the file are empty.
+    pub images: Vec<Vec<u8>>,
+    /// Every material in the file, by its name.
+    materials: Vec<(String, Surface)>,
     /// Objects that couldn't be used as their names ask, and why.
     pub problems: Vec<String>,
     /// Where the player starts, and the direction they look in, if the level has a camera.
@@ -59,6 +64,8 @@ impl Default for Level {
             fluid: None,
             solids: Vec::new(),
             visuals: Vec::new(),
+            images: Vec::new(),
+            materials: Vec::new(),
             problems: Vec::new(),
             start: None,
         }
@@ -91,12 +98,13 @@ impl Finish {
     }
 }
 
-/// What shows where something is cut or broken.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What an object says about where it is cut or broken.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Inside {
-    /// Linear red, green and blue.
+    /// The name of a material. If the file has one of that name, that is what shows.
+    pub material: String,
+    /// If it hasn't, this is its colour, in linear red, green and blue.
     pub color: Vec3,
-    pub finish: Finish,
 }
 
 /// A carvable box, cylinder or mesh.
@@ -108,10 +116,12 @@ pub struct Carvable {
     pub visible: bool,
     /// Linear red, green and blue.
     pub color: Vec3,
-    /// What it looks like on the outside. Boxes and cylinders are never plain.
+    /// What it looks like on the outside, and what it is made of.
     pub finish: Finish,
-    /// What it looks like on the inside, if that isn't up to its substance.
-    pub inside: Option<Inside>,
+    /// The whole material on the outside.
+    pub surface: Surface,
+    /// The one on the inside, if that isn't up to its substance.
+    pub inside: Option<Surface>,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
     /// What it can carry and how it breaks, if that isn't up to its substance. See `Properties`.
@@ -166,27 +176,19 @@ pub struct BoxShape {
 pub struct Visual {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
+    /// Where each corner lies on the images of the surface. Empty if the mesh doesn't say.
+    pub uvs: Vec<Vec2>,
     pub surface: Surface,
     /// Set if the mesh is a plain box that belongs in the reflections on the glass.
     pub mirrored: Option<BoxShape>,
-}
-
-/// The parts of a Blender material that are used.
-#[derive(Clone, Copy)]
-pub struct Surface {
-    /// Linear red, green and blue.
-    pub color: Vec3,
-    pub metallic: f32,
-    pub roughness: f32,
-    pub double_sided: bool,
-    /// What the material's name mentions.
-    pub finish: Finish,
 }
 
 /// The triangles of one mesh that share a material. Every three corners make a triangle.
 struct Part {
     positions: Vec<Vec3>,
     normals: Vec<Vec3>,
+    /// Where each corner lies on the images of the material. Empty if the mesh doesn't say.
+    uvs: Vec<Vec2>,
     surface: Surface,
 }
 
@@ -200,7 +202,15 @@ impl Level {
             .default_scene()
             .or_else(|| document.scenes().next())
             .ok_or("the file has no scene")?;
-        let mut level = Self::default();
+        let named = |material: gltf::Material| {
+            let name = material.name().unwrap_or_default().to_owned();
+            (name, Surface::read(&material))
+        };
+        let mut level = Self {
+            images: surface::read_images(&document, &blob),
+            materials: document.materials().map(named).collect(),
+            ..Default::default()
+        };
         let mut copies = Copies::default();
         for node in scene.nodes() {
             level.add_node(&node, Mat4::IDENTITY, &blob, &mut copies);
@@ -213,17 +223,6 @@ impl Level {
         let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         if let Some(mesh) = node.mesh() {
             let name = node.name().unwrap_or("an object without a name");
-            if mesh.primitives().any(|p| {
-                p.material()
-                    .pbr_metallic_roughness()
-                    .base_color_texture()
-                    .is_some()
-            }) {
-                self.report(
-                    name,
-                    "uses an image texture, but only plain colours work so far",
-                );
-            }
             let properties = Properties::read(node.extras()).unwrap_or_else(|problem| {
                 self.report(name, &problem);
                 Properties::default()
@@ -286,6 +285,21 @@ impl Level {
         }
     }
 
+    /// Finds the material that an object asks for on its inside, or makes a plain one.
+    fn inside(&self, inside: &Inside) -> Surface {
+        let mut known = self.materials.iter();
+        let found = known.find(|(name, _)| !name.is_empty() && *name == inside.material);
+        found.map_or(
+            Surface {
+                color: inside.color,
+                finish: Finish::named(&inside.material),
+                roughness: 1.0,
+                ..Default::default()
+            },
+            |(_, surface)| *surface,
+        )
+    }
+
     /// The cell size of a carvable object, whose box has this volume in cubic metres.
     fn choose_cell(&mut self, name: &str, volume: f32, properties: &Properties) -> f32 {
         let cell = properties.cell_size.unwrap_or(CELL);
@@ -310,9 +324,23 @@ impl Level {
     ) {
         // Something carvable has one material on the outside, so take the one that covers most of it.
         let widest = parts.iter().max_by(|a, b| a.area().total_cmp(&b.area()));
-        let Some(surface) = widest.map(|part| part.surface) else {
+        let Some(widest) = widest else {
             return self.report(name, "has no faces");
         };
+        let metres = properties
+            .texture_size
+            .or_else(|| surface::mapped_size(&widest.positions, &widest.uvs, matrix));
+        let mut surface = widest.surface;
+        let mut inside = properties.inside.as_ref().map(|inside| self.inside(inside));
+        for surface in [Some(&mut surface), inside.as_mut()].into_iter().flatten() {
+            if let Some(metres) = metres {
+                surface.fit(metres);
+            }
+            // What the object says counts for more than what its material does.
+            if properties.texture_size.is_some() {
+                surface.tile = None;
+            }
+        }
         let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
         let role = role(name);
         let round = matches!(
@@ -361,11 +389,9 @@ impl Level {
                         mesh: None,
                         visible,
                         color: surface.color,
-                        finish: match surface.finish {
-                            Finish::Plain => Finish::Glass,
-                            named => named,
-                        },
-                        inside: properties.inside,
+                        finish: surface.finish,
+                        surface,
+                        inside,
                     });
                 }
                 Err(problem) => {
@@ -421,7 +447,8 @@ impl Level {
                             visible,
                             color: surface.color,
                             finish: surface.finish,
-                            inside: properties.inside,
+                            surface,
+                            inside,
                         });
                     }
                     Err(problem) => {
@@ -481,19 +508,18 @@ fn read_parts(mesh: &gltf::Mesh, blob: &[u8]) -> Vec<Part> {
                 .read_normals()
                 .and_then(|normals| pick(&normals.map(Vec3::from).collect::<Vec<_>>()))
                 .unwrap_or_else(|| flat_normals(&positions));
-            let material = primitive.material();
-            let look = material.pbr_metallic_roughness();
-            let [r, g, b, _] = look.base_color_factor();
+            // Which of several sets of coordinates an image uses hardly ever matters.
+            let uvs = reader.read_tex_coords(0).and_then(|uvs| {
+                let uvs: Vec<Vec2> = uvs.into_f32().map(Vec2::from).collect();
+                order.iter().map(|&i| uvs.get(i).copied()).collect()
+            });
+            let mut uvs: Vec<Vec2> = uvs.unwrap_or_default();
+            uvs.truncate(positions.len());
             (!positions.is_empty()).then(|| Part {
                 normals: normals[..positions.len()].to_vec(),
                 positions,
-                surface: Surface {
-                    color: Vec3::new(r, g, b),
-                    metallic: look.metallic_factor(),
-                    roughness: look.roughness_factor(),
-                    double_sided: material.double_sided(),
-                    finish: Finish::named(material.name().unwrap_or_default()),
-                },
+                uvs,
+                surface: Surface::read(&primitive.material()),
             })
         })
         .collect()
@@ -577,15 +603,20 @@ fn place(part: Part, matrix: Mat4, mirrored: Option<BoxShape>) -> Visual {
         .iter()
         .map(|&n| (turn * n).normalize_or(Vec3::Y))
         .collect();
+    let mut uvs = part.uvs;
     if matrix.determinant() < 0.0 {
-        // The corners swap places in `triangles`, and their normals have to follow.
+        // The corners swap places in `triangles`, and what belongs to them has to follow.
         for corners in normals.chunks_exact_mut(3) {
+            corners.swap(1, 2);
+        }
+        for corners in uvs.chunks_exact_mut(3) {
             corners.swap(1, 2);
         }
     }
     Visual {
         positions: triangles(&part.positions, matrix).concat(),
         normals,
+        uvs,
         surface: part.surface,
         mirrored,
     }
@@ -670,13 +701,8 @@ mod tests {
         Part {
             normals: flat_normals(&positions),
             positions,
-            surface: Surface {
-                color: Vec3::ONE,
-                metallic: 0.0,
-                roughness: 0.5,
-                double_sided: false,
-                finish: Finish::Plain,
-            },
+            uvs: Vec::new(),
+            surface: Surface::default(),
         }
     }
 
@@ -823,8 +849,8 @@ mod tests {
             Vec3::new(5.0, 2.0, -3.0),
         );
         let inside = Inside {
+            material: "red stone".into(),
             color: Vec3::X,
-            finish: Finish::Stone,
         };
         let properties = Properties {
             inside: Some(inside),
@@ -842,7 +868,9 @@ mod tests {
         );
         assert_eq!(level.problems, Vec::<String>::new());
         let made = &level.carvables[0];
-        assert_eq!((made.inside, made.finish), (Some(inside), Finish::Plain));
+        let inside = made.inside.unwrap();
+        assert_eq!((inside.color, inside.finish), (Vec3::X, Finish::Stone));
+        assert_eq!(made.finish, Finish::Plain);
         let centre = made.shape.centre;
         assert!(
             centre.distance(Vec3::new(5.0, 2.0, -3.0)) < 1e-3,

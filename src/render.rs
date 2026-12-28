@@ -14,6 +14,8 @@ use bevy::{
 };
 use sdfengine_core::piece::{Piece, Skin};
 
+use crate::surfaces::SurfaceUniform;
+
 const SHADER: &str = "embedded://sdfengine/piece.wesl";
 
 pub struct PieceRenderPlugin;
@@ -21,6 +23,7 @@ pub struct PieceRenderPlugin;
 impl Plugin for PieceRenderPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "noise.wesl");
+        load_shader_library!(app, "surface.wesl");
         embedded_asset!(app, "piece.wesl");
         app.add_plugins(MaterialPlugin::<PieceMaterial>::default());
     }
@@ -61,6 +64,9 @@ pub struct PieceUniform {
     /// [`sdfengine_core::piece::Skin`].
     skin_dims: Vec3,
     skin_corner: Vec3,
+    /// See [`Look::outside`] and [`Look::within`].
+    outside: SurfaceUniform,
+    within: SurfaceUniform,
     mirrored: [MirroredBox; MAX_MIRRORED],
 }
 
@@ -68,12 +74,15 @@ pub struct PieceUniform {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PieceKey {
     plain: bool,
+    /// Whether any of its materials come from a file. Everything else is drawn faster without those.
+    own: bool,
 }
 
 impl From<&PieceMaterial> for PieceKey {
     fn from(material: &PieceMaterial) -> Self {
         Self {
             plain: material.plain,
+            own: material.surfaces().iter().any(SurfaceUniform::is_own),
         }
     }
 }
@@ -92,13 +101,17 @@ pub struct PieceMaterial {
     /// The grid it had at first, or any other if it has no skin.
     #[texture(5, dimension = "3d")]
     skin: Handle<Image>,
+    /// See [`Look::images`].
+    #[texture(6, dimension = "2d_array")]
+    #[sampler(7)]
+    images: Handle<Image>,
     /// Whether it can be drawn as an ordinary box, which is a lot faster. True if it is undamaged,
     /// and any openings it was built with are filled by other pieces.
     plain: bool,
 }
 
 /// What decides how a piece is drawn, besides its shape.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Look {
     /// As for [`PieceUniform`].
     pub color: Color,
@@ -107,15 +120,24 @@ pub struct Look {
     /// For round towers, and zero for others: the outer radius, the radius of the space inside, and
     /// the height at which that space starts. For stone blocks, it is the size they were cut to.
     pub tube: Vec3,
+    /// The material from the scene's file on the outside, and where it is cut or broken. They count
+    /// for more than the colours, unless they are [`SurfaceUniform::NONE`].
+    pub outside: SurfaceUniform,
+    pub within: SurfaceUniform,
+    /// The images of all materials in the scene.
+    pub images: Handle<Image>,
 }
 
 impl Look {
     /// The same colour all over, of something that isn't round.
-    pub fn of(color: Color) -> Self {
+    pub fn of(color: Color, images: Handle<Image>) -> Self {
         Self {
             color,
             inside: None,
             tube: Vec3::ZERO,
+            outside: SurfaceUniform::NONE,
+            within: SurfaceUniform::NONE,
+            images,
         }
     }
 }
@@ -146,13 +168,21 @@ impl PieceMaterial {
                 inside: inside.unwrap_or(Vec4::NEG_ONE),
                 skin_dims: first.map_or(Vec3::ZERO, |skin| skin.dims.as_vec3()),
                 skin_corner: first.map_or(Vec3::ZERO, |skin| skin.corner),
+                outside: look.outside,
+                within: look.within,
                 mirrored: [default(); MAX_MIRRORED],
             },
             skin: skin.unwrap_or_else(|| grid.clone()),
             grid,
             sky,
+            images: look.images,
             plain,
         }
+    }
+
+    /// Its materials outside and inside, if they come from a file.
+    fn surfaces(&self) -> [SurfaceUniform; 2] {
+        [self.uniform.outside, self.uniform.within]
     }
 
     /// Sets what this piece's glass reflects, besides sky and ground.
@@ -175,7 +205,8 @@ impl Material for PieceMaterial {
     /// The shader discards pixels that look straight through a hole. Glass lets some light through as
     /// well, so it is drawn after everything else, from back to front.
     fn alpha_mode(&self) -> AlphaMode {
-        if self.uniform.color.w >= 0.5 {
+        let own = self.surfaces().iter().any(SurfaceUniform::is_see_through);
+        if own || self.uniform.color.w >= 0.5 {
             AlphaMode::Premultiplied
         } else {
             AlphaMode::Mask(0.5)
@@ -193,6 +224,11 @@ impl Material for PieceMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.own
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("OWN_LOOK".into());
+        }
         if key.bind_group_data.plain {
             if let Some(fragment) = &mut descriptor.fragment {
                 fragment.shader_defs.push("PLAIN".into());

@@ -301,7 +301,8 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
         return bpy.ops.export_scene.gltf(
             filepath=self.filepath, export_format="GLB", export_extras=True, export_cameras=True,
             export_apply=self.needs_applying(), export_yup=True, export_animations=False,
-            export_image_format="AUTO", export_texcoords=True, use_selection=self.selected)
+            export_materials="EXPORT", export_image_format="AUTO", export_texcoords=True,
+            use_selection=self.selected)
 
 
 class SDFIFY_PT_main(bpy.types.Panel):
