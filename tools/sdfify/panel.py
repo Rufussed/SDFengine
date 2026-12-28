@@ -259,7 +259,7 @@ class SDFIFY_PT_main(bpy.types.Panel):
             # Labels don't wrap, so long lines go on in the next.
             rest, icon = line, "ERROR" if is_problem else "INFO"
             while rest:
-                cut = len(rest) if len(rest) <= 36 else rest.rfind(" ", 0, 37)
+                cut = len(rest) if len(rest) <= 32 else rest.rfind(" ", 0, 33)
                 cut = cut if cut > 0 else len(rest)
                 box.label(text=rest[:cut], icon=icon)
                 rest, icon = rest[cut:].strip(), "BLANK1"

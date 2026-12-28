@@ -17,7 +17,7 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 
 ## Settings
 
-They are in the sidebar and in the modifier. SDFify copies them to the object's custom properties, which is where the game reads them. Change them here, because anything typed into the custom properties directly is replaced.
+They are in the sidebar and in the modifier. The modifier shows some of them greyed out, because they don't change the preview; they still count, and the sidebar shows them normally. SDFify copies them to the object's custom properties, which is where the game reads them. Change them here, because anything typed into the custom properties directly is replaced.
 
 | Setting | What it does |
 | --- | --- |
