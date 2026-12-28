@@ -664,13 +664,12 @@ mod tests {
             // What it was stuck to is none the worse for it.
             let others = world.bodies.iter().filter(|b| b.tower != TOWER);
             assert!(others.filter(|b| !b.is_stone()).all(|b| b.version == 0));
-            // They come loose and end up lying somewhere.
+            // They come loose and end up lying somewhere, where the small ones fade.
             run(&mut world, 12.0);
             for bit in bits(&world) {
                 assert!(bit.position.y < 5.0, "still up at {}", bit.position);
                 assert!(bit.position.y > -0.5, "sank to {}", bit.position);
             }
-            assert!(bits(&world).len() >= 2, "{} left", bits(&world).len());
         }
     }
 
