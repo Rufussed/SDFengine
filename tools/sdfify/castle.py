@@ -28,6 +28,7 @@ DOOR_GAP = 0.1
 DOORWAY_WIDTH = 2.0
 DOORWAY_HEIGHT = 3.0
 DOORWAY_FRAME = 0.4
+DOORSTEP = 0.1
 # The floors of the tower rooms, and how far they reach into the blocks that carry them.
 FLOOR_THICKNESS = 1.0
 FLOOR_LEDGE = 0.6
@@ -181,7 +182,9 @@ def gate_parts(plan):
     # Up along the outside and back down along the inside.
     frame = (*outer[1:], outer[0], inner[0], *reversed(inner[1:]))
     yield Part("gate-frame", frame, -deep, deep, (0, y, 0), upright=True, bevel=plan["bevel"], look="frame")
-    yield Part("gate-opening", inner, -deep - 1, deep + 1, (0, y, 0), upright=True, look="hole")
+    # From a little below the ground, or a sliver of the blocks would be left there.
+    opening = tuple((x, y_ if y_ > 0 else -0.5) for x, y_ in inner)
+    yield Part("gate-opening", opening, -deep - 1, deep + 1, (0, y, 0), upright=True, look="hole")
 
     # Two doors, in the inner end of the opening, so that they have room to swing into the yard.
     arch = pointed_arch(half - DOOR_GAP, spring)
@@ -291,8 +294,10 @@ def doorway_parts(name, plan, place, turn, deep):
     depth = plan["block_depth"] / 2
     yield Part(f"{name}-frame", frame, -depth, depth, place, turn, upright=True, look="frame", bevel=plan["bevel"])
     x, y, z = place
-    yield Part(f"{name}-opening", rectangle(side - half, -deep, half - side, deep), -(top - side) / 2, (top - side) / 2,
-               (x, y, z + (top - side) / 2), turn, look="hole")
+    # From a little below the floor, or a sliver of the blocks would be left on it.
+    high = top - side + DOORSTEP
+    yield Part(f"{name}-opening", rectangle(side - half, -deep, half - side, deep), -high / 2, high / 2,
+               (x, y, z - DOORSTEP + high / 2), turn, look="hole")
 
 
 # ---------------------------------------------------------------------------------------------

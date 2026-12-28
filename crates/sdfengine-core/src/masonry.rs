@@ -1121,6 +1121,8 @@ mod tests {
         let bytes = include_bytes!("../../../assets/scenes/scene9.glb");
         let mut level = crate::level::Level::from_glb(bytes).unwrap();
         assert!(level.problems.is_empty(), "{:?}", level.problems);
+        // They would be white if the file had lost them.
+        assert!(level.carvables.iter().all(|c| c.color.max_element() < 0.6));
         let mut world = World::from_level(&mut level);
         // Copies of a block share its grid, whichever way they are turned.
         let grids = world.bodies.iter().map(|b| Arc::as_ptr(&b.piece.grid));

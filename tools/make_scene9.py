@@ -8,16 +8,16 @@ import sys
 from pathlib import Path
 
 import bpy
+import addon_utils  # Comes with bpy, so it has to be after it.
 from mathutils import Vector
 
 TOOLS = Path(__file__).resolve().parent
 OUTPUT = TOOLS.parent / "assets/scenes/scene9.glb"
 
 sys.path.insert(0, str(TOOLS))
-import sdfify  # noqa: E402
-
 bpy.ops.wm.read_factory_settings(use_empty=True)
-sdfify.register()
+# As an addon, because the exporter asks only those for the colours of its materials.
+addon_utils.enable("sdfify", default_set=True)
 bpy.ops.mesh.sdfify_castle()
 
 # Closer than the generator puts it, to see into the gate.
