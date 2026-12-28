@@ -16,7 +16,10 @@ use bevy::{
     },
     shader::ShaderRef,
 };
-use sdfengine_core::particles::{Particles, Vertices};
+use sdfengine_core::{
+    particles::{Particles, Vertices},
+    scoops,
+};
 
 const SHADER: &str = "embedded://sdfengine/particle.wesl";
 
@@ -111,7 +114,8 @@ fn update_cloud(
         };
         // Nothing flies off an invisible tower.
         let Some(glass) = glass else { continue };
-        let concrete = glass.alpha() < 0.1;
+        // Scoops are stone as well, only white.
+        let concrete = glass.alpha() < 0.1 || effect.tower() == Some(scoops::TOWER);
         particles.burst(&effect, (!concrete).then(|| glass.to_linear().to_vec3()));
     }
     // Capped so that particles don't jump after a slow frame.

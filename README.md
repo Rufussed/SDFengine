@@ -101,7 +101,7 @@ Every tower has its own grid, with a node every 0.5 m. An object from Blender ca
 
 Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
 
-A scoop of ice cream weighs 200 kg. While it flies, about 250 points spread through it are tested against everything near, and once 30% of them are inside something it stops there and becomes a carvable sphere, welded to what it hit. It then moves along with that, and drops when its hold is shot away. Scoops never hold anything up, and heavy things that land on them squash them. There can be 300 of them, after which the oldest disappear.
+A scoop of ice cream is white stone, as strong and as heavy as the blocks of the castle. While it flies, about 250 points spread through it are tested against everything near, and once 30% of them are inside something it stops there and becomes a carvable sphere, welded to what it hit. It then moves along with that, and drops when its hold is shot away. Scoops never hold anything up. A trebuchet stone, a hard landing (from 10 m/s) or something heavy that falls on it breaks a scoop into up to four pieces, which are ordinary rubble and don't stick any more. There can be 300 of them, after which the oldest disappear.
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 

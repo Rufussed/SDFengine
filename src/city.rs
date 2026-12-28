@@ -292,9 +292,10 @@ pub fn draw_pieces(
         let first = standing().next().map(|body| body.cluster);
         let several = standing().any(|body| Some(body.cluster) != first);
         let shows = |body: &&Body| match body.part {
+            // Boxes don't look like scoops, nor like bits of them.
+            _ if body.tower == scoops::TOWER => false,
             None => true,
             Some(Part::Cladding) => several || !body.anchored,
-            Some(Part::Scoop) => false,
             Some(Part::Column) if !body.is_concrete() => true,
             Some(_) => !body.anchored && body.cluster == body.id,
         };
