@@ -608,7 +608,8 @@ def exported_settings(export, **options):
     return contents(FOLDER / "settings.glb")["scenes"][0].get("extras", {})
 
 
-assert near([scene.sdfengine_fade_volume, scene.sdfengine_fade_seconds, scene.sdfengine_patch_radius], (2, 6, 3), 1e-6)
+assert near([scene.sdfengine_fade_volume, scene.sdfengine_fade_seconds, scene.sdfengine_patch_radius, scene.sdfengine_patch_depth],
+            (2, 6, 3, 2.2), 1e-6)
 assert not set(scene_settings.SETTINGS) & set(exported_settings(bpy.ops.export_scene.sdfengine))
 scene.sdfengine_fade_volume = 5.5
 scene.sdfengine_patch_radius = 99  # More than is allowed.

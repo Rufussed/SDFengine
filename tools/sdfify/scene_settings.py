@@ -22,7 +22,10 @@ SETTINGS = {
         description="How many seconds it takes them to shrink to nothing")),
     "patch_radius": ("Patch Radius", 3.0, dict(
         min=0.5, max=20, precision=1, step=50, unit="LENGTH",
-        description="How far a patch of the patchGun grows at most, from where it was shot")),
+        description="A patch of the patchGun gets at most twice this wide, across the hole")),
+    "patch_depth": ("Patch Depth", 2.2, dict(
+        min=0.5, max=20, precision=2, step=10, unit="LENGTH",
+        description="How deep a patch gets at most, along the hole, with the part that bulges out")),
 }
 
 
