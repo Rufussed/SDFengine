@@ -3,7 +3,7 @@
 use crate::{
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
-    controls, facades, files,
+    controls, facades, files, lab,
     render::MirroredBox,
     sky::SkyShine,
     surfaces::{Pictures, Stack, SurfaceUniform},
@@ -197,11 +197,13 @@ fn choose_scene(
     if controls::take_next_scene() {
         step += 1;
     }
-    let restart = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    let restart = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
+        || lab::take_other_engine(&keys);
     let next = match (files::take_opened(), chosen, &showing.scene) {
         (Some(path), ..) => Choice::Opened(path),
         (None, Some(index), _) => Choice::Listed(index),
-        (None, None, None) => Choice::Listed(0),
+        // The one where the experiment with Rapier takes place.
+        (None, None, None) => Choice::Listed(lab::SCENE),
         (None, None, Some(shown)) if step != 0 => shown.stepped(step),
         (None, None, Some(shown)) if restart => shown.clone(),
         _ => return,
@@ -253,6 +255,7 @@ fn change_scene(
     mut on_screen: ResMut<OnScreen>,
     mut flood: ResMut<Flood>,
     camera: Single<(Entity, &mut Pov)>,
+    mut lab: ResMut<lab::LabState>,
     shine: Res<SkyShine>,
 ) {
     let arrived = files::take_arrived();
@@ -322,6 +325,7 @@ fn change_scene(
     let spaces = std::mem::take(&mut level.water);
     let (simple, cell) = (level.simple_water, level.water_cell);
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
+    lab.open(&mut simulation.0, *scene == Choice::Listed(lab::SCENE));
     if !spaces.is_empty() {
         let made = if simple {
             Water::new(&spaces, &simulation.0).map(|water| flood.simple = Some(water))

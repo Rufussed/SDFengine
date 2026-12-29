@@ -3,6 +3,7 @@
 use crate::{
     city::Simulation,
     controls,
+    lab::LabState,
     sky::{HAZE, SkyImage, SkyMaterial},
 };
 use bevy::{
@@ -44,11 +45,13 @@ impl Plugin for CameraPlugin {
 pub struct Tap(pub Vec2);
 
 /// The camera's rig: where it pivots, and which way it faces.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct Pov {
     pivot: Vec3,
     yaw: f32,
     pitch: f32,
+    /// How far behind the pivot it is.
+    distance: f32,
 }
 
 impl Default for Pov {
@@ -58,6 +61,7 @@ impl Default for Pov {
             pivot: Vec3::new(0.0, 32.0, 95.0),
             yaw: 0.0,
             pitch: -0.05,
+            distance: PIVOT_DISTANCE,
         }
     }
 }
@@ -69,6 +73,7 @@ impl Pov {
             pivot: position + ahead * PIVOT_DISTANCE,
             yaw: (-ahead.x).atan2(-ahead.z),
             pitch: ahead.y.clamp(-1.0, 1.0).asin(),
+            distance: PIVOT_DISTANCE,
         }
     }
 
@@ -78,9 +83,19 @@ impl Pov {
         self.pitch = (self.pitch + by.y).clamp(-1.5, 1.5);
     }
 
-    fn transform(&self) -> Transform {
+    /// Goes behind something at `pivot`.
+    pub fn follow(&mut self, pivot: Vec3, distance: f32) {
+        (self.pivot, self.distance) = (pivot, distance);
+    }
+
+    /// The way from the camera to what it looks at.
+    pub fn ahead(&self) -> Vec3 {
+        self.transform().rotation * Vec3::NEG_Z
+    }
+
+    pub fn transform(&self) -> Transform {
         let rotation = Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0);
-        let back = rotation * Vec3::Z * PIVOT_DISTANCE;
+        let back = rotation * Vec3::Z * self.distance;
         Transform::from_translation(self.pivot + back).with_rotation(rotation)
     }
 }
@@ -199,7 +214,7 @@ fn follow_mouse(
 }
 
 /// Which way the held keys point: right, up and forward, each -1, 0 or 1.
-fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec3 {
+pub fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec3 {
     let axis = |plus: [KeyCode; 2], minus: [KeyCode; 2]| {
         f32::from(keys.any_pressed(plus)) - f32::from(keys.any_pressed(minus))
     };
@@ -223,9 +238,15 @@ pub fn fly(
     camera: Single<(&mut Pov, &mut Transform)>,
     simulation: Res<Simulation>,
     keys: Res<ButtonInput<KeyCode>>,
+    lab: Res<LabState>,
     time: Res<Time>,
 ) {
     let (mut pov, mut transform) = camera.into_inner();
+    if lab.is_walking() {
+        // It follows the walker, see `lab.rs`.
+        *transform = pov.transform();
+        return;
+    }
     let buttons = controls::direction();
     let held = key_direction(&keys) + Vec3::new(buttons.x, 0.0, buttons.y);
     // Limited to 1 before `up` joins in, and again after, so that no mix of keys is faster.

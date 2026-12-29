@@ -154,7 +154,8 @@ fn touches(field: &Field, other: &dyn Shape, pos: &Pose, margin: f32) -> Option<
         });
         let inside: Vec<Touch> = inside.collect();
         found.extend(flip(inside));
-    } else if let Some(space) = other.as_halfspace() {
+    } else {
+        let space = other.as_halfspace()?;
         // Solid behind a plane through its origin.
         let up = pos.rotation * space.normal;
         let floor = pos.translation.dot(up);
@@ -168,8 +169,6 @@ fn touches(field: &Field, other: &dyn Shape, pos: &Pose, margin: f32) -> Option<
                 id: id_of(p, 2),
             })
         }));
-    } else {
-        return None;
     }
     Some(found)
 }

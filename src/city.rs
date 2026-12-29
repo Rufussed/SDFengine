@@ -9,7 +9,10 @@ use crate::{
 };
 use bevy::{
     light::NotShadowCaster,
-    platform::collections::{HashMap, HashSet},
+    platform::{
+        collections::{HashMap, HashSet},
+        time::Instant,
+    },
     prelude::*,
 };
 use sdfengine_core::{
@@ -29,6 +32,7 @@ impl Plugin for CityPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Simulation>()
             .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .init_resource::<StepTimes>()
             .init_resource::<SceneLook>()
             .init_resource::<OnScreen>()
             .add_systems(Startup, slow_down_when_busy)
@@ -56,6 +60,10 @@ pub const STONE: Color = Color::linear_rgb(0.16, 0.15, 0.14);
 /// The physics of every tower and fragment.
 #[derive(Resource, Default)]
 pub struct Simulation(pub Physics);
+
+/// How long the physics took, in milliseconds, for each step since this was last emptied.
+#[derive(Resource, Default)]
+pub struct StepTimes(pub Vec<f32>);
 
 /// Marks everything that goes away when the scene changes.
 #[derive(Component)]
@@ -152,11 +160,13 @@ fn slow_down_when_busy(mut time: ResMut<Time<Virtual>>) {
     time.set_max_delta(Duration::from_millis(50));
 }
 
-pub fn step(mut simulation: ResMut<Simulation>, time: Res<Time>) {
+pub fn step(mut simulation: ResMut<Simulation>, mut speed: ResMut<StepTimes>, time: Res<Time>) {
     if let Some(rule) = controls::fade_rule() {
         simulation.0.fade_rule = rule;
     }
+    let start = Instant::now();
     simulation.0.step(time.delta_secs());
+    speed.0.push(start.elapsed().as_secs_f32() * 1e3);
 }
 
 /// Keeps one entity per physics body, re-uploading its grid only when it has been cut.

@@ -37,6 +37,23 @@ To play a GLB file of your own, drop it on the page, or start the Linux app with
 
 The ball cuts one cylinder, of at least its own radius, out of every tower it passes through. What the tower is made of decides the edges: concrete breaks away in rough lumps, glass in jagged teeth. Undercut a tower and it topples.
 
+## This branch: an experiment with Rapier
+
+Here the physics engine [Rapier](https://rapier.rs) can move the pieces instead of our own solver. It collides
+with the carved grids themselves, not with simpler shapes. Carving, cracking and what holds what stay ours.
+The game opens in the skyscraper scene with crates, ragdolls and somebody to walk around as.
+
+- P swaps between Rapier and our own physics, and starts the scene again.
+- B shoots the foot of the building away, the same way each time.
+- V goes from walking to flying and back. WASD walks, Space jumps. Shift also reaches a `crateThrower` and a
+  `ragdollThrower`.
+- The title bar, or the top left of the page, tells how long the steps take.
+- Doors don't hang on hinges, ice cream doesn't stick, and crates and ragdolls can't be carved.
+
+The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, behind the feature `rapier`, and in
+`src/lab.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
+plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
+
 ## How it works
 
 The code is in two parts. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. The game on top of it does the drawing, the camera and the controls with Bevy.

@@ -47,7 +47,7 @@ fn scene(what: &str, aside: f32) -> Scene {
             world
         }
         // The skyscraper of scene 3, with one side of its foot cut away and then shot at.
-        "skyscraper" => {
+        "skyscraper" | "furnished" => {
             for i in 0..19 {
                 let at = Vec3::new(-40.5 + aside + 4.5 * i as f32, 8.0 + aside * 3.0, 150.0);
                 shots.push((0.5 + 0.2 * i as f32, at, Vec3::NEG_Z));
@@ -132,8 +132,13 @@ fn main() {
     let Scene { mut world, shots } =
         scene(&args[0], args.get(3).map_or(0.0, |s| s.parse().unwrap()));
     let rapier = args[1] == "rapier";
+    let mut lab = sdfengine_core::rapier::lab::Lab::default();
     if rapier {
         world.use_rapier();
+        // The crates, ragdolls and walker of the game, which only Rapier can have.
+        if args[0] == "furnished" {
+            lab.furnish_skyscraper(world.engine.as_mut().unwrap());
+        }
         let params = &mut world.engine.as_mut().unwrap().rapier.integration_parameters;
         // For trying out settings.
         let set = |name: &str, to: &mut f32| {
@@ -179,6 +184,9 @@ fn main() {
             }
             flying.retain(|s| !s.finished());
             let start = Instant::now();
+            if let Some(engine) = &mut world.engine {
+                lab.walk(engine, glam::Vec2::ZERO, false, DT);
+            }
             world.step(DT);
             times.push(start.elapsed().as_secs_f32() * 1e3);
             // Nothing here falls far enough to get this fast by itself.

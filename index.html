@@ -27,8 +27,11 @@
     /* On a narrow phone a long weapon name would cover the right arrow, so the
        weapon button sits above that row instead, small enough to clear the up arrow. */
     @media (max-width: 480px) and (not ((hover: hover) and (pointer: fine))) { #actions #weapon { margin-bottom: 78px; padding: 0 11px; font-size: 16px; } }
-    #problems { position: fixed; left: 14px; right: 14px; top: max(52px, calc(env(safe-area-inset-top) + 32px)); white-space: pre-line; font: 13px system-ui, sans-serif; color: #ffd9a0; text-shadow: 0 1px 3px #000; pointer-events: none; }
-    #note { position: fixed; left: 14px; right: 14px; white-space: pre-line; top: max(20px, env(safe-area-inset-top)); text-align: center; font: 15px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #000a; pointer-events: none; }
+    #lab { position: fixed; left: 14px; top: max(12px, env(safe-area-inset-top)); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; pointer-events: none; font: 14px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #000; }
+    #lab[hidden] { display: none; }
+    #lab button { pointer-events: auto; height: 40px; padding: 0 14px; border: 2px solid #fffc; border-radius: 14px; background: #1b2a3a88; color: #fff; font: 600 14px system-ui, sans-serif; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+    #problems { position: fixed; left: 14px; right: 14px; top: 150px; white-space: pre-line; font: 13px system-ui, sans-serif; color: #ffd9a0; text-shadow: 0 1px 3px #000; pointer-events: none; }
+    #note { position: fixed; left: 14px; right: 14px; white-space: pre-line; top: 110px; text-align: center; font: 15px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #000a; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -43,6 +46,13 @@
   <div id="actions" hidden>
     <button id="weapon" type="button" aria-live="polite"></button>
     <button id="next" type="button">Next ›</button>
+  </div>
+  <div id="lab" hidden>
+    <button type="button" data-lab="engine">Swap physics (P)</button>
+    <button type="button" data-lab="blast">Shoot the foot away (B)</button>
+    <button type="button" data-lab="walk">Walk / fly (V)</button>
+    <button type="button" data-lab="jump">Jump (Space)</button>
+    <span id="stats"></span>
   </div>
   <div id="problems"></div>
   <div id="note">Loading, this can take a minute the first time…</div>
@@ -65,6 +75,8 @@
       // An address that ends in ?scene=7 opens the seventh scene.
       const address = new URLSearchParams(location.search);
       rust.go_to_scene(Number(address.get("scene")) || 0);
+      // One with ?engine=own starts with our own physics rather than Rapier.
+      if (address.get("engine") === "own") rust.press_lab("engine");
       // One with ?fade=8,6 makes debris under 8 cubic metres fade, in 6 seconds, and one with ?fade=2,4,6
       // debris under 2 x 2 x 4 m. See fade.rs.
       const fade = (address.get("fade") ?? "").split(",").map(Number);
@@ -72,6 +84,7 @@
       if (fade.length === 3) rust.set_fade_rule(...fade);
       document.getElementById("pad").hidden = false;
       document.getElementById("actions").hidden = false;
+      document.getElementById("lab").hidden = false;
       if (!note.dataset.error) note.textContent = help;
     });
 
@@ -94,6 +107,9 @@
     const weapon = document.getElementById("weapon");
     weapon.addEventListener("click", () => { rust?.swap_weapon(); game.focus(); });
     document.getElementById("next").addEventListener("click", () => { rust?.next_scene(); game.focus(); });
+    // The experiment with Rapier.
+    for (const button of document.querySelectorAll("#lab button")) button.addEventListener("click", () => { rust?.press_lab(button.dataset.lab); game.focus(); });
+    window.showStats = (text) => { document.getElementById("stats").textContent = text; };
     // Called from Rust with the name of the weapon that taps now fire.
     window.showWeapon = (name) => { weapon.textContent = name; };
     // Called from Rust with one line for each object in the scene that couldn't be used as named.

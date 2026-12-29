@@ -3,6 +3,7 @@
 use crate::{
     camera::{self, Pov, Tap},
     city::{self, SceneObject, Simulation},
+    lab::LabState,
     weapons::{self, Weapon},
 };
 use bevy::{
@@ -75,8 +76,12 @@ fn fire(
     look: Res<BallLook>,
     weapon: Res<Weapon>,
     simulation: Res<Simulation>,
+    mut lab: ResMut<LabState>,
     camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
+    for (from, dir) in lab.blasts() {
+        launch(&mut commands, &simulation, &look, from, dir);
+    }
     if *weapon != Weapon::SingularityLauncher {
         taps.clear();
         return;
@@ -86,21 +91,21 @@ fn fire(
         let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
             continue;
         };
-        let shot = simulation.0.launch(
-            transform.translation,
-            *ray.direction,
-            BALL_RADIUS,
-            BALL_RANGE,
-        );
-        commands.spawn((
-            Mesh3d(look.0.clone()),
-            MeshMaterial3d(look.1.clone()),
-            // The arms wind around the way it flies.
-            Transform::from_translation(shot.position()).looking_to(shot.dir, Vec3::Y),
-            Ball(shot),
-            SceneObject,
-        ));
+        let from = transform.translation;
+        launch(&mut commands, &simulation, &look, from, *ray.direction);
     }
+}
+
+fn launch(commands: &mut Commands, simulation: &Simulation, look: &BallLook, from: Vec3, to: Vec3) {
+    let shot = simulation.0.launch(from, to, BALL_RADIUS, BALL_RANGE);
+    commands.spawn((
+        Mesh3d(look.0.clone()),
+        MeshMaterial3d(look.1.clone()),
+        // The arms wind around the way it flies.
+        Transform::from_translation(shot.position()).looking_to(shot.dir, Vec3::Y),
+        Ball(shot),
+        SceneObject,
+    ));
 }
 
 /// Moves the balls, cutting whatever they reach.

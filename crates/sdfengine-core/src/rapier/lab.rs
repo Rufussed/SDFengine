@@ -67,6 +67,18 @@ impl Lab {
         self.things.push(Thing { collider, look });
     }
 
+    /// Puts a walker and a pyramid of crates in front of the skyscraper of scene 3, which is 50 m wide,
+    /// and dolls and more crates on its roof, above them.
+    pub fn furnish_skyscraper(&mut self, engine: &mut Engine) {
+        self.add_walker(engine, Vec3::new(-10.0, 0.0, 48.0));
+        self.stack_crates(engine, Vec3::new(0.0, 0.0, 36.0), 6);
+        for i in 0..5 {
+            let at = Vec3::new(-16.0 + 8.0 * i as f32, 81.0, 22.0);
+            self.add_doll(engine, at, Quat::from_rotation_y(i as f32), Vec3::ZERO);
+            self.stack_crates(engine, at + Vec3::new(4.0, 0.0, 0.0), 2);
+        }
+    }
+
     /// A pyramid of crates, with the middle of its lowest row at `foot`.
     pub fn stack_crates(&mut self, engine: &mut Engine, foot: Vec3, rows: usize) {
         for row in 0..rows {
@@ -313,8 +325,7 @@ fn step_walker(engine: &mut Engine, walker: &mut Walker, go: Vec2, jump: bool, d
         }),
         max_slope_climb_angle: 0.9,
         min_slope_slide_angle: 1.0,
-        snap_to_ground: Some(CharacterLength::Absolute(0.4))
-            .filter(|_| !jump && walker.fall <= 0.0),
+        snap_to_ground: (!jump && walker.fall <= 0.0).then_some(CharacterLength::Absolute(0.4)),
         ..Default::default()
     };
     let shape = rapier.colliders[walker.collider].shared_shape().clone();

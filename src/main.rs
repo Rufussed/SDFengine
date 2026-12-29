@@ -6,6 +6,7 @@ mod controls;
 mod effects;
 mod facades;
 mod files;
+mod lab;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
@@ -55,6 +56,7 @@ fn main() {
             lobber::LobberPlugin,
             trebuchet::TrebuchetPlugin,
             patches::PatchesPlugin,
+            lab::LabPlugin,
         ),
         effects::EffectsPlugin,
         water_view::WaterPlugin,

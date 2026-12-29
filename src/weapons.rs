@@ -23,6 +23,8 @@ pub enum Weapon {
     IcecreamLobber,
     Trebuchet,
     PatchGun,
+    CrateThrower,
+    RagdollThrower,
 }
 
 impl Weapon {
@@ -34,6 +36,8 @@ impl Weapon {
             Self::IcecreamLobber => "icecreamLobber",
             Self::Trebuchet => "trebuchet",
             Self::PatchGun => "patchGun",
+            Self::CrateThrower => "crateThrower",
+            Self::RagdollThrower => "ragdollThrower",
         }
     }
 
@@ -43,7 +47,9 @@ impl Weapon {
             Self::AutoRifle => Self::IcecreamLobber,
             Self::IcecreamLobber => Self::Trebuchet,
             Self::Trebuchet => Self::PatchGun,
-            Self::PatchGun => Self::SingularityLauncher,
+            Self::PatchGun => Self::CrateThrower,
+            Self::CrateThrower => Self::RagdollThrower,
+            Self::RagdollThrower => Self::SingularityLauncher,
         }
     }
 }
