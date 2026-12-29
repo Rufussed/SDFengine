@@ -37,6 +37,12 @@ To play a GLB file of your own, drop it on the page, or start the Linux app with
 
 The ball cuts one cylinder, of at least its own radius, out of every tower it passes through. What the tower is made of decides the edges: concrete breaks away in rough lumps, glass in jagged teeth. Undercut a tower and it topples.
 
+## If it is slow
+
+Adding `?timings` to the address, or `&timings` after `?scene=3`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water.
+
+On the web, the game draws fewer pixels when the graphics chip can't keep up, and more again when it can. On very sharp screens it goes down to 60% along each side, and on others to 75%. `?sharpness=1` always draws all of them, and `?sharpness=0.7` always 70%. The limits are in `src/sharpness.rs`.
+
 ## How it works
 
 The code is in two parts. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. The game on top of it does the drawing, the camera and the controls with Bevy.
@@ -99,6 +105,9 @@ The game, at the top of the repository:
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
+| `src/ground.rs`, `src/ground.wesl` | A quick way to draw the ground and other matte things of one colour. |
+| `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |
+| `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |

@@ -153,6 +153,17 @@ pub fn show_failure(text: &str) {
     eprintln!("{text}");
 }
 
+/// Draws this share of the usual pixels along each side of the screen. See `sharpness.rs`.
+#[cfg(target_arch = "wasm32")]
+pub fn set_sharpness(share: f32) {
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = setSharpness)]
+        fn set_sharpness(share: f32);
+    }
+    set_sharpness(share);
+}
+
 /// What the browser calls the graphics chip, or nothing outside of one. Bevy isn't told.
 pub fn chip_name() -> String {
     #[cfg(target_arch = "wasm32")]

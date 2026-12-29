@@ -6,10 +6,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <link data-trunk rel="rust" data-wasm-opt="s">
   <link data-trunk rel="copy-file" href="web/webgpu-check.html">
+  <link data-trunk rel="copy-file" href="web/timings.js">
   <link data-trunk rel="copy-dir" href="assets/scenes">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #9ec2e6; overscroll-behavior: none; }
-    #view { position: fixed; inset: 0; }
+    /* With less sharpness, this gets smaller and is then stretched to fill the page again. */
+    #view { --sharpness: 1; position: fixed; left: 0; top: 0; width: calc(100% * var(--sharpness)); height: calc(100% * var(--sharpness)); transform-origin: 0 0; transform: scale(calc(1 / var(--sharpness))); }
     #game { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
     #pad { position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom)); display: grid; grid-template: repeat(3, 68px) / repeat(3, 68px); gap: 4px; pointer-events: none; }
     #pad[hidden] { display: none; }
@@ -46,12 +48,21 @@
   </div>
   <div id="problems"></div>
   <div id="note">Loading, this can take a minute the first time…</div>
+  <script src="timings.js"></script>
   <script>
     // Phones report up to 4 device pixels per CSS pixel. Drawing at 2 looks nearly the same and
     // costs far less. winit reads both of these to size the canvas.
     const real = window.devicePixelRatio;
     Object.defineProperty(window, "devicePixelRatio", { get: () => Math.min(real, 2) });
     delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;
+
+    // The share of those pixels to draw along each side. Called from Rust when the graphics chip can't
+    // keep up, see sharpness.rs. An address with ?sharpness=0.7 always draws that much instead.
+    const sharpen = (share) => document.getElementById("view").style.setProperty("--sharpness", share);
+    const fixed = Number(new URLSearchParams(location.search).get("sharpness"));
+    const isFixed = fixed >= 0.25 && fixed <= 1;
+    window.setSharpness = (share) => { if (!isFixed) sharpen(share); };
+    if (isFixed) sharpen(fixed);
 
     const note = document.getElementById("note");
     const hasMouse = matchMedia("(hover: hover) and (pointer: fine)").matches;

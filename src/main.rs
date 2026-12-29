@@ -6,6 +6,7 @@ mod controls;
 mod effects;
 mod facades;
 mod files;
+mod ground;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
@@ -13,6 +14,8 @@ mod patches;
 mod render;
 mod rifle;
 mod scenes;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod sharpness;
 mod shots;
 mod sky;
 mod surfaces;
@@ -26,7 +29,20 @@ use bevy::{
     render::error_handler::{ErrorType, RenderError, RenderErrorHandler, RenderErrorPolicy},
 };
 
+#[cfg(target_arch = "wasm32")]
+unsafe extern "C" {
+    /// The linker makes this. It runs what has to run once before anything else does.
+    fn __wasm_call_ctors();
+}
+
 fn main() {
+    // Unless the program calls this itself, the linker has every function that the page can call do so
+    // first, which is many times per frame. That took about half of the processor's time.
+    #[cfg(target_arch = "wasm32")]
+    // SAFETY: it is there to be called once, before anything else, and nothing else calls it.
+    unsafe {
+        __wasm_call_ctors();
+    }
     let mut app = App::new();
     app.add_plugins((
         DefaultPlugins
@@ -45,6 +61,7 @@ fn main() {
             }),
         sky::SkyPlugin,
         render::PieceRenderPlugin,
+        ground::GroundPlugin,
         camera::CameraPlugin,
         city::CityPlugin,
         scenes::ScenesPlugin,
@@ -60,6 +77,8 @@ fn main() {
         water_view::WaterPlugin,
     ))
     .insert_resource(RenderErrorHandler(stop_drawing));
+    #[cfg(target_arch = "wasm32")]
+    app.add_plugins(sharpness::SharpnessPlugin);
     // On the web, the page captures the mouse.
     #[cfg(not(target_arch = "wasm32"))]
     app.add_plugins(mouse::MousePlugin);
