@@ -1,11 +1,11 @@
 //! The cubes of the patchGun, which fill holes.
 //!
-//! A cube flies straight until it touches something, backs off a little, and grows from there along the
-//! three axes of the world. If it goes right through a hole, it stops halfway instead. It grows only through
-//! *gaps*: places that lie between two solid things, such as the sides of a hole. So it ends level with a
-//! wall, and not somewhere in the sky. See [`Space::is_gap`].
+//! A cube flies straight until it touches something, stays there, and grows along the three axes of the
+//! world. If it goes right through a hole, it stops halfway instead. It grows only through *gaps*: places
+//! that lie between two solid things, such as the sides of a hole. So it ends level with a wall, and not
+//! somewhere in the sky. See [`Space::is_enclosed`] and [`Space::is_gap`].
 //!
-//! While it backs off, it already works that out for a box that nobody sees. Then it becomes a body: that
+//! While it waits, it works that out for a box that nobody sees. Then it becomes a body: that
 //! box, less everything solid that it reached into, so it fits a ragged hole exactly. It goes on past the
 //! face of the wall by [`BULGE`], so that repairs show. How big it gets is limited to a cylinder that points
 //! through the wall, see [`PatchLimits`]. In a dry-stacked wall it becomes one of the blocks, and anything
@@ -22,8 +22,8 @@ use glam::{Quat, Vec3};
 
 /// How wide a cube is for what it hits, in metres. It is drawn bigger.
 pub const COLLIDER: f32 = 0.1;
-/// How far it backs off from what it hit, in metres.
-const RETREAT: f32 = 1.0;
+/// What is this much deeper than a patch still counts as a hole in a wall, in metres, and not as a room.
+const LEEWAY: f32 = 1.0;
 /// How far it sticks out of an open side in the end, as a share of its size that way.
 const BULGE: f32 = 0.1;
 /// Two things have a gap between them if they are no further apart than this, in metres. In scenes with
@@ -47,8 +47,7 @@ const SIDES_IN_ROOM: usize = 4;
 
 /// In metres per second.
 const SPEED: f32 = 100.0;
-const RETREAT_SPEED: f32 = 6.0;
-/// The search for the edges of a hole takes about this long, in seconds, while the cube backs off.
+/// The search for the edges of a hole takes about this long, in seconds, while the cube waits.
 const SEARCH_TIME: f32 = 0.25;
 /// How far a cube flies if it hits nothing, in metres.
 const RANGE: f32 = 1000.0;
@@ -114,12 +113,8 @@ enum Stage {
         /// Up to where there are no holes, or only one that doesn't count.
         looked_until: f32,
     },
-    /// With the distance that is left. The search goes on until it gets there, or longer if need be.
-    Retreating {
-        left: f32,
-        speed: f32,
-        search: Search,
-    },
+    /// It has stopped, and looks for the edges of the hole.
+    Searching(Search),
     /// With the id of the body that it became, if it filled anything.
     Finished(Option<u32>),
 }
@@ -147,6 +142,8 @@ struct Search {
     through: Vec3,
     lo: Vec3,
     hi: Vec3,
+    /// Whether it touches something, instead of being halfway through a hole.
+    is_contact: bool,
     /// How far it has come down to find something to stand on.
     lowered: f32,
     done: bool,
@@ -159,6 +156,7 @@ impl Search {
             through,
             lo: from - COLLIDER * 0.5,
             hi: from + COLLIDER * 0.5,
+            is_contact: false,
             lowered: 0.0,
             done: false,
         }
@@ -172,6 +170,21 @@ impl Search {
     /// How far a place is from where it started, along the hole.
     fn along(&self, p: Vec3) -> f32 {
         (p - self.from).dot(self.through)
+    }
+
+    /// The part of a vector that runs across the hole.
+    fn across(&self, v: Vec3) -> Vec3 {
+        v.reject_from_normalized(self.through)
+    }
+
+    /// A place on the axis of the cylinder that it may fill. That is the middle of the box, but not so far
+    /// from what the cube touched that a corner cuts it off.
+    fn axis(&self, middle: Vec3, limits: PatchLimits) -> Vec3 {
+        if !self.is_contact {
+            return middle;
+        }
+        let from = self.across(self.from - middle);
+        middle + from - from.clamp_length_max((limits.radius - OVERLAP * 2.0).max(0.0))
     }
 
     /// The size of the box around the biggest cylinder that it may fill.
@@ -198,7 +211,6 @@ impl Cube {
     pub fn velocity(&self) -> Vec3 {
         match self.stage {
             Stage::Flying { .. } => self.dir * SPEED,
-            Stage::Retreating { left, speed, .. } if left > 0.0 => self.dir * -speed,
             _ => Vec3::ZERO,
         }
     }
@@ -265,6 +277,16 @@ impl<'a> Space<'a> {
         (nearest < reach).then_some(nearest)
     }
 
+    /// Whether there is something solid on two opposite sides of a place.
+    fn is_enclosed(&self, p: Vec3) -> bool {
+        AXES.into_iter().any(|axis| {
+            let Some(there) = self.look(p, axis, self.widest) else {
+                return false;
+            };
+            self.look(p, -axis, self.widest - there).is_some()
+        })
+    }
+
     /// Whether a free place lies between two solid things that are opposite each other, with more on its
     /// other sides. `through` is the way through the wall, as far as it is known.
     fn is_gap(&self, p: Vec3, through: Vec3) -> bool {
@@ -327,7 +349,14 @@ impl<'a> Space<'a> {
         let enough = (free.len() as f32 * ENCLOSED).ceil() as usize;
         let mut missing = enough;
         for (n, &p) in free.iter().enumerate() {
-            if self.is_gap(p, search.through) {
+            // A cube that touches something fills whatever it is in, but one that flies through the open has
+            // to be sure that it is in a hole.
+            let is_inside = if search.is_contact {
+                self.is_enclosed(p)
+            } else {
+                self.is_gap(p, search.through)
+            };
+            if is_inside {
                 missing -= 1;
                 if missing == 0 {
                     return Beyond::Gap;
@@ -350,30 +379,20 @@ enum Beyond {
 }
 
 impl World {
-    /// Moves a cube on. While it backs off, it looks for the edges of the hole.
+    /// Moves a cube on, or looks further for the edges of the hole once it has stopped.
     pub fn advance_cube(&mut self, cube: &mut Cube, dt: f32) {
         match cube.stage {
             Stage::Flying { .. } => self.fly(cube, SPEED * dt),
-            Stage::Retreating {
-                left,
-                speed,
-                mut search,
-            } => {
-                let step = (speed * dt).min(left);
-                cube.position -= cube.dir * step;
+            Stage::Searching(mut search) => {
                 // A few layers at a time, as looking at them all at once would make phones stutter.
                 let layers = (self.patch_limits.radius / LAYER * dt / SEARCH_TIME).ceil() as u32;
                 for _ in 0..layers {
                     search.done = search.done || !self.widen(&mut search);
                 }
-                cube.stage = if search.done && step >= left {
+                cube.stage = if search.done {
                     Stage::Finished(self.finish(&search, cube.dir))
                 } else {
-                    Stage::Retreating {
-                        left: left - step,
-                        speed,
-                        search,
-                    }
+                    Stage::Searching(search)
                 };
             }
             Stage::Finished(_) => {}
@@ -412,7 +431,7 @@ impl World {
                     // one is only filled at the front, or at the far end if the player is in there.
                     let is_inside = at == 0.0;
                     let counts = match depth.end {
-                        End::Open => !is_inside || depth.length > filled + RETREAT,
+                        End::Open => !is_inside || depth.length > filled + LEEWAY,
                         End::Solid => !is_inside && depth.length > span,
                         End::TooFar => false,
                     };
@@ -433,28 +452,17 @@ impl World {
         }
         if let Some(stop) = stops_at.filter(|&stop| stop <= travelled + step) {
             cube.position += cube.dir * (stop - travelled);
-            cube.stage = Stage::Retreating {
-                left: 0.0,
-                speed: 0.0,
-                search: self.start_search(cube.position, cube.dir),
-            };
+            cube.stage = Stage::Searching(self.start_search(cube.position, cube.dir, false));
             return;
         }
 
         cube.position += cube.dir * step;
         let travelled = travelled + step;
         cube.stage = if hit.is_some() {
-            // As far back as it goes, without coming out of a shallow hole again.
-            const STEPS: u32 = 10;
-            let most = RETREAT.min(travelled);
-            let mut backs = (0..=STEPS).rev().map(|n| most * n as f32 / STEPS as f32);
-            let left = backs.find(|&back| space.is_gap(cube.position - cube.dir * back, cube.dir));
-            let left = left.unwrap_or(most);
-            Stage::Retreating {
-                left,
-                speed: RETREAT_SPEED,
-                search: self.start_search(cube.position - cube.dir * left, cube.dir),
-            }
+            // It grows from right where it is, or pops if there is nothing around it to fill.
+            let mut search = self.start_search(cube.position, cube.dir, true);
+            search.done |= !space.is_enclosed(cube.position);
+            Stage::Searching(search)
         } else if travelled < RANGE {
             Stage::Flying {
                 travelled,
@@ -492,8 +500,13 @@ impl World {
 
     /// Finds out which way the hole goes through the wall: the axis on which there is the least to come up
     /// against. In a wall that runs at a slant, like that of a round tower, two are the same. Then it is the
-    /// way that the cube was fired.
-    fn start_search(&self, from: Vec3, dir: Vec3) -> Search {
+    /// way that the cube was fired. If it hit something that isn't in a hole, like the floor of a room, it is
+    /// the axis nearest to the shot.
+    fn start_search(&self, from: Vec3, dir: Vec3, is_contact: bool) -> Search {
+        let search = |from: Vec3, through: Vec3| Search {
+            is_contact,
+            ..Search::new(from, through)
+        };
         let space = Space::around(self, from, from);
         let ends = AXES.map(|axis| {
             let ways = [axis, -axis].into_iter();
@@ -509,8 +522,17 @@ impl World {
         let is_slanting = through != 1 && ends[0] == ends[2];
         let is_straight =
             !is_slanting || level == Vec3::ZERO || level.abs().max_element() > STRAIGHT;
+        let way = if is_straight { AXES[through] } else { level };
+        if is_contact {
+            let mut ends = [way, -way].into_iter();
+            let is_hole =
+                space.is_gap(from, way) && ends.any(|way| self.nearby_end(from, way).is_some());
+            if !is_hole {
+                return search(from, AXES[dir.abs().max_position()]);
+            }
+        }
         if is_straight {
-            return Search::new(from, AXES[through]);
+            return search(from, way);
         }
 
         // The box doesn't tell where such a wall begins and ends, so it starts right in the middle of it.
@@ -526,24 +548,24 @@ impl World {
             (None, None) => {
                 return Search {
                     done: true,
-                    ..Search::new(from, level)
+                    ..search(from, level)
                 };
             }
         };
-        Search::new(from + level * shift, level)
+        search(from + level * shift, level)
     }
 
     /// How far it is to where a hole ends in the open, if that is near enough for it to be a hole in a wall
     /// and not a room.
     fn nearby_end(&self, from: Vec3, dir: Vec3) -> Option<f32> {
         let depth = self.depth_of_hole(from, dir);
-        let is_near = depth.length <= self.patch_limits.depth + RETREAT;
+        let is_near = depth.length <= self.patch_limits.depth + LEEWAY;
         (matches!(depth.end, End::Open) && is_near).then_some(depth.length)
     }
 
     /// Moves every side of a box outwards that has a gap beyond it. Once it is as big as it may be, it comes
-    /// down until it stands on something, as it would fall out of a wall without mortar otherwise. Returns
-    /// whether it did anything.
+    /// down until it stands on something, as it would fall out of a wall without mortar otherwise. But it
+    /// doesn't leave the place that it hit. Returns whether it did anything.
     fn widen(&self, search: &mut Search) -> bool {
         let before = *search;
         let space = Space::around(self, before.lo - LAYER, before.hi + LAYER);
@@ -568,11 +590,23 @@ impl World {
         if grew {
             return true;
         }
-        let may_come_down =
-            search.through.y == 0.0 && search.lowered < self.patch_limits.radius * 2.0;
+        let may_come_down = if search.is_contact {
+            // Anything else holds it by itself.
+            let is_in_masonry = space.near.iter().any(|b| b.is_laid());
+            let middle = (search.lo + search.hi) * 0.5;
+            let axis = search.axis(middle, self.patch_limits) - Vec3::Y * LAYER;
+            let is_covered = search.hi.y - LAYER > search.from.y + COLLIDER * 0.5
+                && search.across(search.from - axis).length() < self.patch_limits.radius - LAYER;
+            is_in_masonry && is_covered
+        } else {
+            search.lowered < self.patch_limits.radius * 2.0
+        };
+        let may_come_down = may_come_down && search.through.y == 0.0;
         if may_come_down && space.beyond(&before, 1, false) == Beyond::Gap {
-            for y in [&mut search.from.y, &mut search.lo.y, &mut search.hi.y] {
-                *y -= LAYER;
+            search.lo.y -= LAYER;
+            search.hi.y -= LAYER;
+            if !search.is_contact {
+                search.from.y -= LAYER;
             }
             search.lowered += LAYER;
             return true;
@@ -622,7 +656,8 @@ impl World {
         // Where the hole itself ends at the open sides, or rather a bit further in.
         let mut mouth = (Vec3::NEG_INFINITY, Vec3::INFINITY);
         // The search has seen to that already if the wall runs at a slant.
-        let mut is_hole = !search.is_straight()
+        let mut is_hole = search.is_contact
+            || !search.is_straight()
             || [search.through, -search.through]
                 .into_iter()
                 .any(|way| self.nearby_end((lo + hi) * 0.5, way).is_some());
@@ -671,11 +706,12 @@ impl World {
         let space = Space::new(self, lo - cell, hi + cell);
         let PatchLimits { radius, depth } = self.patch_limits;
         let through = search.through;
+        let axis = search.axis(middle, self.patch_limits);
         // The distance to everything that isn't part of it.
         piece.carve_everywhere(|p| {
             let to_side = (half - p.abs()).min_element();
             // No wider than it may be, which rounds off the corners of the biggest ones.
-            let to_side = to_side.min(radius - p.reject_from_normalized(through).length());
+            let to_side = to_side.min(radius - search.across(middle + p - axis).length());
             // The box already sees to the depth if it is lined up with the hole.
             let along = search.along(middle + p);
             let to_side = if search.is_straight() {
@@ -898,6 +934,59 @@ mod tests {
     }
 
     #[test]
+    fn it_grows_from_where_it_hits() {
+        // Fires a cube until it is done, and gives where that was and the patch, if any.
+        let hit = |world: &mut World, from: Vec3, dir: Vec3| {
+            let mut cube = Cube::new(from, dir.normalize());
+            while !cube.finished() {
+                world.advance_cube(&mut cube, DT);
+            }
+            (cube.position, cube.patch())
+        };
+        // The wall of a tower, across the street from another one. Beyond 10 m that doesn't count.
+        for width in [4.0, 8.0, 12.0] {
+            let mut world = World::default();
+            let size = Vec3::new(10.0, 40.0, 10.0);
+            world.add_tower(-5.0 - width * 0.5, 0.0, size, 0.0);
+            world.add_tower(5.0 + width * 0.5, 0.0, size, 0.0);
+            let from = Vec3::new(0.0, 22.0, 30.0);
+            let wall = Vec3::new(width * 0.5, 20.0, 0.0);
+            let (stop, id) = hit(&mut world, from, wall - from);
+            // It doesn't back off.
+            assert!(stop.distance(wall) < 0.15, "{stop}");
+            assert_eq!(id.is_some(), width < 10.0);
+            let Some(id) = id else { continue };
+            assert!(
+                get(&world, id)
+                    .piece
+                    .distance(get(&world, id).to_local(stop))
+                    < 0.2
+            );
+            let before = get(&world, id).position;
+            run(&mut world, 3.0);
+            assert!(get(&world, id).position.distance(before) < 0.1);
+        }
+
+        // In rooms: the wall and the floor of a round tower, and the floor of an office.
+        let load = |bytes: &[u8]| World::from_level(&mut Level::from_glb(bytes).unwrap());
+        let tower = load(include_bytes!("../../../assets/scenes/scene9.glb"));
+        let office = load(include_bytes!("../../../assets/scenes/scene3.glb"));
+        let (in_tower, in_office) = (Vec3::new(17.4, 6.0, 17.4), Vec3::new(18.0, 32.0, 18.0));
+        let shots = [
+            (tower, in_tower, Vec3::new(1.0, 0.3, 0.8)),
+            (office, in_office, Vec3::new(0.2, -1.0, 0.1)),
+        ];
+        for (mut world, from, dir) in shots {
+            let (stop, id) = hit(&mut world, from, dir);
+            let patch = get(&world, id.unwrap());
+            assert!(patch.piece.distance(patch.to_local(stop)) < 0.2);
+            // As thin as any other patch.
+            let (lo, hi) = patch.bounds();
+            assert!((hi - lo).min_element() < 2.7 && (hi - lo).max_element() < 6.6);
+        }
+    }
+
+    #[test]
     fn it_stops_halfway_through_a_hole() {
         let mut world = castle();
         let block = knock_out(&mut world, Vec3::new(1.0, 9.0, 19.0));
@@ -924,7 +1013,7 @@ mod tests {
         assert!((hi - lo).max_element() < 6.6, "{lo} to {hi}");
         let before = get(&world, id).position;
         assert!((before - Vec3::new(1.0, 11.0, 19.0)).length() < 1.0);
-        run(&mut world, 3.0);
+        run(&mut world, 10.0);
         assert!((get(&world, id).position - before).length() < 0.1);
     }
 
