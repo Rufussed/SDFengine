@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty
 from mathutils import Matrix, Vector
 
-from . import materials, names, scene_settings, scenery, settings, skyscraper
+from . import materials, names, scene_settings, scenery, settings, skyscraper, substances
 
 
 def z_up(vector):
@@ -13,8 +13,21 @@ def z_up(vector):
     return Vector((x, -z, y))
 
 
+# The substances, by the look of a part. Glass breaks into teeth anyway, but here it says so.
+SUBSTANCES = {
+    "concrete": ("Skyscraper Concrete", {"breaks_like": "concrete"}),
+    "glass": ("Skyscraper Glass", {"breaks_like": "glass", "surface": "smooth", "inside_surface": "jagged"}),
+}
+
+
+def substance(scene, look):
+    name, values = SUBSTANCES[look]
+    return substances.ensure(scene, name, values, materials.get(look), materials.get(look, inside=True))
+
+
 def build(context, plan):
     """Makes the objects of a skyscraper at the 3D cursor."""
+    made_of = {look: substance(context.scene, look).name for look in SUBSTANCES}
     made = scenery.Building(context.scene, "skyscraper", 5.0)
     meshes = {}  # Parts of the same size share one, such as the floors.
     for part in skyscraper.parts(**plan):
@@ -22,12 +35,12 @@ def build(context, plan):
         if (size, part.look) not in meshes:
             meshes[size, part.look] = scenery.box_mesh(part.name.split("-")[0], size, materials.get(part.look))
         thing = made.add(part.name, meshes[size, part.look], z_up(part.middle))
-        # A hole has nothing inside.
-        inside = None if names.use(thing.name) == "hole" else materials.get(part.look, inside=True)
         # Without a cell size of its own, a part follows that of the scene.
         # These are plain boxes, which the game draws exactly, so there is no need for the preview.
-        settings.add_modifier(thing, part.cell_size, preview=False, inside=inside)
+        settings.add_modifier(thing, part.cell_size, preview=False)
         settings.write(thing)
+        if names.use(thing.name) != "hole":  # There is nothing of those.
+            substances.give(thing, substances.named(context.scene, made_of[part.look]))
     made.finish(context)
 
 

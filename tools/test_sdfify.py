@@ -66,7 +66,8 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.preferences.addon_install(filepath=str(FOLDER / "sdfify.zip"))
 bpy.ops.preferences.addon_enable(module="sdfify")
 import sdfify  # noqa: E402
-from sdfify import checks, holes, materials, names, nodes, opening, panel, settings, substance_panel  # noqa: E402
+from sdfify import (  # noqa: E402
+    checks, holes, materials, names, nodes, opening, panel, settings, substance_panel, substances)
 
 assert "sdfify" in bpy.context.preferences.addons
 
@@ -198,9 +199,11 @@ class Layout:
 
     row = column = box = _inner
 
-    def prop(self, data, name, text="", toggle=False, icon="NONE"):
+    def prop(self, data, name, text=None, toggle=False, icon="NONE"):
         assert name.startswith('["') or name in data.bl_rna.properties, name
         assert icon in ICONS
+        if text is None:  # Then Blender shows the name of the property.
+            text = name if name.startswith("[") else data.bl_rna.properties[name].name
         self.drawn.append(text)
 
     def operator(self, name, icon="NONE", text="", depress=False):
@@ -243,14 +246,21 @@ def draw(thing):
 print(draw(monkey))
 assert {"Cell Size", "Left", "Friction", "object.sdfify_apply"} <= set(draw(monkey))
 
-# With a substance, the panel leaves its settings to that.
+# With a substance, the panel leaves its settings to that. The materials and surfaces are always there.
+LOOK = {"Outside Material", "Inside Material", "Outside Surface", "Inside Surface"}
+assert LOOK <= set(draw(monkey))
 bpy.ops.mesh.primitive_cube_add(size=2, location=(90, 0, 0))
 block = bpy.context.object
 bpy.ops.scene.sdfify_new_substance(like="glass")
 bpy.ops.object.sdfify_give_substance(substance="Glass")
 with_substance = draw(block)
 assert {"Glass", "Up to its substance", "1 object made of it"} <= set(with_substance), with_substance
-assert "Strength" not in with_substance and "Inside Material" not in with_substance
+# The panels after this one have the list of substances, with all their settings.
+first = with_substance[:with_substance.index("Up to its substance")]
+assert LOOK <= set(first) and "Strength" not in first, first
+assert not any(line.startswith("This one has") for line in with_substance)
+block.active_material = None
+assert "This one has none" in draw(block)
 bpy.data.objects.remove(block)
 bpy.ops.scene.sdfify_remove_substance()
 
@@ -495,10 +505,19 @@ for file in (tower, FOLDER / "own.glb"):
         assert near(colors[kind], (*materials.KINDS[kind].color, 1), 1e-4), colors
     extras = {node["name"]: node.get("extras", {}) for node in document["nodes"]}
     for name, inside in (("glass-front-cuboid-sdf", "glass"), ("floor-3-cuboid-sdf", "concrete")):
-        found = extras[f"skyscraper-{name}"]
-        assert found["inside_material"] == f"{inside} inside"
+        assert extras[f"skyscraper-{name}"]["substance"] == f"Skyscraper {inside.title()}"
+        found = document["scenes"][0]["extras"]["substances"][f"Skyscraper {inside.title()}"]
+        assert (found["material"], found["inside_material"]) == (inside, f"{inside} inside")
+        assert (found["surface"], found["inside_surface"]) == (
+            "smooth", "jagged" if inside == "glass" else "smooth"), found
+        # The game knows these better.
+        assert not {"strength", "crumble", "density"} & set(found), found
         assert near(found["inside_color"], materials.KINDS[inside].color, 1e-4), found
-    assert "inside_material" not in extras["skyscraper-core-inside-cuboid-sdf-sub"]
+    assert not {"substance", "inside_material"} & set(extras["skyscraper-core-inside-cuboid-sdf-sub"])
+    made_of = {name.split("-")[1]: e.get("substance") for name, e in extras.items()
+               if name.startswith("skyscraper-") and not name.endswith("-sub")}
+    assert made_of == {"glass": "Skyscraper Glass", **dict.fromkeys(
+        ("core", "floor", "roof", "pillar"), "Skyscraper Concrete")}, made_of
 wall = next(t for t in foot.children if "glass-front" in t.name)
 assert not any(problem for problem, _ in checks.check(wall, bpy.context)), checks.check(wall, bpy.context)
 
@@ -528,6 +547,9 @@ camera.location = (7, -7, 5)
 bpy.context.scene.cursor.location = (0, 0, 0)
 bpy.ops.mesh.sdfify_skyscraper()
 assert camera.location.length > 100
+# They all share their substances.
+known = [one.name for one in substances.of_scene(bpy.context.scene) if one.name.startswith("Skyscraper")]
+assert known == ["Skyscraper Concrete", "Skyscraper Glass"], known
 # Sizes that can't work say so and add nothing.
 before = len(bpy.data.objects)
 try:
@@ -546,7 +568,19 @@ foot = bpy.context.object
 assert foot.name == "castle" and "mesh.sdfify_castle" in draw(foot)
 stones = [t for t in foot.children if names.use(t.name) == "solid"]
 assert len(stones) > 700 and len({t.data for t in stones}) < 100
-assert all(abs(t["friction"] - 0.6) < 1e-4 for t in stones)
+for thing in foot.children:
+    one = substances.of(thing, bpy.context.scene)
+    if names.use(thing.name) == "hole":
+        assert one is None, thing.name
+        continue
+    kind = "Iron" if "hinge" in thing else "Frame" if thing.name.split(".")[0].endswith("-inset") else "Stone "
+    assert one.name.startswith(f"Castle {kind}"), (thing.name, one.name)
+    # What is seen in Blender is what the substance says.
+    assert thing.active_material == one.outside and one.inside, thing.name
+    assert (one.outside_surface, one.inside_surface) == ("smooth", "smooth")
+    assert "hinge" in thing or one.loose and abs(one.friction - 0.6) < 1e-4
+    assert "friction" not in thing
+assert len({t["substance"] for t in stones}) == 6
 for mesh in {t.data for t in foot.children}:
     shape = bmesh.new()
     shape.from_mesh(mesh)
@@ -557,6 +591,8 @@ block = next(t for t in stones if t.name.startswith("castle-wall-2-0-0-0-"))
 assert near(block.dimensions, (4, 2, 2), 1e-4) and 15.2 < abs(volume(block)) < 15.5, volume(block)
 doors = [t for t in foot.children if "hinge" in t]
 assert sorted(t["hinge"] for t in doors) == ["left", "right"]
+assert {"Castle Iron", "Outside Material", "Inside Material"} <= set(draw(doors[0])), draw(doors[0])
+assert "object.sdfify" not in draw(doors[0])
 walk = 8 * 2
 tops = [t for t in foot.children if "-top-" in t.name]
 assert len(tops) == 4 and all(abs(t.location.z - 0.5 - 12 * 2) < 1e-5 for t in tops)
@@ -568,7 +604,10 @@ assert all(near(t.dimensions, (2, 2, 3), 1e-4) and abs(t.location.z - walk) < 1e
 bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "castle.glb"))
 out = nodes_in(FOLDER / "castle.glb")
 stone, iron = out[stones[0].name]["extras"], out[doors[0].name]["extras"]
-assert stone["inside_material"].startswith("stone-")
+made_of = json.loads(json.dumps(bpy.context.scene["substances"].to_dict()))
+assert made_of[stone["substance"]]["inside_material"].startswith("stone-")
+assert made_of[stone["substance"]]["material"].startswith("stone-")
+assert made_of[iron["substance"]]["breaks_like"] == "iron"
 assert doors[0].name.endswith("-colvis") and near([iron["hinge_friction"], iron["cell_size"]], (30, 0.1), 1e-4)
 assert materials.pattern_node(materials.get("wood")) and materials.pattern_node(materials.get("iron"))
 assert len(out) > 850 and out[doors[0].name]["extras"]["hinge"] == doors[0]["hinge"]

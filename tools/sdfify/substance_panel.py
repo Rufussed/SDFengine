@@ -95,7 +95,7 @@ class SDFIFY_OT_give_substance(NeedsMesh, bpy.types.Operator):
             if one.outside:
                 # Before SDFify looks at it, which goes by the material.
                 substances.dress(thing, one.outside)
-            if not settings.modifier(thing):
+            if not settings.modifier(thing) and not substances.is_door(thing):
                 SDFIFY_OT_add.add(thing, context)
             substances.give(thing, one)
         if one:

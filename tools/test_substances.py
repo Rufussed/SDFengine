@@ -213,5 +213,20 @@ assert hand["strength"] == 33 and any("strength" in line for _, line in checks.c
 one = substances.add(scene, "by hand", {"breaks_like": "iron", "texture_size": 3.0})
 assert one.strength == 100000 and substances.describe(one)["texture_size"] == 3
 
+# The same again uses the one that is there. With other settings, it gets a number.
+count = len(substances.of_scene(scene))
+glass = {"breaks_like": "glass"}
+pane, again = (substances.ensure(scene, "Pane", glass, candy.outside, candy.inside).name for _ in range(2))
+assert pane == again == "Pane" and "strength" not in substances.describe(substances.named(scene, pane))
+other = [substances.ensure(scene, "Pane", {**glass, "strength": 9}, candy.outside, candy.inside).name for _ in "ab"]
+assert other == ["Pane.001"] * 2 and len(substances.of_scene(scene)) == count + 2
+
+# A door on a hinge can have one too, without becoming carvable.
+door = cube("door-colvis", 2, 60)
+door["hinge"] = "left"
+select(door)
+bpy.ops.object.sdfify_give_substance(substance="Pane")
+assert door.name == "door-colvis" and not settings.modifier(door) and door.active_material == candy.outside
+
 bpy.ops.preferences.addon_disable(module="sdfify")
 print("Substances work")
