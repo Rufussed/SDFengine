@@ -189,6 +189,22 @@ def add(scene, name, values, outside=None, inside=None):
     return one
 
 
+def ensure(scene, name, values, outside=None, inside=None):
+    """The same, but if the scene has one that is just like it, under this name or this name with a number, that will
+    do. For what is added again and again, such as a second castle."""
+    chosen = getattr(scene, INDEX)
+    made = add(scene, name, values, outside, inside).name
+    wanted_ = describe(named(scene, made))
+    for one in of_scene(scene):
+        start, _, number = one.name.rpartition(".")
+        if one.name != made and name in (one.name, start if number.isdigit() else None) and describe(one) == wanted_:
+            found = one.name
+            remove(scene, named(scene, made))
+            setattr(scene, INDEX, chosen)
+            return named(scene, found)
+    return named(scene, made)
+
+
 def add_usual(scene, kind):
     """One that is like those of the game, to start from."""
     usual = USUAL[usual_of(kind)]
@@ -226,8 +242,13 @@ def remove(scene, one):
 def describe(one):
     """What the game gets to know about a substance."""
     made = json.loads(one.others) if one.others else {}
-    made.update(breaks_like=one.breaks_like, surface=one.outside_surface, inside_surface=one.inside_surface,
-                strength=round(one.strength, 5), crumble=round(one.crumble, 5), density=round(one.density, 5))
+    made.update(breaks_like=one.breaks_like, surface=one.outside_surface, inside_surface=one.inside_surface)
+    # Numbers that are as usual are left to the game, which has them more exactly.
+    usual = USUAL[one.breaks_like]
+    for key in ("strength", "crumble", "density"):
+        number = round(getattr(one, key), 5)
+        if number != getattr(usual, key):
+            made[key] = number
     if one.loose:
         made["friction"] = round(one.friction, 5)
     if one.outside:
@@ -286,6 +307,11 @@ def show(thing, one):
             thing.update_tag()
 
 
+def is_door(thing):
+    """Whether it is a collider on a hinge. It has a substance, which says how heavy it is, but can't be carved."""
+    return "hinge" in thing and not settings.is_carvable(thing)
+
+
 def dress(thing, material):
     """Gives an object this material and no other. Others that share its mesh keep theirs."""
     slots = thing.material_slots
@@ -333,13 +359,7 @@ def merge(scene, found, things, material_of):
             continue
         outside, inside = (material_of(values.get(key), values.get(color)) for key, color in (
             ("material", None), ("inside_material", "inside_color")))
-        one = add(scene, name, values, outside, inside)
-        twin = next((other for other in of_scene(scene) if other.name == name and other != one), None)
-        if twin and describe(twin) == describe(one):
-            remove(scene, one)
-            used.append(name)
-        else:
-            used.append(one.name)
+        used.append(ensure(scene, name, values, outside, inside).name)
         names[name.strip().lower()] = used[-1]
     for thing in things:
         new = names.get(str(thing.get(SUBSTANCE, "")).strip().lower())

@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty
 from mathutils import Matrix
 
-from . import castle, materials, scene_settings, scenery, settings
+from . import castle, materials, scene_settings, scenery, settings, substances
 
 # Blocks come in a few shades of the same colour, as in the game's seventh scene.
 STONE = (0.43, 0.39, 0.32)
@@ -21,6 +21,30 @@ def shade(n):
     color = tuple(c * (0.84 + 0.06 * n) for c in STONE)
     return (materials.get("stone", name=f"stone-{n}", color=color),
             materials.get("stone", name=f"stone-{n} inside", color=materials.fresh_stone(color), inside=True))
+
+
+class Stuff:
+    """The substances of a castle. Each is defined when the first part asks for it."""
+
+    def __init__(self, scene, friction):
+        self.scene, self.friction, self.names = scene, friction, {}
+
+    def _get(self, name, values, looks):
+        if name not in self.names:
+            self.names[name] = substances.ensure(self.scene, name, values, *looks).name
+        return substances.named(self.scene, self.names[name])
+
+    def stone(self, n):
+        """The blocks. Each shade needs a substance of its own, as that has the materials."""
+        return self._get(f"Castle Stone {n + 1}", {"breaks_like": "concrete", "friction": self.friction}, shade(n))
+
+    def frame(self):
+        """The frames and the floors, which are single pieces that hold others together."""
+        return self._get("Castle Frame", {"breaks_like": "concrete", "friction": self.friction}, shade(SHADES - 1))
+
+    def iron(self):
+        looks = materials.get("iron"), materials.get("iron", inside=True)
+        return self._get("Castle Iron", {"breaks_like": "iron"}, looks)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -122,36 +146,38 @@ def build(context, plan, friction, hinge_friction, seed):
     meshes = {}  # All blocks of the same shape and shade share one.
     pick = random.Random(seed)
     blocks = 0
+    stuff = Stuff(context.scene, friction)
+    for n in range(SHADES):
+        stuff.stone(n)  # So that they are listed in order.
     for part in castle.parts(plan):
         name = part.name
         shape = "cuboid" if is_box(part) else "cylinder" if part.look == "floor" else "mesh"
         if part.look == "hole":
-            ending, (material, inside) = "-sub", shade(0)
+            ending, substance = "-sub", None  # There is nothing of it.
         elif part.look in ("frame", "floor"):
             # Set into the blocks, which give way to it.
-            ending, (material, inside) = "-inset", shade(SHADES - 1)
+            ending, substance = "-inset", stuff.frame()
         elif part.look == "iron":
-            ending, (material, inside) = "-colvis", (materials.get("iron"), None)
+            ending, substance = "-colvis", stuff.iron()
         else:
-            ending, (material, inside) = "", shade(pick.randrange(SHADES))
+            ending, substance = "", stuff.stone(pick.randrange(SHADES))
+        material = substance.outside if substance else shade(0)[0]
         rounded = tuple((round(x, 4), round(y, 4)) for x, y in part.outline)
         key = (rounded, part.low, part.high, part.upright, material.name)
         if key not in meshes:
             meshes[key] = solid_mesh(name.split("-")[0], part, material)
         marker = ending if part.hinge else f"-{shape}-sdf{ending}"
         thing = made.add(name + marker, meshes[key], part.place, part.turn)
-        if part.look != "hole" and part.loose:
-            thing["friction"] = friction
-            blocks += 1
         if part.hinge:
             # Nothing carves these, so they need no modifier.
             thing["hinge"], thing["hinge_friction"] = part.hinge, hinge_friction
             thing["cell_size"] = part.cell_size
-            continue
-        # A hole has nothing inside.
-        settings.add_modifier(thing, part.cell_size or plan["cell_size"], preview=False,
-                              inside=None if part.look == "hole" else inside)
-        settings.write(thing)
+        else:
+            settings.add_modifier(thing, part.cell_size or plan["cell_size"], preview=False)
+            settings.write(thing)
+        if substance:
+            substances.give(thing, substance)
+            blocks += substance.loose
     made.finish(context)
     return blocks
 

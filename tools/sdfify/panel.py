@@ -341,6 +341,12 @@ class SDFIFY_PT_main(bpy.types.Panel):
         thing = context.object
         one = settings.modifier(thing) if thing else None
         if not one:
+            if thing and substances.is_door(thing):
+                layout.label(text="A door that nothing breaks", icon="INFO")
+                column = layout.column()
+                column.use_property_split = True
+                self.draw_look(column, context, thing, None)
+                return
             layout.operator(SDFIFY_OT_add.bl_idname, icon="MOD_REMESH")
             self.draw_uses(layout, thing)
             if thing and settings.is_carvable(thing):
@@ -359,14 +365,7 @@ class SDFIFY_PT_main(bpy.types.Panel):
         self.draw_cell_size(column, thing, one)
         self.draw_setting(column, one, "Preview")
         self.draw_setting(column, one, "Show Cells")
-        self.draw_substance(column, context, thing)
-        if settings.SUBSTANCE in thing:
-            column.operator("object.sdfify_show_substance", icon="TRIA_DOWN")
-        else:
-            self.draw_setting(column, one, "Inside Material")
-        if settings.SUBSTANCE not in thing and not nodes.is_outdated():
-            self.draw_setting(column, one, nodes.OUTSIDE)
-            self.draw_setting(column, one, nodes.INSIDE)
+        self.draw_look(column, context, thing, one)
         self.draw_tools(layout, thing)
         layout.operator(SDFIFY_OT_apply.bl_idname, icon="CHECKMARK")
         layout.operator(SDFIFY_OT_remove.bl_idname, icon="X")
@@ -385,6 +384,33 @@ class SDFIFY_PT_main(bpy.types.Panel):
         SDFIFY_PT_main.draw_setting(value, one, "Cell Size")
         if value.active:
             row.operator(SDFIFY_OT_follow.bl_idname, text="", icon="LOOP_BACK")
+
+    @classmethod
+    def draw_look(cls, layout, context, thing, one):
+        """The substance, and the materials and surfaces outside and inside. With a substance they are those of that,
+        so a change here changes everything that is made of it. `one` is the modifier, which doors don't have."""
+        cls.draw_substance(layout, context, thing)
+        made_of = substances.of(thing, context.scene)
+        if made_of:
+            layout.operator("object.sdfify_show_substance", icon="TRIA_DOWN")
+        if made_of and made_of.outside:
+            layout.prop(made_of, "outside", text="Outside Material")
+            if thing.active_material != made_of.outside:
+                # Somebody gave it another in Blender's Material tab, which is what the game shows.
+                name = thing.active_material.name if thing.active_material else "none"
+                layout.label(text=f"This one has {name}", icon="ERROR")
+        else:
+            # Blender's own material slot, so that it is the same as in the Material tab.
+            layout.prop(thing, "active_material", text="Outside Material")
+        if made_of:
+            layout.prop(made_of, "inside", text="Inside Material")
+            layout.prop(made_of, "outside_surface")
+            layout.prop(made_of, "inside_surface")
+        elif one:
+            cls.draw_setting(layout, one, "Inside Material")
+            if not nodes.is_outdated():
+                cls.draw_setting(layout, one, nodes.OUTSIDE)
+                cls.draw_setting(layout, one, nodes.INSIDE)
 
     @staticmethod
     def draw_substance(layout, context, thing):

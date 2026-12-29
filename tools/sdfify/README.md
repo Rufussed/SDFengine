@@ -34,7 +34,7 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 - **To move or turn it**, use the arrows at its foot, called `skyscraper`. Everything else is parented to them.
 - **Sizes** are rounded to half metres, which is the size of the game's cells, and the height to whole storeys. The glass is added outside the width and depth.
 - **Core** is a share of the width and depth, but never less than its walls and a shaft of 2 m.
-- **Materials** are the game's concrete and glass, for the outside and as Inside Material. See [below](#materials).
+- **Substances:** the core, floors, roof and pillars are made of `Skyscraper Concrete`, and the walls of `Skyscraper Glass`. They have the game's concrete and glass outside and inside. Change one, and all parts made of it change. See [Substances](#substances).
 - **Ground and Camera** adds ground if there is none under the tower, and a camera if the scene has none. A camera inside the tower is moved outside, because the player starts there.
 - **From a script:** `bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80)`. Move the 3D cursor first to choose the place.
 
@@ -47,6 +47,7 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 - **Gate:** a pointed arch in a frame that is a single piece of stone, and two iron doors that open inwards. They are colliders (`-colvis`), so nothing breaks them, but several stones from the trebuchet push them open. **Door Friction** sets how hard that is. If the frame is smashed, they fall.
 - **Bevel** cuts that many cells straight off all edges of the blocks. One cell is the least that shows. If you change the cell size, the size of a block has to be a whole number of cells.
 - **Same blocks, same mesh:** blocks of the same shape and shade share one mesh. Edit it, and all of them change. To change just one, first make its mesh its own with Object > Relations > Make Single User.
+- **Substances:** the blocks are made of `Castle Stone 1` to `6`, one for each shade, frames and floors of `Castle Frame`, and the doors of `Castle Iron`. To change how all blocks behave, change all six, or set Friction when you add the castle. See [Substances](#substances).
 - **Openings are Holes and Insets**, so you can move them, or copy an arrow slit to somewhere else. What falls because of that only falls in the game.
 - **To move or turn all of it**, use the arrows in its middle, called `castle`.
 - **From a script:** `bpy.ops.mesh.sdfify_castle(size=40, courses=8, inner_courses=8, tower_diameter=10)`. `add_castle.py` lists all settings.
@@ -83,6 +84,7 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 | Cell Size | Size of the grid's cells. Half the size takes 8 times the memory. Grey means that it follows the Cell Size in the [scene settings](#scene-settings). Change it to give the object its own, and use the arrow beside it to follow the scene again. The arrow works on all selected objects. |
 | Preview | Switch it off to see the original. |
 | Show Cells | Shows the box that the grid fills, and its cells, unless there are more than 150 along a side. |
+| Outside Material | Blender's own material slot, the same as in the Material tab. |
 | Inside Material | What shows where the object is cut or broken. It can have images too. SDFify puts it in the GLB, although no face uses it. |
 | Outside Surface | Smooth, Flat Shaded or Faceted: [how smooth or faceted](../../docs/blender-naming.md#smooth-or-faceted) it looks. The preview shows it. |
 | Inside Surface | The same where it is cut or broken, and also Chiselled or Jagged. It only shows in the game. |
@@ -111,7 +113,8 @@ A material is what something looks like. A substance is how it behaves, and it c
 | Inside Surface | These, Chiselled or Jagged, where it is cut or broken. |
 | Outside, Inside | Its materials. If Outside is empty, objects keep their own. |
 
-- **An object with a substance** has no Strength, Surfaces or Inside Material of its own. To make one that differs, copy the substance with the button beside the list. Cell Size and Bonds still belong to the object.
+- **An object with a substance** has no Strength, Surfaces or Inside Material of its own. Its materials and surfaces in the SDFify panel are those of the substance, so changing them there changes everything made of it. To make one that differs, copy the substance with the button beside the list. Cell Size and Bonds still belong to the object.
+- **Numbers that are as usual** for what it breaks like aren't exported, because the game knows them.
 - **None** makes an object behave as the name of its material says, as before.
 - **Opening a level** brings its substances. If the scene already has another one of the same name, the new one gets a number.
 - **One that no object has** is exported too, but without its materials.
