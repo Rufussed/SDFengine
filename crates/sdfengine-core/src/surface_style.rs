@@ -1,5 +1,5 @@
 //! The five ways a carvable object's surface can look, from smooth to faceted. Objects choose one with the
-//! custom property `surface`.
+//! custom property `surface`, and can have another where they are cut or broken, with `inside_surface`.
 //!
 //! Two of them only change how the grid is drawn, which is up to the game. Two change the shape of cuts, see
 //! `chisel.rs`.
@@ -38,5 +38,31 @@ impl SurfaceStyle {
     /// All names, for a message.
     pub fn names() -> String {
         NAMES.map(|(name, _)| name).join(", ")
+    }
+}
+
+/// The styles of one object.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct SurfaceStyles {
+    /// That of the surface it had at first. Never one that is only about cuts.
+    pub outside: SurfaceStyle,
+    /// That of what a cut or a break lays open, and of the shape of those.
+    pub inside: SurfaceStyle,
+}
+
+impl SurfaceStyles {
+    /// From what an object asks for. The inside is like the outside unless it says otherwise.
+    pub fn new(surface: SurfaceStyle, inside: Option<SurfaceStyle>) -> Self {
+        Self {
+            outside: match surface {
+                SurfaceStyle::Chiselled | SurfaceStyle::Jagged => SurfaceStyle::Smooth,
+                drawn => drawn,
+            },
+            inside: inside.unwrap_or(surface),
+        }
+    }
+
+    pub fn differ(self) -> bool {
+        self.outside != self.inside
     }
 }

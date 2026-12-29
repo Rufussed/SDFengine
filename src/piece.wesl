@@ -6,8 +6,9 @@
 //
 // OWN_LOOK is for pieces with a material that comes from a file.
 //
-// FLAT_SHADED lights each cell of the grid as if its surface were flat. FACETED draws flat triangles instead of
-// a smooth surface. Only one of them is ever on, and neither together with PLAIN.
+// OUTSIDE_FLAT lights each cell of the grid as if its surface were flat. OUTSIDE_FACETED draws flat triangles
+// instead of a smooth surface. Both are for the surface that a piece had at first. INSIDE_FLAT and INSIDE_FACETED
+// do the same where it was cut or broken. None of them is ever on together with PLAIN.
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -107,12 +108,59 @@ struct Hit {
 
 // Positive in carved-out space, negative in solid. `p` is relative to the centre of the box.
 fn distance_at(p: vec3<f32>) -> f32 {
-    let node = (p + piece.half_size) / piece.cell;
-    @if(FACETED) {
-        return faceted(grid, piece.dims, node, round(piece.tower_corner / piece.cell)).w;
+    @if(OUTSIDE_FACETED && INSIDE_FACETED) {
+        return faceted_at(p).w;
     }
-    @if(!FACETED) {
-        return textureSampleLevel(grid, grid_sampler, (node + 0.5) / piece.dims, 0.0).r;
+    @if(OUTSIDE_FACETED || INSIDE_FACETED) {
+        var share = inside_share(p);
+        @if(OUTSIDE_FACETED) {
+            share = 1.0 - share;
+        }
+        if share > 0.0 {
+            return mix(smooth_at(p), faceted_at(p).w, share);
+        }
+    }
+    return smooth_at(p);
+}
+
+fn smooth_at(p: vec3<f32>) -> f32 {
+    return smooth_value(grid, piece.dims, (p + piece.half_size) / piece.cell);
+}
+
+@if(OUTSIDE_FACETED || INSIDE_FACETED)
+fn faceted_at(p: vec3<f32>) -> vec4<f32> {
+    return faceted(grid, piece.dims, (p + piece.half_size) / piece.cell, round(piece.tower_corner / piece.cell));
+}
+
+fn smooth_value(values: texture_3d<f32>, dims: vec3<f32>, node: vec3<f32>) -> f32 {
+    return textureSampleLevel(values, grid_sampler, (node + 0.5) / dims, 0.0).r;
+}
+
+// How much the surface near a point looks like the inside, from 0 on the outside that the piece had at first to 1
+// where a cut laid it open. It changes over half a cell around the edge of a hole, because a sudden change
+// would leave tiny steps there. The sides of the box are outside too, but those are drawn exactly, so
+// nobody asks.
+fn inside_share(p: vec3<f32>) -> f32 {
+    if piece.skin_dims.x == 0.0 {
+        return 1.0;
+    }
+    let depth = -skin_at(p + piece.half_size + piece.tower_corner) / piece.cell;
+    return clamp((depth - 0.05) / 0.5, 0.0, 1.0);
+}
+
+// Whether a point of the surface was on the outside from the start. That takes a point in the tower that the
+// piece is from. The surface that is left of the old outside is still where the old grid says.
+fn on_skin(pattern: vec3<f32>) -> bool {
+    return piece.skin_dims.x > 0.0 && skin_at(pattern) > -0.12 * piece.cell;
+}
+
+fn skin_at(pattern: vec3<f32>) -> f32 {
+    let node = (pattern - piece.skin_corner) / piece.cell;
+    @if(OUTSIDE_FACETED) {
+        return faceted(skin, piece.skin_dims, node, round(piece.skin_corner / piece.cell)).w;
+    }
+    @if(!OUTSIDE_FACETED) {
+        return smooth_value(skin, piece.skin_dims, node);
     }
 }
 
@@ -120,7 +168,7 @@ fn distance_at(p: vec3<f32>) -> f32 {
 // Every cell is cut into six tetrahedra. The value changes evenly within each, so the surface through it is flat,
 // and it meets that of its neighbours without gaps. `corner` is where the grid starts in that of the whole
 // tower, so that a piece keeps its triangles when it breaks off.
-@if(FACETED)
+@if(OUTSIDE_FACETED || INSIDE_FACETED)
 fn faceted(values: texture_3d<f32>, dims: vec3<f32>, node: vec3<f32>, corner: vec3<f32>) -> vec4<f32> {
     let cell = cell_of(node, dims);
     // Start from the corner of the cell where all numbers are even. That mirrors the cut from cell to cell, or
@@ -148,7 +196,7 @@ fn cell_of(node: vec3<f32>, dims: vec3<f32>) -> vec3<f32> {
     return clamp(floor(node), vec3(0.0), max(dims - 2.0, vec3(0.0)));
 }
 
-@if(FACETED)
+@if(OUTSIDE_FACETED || INSIDE_FACETED)
 fn node_value(values: texture_3d<f32>, node: vec3<f32>) -> f32 {
     let last = vec3<i32>(textureDimensions(values)) - 1;
     return textureLoad(values, clamp(vec3<i32>(round(node)), vec3(0), last), 0).r;
@@ -247,23 +295,61 @@ fn depth_below(p: vec3<f32>, normal: vec3<f32>) -> f32 {
     return depth;
 }
 
-// The way out of the material at a carved point.
+// The way out of the material at a carved point, for lighting it.
 fn carved_normal(p: vec3<f32>) -> vec3<f32> {
-    let node = (p + piece.half_size) / piece.cell;
-    @if(FACETED) {
-        let growth = faceted(grid, piece.dims, node, round(piece.tower_corner / piece.cell)).xyz;
-        if dot(growth, growth) > 1e-6 {
-            return normalize(growth);
+    @if(OUTSIDE_FACETED || INSIDE_FACETED || OUTSIDE_FLAT || INSIDE_FLAT) {
+        let share = inside_share(p);
+        var normal = vec3(0.0);
+        if share < 1.0 {
+            normal += (1.0 - share) * outside_normal(p);
         }
+        if share > 0.0 {
+            normal += share * inside_normal(p);
+        }
+        return normalize(normal + vec3(0.0, 1e-5, 0.0));
     }
-    @if(FLAT_SHADED) {
-        // That of the middle of the cell, all over the cell.
-        let middle = (cell_of(node, piece.dims) + 0.5) * piece.cell - piece.half_size;
-        let growth = growth_at(middle, 0.5 * piece.cell);
-        // Next to nothing if there is a wall in there that is thinner than the cell.
-        if length(growth) > 0.2 * piece.cell {
-            return normalize(growth);
-        }
+    return rounded_normal(p);
+}
+
+fn outside_normal(p: vec3<f32>) -> vec3<f32> {
+    @if(OUTSIDE_FACETED) {
+        return triangle_normal(p);
+    }
+    @if(OUTSIDE_FLAT) {
+        return cell_normal(p);
+    }
+    return rounded_normal(p);
+}
+
+fn inside_normal(p: vec3<f32>) -> vec3<f32> {
+    @if(INSIDE_FACETED) {
+        return triangle_normal(p);
+    }
+    @if(INSIDE_FLAT) {
+        return cell_normal(p);
+    }
+    return rounded_normal(p);
+}
+
+// That of the flat triangle that a point is on.
+@if(OUTSIDE_FACETED || INSIDE_FACETED)
+fn triangle_normal(p: vec3<f32>) -> vec3<f32> {
+    let growth = faceted_at(p).xyz;
+    if dot(growth, growth) > 1e-6 {
+        return normalize(growth);
+    }
+    return rounded_normal(p);
+}
+
+// That of the middle of the cell, all over the cell.
+@if(OUTSIDE_FLAT || INSIDE_FLAT)
+fn cell_normal(p: vec3<f32>) -> vec3<f32> {
+    let node = (p + piece.half_size) / piece.cell;
+    let middle = (cell_of(node, piece.dims) + 0.5) * piece.cell - piece.half_size;
+    let growth = growth_at(middle, 0.5 * piece.cell);
+    // Next to nothing if there is a wall in there that is thinner than the cell.
+    if length(growth) > 0.2 * piece.cell {
+        return normalize(growth);
     }
     return rounded_normal(p);
 }
@@ -272,9 +358,9 @@ fn carved_normal(p: vec3<f32>) -> vec3<f32> {
 fn growth_at(p: vec3<f32>, reach: f32) -> vec3<f32> {
     let e = vec2(reach, 0.0);
     return vec3(
-        distance_at(p + e.xyy) - distance_at(p - e.xyy),
-        distance_at(p + e.yxy) - distance_at(p - e.yxy),
-        distance_at(p + e.yyx) - distance_at(p - e.yyx),
+        smooth_at(p + e.xyy) - smooth_at(p - e.xyy),
+        smooth_at(p + e.yxy) - smooth_at(p - e.yxy),
+        smooth_at(p + e.yyx) - smooth_at(p - e.yyx),
     );
 }
 
@@ -444,16 +530,6 @@ fn on_tube(pattern: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     return vec3(0.0);
 }
 
-// Whether a point on a surface that isn't a side of the box was on the outside from the start. The
-// surface that is left of that is still where the old grid says.
-@if(!PREPASS_PIPELINE)
-fn on_skin(pattern: vec3<f32>) -> bool {
-    if piece.skin_dims.x == 0.0 {
-        return false;
-    }
-    return skin_at(pattern) > -0.12 * piece.cell;
-}
-
 // How deep a point was below the edges of the original outside. Zero if there is no skin.
 @if(!PREPASS_PIPELINE)
 fn in_skin(pattern: vec3<f32>) -> f32 {
@@ -461,17 +537,6 @@ fn in_skin(pattern: vec3<f32>) -> f32 {
         return 0.0;
     }
     return -skin_at(pattern);
-}
-
-@if(!PREPASS_PIPELINE)
-fn skin_at(pattern: vec3<f32>) -> f32 {
-    let node = (pattern - piece.skin_corner) / piece.cell;
-    @if(FACETED) {
-        return faceted(skin, piece.skin_dims, node, round(piece.skin_corner / piece.cell)).w;
-    }
-    @if(!FACETED) {
-        return textureSampleLevel(skin, grid_sampler, (node + 0.5) / piece.skin_dims, 0.0).r;
-    }
 }
 
 // Whether a carved point of a sheet of glass is as good as on a side of its box, facing out. Glass that is

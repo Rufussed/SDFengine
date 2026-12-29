@@ -25,7 +25,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 11, 0),
+    "version": (1, 12, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -60,9 +60,12 @@ def keep_up(_scene, depsgraph):
 
 @persistent
 def bring_up_to_date(*_):
-    """Runs when a file is opened, which can have the modifier of an older version."""
+    """Runs when a file is opened, which can be from an older version. Also before an export, in case the
+    addon got a new version while the file was open."""
     if nodes.is_outdated():
         nodes.group()
+    for scene in bpy.data.scenes:
+        substances.bring_up_to_date(scene)
 
 
 def _show_again():
@@ -76,6 +79,7 @@ def _show_again():
 def glTF2_pre_export_callback(export_settings):
     """Blender's glTF exporter calls this first. The game needs the original mesh, not the preview."""
     _show_again()  # In case the last export failed.
+    bring_up_to_date()
     if any(scene_settings.is_set(bpy.context.scene, key) for key in scene_settings.SETTINGS):
         export_settings["gltf_extras"] = True
     if substances.of_scene(bpy.context.scene) or scene_settings.SUBSTANCES in bpy.context.scene:

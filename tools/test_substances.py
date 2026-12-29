@@ -93,16 +93,18 @@ bpy.ops.object.sdfify()
 one = settings.modifier(pudding)
 jam = plain("jam", (0.7, 0.0, 0.1))
 settings.setting(one, "Own Strength").value, settings.setting(one, "Strength").value = True, 90.0
-settings.setting(one, "Surface").value = "Faceted"
+settings.setting(one, "Outside Surface").value = "Faceted"
+settings.setting(one, "Inside Surface").value = "Chiselled"
 settings.setting(one, "Inside Material").value = jam
 bpy.ops.scene.sdfify_new_substance(like="object")
 vanilla = substances.of(pudding, scene)
 assert vanilla.name == "Vanilla" == pudding["substance"]
-assert (vanilla.strength, vanilla.surface, vanilla.inside, vanilla.outside.name) == (90, "faceted", jam, "Vanilla")
+assert (vanilla.strength, vanilla.inside, vanilla.outside.name) == (90, jam, "Vanilla")
+assert (vanilla.outside_surface, vanilla.inside_surface) == ("faceted", "chiselled")
 assert is_near(vanilla.crumble, 0.4) and vanilla.breaks_like == "concrete" and not vanilla.loose
 # From now on the object itself says none of that.
 assert not any(key in pudding for key in settings.BEHAVIOUR), dict(pudding)
-assert value(pudding, "Surface") == "Faceted" and value(pudding, "Inside Material") == jam
+assert settings.styles(one) == ("faceted", "chiselled") and value(pudding, "Inside Material") == jam
 
 # Many objects at once, also some that weren't carvable yet. Changes reach all of them.
 second, third = cube("second", 4, 10), cube("third", 4, 20)
@@ -110,8 +112,8 @@ select(second, third)
 bpy.ops.object.sdfify_give_substance(substance="Vanilla")
 assert second.name == "second-mesh-sdf" and second.active_material == vanilla.outside
 assert len(substances.users(scene, vanilla)) == 3
-vanilla.surface, vanilla.strength, vanilla.density = "jagged", 250, 1.1
-assert all(value(thing, "Surface") == "Jagged" for thing in (pudding, second, third))
+vanilla.inside_surface, vanilla.strength, vanilla.density = "jagged", 250, 1.1
+assert all(settings.styles(settings.modifier(thing)) == ("faceted", "jagged") for thing in (pudding, second, third))
 known = scene["substances"].to_dict()
 assert known["Vanilla"]["strength"] == 250 and is_near(known["Vanilla"]["density"], 1.1)
 vanilla.name = "Custard"
@@ -157,7 +159,7 @@ assert scene.sdfengine_substance_index == 0
 # None: up to the material.
 select(third)
 bpy.ops.object.sdfify_give_substance(substance="")
-assert "substance" not in third and value(third, "Surface") == "Smooth" and "surface" not in third
+assert "substance" not in third and settings.styles(settings.modifier(third)) == ("smooth", "smooth") and "surface" not in third
 settings.write(third)
 assert not any(key in third for key in settings.BEHAVIOUR)
 

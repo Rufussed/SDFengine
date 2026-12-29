@@ -16,7 +16,7 @@ use crate::{
     piece::{Burden, Piece},
     rubble::{LUMP, is_lump},
     substance::Substance,
-    surface_style::SurfaceStyle,
+    surface_style::SurfaceStyles,
 };
 use glam::{Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
@@ -112,7 +112,7 @@ pub struct Block {
     /// Mass of a cubic metre, if that isn't up to its substance.
     pub density: Option<f32>,
     /// Whether its surface is smooth or faceted.
-    pub style: SurfaceStyle,
+    pub style: SurfaceStyles,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
     /// What it can carry and how it breaks, if that isn't up to its substance.
@@ -204,7 +204,9 @@ impl World {
             substance: carvable.substance(),
             density: carvable.density,
             mesh: carvable.mesh.clone(),
-            keep_skin: carvable.mesh.is_some() || carvable.inside.is_some(),
+            keep_skin: carvable.mesh.is_some()
+                || carvable.inside.is_some()
+                || (carvable.shape.round && carvable.style.differ()),
             style: carvable.style,
             cell: carvable.cell,
             strength: carvable.strength,
@@ -1535,7 +1537,7 @@ pub mod tests {
                 Substance::Glass
             },
             density: None,
-            style: SurfaceStyle::Smooth,
+            style: SurfaceStyles::default(),
             hinge: None,
             unbreakable: false,
             cell: if inset { 0.1 } else { 0.25 },
@@ -1637,7 +1639,7 @@ pub mod tests {
             mesh,
             substance: Substance::Concrete,
             density: None,
-            style: SurfaceStyle::Smooth,
+            style: SurfaceStyles::default(),
             hinge: None,
             unbreakable: false,
             strength: None,
@@ -1716,7 +1718,7 @@ pub mod tests {
                 keep_skin: false,
                 substance: Substance::Concrete,
                 density: None,
-                style: SurfaceStyle::Smooth,
+                style: SurfaceStyles::default(),
                 hinge: None,
                 unbreakable: false,
                 cell: 0.5,

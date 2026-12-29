@@ -127,13 +127,22 @@ assert monkey["bond_left"] is False and "bond_right" not in monkey
 assert monkey["inside_material"] == "red flesh"
 
 # The surface: only what isn't smooth is written, and the preview is lit accordingly.
-assert settings.setting(one, "Surface").value == "Smooth" and "surface" not in monkey
-for key, label, is_smooth, _ in nodes.STYLES:
-    settings.setting(one, "Surface").value = label
-    monkey.update_tag()
-    assert {face.use_smooth for face in seen(monkey).polygons} == {is_smooth}, label
-    assert monkey.get("surface", "smooth") == key
-settings.setting(one, "Surface").value = "Faceted"
+assert settings.styles(one) == ("smooth", "smooth")
+assert "surface" not in monkey and "inside_surface" not in monkey
+for outside, label, is_smooth, _ in nodes.OUTSIDE_STYLES:
+    settings.setting(one, "Outside Surface").value = label
+    for inside, label, *_ in nodes.INSIDE_STYLES:
+        settings.setting(one, "Inside Surface").value = label
+        monkey.update_tag()
+        assert {face.use_smooth for face in seen(monkey).polygons} == {is_smooth}, label
+        assert monkey.get("surface", "smooth") == outside
+        assert monkey.get("inside_surface") == (inside if inside != outside else None)
+        assert settings.read_styles(monkey) == (outside, inside)
+# What files say that only have one choice.
+assert settings.read_styles({"surface": "Jagged"}) == ("smooth", "jagged")
+assert settings.read_styles({"surface": "flat"}) == ("flat", "flat")
+settings.setting(one, "Outside Surface").value = "Faceted"
+settings.setting(one, "Inside Surface").value = "Jagged"
 monkey.update_tag()
 
 # The wires of the cells, on top of the preview.
@@ -295,7 +304,7 @@ assert monkey.name == "Monkey-mesh-sdf"
 assert settings.setting(one, "Strength").value == 500
 assert settings.setting(one, "Bond Left").value is False
 assert settings.setting(one, "Inside Material").value == flesh
-assert settings.setting(one, "Surface").value == "Faceted" and monkey["surface"] == "faceted"
+assert settings.styles(one) == ("faceted", "jagged") and monkey["inside_surface"] == "jagged"
 
 # And back to an ordinary object.
 bpy.ops.object.sdfify_remove()

@@ -15,13 +15,13 @@ from .scene_settings import FOLLOWS
 
 NUMBERS = {"strength": ("Own Strength", "Strength"), "crumble": ("Own Crumble", "Crumble"),
            "friction": ("Loose Block", "Friction")}
-KEYS = ("cell_size", *NUMBERS, "surface", "inside_material", "inside_color",
+KEYS = ("cell_size", *NUMBERS, "surface", "inside_surface", "inside_material", "inside_color",
         *(f"bond_{side}" for side in nodes.BONDS))
 # The custom property with the name of the substance that an object is made of. See substances.py.
 SUBSTANCE = "substance"
 # Those that are up to the substance, if the object has one. What is there already then is left alone, because it
 # came with a level, and counts for more than the substance.
-BEHAVIOUR = (*NUMBERS, "surface", "inside_material", "inside_color")
+BEHAVIOUR = (*NUMBERS, "surface", "inside_surface", "inside_material", "inside_color")
 # These have no place in the modifier, only in substances and in files.
 ONLY_IN_FILES = ("breaks_like", "density")
 
@@ -52,19 +52,52 @@ def add_modifier(thing, cell_size=None, preview=True, inside=None):
 
 def setting(one, name):
     """One of the inputs of the modifier. Read or set its `value`."""
-    for item in one.node_group.interface.items_tree:
-        if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.name == name:
-            return getattr(one.properties.inputs, item.identifier)
-    raise KeyError(name)
+    return nodes.socket(one, name)
 
 
-def style(one):
-    """What the game calls the surface that was chosen."""
-    try:
-        chosen = setting(one, nodes.SURFACE).value
-    except KeyError:  # From an older version, and not brought up to date yet.
-        chosen = ""
-    return next((key for key, label, *_ in nodes.STYLES if label == chosen), nodes.STYLES[0][0])
+def styles(one):
+    """What the game calls the surfaces that were chosen, outside and inside."""
+    def style(name, known):
+        try:
+            chosen = setting(one, name).value
+        except KeyError:  # From an older version, and not brought up to date yet.
+            chosen = ""
+        return next((key for key, label, *_ in known if label == chosen), known[0][0])
+
+    if nodes.is_outdated():
+        both = style(nodes.SURFACE, nodes.INSIDE_STYLES)
+        return read_styles({"surface": both})
+    return style(nodes.OUTSIDE, nodes.OUTSIDE_STYLES), style(nodes.INSIDE, nodes.INSIDE_STYLES)
+
+
+def read_styles(values):
+    """The same from custom properties. Like the game, the inside is like the outside unless it says otherwise."""
+    def style(key, known, otherwise):
+        name = str(values.get(key, "")).lower()
+        return name if name in {key for key, *_ in known} else otherwise
+
+    usual = nodes.OUTSIDE_STYLES[0][0]
+    outside = style("surface", nodes.OUTSIDE_STYLES, usual)
+    return outside, style("inside_surface", nodes.INSIDE_STYLES, style("surface", nodes.INSIDE_STYLES, usual))
+
+
+def style_keys(outside, inside):
+    """The custom properties for these."""
+    made = {} if outside == nodes.OUTSIDE_STYLES[0][0] else {"surface": outside}
+    if inside != outside:
+        made["inside_surface"] = inside
+    return made
+
+
+def show_styles(one, outside, inside):
+    """Sets them in the modifier. Returns whether that changed anything."""
+    changed = False
+    for name, key, known in ((nodes.OUTSIDE, outside, nodes.OUTSIDE_STYLES), (nodes.INSIDE, inside, nodes.INSIDE_STYLES)):
+        label = next(label for one_key, label, *_ in known if one_key == key)
+        if setting(one, name).value != label:
+            setting(one, name).value = label
+            changed = True
+    return changed
 
 
 def follow(thing, one, scene):
@@ -116,8 +149,7 @@ def wanted(thing, one):
     for key, (switch, name) in NUMBERS.items():
         if value(switch):
             made[key] = round(value(name), 5)
-    if style(one) != nodes.STYLES[0][0]:
-        made["surface"] = style(one)
+    made.update(style_keys(*styles(one)))
     if value("Inside Material"):
         made.update(inside_keys(value("Inside Material")))
     for side in nodes.BONDS:
@@ -153,9 +185,7 @@ def read(thing, one):
         if key in thing:
             setting(one, switch).value = True
             setting(one, name).value = float(thing[key])
-    for key, label, *_ in nodes.STYLES:
-        if str(thing.get("surface", "")).lower() == key:
-            setting(one, nodes.SURFACE).value = label
+    show_styles(one, *read_styles(thing))
     inside = bpy.data.materials.get(str(thing.get("inside_material", "")))
     if inside:
         setting(one, "Inside Material").value = inside

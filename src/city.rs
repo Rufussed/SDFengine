@@ -19,7 +19,7 @@ use sdfengine_core::{
     scoops,
     structure::Part,
     substance::Substance,
-    surface_style::SurfaceStyle,
+    surface_style::SurfaceStyles,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -127,7 +127,7 @@ pub struct Drawn {
     cell: f32,
     /// See [`PieceMaterial`].
     plain: bool,
-    style: SurfaceStyle,
+    style: SurfaceStyles,
     /// Whether nothing was ever cut from it.
     whole: bool,
     /// What it is tinted with. See [`SceneLook::tints`].

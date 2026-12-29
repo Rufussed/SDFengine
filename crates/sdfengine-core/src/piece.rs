@@ -7,7 +7,7 @@ use crate::{
     chisel::CutShape,
     impact::{DEPTH, Pattern, REACH, RING},
     substance::Substance,
-    surface_style::SurfaceStyle,
+    surface_style::SurfaceStyles,
 };
 use glam::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
@@ -99,7 +99,7 @@ pub struct Piece {
     /// Decides how rough the holes shot in it are.
     pub substance: Substance,
     /// Whether its surface is smooth or faceted, and its cuts too.
-    pub style: SurfaceStyle,
+    pub style: SurfaceStyles,
     /// Where its outside was before anything broke it, if that isn't just the box.
     pub skin: Option<Arc<Skin>>,
 }
@@ -186,7 +186,7 @@ impl Piece {
             shell: Vec::new(),
             shell_groups: Vec::new(),
             substance: Substance::default(),
-            style: SurfaceStyle::default(),
+            style: SurfaceStyles::default(),
             skin: None,
         };
         piece.recentre();
@@ -209,7 +209,7 @@ impl Piece {
             shell: Vec::new(),
             shell_groups: Vec::new(),
             substance: Substance::default(),
-            style: SurfaceStyle::default(),
+            style: SurfaceStyles::default(),
             skin: None,
         }
     }
@@ -343,7 +343,7 @@ impl Piece {
 
     /// What its holes and cracks look like.
     fn cut_shape(&self) -> CutShape {
-        CutShape::of(self.substance, self.style)
+        CutShape::of(self.substance, self.style.inside)
     }
 
     /// Subtracts a cylinder between two points given relative to the centre of mass. Its sides come

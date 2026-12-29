@@ -158,9 +158,10 @@ class SDFIFY_PT_substances(bpy.types.Panel):
             column.prop(one, key)
         if one.loose:
             column.prop(one, "friction")
-        column.prop(one, "surface")
         column.prop(one, "outside")
         column.prop(one, "inside")
+        column.prop(one, "outside_surface")
+        column.prop(one, "inside_surface")
         count = len(substances.users(scene, one))
         layout.label(text=f"{count} object{'' if count == 1 else 's'} made of it")
 

@@ -15,7 +15,7 @@ use crate::{
     solid::Solid,
     substance::Substance,
     surface::{self, Surface},
-    surface_style::SurfaceStyle,
+    surface_style::SurfaceStyles,
 };
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use std::{f32::consts::FRAC_PI_4, sync::Arc};
@@ -148,7 +148,7 @@ pub struct Carvable {
     /// The one on the inside, if that isn't up to its substance.
     pub inside: Option<Surface>,
     /// Whether its surface is smooth or faceted.
-    pub style: SurfaceStyle,
+    pub style: SurfaceStyles,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
     /// What it is made of, and the mass of a cubic metre, if that isn't up to its material.

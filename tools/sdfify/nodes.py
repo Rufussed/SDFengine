@@ -8,7 +8,7 @@ import bpy
 
 GROUP = "SDFify"
 # Goes up when the group changes, so that files with an older one get the new one.
-VERSION = 6
+VERSION = 7
 
 BONDS = ("left", "right", "front", "back", "top", "bottom")
 
@@ -43,20 +43,25 @@ SETTINGS = (
 )
 # These go last, so that the others keep the numbers that files know them by.
 HOLES = "Holes"
+OUTSIDE = "Outside Surface"
+INSIDE = "Inside Surface"
+# Up to version 6 there was one choice for both.
 SURFACE = "Surface"
-# The choices of Surface: what the game calls it, its name here, whether the preview is lit smoothly, and what it
+# The choices of these: what the game calls it, its name here, whether the preview is lit smoothly, and what it
 # does. The first is what the game does if it isn't told.
-STYLES = (
+OUTSIDE_STYLES = (
     ("smooth", "Smooth", True, "Light rolls over the surface. Good for round and worn things"),
     ("flat", "Flat Shaded", False,
      "Each cell is lit as if it were flat, like Blender's Shade Flat. Outlines stay smooth"),
     ("faceted", "Faceted", False,
      "Made of flat triangles about the size of a cell, outlines and shadows too. A little slower to draw"),
-    ("chiselled", "Chiselled", True,
-     "Cuts and cracks get big flat sides and sharp edges. Only shows in the game, where something is cut"),
+)
+INSIDE_STYLES = (
+    ("smooth", "Smooth", True, "Breaks as its material does, with lumps in concrete and teeth in glass, lit smoothly"),
+    *OUTSIDE_STYLES[1:],
+    ("chiselled", "Chiselled", True, "Cuts and cracks get big flat sides and sharp edges, whatever the material"),
     # New ones go at the end, so that the choices in older files stay what they are.
-    ("jagged", "Jagged", True,
-     "Cuts and cracks get pointed teeth, as in glass. Only shows in the game, where something is cut"),
+    ("jagged", "Jagged", True, "Cuts and cracks get pointed teeth, as in glass, whatever the material"),
 )
 
 
@@ -79,10 +84,32 @@ def group():
     made["sdfify_version"] = VERSION
     made.is_modifier = True
     if found:
+        chosen = _old_surfaces(found)
         found.user_remap(made)
         bpy.data.node_groups.remove(found)
         made.name = GROUP
+        for one, label in chosen:
+            drawn = label in (known for _, known, *_ in OUTSIDE_STYLES)
+            socket(one, OUTSIDE).value = label if drawn else OUTSIDE_STYLES[0][1]
+            socket(one, INSIDE).value = label
     return made
+
+
+def socket(one, name):
+    """One of the inputs of a modifier. Read or set its `value`."""
+    for item in one.node_group.interface.items_tree:
+        if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.name == name:
+            return getattr(one.properties.inputs, item.identifier)
+    raise KeyError(name)
+
+
+def _old_surfaces(found):
+    """The modifiers of a group that has one choice for outside and inside, each with that choice."""
+    if not any(item.name == SURFACE for item in found.interface.items_tree):
+        return []
+    using = [one for thing in bpy.data.objects if not thing.library for one in thing.modifiers
+             if one.type == "NODES" and one.node_group == found]
+    return [(one, label) for one in using if (label := socket(one, SURFACE).value)]
 
 
 def add_sockets(tree):
@@ -105,9 +132,11 @@ def add_sockets(tree):
             socket.subtype = "DISTANCE"
     holes = face.new_socket(HOLES, in_out="INPUT", socket_type="NodeSocketCollection",
                             description="What is taken away from the shape. SDFify fills this in")
-    surface = face.new_socket(SURFACE, in_out="INPUT", socket_type="NodeSocketMenu",
+    outside = face.new_socket(OUTSIDE, in_out="INPUT", socket_type="NodeSocketMenu",
                               description="What the surface looks like where it isn't a plain side of a box")
-    for socket in (holes, surface):
+    inside = face.new_socket(INSIDE, in_out="INPUT", socket_type="NodeSocketMenu",
+                             description="What it looks like where it was cut or broken. Only shows in the game")
+    for socket in (holes, inside, outside):
         face.move(socket, len(SETTINGS_ON_TOP) + 2)
 
 
@@ -170,16 +199,16 @@ def only_near(b, holes, original):
     return b.add("GeometryNodeDeleteGeometry", {"Geometry": holes, "Selection": away}, domain="POINT").outputs[0]
 
 
-def lit(b, shape, surface):
-    """The shape, smooth or with flat faces. The node for this also gives the menu its choices."""
-    menu = b.tree.nodes.new("GeometryNodeMenuSwitch")
-    menu.data_type = "BOOLEAN"
-    menu.enum_items.clear()
-    for _, label, smooth, description in STYLES:
-        menu.enum_items.new(label).description = description
-        menu.inputs[label].default_value = smooth
-    b.tree.links.new(surface, menu.inputs["Menu"])
-    return b.add("GeometryNodeSetShadeSmooth", {0: shape, "Shade Smooth": menu.outputs[0]}, domain="FACE").outputs[0]
+def choices(b, surface, styles):
+    """Whether the chosen style is smooth. The node for this also gives the menu its choices."""
+    node = b.tree.nodes.new("GeometryNodeMenuSwitch")
+    node.data_type = "BOOLEAN"
+    node.enum_items.clear()
+    for _, label, smooth, description in styles:
+        node.enum_items.new(label).description = description
+        node.inputs[label].default_value = smooth
+    b.tree.links.new(surface, node.inputs["Menu"])
+    return node.outputs[0]
 
 
 def build(tree):
@@ -240,7 +269,10 @@ def build(tree):
                  domain="POINT").outputs[0]
     seen = b.add("GeometryNodeRemoveAttribute", {"Geometry": seen, "Name": "sdfify_old"}).outputs[0]
     seen = b.add("GeometryNodeSetMaterialIndex", {"Geometry": seen, "Material Index": nearest}).outputs[0]
-    shown = b.switch(given["Preview"], drilled, lit(b, seen, given[SURFACE]))
+    lit = b.add("GeometryNodeSetShadeSmooth", {0: seen, "Shade Smooth": choices(b, given[OUTSIDE], OUTSIDE_STYLES)},
+                domain="FACE").outputs[0]
+    choices(b, given[INSIDE], INSIDE_STYLES)  # Nothing is broken here yet, so it only gives the choices.
+    shown = b.switch(given["Preview"], drilled, lit)
 
     # The box of whole cells around it, as wires.
     bounds = b.add("GeometryNodeBoundBox", {"Geometry": scaled}).outputs
@@ -270,6 +302,7 @@ def build(tree):
     tree.links.new(shown, result.inputs[0])
     out = b.add("NodeGroupOutput")
     tree.links.new(result.outputs[0], out.inputs[0])
-    # Only now that it is linked does the menu have choices.
-    surface = next(item for item in tree.interface.items_tree if item.name == SURFACE)
-    surface.default_value = STYLES[0][1]
+    # Only now that they are linked do the menus have choices.
+    for item in tree.interface.items_tree:
+        if item.name in (OUTSIDE, INSIDE):
+            item.default_value = OUTSIDE_STYLES[0][1]

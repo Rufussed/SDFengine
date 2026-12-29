@@ -10,7 +10,7 @@ use crate::{
     level::Inside,
     patch_gun::{PatchLimits, USUAL_LIMITS},
     substance::Substance,
-    surface_style::SurfaceStyle,
+    surface_style::{SurfaceStyle, SurfaceStyles},
 };
 use glam::Vec3;
 use serde_json::Value;
@@ -53,8 +53,8 @@ pub struct Properties {
     /// `hinge`: makes it a door that hangs by its `left` or `right` side. `hinge_friction` says how hard it
     /// is to turn. See `hinges.rs`.
     pub hinge: Option<Hanging>,
-    /// `surface`: whether it is smooth or faceted. See `surface_style.rs`.
-    pub style: SurfaceStyle,
+    /// `surface` and `inside_surface`: whether it is smooth or faceted. See `surface_style.rs`.
+    pub style: SurfaceStyles,
     /// `inside_material` and `inside_color`: what it looks like where it is cut or broken.
     pub inside: Option<Inside>,
     /// `texture_size`: how many metres an image covers on it, if that isn't up to its texture mapping.
@@ -105,11 +105,8 @@ impl Properties {
             let size = size.ok_or("needs a texture_size between 0.01 and 1000 metres")?;
             properties.texture_size = Some(size as f32);
         }
-        if let Some(style) = all.get("surface") {
-            let known = style.as_str().and_then(SurfaceStyle::named);
-            let names = SurfaceStyle::names();
-            properties.style = known.ok_or(format!("needs a surface that is one of {names}"))?;
-        }
+        let surface = read_style(&all, "surface")?.unwrap_or_default();
+        properties.style = SurfaceStyles::new(surface, read_style(&all, "inside_surface")?);
         if let Some(hinge) = all.get("hinge") {
             let side = hinge.as_str().and_then(Side::named);
             let mut hanging = Hanging::by(side.ok_or("needs a hinge that is left or right")?);
@@ -231,6 +228,17 @@ fn read_inside(all: &Value) -> Result<Option<Inside>, String> {
     }))
 }
 
+fn read_style(all: &Value, key: &str) -> Result<Option<SurfaceStyle>, String> {
+    let Some(style) = all.get(key) else {
+        return Ok(None);
+    };
+    let known = style.as_str().and_then(SurfaceStyle::named);
+    let names = SurfaceStyle::names();
+    known
+        .map(Some)
+        .ok_or_else(|| format!("needs {key} to be one of {names}"))
+}
+
 /// A checkbox. Old versions of Blender only have numbers, so 1 and 0 will do as well.
 fn read_switch(value: &Value) -> Option<bool> {
     match value.as_f64() {
@@ -330,13 +338,20 @@ mod tests {
         assert_eq!(read(r#"{"friction": 0.6}"#).unwrap().friction, Some(0.6));
         assert!(read(r#"{"friction": -1}"#).is_err());
         let style = |text| read(text).map(|p| p.style);
-        assert_eq!(style("{}"), Ok(SurfaceStyle::Smooth));
-        assert_eq!(
-            style(r#"{"surface": "Flat"}"#),
-            Ok(SurfaceStyle::FlatShaded)
-        );
+        let both = |outside, inside| Ok(SurfaceStyles { outside, inside });
+        use SurfaceStyle::{Faceted, FlatShaded, Jagged, Smooth};
+        assert_eq!(style("{}"), both(Smooth, Smooth));
+        // One choice is for both, as far as it can be.
+        let one = style(r#"{"surface": "Flat"}"#);
+        assert_eq!(one, both(FlatShaded, FlatShaded));
+        let one = style(r#"{"surface": "jagged"}"#);
+        assert_eq!(one, both(Smooth, Jagged));
+        let two = style(r#"{"surface": "faceted", "inside_surface": "jagged"}"#);
+        assert_eq!(two, both(Faceted, Jagged));
+        let two = style(r#"{"surface": "faceted", "inside_surface": "smooth"}"#);
+        assert_eq!(two, both(Faceted, Smooth));
         assert!(style(r#"{"surface": "shiny"}"#).is_err());
-        assert!(style(r#"{"surface": 2}"#).is_err());
+        assert!(style(r#"{"inside_surface": 2}"#).is_err());
         let hinge = |text| read(text).map(|p| p.hinge);
         let easy = Hanging::by(Side::Left);
         assert_eq!(hinge(r#"{"hinge": "left"}"#), Ok(Some(easy)));

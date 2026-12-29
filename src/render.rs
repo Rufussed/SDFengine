@@ -14,7 +14,7 @@ use bevy::{
 };
 use sdfengine_core::{
     piece::{Piece, Skin},
-    surface_style::SurfaceStyle,
+    surface_style::{SurfaceStyle, SurfaceStyles},
 };
 
 use crate::surfaces::SurfaceUniform;
@@ -82,7 +82,7 @@ pub struct PieceKey {
     /// Whether any of its materials come from a file. Everything else is drawn faster without those.
     own: bool,
     /// Whether its surface is smooth or faceted.
-    style: SurfaceStyle,
+    style: SurfaceStyles,
 }
 
 impl From<&PieceMaterial> for PieceKey {
@@ -116,7 +116,7 @@ pub struct PieceMaterial {
     /// Whether it can be drawn as an ordinary box, which is a lot faster. True if it is undamaged,
     /// and any openings it was built with are filled by other pieces.
     plain: bool,
-    style: SurfaceStyle,
+    style: SurfaceStyles,
 }
 
 /// What decides how a piece is drawn, besides its shape.
@@ -258,13 +258,19 @@ impl Material for PieceMaterial {
             return Ok(());
         }
         // Chiselled and jagged pieces got their shape when they were cut.
-        let style = match key.bind_group_data.style {
+        let style = key.bind_group_data.style;
+        let defs = [
+            (style.outside, "OUTSIDE_FLAT", "OUTSIDE_FACETED"),
+            (style.inside, "INSIDE_FLAT", "INSIDE_FACETED"),
+        ]
+        .into_iter()
+        .filter_map(|(style, flat, faceted)| match style {
             SurfaceStyle::Smooth | SurfaceStyle::Chiselled | SurfaceStyle::Jagged => None,
-            SurfaceStyle::FlatShaded => Some("FLAT_SHADED"),
-            SurfaceStyle::Faceted => Some("FACETED"),
-        };
-        if let (Some(style), Some(fragment)) = (style, &mut descriptor.fragment) {
-            fragment.shader_defs.push(style.into());
+            SurfaceStyle::FlatShaded => Some(flat),
+            SurfaceStyle::Faceted => Some(faceted),
+        });
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.extend(defs.map(Into::into));
         }
         // Draw the far side of the box, so each ray runs once and still works from inside it.
         descriptor.primitive.cull_mode = Some(Face::Front);

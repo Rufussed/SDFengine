@@ -97,9 +97,17 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
     friction: FloatProperty(
         name="Friction", default=0.6, min=0, max=5, update=_changed,
         description="The push it takes to slide a loose block, as a share of the weight on it")
+    outside_surface: EnumProperty(
+        name="Outside Surface", update=_changed,
+        description="What the surface looks like where it isn't a plain side of a box",
+        items=[(key, label, text) for key, label, _, text in nodes.OUTSIDE_STYLES])
+    inside_surface: EnumProperty(
+        name="Inside Surface", update=_changed,
+        description="What it looks like where it was cut or broken. Only shows in the game",
+        items=[(key, label, text) for key, label, _, text in nodes.INSIDE_STYLES])
+    # Up to SDFify 1.11 there was one choice for both. `bring_up_to_date` moves it to those above.
     surface: EnumProperty(
-        name="Surface", update=_changed, description="What it looks like where it isn't a plain side of a box",
-        items=[(key, label, text) for key, label, _, text in nodes.STYLES])
+        options={"HIDDEN"}, items=[(key, label, "") for key, label, *_ in nodes.INSIDE_STYLES])
     outside: PointerProperty(
         name="Outside", type=bpy.types.Material, update=_changed,
         description="The material of objects that get this substance. Left empty, they keep their own")
@@ -157,11 +165,10 @@ def _fill(one, values, outside, inside):
     one.density = number("density", usual.density)
     one.loose = "friction" in values
     one.friction = number("friction", 0.6)
-    surface = str(values.get("surface", "")).lower()
-    one.surface = surface if surface in {key for key, *_ in nodes.STYLES} else nodes.STYLES[0][0]
+    one.outside_surface, one.inside_surface = settings.read_styles(values)
     one.outside, one.inside = outside, inside
-    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface", "material", "inside_material",
-             "inside_color"}
+    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface", "inside_surface", "material",
+             "inside_material", "inside_color"}
     others = {key: value for key, value in values.items() if key not in known}
     one.others = json.dumps(others) if others else ""
 
@@ -219,8 +226,8 @@ def remove(scene, one):
 def describe(one):
     """What the game gets to know about a substance."""
     made = json.loads(one.others) if one.others else {}
-    made.update(breaks_like=one.breaks_like, surface=one.surface, strength=round(one.strength, 5),
-                crumble=round(one.crumble, 5), density=round(one.density, 5))
+    made.update(breaks_like=one.breaks_like, surface=one.outside_surface, inside_surface=one.inside_surface,
+                strength=round(one.strength, 5), crumble=round(one.crumble, 5), density=round(one.density, 5))
     if one.loose:
         made["friction"] = round(one.friction, 5)
     if one.outside:
@@ -240,6 +247,21 @@ def write(scene):
         scene[SUBSTANCES] = made
 
 
+def bring_up_to_date(scene):
+    """Moves what files of older versions say to where it is now."""
+    global _quiet
+    old = [one for one in of_scene(scene) if one.is_property_set("surface")] if not scene.library else []
+    _quiet = True
+    try:
+        for one in old:
+            one.outside_surface, one.inside_surface = settings.read_styles({"surface": one.surface})
+            one.property_unset("surface")
+    finally:
+        _quiet = False
+    if old:
+        update(scene)
+
+
 def update(scene):
     """After a change: tells the game, and shows it on all objects."""
     write(scene)
@@ -255,12 +277,13 @@ def show(thing, one):
         dress(thing, one.outside)
     modifier = settings.modifier(thing)
     if modifier:
-        label = next(label for key, label, *_ in nodes.STYLES if key == one.surface)
-        for name, value in ((nodes.SURFACE, label), ("Inside Material", one.inside)):
-            socket = settings.setting(modifier, name)
-            if socket.value != value:
-                socket.value = value
-                thing.update_tag()
+        changed = settings.show_styles(modifier, one.outside_surface, one.inside_surface)
+        inside = settings.setting(modifier, "Inside Material")
+        if inside.value != one.inside:
+            inside.value = one.inside
+            changed = True
+        if changed:
+            thing.update_tag()
 
 
 def dress(thing, material):
@@ -294,7 +317,7 @@ def take(thing):
     if one:
         for switch, _ in settings.NUMBERS.values():
             settings.setting(one, switch).value = False
-        settings.setting(one, nodes.SURFACE).value = nodes.STYLES[0][1]
+        settings.show_styles(one, *settings.read_styles({}))
         settings.setting(one, "Inside Material").value = None
         thing.update_tag()
         settings.write(thing)

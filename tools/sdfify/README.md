@@ -84,7 +84,8 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 | Preview | Switch it off to see the original. |
 | Show Cells | Shows the box that the grid fills, and its cells, unless there are more than 150 along a side. |
 | Inside Material | What shows where the object is cut or broken. It can have images too. SDFify puts it in the GLB, although no face uses it. |
-| Surface | Smooth, Flat Shaded, Faceted, Chiselled or Jagged: [how smooth or faceted](../../docs/blender-naming.md#smooth-or-faceted) it looks. The preview shows the first three. Chiselled and Jagged only show in the game, where something is cut. |
+| Outside Surface | Smooth, Flat Shaded or Faceted: [how smooth or faceted](../../docs/blender-naming.md#smooth-or-faceted) it looks. The preview shows it. |
+| Inside Surface | The same where it is cut or broken, and also Chiselled or Jagged. It only shows in the game. |
 | Substance | What it is made of: a named set of the settings below and of materials. See [Substances](#substances). |
 | Strength, Crumble | How much it carries, and into how many pieces it breaks. Unticked, that is up to the outside material. |
 | Loose Block | Not joined to what it touches, like a stone in a dry wall. Friction says how much it takes to slide it. |
@@ -106,10 +107,11 @@ A material is what something looks like. A substance is how it behaves, and it c
 | Strength, Crumble | How much it carries, and into how many pieces it breaks. |
 | Density | How many times heavier than water it is. |
 | Loose Blocks, Friction | Objects made of it lie on each other without being joined. |
-| Surface | Smooth, Flat Shaded, Faceted, Chiselled or Jagged. |
+| Outside Surface | Smooth, Flat Shaded or Faceted. |
+| Inside Surface | These, Chiselled or Jagged, where it is cut or broken. |
 | Outside, Inside | Its materials. If Outside is empty, objects keep their own. |
 
-- **An object with a substance** has no Strength, Surface or Inside Material of its own. To make one that differs, copy the substance with the button beside the list. Cell Size and Bonds still belong to the object.
+- **An object with a substance** has no Strength, Surfaces or Inside Material of its own. To make one that differs, copy the substance with the button beside the list. Cell Size and Bonds still belong to the object.
 - **None** makes an object behave as the name of its material says, as before.
 - **Opening a level** brings its substances. If the scene already has another one of the same name, the new one gets a number.
 - **One that no object has** is exported too, but without its materials.

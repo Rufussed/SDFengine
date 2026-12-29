@@ -1143,7 +1143,7 @@ mod tests {
             tests::{from_glb, run},
         },
         substance::Substance,
-        surface_style::SurfaceStyle,
+        surface_style::SurfaceStyles,
     };
     use glam::Quat;
 
@@ -1159,7 +1159,7 @@ mod tests {
             keep_skin: false,
             substance: Substance::Concrete,
             density: None,
-            style: SurfaceStyle::Smooth,
+            style: SurfaceStyles::default(),
             hinge: None,
             unbreakable: false,
             cell: 0.5,

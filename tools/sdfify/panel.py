@@ -365,7 +365,8 @@ class SDFIFY_PT_main(bpy.types.Panel):
         else:
             self.draw_setting(column, one, "Inside Material")
         if settings.SUBSTANCE not in thing and not nodes.is_outdated():
-            self.draw_setting(column, one, nodes.SURFACE)
+            self.draw_setting(column, one, nodes.OUTSIDE)
+            self.draw_setting(column, one, nodes.INSIDE)
         self.draw_tools(layout, thing)
         layout.operator(SDFIFY_OT_apply.bl_idname, icon="CHECKMARK")
         layout.operator(SDFIFY_OT_remove.bl_idname, icon="X")
