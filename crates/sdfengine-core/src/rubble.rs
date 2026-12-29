@@ -112,10 +112,12 @@ impl World {
 /// Breaks the biggest piece in two, again and again, until they are all small enough, and keeps the
 /// biggest few of those. Each comes with its position, as for [`Piece::crack`].
 fn break_into_lumps(lumps: &mut Vec<(Piece, Vec3)>) {
-    while lumps.len() < MAX_PIECES {
+    // Not until there are that many, because a crack near the edge of an odd shape can leave it as it is,
+    // and it would be cracked there again forever.
+    for _ in lumps.len()..MAX_PIECES {
         let sizes = lumps.iter().map(|(lump, _)| lump.mass / lump.density);
         let Some((i, _)) = (sizes.enumerate())
-            .filter(|&(_, volume)| volume > LUMP)
+            .filter(|&(_, volume)| volume > LUMP && lumps.len() < MAX_PIECES)
             .max_by(|(_, a), (_, b)| a.total_cmp(b))
         else {
             break;
@@ -210,6 +212,31 @@ mod tests {
         let lumps = || world.bodies.iter().filter(|b| is_lump(b));
         assert_eq!(lumps().count(), count);
         assert!(lumps().all(|b| b.asleep && b.bounds().1.y < 8.0));
+    }
+
+    #[test]
+    fn a_shape_that_does_not_crack_is_not_cracked_forever() {
+        // Found by trying random shapes.
+        let mut piece = Piece::cuboid(Vec3::new(4.537877, 4.283119, 3.6062238));
+        for (centre, half) in [
+            (
+                [0.8773112, -2.0253036, -1.8268794],
+                [1.2010593, 0.7950783, 1.6719551],
+            ),
+            (
+                [-0.5894687, 1.0418682, 2.196392],
+                [1.4705857, 0.533654, 1.2835367],
+            ),
+            (
+                [2.3666382, -0.1781466, 1.6648145],
+                [1.9042046, 1.5295229, 1.383852],
+            ),
+        ] {
+            piece.carve_box(centre.into(), Quat::IDENTITY, half.into());
+        }
+        let mut lumps = piece.split(0.5).chunks;
+        break_into_lumps(&mut lumps);
+        assert!(!lumps.is_empty());
     }
 
     #[test]
