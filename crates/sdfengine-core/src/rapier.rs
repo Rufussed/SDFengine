@@ -8,6 +8,7 @@
 //!
 //! Doors don't hang on their hinges yet, and scoops of ice cream don't stick.
 
+pub mod afloat;
 mod dispatch;
 pub mod lab;
 pub mod shape;

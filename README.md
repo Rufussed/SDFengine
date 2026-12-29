@@ -45,7 +45,8 @@ The game opens in the skyscraper scene with crates, ragdolls and somebody to wal
 
 - P swaps between Rapier and our own physics, and starts the scene again.
 - B shoots the foot of the building away, the same way each time.
-- V goes from walking to flying and back. WASD walks, Space jumps. Shift also reaches a `crateThrower` and a
+- V goes from walking to flying and back. WASD walks. Space jumps 2 m high, and 3 m
+  further each time it is pressed in the air. Shift also reaches a `crateThrower` and a
   `ragdollThrower`.
 - The title bar, or the top left of the page, tells how long the steps take.
 - Doors don't hang on hinges, ice cream doesn't stick, and crates and ragdolls can't be carved.

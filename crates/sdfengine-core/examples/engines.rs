@@ -7,6 +7,7 @@ use glam::{Quat, Vec3};
 use sdfengine_core::{
     level::Level,
     physics::{Shot, World},
+    rapier::afloat::{self, Afloat},
 };
 use std::time::Instant;
 
@@ -93,6 +94,25 @@ fn scene(what: &str, aside: f32) -> Scene {
             cut(&mut world, from, to, Vec3::NEG_X, 10);
             world
         }
+        // Either castle under fire from all sides, `aside` being the seed.
+        "siege" | "siege9" => {
+            let random = |n: usize| {
+                ((n as f32 * 12.9898 + aside * 78.233).sin() * 43758.547)
+                    .fract()
+                    .abs()
+            };
+            for i in 0..40 {
+                let turn = random(i * 4) * std::f32::consts::TAU;
+                let dir = -Vec3::new(turn.cos(), 0.0, turn.sin());
+                let at = Vec3::new(random(i * 4 + 1) - 0.5, 0.0, random(i * 4 + 2) - 0.5) * 36.0;
+                let up = Vec3::Y * (1.0 + 14.0 * random(i * 4 + 3));
+                shots.push((0.4 * i as f32, at + up - dir * 80.0, dir));
+            }
+            level(match what {
+                "siege" => include_bytes!("../tests/data/scene7.glb").as_slice(),
+                _ => include_bytes!("../../../assets/scenes/scene9.glb").as_slice(),
+            })
+        }
         // Blocks that fall in a heap, with holes in some of them.
         "heap" => {
             let mut world = World::default();
@@ -168,6 +188,8 @@ fn main() {
     let full = mass(&world);
     let (mut times, mut flying): (Vec<f32>, Vec<Shot>) = (Vec::new(), Vec::new());
     let mut kicked: Vec<u32> = Vec::new();
+    // With AFLOAT set, what hangs in the air, to tell that from what falls.
+    let mut hung: Vec<Afloat> = Vec::new();
     let (mut split, mut fired) = ([0.0f32; 3], 0);
     println!(
         "    s bodies awake  top  fastest  energy  worst overlap  pairs>10cm  mean ms  max ms"
@@ -222,6 +244,14 @@ fn main() {
                 let times = std::mem::take(&mut engine.times);
                 (0..3).for_each(|i| split[i] += times[i]);
             }
+        }
+        if std::env::var("AFLOAT").is_ok() {
+            let now = afloat::floating(&world, world.engine.as_deref(), &lab);
+            let hangs = |a: &&Afloat| hung.iter().any(|b| b.at.distance(a.at) < 0.02);
+            for a in now.iter().filter(hangs) {
+                println!("afloat at {second} s: {a:.2?}");
+            }
+            hung = now;
         }
         let last = &times[times.len() - 60..];
         let loose = || world.bodies.iter().filter(|b| !b.asleep);

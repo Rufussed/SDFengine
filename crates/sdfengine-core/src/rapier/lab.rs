@@ -14,7 +14,11 @@ const DOLL_DENSITY: f32 = 0.45;
 const RADIUS: f32 = 0.35;
 const HALF_HEIGHT: f32 = 0.55;
 const WALK_SPEED: f32 = 7.0;
-const JUMP_SPEED: f32 = 7.0;
+/// How high a jump from the ground goes, and how much further each one in the air, in metres. There can be
+/// any number of those.
+const JUMP: f32 = 2.0;
+const AIR_JUMP: f32 = 3.0;
+const FALLS: f32 = 9.81;
 /// As heavy as this when pushing crates.
 const WALKER_MASS: f32 = 0.05;
 /// Something this fast and heavy knocks the walker over, for this many seconds.
@@ -311,10 +315,14 @@ fn blow(engine: &Engine, walker: &Walker) -> Option<Vec3> {
 
 fn step_walker(engine: &mut Engine, walker: &mut Walker, go: Vec2, jump: bool, dt: f32) {
     let rapier = &mut engine.rapier;
-    if walker.grounded {
-        walker.fall = if jump { JUMP_SPEED } else { -0.5 };
+    if jump {
+        let height = if walker.grounded { JUMP } else { AIR_JUMP };
+        // The second part makes up for the length of the steps.
+        walker.fall = (2.0 * FALLS * height).sqrt() - 0.5 * FALLS * dt;
+    } else if walker.grounded {
+        walker.fall = -0.5;
     } else {
-        walker.fall = (walker.fall - 9.81 * dt).max(-50.0);
+        walker.fall = (walker.fall - FALLS * dt).max(-50.0);
     }
     let controller = KinematicCharacterController {
         offset: CharacterLength::Absolute(0.03),
@@ -384,6 +392,34 @@ mod tests {
     fn place(world: &World, thing: &Thing) -> Vec3 {
         let colliders = &world.engine.as_ref().unwrap().rapier.colliders;
         colliders[thing.collider].translation()
+    }
+
+    #[test]
+    fn the_walker_jumps_from_the_ground_and_again_and_again_in_the_air() {
+        let (mut world, mut lab) = world();
+        lab.add_walker(world.engine.as_mut().unwrap(), Vec3::new(8.0, 0.0, 0.0));
+        run(&mut world, &mut lab, Vec2::ZERO, 0.5);
+        let height =
+            |world: &World, lab: &Lab| lab.walker_at(world.engine.as_ref().unwrap()).unwrap().0.y;
+        let ground = height(&world, &lab);
+        let mut from = ground;
+        for rise in [JUMP, AIR_JUMP, AIR_JUMP, AIR_JUMP] {
+            let mut top = from;
+            // Up to the highest point, where the next one starts.
+            for step in 0..200 {
+                lab.walk(world.engine.as_mut().unwrap(), Vec2::ZERO, step == 0, DT);
+                world.step(DT);
+                let now = height(&world, &lab);
+                if now < top {
+                    break;
+                }
+                top = now;
+            }
+            assert!((top - from - rise).abs() < 0.1, "{from} to {top}");
+            from = top;
+        }
+        run(&mut world, &mut lab, Vec2::ZERO, 4.0);
+        assert!((height(&world, &lab) - ground).abs() < 0.05);
     }
 
     #[test]
