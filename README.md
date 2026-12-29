@@ -82,7 +82,7 @@ The game, at the top of the repository:
 | File | What it does |
 | --- | --- |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
-| `src/scenes.rs` | The list of scenes, where the towers of the first one stand, and going to the next, the one before or one by its number key. |
+| `src/scenes.rs` | The list of scenes, and going to the next, the one before or one by its number key. |
 | `web/webgpu-check.html` | A page that shows whether a phone can run the water on its graphics chip, and how fast. |
 | `src/files.rs` | Reading the GLB files while the game runs: from the disk in the Linux app, and by download on the web. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
@@ -102,7 +102,7 @@ The game, at the top of the repository:
 | `src/main.rs` | Puts the parts together. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
-The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken it is the same glass without the frames, and concrete is coarse there.
+The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken it is the same glass without the frames, and concrete is coarse there. The towers of the first scene are different: their glass is only on the outside, and inside they are coarse grey noise that nothing shows through.
 
 Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`, which can also be set for a whole scene. Rendering and collision both read it, so what you see is what things bump into.
 
@@ -125,6 +125,8 @@ Two numbers decide how things break, and objects can have their own (see [custom
 | All others | 2 cubic metres, as much as 1 x 1 x 2 m |
 
 The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#settings-of-the-whole-scene), which counts for more. To try others without building anything, add them to the address of the page: `?scene=7&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=7&fade=2,4,6` debris under 2 x 2 x 4 m.
+
+The first scene has eight simple skyscrapers of mirror glass, each a single box. Where they stand, their sizes and their tints are at the top of `tools/make_scene1.py`, which works in the same way as that of the third.
 
 The third scene is a skyscraper of 50 x 50 x 80 m with a hollow concrete core, 3 m wide pillars at the corners, 16 floors, a roof and glass walls 0.5 m thick: about 35 pieces, each with a grid of its own. Its sizes and number of floors are at the top of `tools/make_scene3.py`. Change them there and run `python3 tools/make_scene3.py`, or just push: every publish runs the script. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. How strong each substance is stands in `crates/sdfengine-core/src/substance.rs`. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. Glass that is squeezed between a falling building and what is under it bursts out of the wall as loose panes. When a collapse is too much for a phone, it plays in slow motion.
 

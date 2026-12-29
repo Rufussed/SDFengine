@@ -564,6 +564,24 @@ fn iron(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, b
     return metal * mix(shade, 2.2, rivet * near);
 }
 
+// Coarse spots from nearly black to pale, lit by the sun and the sky. An alpha of 0.3 stands for it. `p` is
+// relative to the centre of the box, and `m` is where the piece is.
+@if(!PREPASS_PIPELINE)
+fn coarse_noise(color: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let sun = to_local_dir(m, piece.sun);
+    let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
+    // Narrow spaces are darker, and the rest of the piece can block the sun.
+    let open = clamp(0.35 + 0.25 * distance_at(p + normal * 2.0), 0.35, 1.0);
+    var direct = max(dot(normal, sun), 0.0);
+    if direct > 0.0 && trace(p + normal * piece.cell * 0.5, sun, 0.0).found {
+        direct = 0.0;
+    }
+    let grain = 0.6 * noise(pattern) + 0.4 * noise(pattern * 3.0 + 17.0);
+    let spots = color * mix(0.2, 1.8, smoothstep(0.2, 0.8, grain));
+    let ambient = mix(0.22, 0.45, 0.5 + 0.5 * dot(normal, up)) * open;
+    return spots * (direct * 0.9 + ambient);
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
@@ -618,6 +636,9 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     }
     if own {
         // Drawn already.
+    } else if look.a > 0.275 && look.a < 0.5 {
+        let normal = select(hit.face_normal, carved_normal(p), hit.carved);
+        color = coarse_noise(look.rgb, m, p, pattern, normal);
     } else if look.a < 0.5 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let world_normal = (m * vec4(normal, 0.0)).xyz;
@@ -668,7 +689,9 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         color = mix(to_screen(glass), FRAME_COLOR, frame);
         // What is behind it shows through, but less the thicker the glass is and the flatter it is seen.
         let clear = (1.0 - mix(MIRROR, 1.0, glancing)) * exp(-MURK * depth_below(p, normal));
-        opacity = mix(1.0 - clear, 1.0, frame);
+        // Glass that is filled with something else is only a pane in front of that.
+        let filled = piece.inside.a >= 0.0 && piece.inside.a < 0.5;
+        opacity = select(mix(1.0 - clear, 1.0, frame), 1.0, filled);
     }
 
     var out: ColorOutput;

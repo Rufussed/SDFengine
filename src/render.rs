@@ -185,6 +185,14 @@ impl PieceMaterial {
         [self.uniform.outside, self.uniform.within]
     }
 
+    /// Whether any light can get through it. Glass that is filled with something else is only a pane in
+    /// front of that. The shader has the same rule.
+    fn is_see_through(&self) -> bool {
+        let filled = (0.0..0.5).contains(&self.uniform.inside.w);
+        let own = self.surfaces().iter().any(SurfaceUniform::is_see_through);
+        own || (self.uniform.color.w >= 0.5 && !filled)
+    }
+
     /// Sets what this piece's glass reflects, besides sky and ground.
     pub fn reflect(&mut self, boxes: &[MirroredBox]) {
         let count = boxes.len().min(MAX_MIRRORED);
@@ -205,8 +213,7 @@ impl Material for PieceMaterial {
     /// The shader discards pixels that look straight through a hole. Glass lets some light through as
     /// well, so it is drawn after everything else, from back to front.
     fn alpha_mode(&self) -> AlphaMode {
-        let own = self.surfaces().iter().any(SurfaceUniform::is_see_through);
-        if own || self.uniform.color.w >= 0.5 {
+        if self.is_see_through() {
             AlphaMode::Premultiplied
         } else {
             AlphaMode::Mask(0.5)

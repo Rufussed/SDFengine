@@ -93,6 +93,8 @@ pub enum Finish {
     Glass,
     Wood,
     Iron,
+    /// Coarse spots from nearly black to pale, as if it was full of rubble.
+    Noise,
 }
 
 impl Finish {
@@ -105,9 +107,11 @@ impl Finish {
             ("glass", Self::Glass),
             ("wood", Self::Wood),
         ];
-        // As a word of its own, or it would be in "environment" too.
-        if (name.split(|c: char| !c.is_alphabetic())).any(|word| word == "iron") {
-            return Self::Iron;
+        // As words of their own, or iron would be in "environment" too.
+        for (word, finish) in [("iron", Self::Iron), ("noise", Self::Noise)] {
+            if name.split(|c: char| !c.is_alphabetic()).any(|w| w == word) {
+                return finish;
+            }
         }
         let found = known.into_iter().find(|(word, _)| name.contains(word));
         found.map_or(Self::Plain, |(_, finish)| finish)
@@ -1038,5 +1042,37 @@ mod tests {
     #[test]
     fn a_broken_file_is_an_error() {
         assert!(Level::from_glb(b"not a glb").is_err());
+    }
+
+    #[test]
+    fn noise_has_to_be_a_word_of_its_own() {
+        assert_eq!(Finish::named("Coarse noise.001"), Finish::Noise);
+        assert_eq!(Finish::named("noiseless"), Finish::Plain);
+    }
+
+    /// The simple skyscrapers are glass that is filled with coarse noise, and stand by themselves.
+    #[test]
+    fn the_towers_of_the_first_scene_stand() {
+        let bytes = include_bytes!("../../../assets/scenes/scene1.glb");
+        let mut level = Level::from_glb(bytes).unwrap();
+        assert_eq!(level.problems, [""; 0]);
+        assert_eq!(level.carvables.len(), 8);
+        for tower in &level.carvables {
+            assert_eq!(tower.substance(), Substance::Glass);
+            assert_eq!(
+                tower.inside.map(|inside| inside.finish),
+                Some(Finish::Noise)
+            );
+        }
+        let mut world = crate::physics::World::from_level(&mut level);
+        let before: Vec<Vec3> = world.bodies.iter().map(|body| body.position).collect();
+        assert_eq!(before.len(), 8);
+        for _ in 0..180 {
+            world.step(1.0 / 60.0);
+        }
+        assert_eq!(world.bodies.len(), 8);
+        for (body, before) in world.bodies.iter().zip(before) {
+            assert!(body.position.distance(before) < 0.01);
+        }
     }
 }

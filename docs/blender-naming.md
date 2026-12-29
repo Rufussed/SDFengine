@@ -219,6 +219,10 @@ If the name of the material contains one of these words, that is what a carvable
 
 If such a material has no images, the game also draws its own version, starting from the Base Color. Concrete is cast in panels, and stone is cut into blocks with dark gaps between them. Wood is upright planks with iron bands. Iron is plates with riveted straps. For iron, the word has to stand by itself, as in `old iron`. Glass has panes, is see-through where it is thin, and a mirror where it is many metres thick.
 
+### Coarse noise
+
+A material with the word `noise` in its name, such as `coarse noise`, gets coarse spots from nearly black to pale, around its Base Color. The word has to stand by itself. It is meant for the inside of things, and is as strong as concrete on the outside. The towers in `tools/make_scene1.py` have it.
+
 ### The inside
 
 Where something is cut or broken, its inside shows. That can be another material, on any carvable object. SDFify's Inside Material does all of this:
@@ -226,7 +230,7 @@ Where something is cut or broken, its inside shows. That can be another material
 - `inside_material` is the custom property with the name of the material. If the GLB has a material of that name, that is what shows, images included. Blender only exports materials that some face uses, which SDFify takes care of.
 - `inside_color` is its Base Color as three numbers, in case the material isn't in the file.
 
-If both are left out, the inside is up to the outside: the same glass, a paler or rougher version of stone and concrete, and the same images.
+Glass with another inside isn't see-through: it is a pane in front of that. If both are left out, the inside is up to the outside: the same glass, a paler or rougher version of stone and concrete, and the same images.
 
 ## How a carvable shape is measured
 

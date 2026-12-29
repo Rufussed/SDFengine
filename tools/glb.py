@@ -18,7 +18,8 @@ class Scene:
         self.meshes = []
         self.nodes = []
         self.cameras = []
-        self.cylinders = {}  # The mesh of a cylinder of each material that has one.
+        # The meshes of other shapes, by the shape and the material.
+        self.others = {}
 
     def material(self, name, color, roughness):
         """A plain colour, in linear numbers as in Blender's own colour fields. Returns a number
@@ -39,10 +40,13 @@ class Scene:
         # Cylinders add meshes of their own.
         return len(self.meshes) - 1
 
-    def box(self, name, size, centre, material, **properties):
-        """`size` and `centre` are (x, y, z), with y up. Anything else is a custom property, such as
+    def box(self, name, size, centre, material, turn=0.0, **properties):
+        """`size` and `centre` are (x, y, z), with y up. `turn` is about the upright axis, in radians, and
+        counterclockwise from above. Anything else is a custom property, such as
         cell_size=0.25. Returns the object, as it is written to the file."""
         node = {"name": name, "mesh": material, "scale": list(size), "translation": list(centre)}
+        if turn:
+            node["rotation"] = [0.0, math.sin(turn / 2), 0.0, math.cos(turn / 2)]
         if properties:
             node["extras"] = properties
         self.nodes.append(node)
@@ -50,16 +54,25 @@ class Scene:
 
     def cylinder(self, name, size, centre, material, **properties):
         """An upright cylinder that fits in a box of this size."""
-        if material not in self.cylinders:
+        return self.box(name, size, centre, self.other("round", material), **properties)
+
+    def plane(self, name, width, depth, centre, material, **properties):
+        """A level rectangle that faces up. Glass doesn't take it for a box when it mirrors things."""
+        return self.box(name, (width, 1, depth), centre, self.other("flat", material), **properties)
+
+    def other(self, shape, material):
+        """The mesh of a shape from OTHERS with this material, which is made the first time."""
+        if (shape, material) not in self.others:
+            first = 2 + 2 * list(OTHERS).index(shape)
             self.meshes.append({
-                "name": self.meshes[material]["name"] + "-round",
+                "name": f"{self.meshes[material]['name']}-{shape}",
                 "primitives": [{
-                    "attributes": {"POSITION": 2, "NORMAL": 3},
+                    "attributes": {"POSITION": first, "NORMAL": first + 1},
                     "material": self.meshes[material]["primitives"][0]["material"],
                 }],
             })
-            self.cylinders[material] = len(self.meshes) - 1
-        return self.box(name, size, centre, self.cylinders[material], **properties)
+            self.others[shape, material] = len(self.meshes) - 1
+        return self.others[shape, material]
 
     def camera(self, name, position, target):
         """A camera at `position` that looks at `target`."""
@@ -80,10 +93,13 @@ class Scene:
         })
 
     def save(self, path):
-        shapes = [unit_cube(), unit_cylinder()] if self.cylinders else [unit_cube()]
+        # Up to the last one that is used, so that each keeps its number.
+        used = [list(OTHERS).index(shape) + 1 for shape, _ in self.others]
+        shapes = [unit_cube(), *(make() for make in list(OTHERS.values())[:max(used, default=0)])]
         data, accessors, views = b"", [], []
         for shape in shapes:
-            for vectors, bounds in zip(shape, ({"min": [-0.5] * 3, "max": [0.5] * 3}, {})):
+            low, high = ([edge(axis) for axis in zip(*shape[0])] for edge in (min, max))
+            for vectors, bounds in zip(shape, ({"min": low, "max": high}, {})):
                 packed = b"".join(struct.pack("<3f", *v) for v in vectors)
                 accessors.append({
                     "bufferView": len(views), **bounds,
@@ -148,3 +164,14 @@ def unit_cylinder():
         positions += [(0.0, -0.5, 0.0), (x0, -0.5, z0), (x1, -0.5, z1)]
         normals += [(0.0, -1.0, 0.0)] * 3
     return positions, normals
+
+
+def unit_plane():
+    """The same for a level square with sides of 1, seen from above."""
+    corners = [(-0.5, 0.0, -0.5), (0.5, 0.0, 0.5), (0.5, 0.0, -0.5),
+               (-0.5, 0.0, -0.5), (-0.5, 0.0, 0.5), (0.5, 0.0, 0.5)]
+    return corners, [(0.0, 1.0, 0.0)] * 6
+
+
+# Shapes besides the cube. New ones go at the end.
+OTHERS = {"round": unit_cylinder, "flat": unit_plane}
