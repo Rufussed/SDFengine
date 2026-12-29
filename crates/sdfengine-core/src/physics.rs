@@ -437,7 +437,7 @@ pub struct Contact {
     pub a: usize,
     /// `None` is something that can't move: the ground, or the solid in `solid`.
     pub b: Option<usize>,
-    solid: Option<usize>,
+    pub(crate) solid: Option<usize>,
     pub point: Vec3,
     /// Points from b towards a.
     pub normal: Vec3,
@@ -570,6 +570,9 @@ pub struct World {
     /// How big patches can get. See `patch_gun.rs`.
     pub patch_limits: PatchLimits,
     next_id: u32,
+    /// Moves the bodies, if we don't do that ourselves. See `rapier.rs`.
+    #[cfg(feature = "rapier")]
+    pub engine: Option<Box<crate::rapier::Engine>>,
 }
 
 impl Default for World {
@@ -593,6 +596,8 @@ impl Default for World {
             fade_rule: FadeRule::default(),
             patch_limits: patch_gun::USUAL_LIMITS,
             next_id: 0,
+            #[cfg(feature = "rapier")]
+            engine: None,
         }
     }
 }
@@ -1012,7 +1017,7 @@ impl World {
             }
         }
 
-        let mut contacts = self.find_contacts();
+        let mut contacts = self.contacts_now(dt);
         // Scoops of ice cream are meant to build things up, so they don't break anything.
         let hard = self.sort_contacts(&mut contacts);
         for c in &contacts[..hard] {
@@ -1032,11 +1037,11 @@ impl World {
         // Both, whatever the first one finds.
         let broke = self.stones_hit(&contacts);
         if broke {
-            contacts = self.find_contacts();
+            contacts = self.contacts_now(dt);
             hard = self.sort_contacts(&mut contacts);
         }
         if self.batter(&contacts[..hard]) {
-            contacts = self.find_contacts();
+            contacts = self.contacts_now(dt);
             hard = self.sort_contacts(&mut contacts);
         }
         if self.break_scoops(&contacts[hard..])
@@ -1044,7 +1049,7 @@ impl World {
             || self.crush(&contacts[..hard])
         {
             self.regroup();
-            contacts = self.find_contacts();
+            contacts = self.contacts_now(dt);
             hard = self.sort_contacts(&mut contacts);
         }
 
@@ -1091,7 +1096,7 @@ impl World {
             if self.needs_regrouping() {
                 self.regroup();
             }
-            contacts = self.find_contacts();
+            contacts = self.contacts_now(dt);
             self.sort_contacts(&mut contacts);
         }
         for c in &contacts {
@@ -1207,6 +1212,16 @@ impl World {
     /// How many more loose things there can be.
     pub fn room_for_rubble(&self) -> usize {
         MAX_LOOSE.saturating_sub(self.count_loose())
+    }
+
+    /// The contacts from whatever moves the bodies.
+    fn contacts_now(&mut self, dt: f32) -> Vec<Contact> {
+        #[cfg(feature = "rapier")]
+        if self.engine.is_some() {
+            return self.rapier_contacts(dt);
+        }
+        let _ = dt;
+        self.find_contacts()
     }
 
     pub fn find_contacts(&self) -> Vec<Contact> {
@@ -1429,6 +1444,11 @@ impl World {
     /// Works out how everything moves this step, and moves it.
     fn solve(&mut self, contacts: &[Contact], dt: f32) {
         self.brake_stones(contacts, dt);
+        #[cfg(feature = "rapier")]
+        if self.engine.is_some() {
+            self.rapier_solve(dt);
+            return;
+        }
         let (mut movers, mover_of) = movers::gather(&self.bodies);
         let mut rows: Vec<Row> = contacts
             .iter()
@@ -1463,6 +1483,16 @@ impl World {
             };
             self.settle(mover, dt * share);
         }
+        self.finish_solve(breaks, &movers, contacts);
+    }
+
+    /// Breaks what was found to be too weak, and pushes over what should be falling but isn't.
+    pub(crate) fn finish_solve(
+        &mut self,
+        breaks: Vec<Break>,
+        movers: &[Mover],
+        contacts: &[Contact],
+    ) {
         let broke = !breaks.is_empty();
         for failure in breaks {
             self.break_apart(failure);
@@ -1487,6 +1517,17 @@ impl World {
 
     /// Moves a mover's bodies, and puts them to sleep once they have been still for long enough.
     fn settle(&mut self, mover: &Mover, dt: f32) {
+        self.settle_after(mover, dt, dt);
+    }
+
+    /// The same for bodies that were moved already.
+    #[cfg(feature = "rapier")]
+    pub(crate) fn settle_in_place(&mut self, mover: &Mover, dt: f32) {
+        self.settle_after(mover, dt, 0.0);
+    }
+
+    /// Moves a mover's bodies for `moving` seconds, `dt` seconds after the last time.
+    fn settle_after(&mut self, mover: &Mover, dt: f32, moving: f32) {
         let first = &self.bodies[mover.members[0]];
         if mover.members.iter().any(|&i| self.bodies[i].asleep) {
             return;
@@ -1513,7 +1554,7 @@ impl World {
             .iter()
             .map(|&i| self.bodies[i].piece.mass)
             .sum();
-        mover.carry(&mut self.bodies, dt);
+        mover.carry(&mut self.bodies, moving);
         let first = &mut self.bodies[first_index];
         first.drifted_for += dt;
         let mut rattles = false;

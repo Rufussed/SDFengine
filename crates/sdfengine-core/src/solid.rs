@@ -12,6 +12,7 @@ pub const PLANTED: f32 = 0.5;
 const POINT_SPACING: f32 = 2.0;
 
 /// The outside of a solid lies on the side the normal points to.
+#[derive(Clone)]
 struct Plane {
     normal: Vec3,
     offset: f32,
@@ -31,6 +32,7 @@ impl Plane {
 }
 
 /// The space behind a set of planes, in world space.
+#[derive(Clone)]
 pub struct Solid {
     planes: Vec<Plane>,
     /// Points on the corners and edges, which could poke into the faces of a carvable piece.

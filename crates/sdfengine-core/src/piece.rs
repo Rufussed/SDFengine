@@ -749,6 +749,35 @@ impl Piece {
         }
     }
 
+    /// Distance to the surface and the way out, as for [`Self::clearance`], but only within `margin` of it.
+    #[cfg(feature = "rapier")]
+    pub fn near_surface(&self, p: Vec3, margin: f32) -> Option<(f32, Vec3)> {
+        let to_box = self.to_faces(p);
+        if to_box >= margin {
+            return None;
+        }
+        let on_box = p.clamp(self.min, self.min + self.size());
+        let to_cut = self.sample_grid(on_box);
+        if to_cut >= margin {
+            return None;
+        }
+        if to_cut > to_box {
+            let normal = self.grid_gradient(on_box);
+            if normal != Vec3::ZERO {
+                return Some((to_cut, normal));
+            }
+        }
+        if to_box > 1e-6 {
+            return Some((to_box, (p - on_box) / to_box));
+        }
+        let out = p - self.box_centre();
+        let to_face = out.abs() - self.size() * 0.5;
+        let axis = to_face.max_position();
+        let mut normal = Vec3::ZERO;
+        normal[axis] = 1f32.copysign(out[axis]);
+        Some((to_box, normal))
+    }
+
     /// The distance alone, negative inside. Much quicker.
     pub fn distance(&self, p: Vec3) -> f32 {
         let on_box = p.clamp(self.min, self.min + self.size());
