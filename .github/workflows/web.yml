@@ -14,7 +14,6 @@ env:
 
 jobs:
   build:
-    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -38,19 +37,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # A graphics driver in software, for the tests of the water on the graphics chip.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
-      - name: Compare before and after
-        run: |
-          T=crates/sdfengine-core/src/flip/gpu/tests.rs
-          make() { cargo test --locked --no-run 2>&1 | grep -o "target/debug/[^)]*sdfengine_core-[0-9a-f]*" | head -1; }
-          cp $(make) /tmp/after; cp $T /tmp/new.rs
-          git fetch -q --depth 1 origin 9d77b4a43b2165d0dbf9e4f5675cc04d0d39c193
-          git show FETCH_HEAD:$T > $T; cp $(make) /tmp/before; cp /tmp/new.rs $T
-          cd crates/sdfengine-core
-          for n in 1 2; do for w in before after; do
-            bad=0; other=0
-            for i in $(seq 40); do c=0; timeout 1.5 /tmp/$w gpu:: > out.log 2>&1 || c=$?; if [ $c = 139 ]; then bad=$((bad+1)); elif [ $c != 124 ]; then other=$((other+1)); echo "code $c"; fi; done
-            echo "RESULT $w: $bad of 40 crashed, $other other"
-          done; done
       - run: cargo test --locked
 
   deploy:
