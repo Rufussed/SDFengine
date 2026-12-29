@@ -9,6 +9,7 @@ use crate::{
 use glam::Vec3;
 use std::{
     pin::pin,
+    sync::{Arc, LazyLock, Mutex, PoisonError},
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
@@ -27,9 +28,16 @@ fn wait<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
+/// The way to the graphics driver. All tests share it and it is never closed, because the Vulkan library
+/// now and then crashes when one test opens or closes it while another one uses it.
+static INSTANCE: LazyLock<wgpu::Instance> =
+    LazyLock::new(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()));
+
 fn chip() -> Option<Chip> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = wait(instance.request_adapter(&Default::default())) else {
+    // One at a time, for the same reason.
+    static OPENING: Mutex<()> = Mutex::new(());
+    let _opening = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    let Ok(adapter) = wait(INSTANCE.request_adapter(&Default::default())) else {
         assert!(std::env::var_os("GITHUB_ACTIONS").is_none());
         println!("Not tested, as there is no graphics driver");
         return None;
@@ -37,7 +45,7 @@ fn chip() -> Option<Chip> {
     println!("On {}", adapter.get_info().name);
     let (device, queue) = wait(adapter.request_device(&Default::default())).unwrap();
     // Anything wrong while the water runs fails the test.
-    device.on_uncaptured_error(std::sync::Arc::new(|error| panic!("{error}")));
+    device.on_uncaptured_error(Arc::new(|error| panic!("{error}")));
     Some(Chip::new(device, queue))
 }
 
