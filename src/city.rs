@@ -19,6 +19,7 @@ use sdfengine_core::{
     scoops,
     structure::Part,
     substance::Substance,
+    surface_style::SurfaceStyle,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -126,6 +127,7 @@ pub struct Drawn {
     cell: f32,
     /// See [`PieceMaterial`].
     plain: bool,
+    style: SurfaceStyle,
     /// Whether nothing was ever cut from it.
     whole: bool,
     /// What it is tinted with. See [`SceneLook::tints`].
@@ -238,6 +240,7 @@ pub fn draw_pieces(
             alike
                 && Arc::ptr_eq(&drawn.grid, &body.piece.grid)
                 && (drawn.tint, drawn.inside) == (tint, inside)
+                && drawn.style == body.piece.style
                 && drawn.surfaces == surfaces
         });
         let (mesh, material) = twin.map_or_else(
@@ -291,6 +294,7 @@ pub fn draw_pieces(
                 version: body.version,
                 cell: body.piece.cell,
                 plain: filled || whole,
+                style: body.piece.style,
                 tint,
                 surfaces,
                 inside,

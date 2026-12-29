@@ -4,8 +4,10 @@
 //! and negative in solid. Rendering and collision both read this one grid, so they always agree.
 
 use crate::{
+    chisel::CutShape,
     impact::{DEPTH, Pattern, REACH, RING},
     substance::Substance,
+    surface_style::SurfaceStyle,
 };
 use glam::{IVec3, Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
@@ -96,6 +98,8 @@ pub struct Piece {
     pub shell_groups: Vec<Bounds>,
     /// Decides how rough the holes shot in it are.
     pub substance: Substance,
+    /// Whether its surface is smooth or faceted, and its cuts too.
+    pub style: SurfaceStyle,
     /// Where its outside was before anything broke it, if that isn't just the box.
     pub skin: Option<Arc<Skin>>,
 }
@@ -182,6 +186,7 @@ impl Piece {
             shell: Vec::new(),
             shell_groups: Vec::new(),
             substance: Substance::default(),
+            style: SurfaceStyle::default(),
             skin: None,
         };
         piece.recentre();
@@ -204,6 +209,7 @@ impl Piece {
             shell: Vec::new(),
             shell_groups: Vec::new(),
             substance: Substance::default(),
+            style: SurfaceStyle::default(),
             skin: None,
         }
     }
@@ -335,26 +341,31 @@ impl Piece {
         .map(|m| m.as_uvec3())
     }
 
+    /// What its holes and cracks look like.
+    fn cut_shape(&self) -> CutShape {
+        CutShape::of(self.substance, self.style)
+    }
+
     /// Subtracts a cylinder between two points given relative to the centre of mass. Its sides come
     /// out as rough as the substance makes them. Returns whether any solid was removed.
     pub fn carve_cylinder(&mut self, a: Vec3, b: Vec3, radius: f32) -> bool {
         let axis = (b - a).normalize_or(Vec3::Y);
         let length = (b - a).length();
-        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let (shape, to_pattern) = (self.cut_shape(), self.tower_corner - self.min);
         let cell = self.cell;
-        let reach = radius + substance.roughness(radius, self.cell);
+        let reach = radius + shape.roughness(radius, self.cell);
         self.carve(a, b, reach, |p, d| {
             let from_a = p - a;
             let along = from_a.dot(axis);
             let radial = (from_a - axis * along).length() - radius;
             let caps = (-along).max(along - length);
             // Most nodes are too far away for the roughness to matter.
-            let least = substance.least_to_hole(radial, radius, cell).max(caps);
+            let least = shape.least_to_hole(radial, radius, cell).max(caps);
             if -least <= d {
                 return least;
             }
             let (p, centre) = (p + to_pattern, a + to_pattern);
-            let rough = substance.roughen_hole(radial, p, centre, axis, radius, cell);
+            let rough = shape.roughen_hole(radial, p, centre, axis, radius, cell);
             rough.max(caps)
         })
     }
@@ -514,7 +525,7 @@ impl Piece {
     /// any solid was removed.
     pub fn carve_crack(&mut self, point: Vec3, normal: Vec3, (lo, hi): Bounds) -> bool {
         let (across, along) = normal.any_orthonormal_pair();
-        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let (shape, to_pattern) = (self.cut_shape(), self.tower_corner - self.min);
         let (cell, scale) = (self.cell, (self.cell / CELL).min(1.0));
         let (middle, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
         self.carve_shape((lo - BAND, hi + BAND), |p| {
@@ -524,7 +535,7 @@ impl Piece {
                 // Too far to change anything.
                 return BAND;
             }
-            let distance = substance.roughen_crack(distance, p + to_pattern, across, along, scale);
+            let distance = shape.roughen_crack(distance, p + to_pattern, across, along, scale);
             (distance.abs() - CRACK_WIDTH * cell).max(to_box)
         })
     }
@@ -532,17 +543,14 @@ impl Piece {
     /// How far a point is outside the side of the ring of an impact, negative inside. That is as rough
     /// as the substance breaks, but the same all the way along the line of the shot.
     fn to_side(&self, pattern: &Pattern) -> impl Fn(Vec3) -> f32 + use<> {
-        let (across, along) = pattern.axis.any_orthonormal_pair();
-        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let (shape, to_pattern) = (self.cut_shape(), self.tower_corner - self.min);
         let (scale, from, axis) = ((self.cell / CELL).min(1.0), pattern.point, pattern.axis);
         move |p| {
             let radial = (p - from).reject_from_normalized(axis).length() - RING;
             if Substance::is_far_from_crack(radial, scale, BAND) {
                 return radial;
             }
-            let p = p + to_pattern;
-            let p = p - axis * p.dot(axis);
-            substance.roughen_crack(radial, p, across, along, scale)
+            shape.roughen_ring(radial, p + to_pattern, from + to_pattern, axis, RING, scale)
         }
     }
 
@@ -629,7 +637,7 @@ impl Piece {
     pub fn carve_impact(&mut self, pattern: &Pattern) -> bool {
         let to_side = self.to_side(pattern);
         let to_ends = Self::to_ends(pattern);
-        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let (shape, to_pattern) = (self.cut_shape(), self.tower_corner - self.min);
         let (half_width, scale) = (CRACK_WIDTH * self.cell, (self.cell / CELL).min(1.0));
         let (from, axis, normals) = (pattern.point, pattern.axis, pattern.normals);
         self.carve_shape(Self::around(pattern), |p| {
@@ -643,7 +651,7 @@ impl Piece {
             let to_plane = |normal: Vec3| {
                 let (across, along) = normal.any_orthonormal_pair();
                 let distance = (p - from).dot(normal);
-                substance
+                shape
                     .roughen_crack(distance, at, across, along, scale)
                     .abs()
             };
@@ -965,7 +973,7 @@ impl Piece {
     /// slide along each other that way.
     pub fn crack_along(self, point: Vec3, normal: Vec3, grain: Vec3) -> Vec<(Piece, Vec3)> {
         let (across, along) = normal.any_orthonormal_pair();
-        let (substance, to_pattern) = (self.substance, self.tower_corner - self.min);
+        let (shape, to_pattern) = (self.cut_shape(), self.tower_corner - self.min);
         let scale = (self.cell / CELL).min(1.0);
         let side = |p: Vec3| {
             let distance = (p - point).dot(normal);
@@ -974,7 +982,7 @@ impl Piece {
             }
             let p = p + to_pattern;
             let p = p - grain * p.dot(grain);
-            substance.roughen_crack(distance, p, across, along, scale)
+            shape.roughen_crack(distance, p, across, along, scale)
         };
         let mut other = self.clone();
         let mut piece = self;
@@ -1143,6 +1151,7 @@ impl Piece {
                     shell: Vec::new(),
                     shell_groups: Vec::new(),
                     substance: self.substance,
+                    style: self.style,
                     skin: self.skin.clone(),
                 };
                 let mut deleted = Vec::new();

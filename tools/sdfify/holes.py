@@ -35,7 +35,7 @@ def set_input(one, collection):
 def sync():
     """Brings the collection up to date with the names, and the modifiers with the collection."""
     scene = bpy.context.scene
-    if any(group.get("sdfify_version", nodes.VERSION) != nodes.VERSION for group in bpy.data.node_groups):
+    if nodes.is_outdated():
         nodes.group()
     cutters = [thing for thing in scene.objects if thing.type == "MESH" and makes_room(thing)]
     home = bpy.data.collections.get(COLLECTION)

@@ -117,6 +117,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
 | `hinge` | carvable objects, colliders | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
 | `hinge_friction` | doors | Float | How hard it is to turn, from 0 to 1000. 0.02 if left out. See [Doors](#doors). |
+| `surface` | carvable objects | String | [How smooth or faceted](#smooth-or-faceted) it looks: `smooth`, `flat`, `faceted` or `chiselled`. `smooth` if left out. |
 | `inside_material` | carvable objects | String | The name of the material [on the inside](#the-inside), such as `concrete`. |
 | `inside_color` | carvable objects | Float Array, 3 long, or a colour | Its Base Color. Grey if left out. |
 | `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top`, `bond_bottom` | carvable objects | Boolean | Whether that side is joined to what it touches. On if left out. See [Buildings](#buildings). No effect on blocks with `friction`. |
@@ -129,6 +130,20 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Something like steel:** a `strength` of 200000 and a `crumble` of 0.
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
+
+### Smooth or faceted
+
+`surface` decides what a carvable object looks like where its surface isn't a plain side of a box or cylinder: on a mesh, and in holes and breaks.
+
+| Value | Looks like | Changes |
+| --- | --- | --- |
+| `smooth` | Light rolls over it. Good for round and worn things. | |
+| `flat` | Each cell of the grid is lit as if it were flat. Outlines stay smooth. | only the light |
+| `faceted` | Made of flat triangles about the size of a cell. Outlines and shadows have corners too. | the drawing |
+| `chiselled` | Cuts and cracks have big flat sides that meet in edges, whatever the material. | the shape of cuts, and so what they knock loose |
+
+- **Size of the facets:** `flat` and `faceted` follow the `cell_size`. Bigger cells give bigger facets. Those of `chiselled` are about 2 m, in holes of 3 m in radius.
+- **Small holes,** such as those of the autoRifle, stay round with `chiselled`. The grid can't show their sides.
 
 `tools/make_scene6.py` uses the first three, and `assets/blender/scene7.blend` uses `friction`.
 

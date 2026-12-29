@@ -8,6 +8,7 @@ use crate::{
     hinges::{Hanging, Side},
     level::Inside,
     patch_gun::{PatchLimits, USUAL_LIMITS},
+    surface_style::SurfaceStyle,
 };
 use glam::Vec3;
 use serde_json::Value;
@@ -45,6 +46,8 @@ pub struct Properties {
     /// `hinge`: makes it a door that hangs by its `left` or `right` side. `hinge_friction` says how hard it
     /// is to turn. See `hinges.rs`.
     pub hinge: Option<Hanging>,
+    /// `surface`: whether it is smooth or faceted. See `surface_style.rs`.
+    pub style: SurfaceStyle,
     /// `inside_material` and `inside_color`: what it looks like where it is cut or broken.
     pub inside: Option<Inside>,
     /// `texture_size`: how many metres an image covers on it, if that isn't up to its texture mapping.
@@ -84,6 +87,11 @@ impl Properties {
             let size = size.as_f64().filter(|size| TEXTURE_SIZES.contains(size));
             let size = size.ok_or("needs a texture_size between 0.01 and 1000 metres")?;
             properties.texture_size = Some(size as f32);
+        }
+        if let Some(style) = all.get("surface") {
+            let known = style.as_str().and_then(SurfaceStyle::named);
+            let names = SurfaceStyle::names();
+            properties.style = known.ok_or(format!("needs a surface that is one of {names}"))?;
         }
         if let Some(hinge) = all.get("hinge") {
             let side = hinge.as_str().and_then(Side::named);
@@ -300,6 +308,14 @@ mod tests {
         assert!(read(r#"{"crumble": 1.5}"#).is_err());
         assert_eq!(read(r#"{"friction": 0.6}"#).unwrap().friction, Some(0.6));
         assert!(read(r#"{"friction": -1}"#).is_err());
+        let style = |text| read(text).map(|p| p.style);
+        assert_eq!(style("{}"), Ok(SurfaceStyle::Smooth));
+        assert_eq!(
+            style(r#"{"surface": "Flat"}"#),
+            Ok(SurfaceStyle::FlatShaded)
+        );
+        assert!(style(r#"{"surface": "shiny"}"#).is_err());
+        assert!(style(r#"{"surface": 2}"#).is_err());
         let hinge = |text| read(text).map(|p| p.hinge);
         let easy = Hanging::by(Side::Left);
         assert_eq!(hinge(r#"{"hinge": "left"}"#), Ok(Some(easy)));

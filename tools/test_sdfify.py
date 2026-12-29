@@ -126,6 +126,16 @@ assert monkey["cell_size"] == 0.25 and monkey["strength"] == 500
 assert monkey["bond_left"] is False and "bond_right" not in monkey
 assert monkey["inside_material"] == "red flesh"
 
+# The surface: only what isn't smooth is written, and the preview is lit accordingly.
+assert settings.setting(one, "Surface").value == "Smooth" and "surface" not in monkey
+for key, label, is_smooth, _ in nodes.STYLES:
+    settings.setting(one, "Surface").value = label
+    monkey.update_tag()
+    assert {face.use_smooth for face in seen(monkey).polygons} == {is_smooth}, label
+    assert monkey.get("surface", "smooth") == key
+settings.setting(one, "Surface").value = "Faceted"
+monkey.update_tag()
+
 # The wires of the cells, on top of the preview.
 settings.setting(one, "Show Cells").value = True
 monkey.update_tag()
@@ -262,6 +272,7 @@ assert monkey.name == "Monkey-mesh-sdf"
 assert settings.setting(one, "Strength").value == 500
 assert settings.setting(one, "Bond Left").value is False
 assert settings.setting(one, "Inside Material").value == flesh
+assert settings.setting(one, "Surface").value == "Faceted" and monkey["surface"] == "faceted"
 
 # And back to an ordinary object.
 bpy.ops.object.sdfify_remove()

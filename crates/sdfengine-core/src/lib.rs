@@ -29,8 +29,10 @@
 mod collections;
 
 // Carving.
+mod chisel;
 pub mod piece;
 pub mod substance;
+pub mod surface_style;
 
 // Physics, and buildings that collapse.
 mod blocks;

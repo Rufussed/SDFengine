@@ -5,6 +5,9 @@
 // leaves the depth alone, which lets the graphics card skip whatever is hidden behind other pieces.
 //
 // OWN_LOOK is for pieces with a material that comes from a file.
+//
+// FLAT_SHADED lights each cell of the grid as if its surface were flat. FACETED draws flat triangles instead of
+// a smooth surface. Only one of them is ever on, and neither together with PLAIN.
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -105,7 +108,50 @@ struct Hit {
 // Positive in carved-out space, negative in solid. `p` is relative to the centre of the box.
 fn distance_at(p: vec3<f32>) -> f32 {
     let node = (p + piece.half_size) / piece.cell;
-    return textureSampleLevel(grid, grid_sampler, (node + 0.5) / piece.dims, 0.0).r;
+    @if(FACETED) {
+        return faceted(grid, piece.dims, node, round(piece.tower_corner / piece.cell)).w;
+    }
+    @if(!FACETED) {
+        return textureSampleLevel(grid, grid_sampler, (node + 0.5) / piece.dims, 0.0).r;
+    }
+}
+
+// The value of a grid at a point between its nodes, as the last part, and before that which way it grows.
+// Every cell is cut into six tetrahedra. The value changes evenly within each, so the surface through it is flat,
+// and it meets that of its neighbours without gaps. `corner` is where the grid starts in that of the whole
+// tower, so that a piece keeps its triangles when it breaks off.
+@if(FACETED)
+fn faceted(values: texture_3d<f32>, dims: vec3<f32>, node: vec3<f32>, corner: vec3<f32>) -> vec4<f32> {
+    let cell = cell_of(node, dims);
+    // Start from the corner of the cell where all numbers are even. That mirrors the cut from cell to cell, or
+    // all the triangles would lean the same way.
+    let odd = abs(cell + corner - 2.0 * floor((cell + corner) * 0.5));
+    let even = cell + odd;
+    let way = 1.0 - 2.0 * odd;
+    let f = clamp(abs(node - even), vec3(0.0), vec3(1.0));
+    // Then go along the axes to the opposite corner of the cell, the longest way first.
+    let x_first = f.x >= f.y && f.x >= f.z;
+    let first = select(select(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), f.y >= f.z), vec3(1.0, 0.0, 0.0), x_first);
+    let z_last = f.z <= f.x && f.z <= f.y;
+    let last = select(select(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), f.y <= f.x), vec3(0.0, 0.0, 1.0), z_last);
+    let a = node_value(values, even);
+    let b = node_value(values, even + way * first);
+    let c = node_value(values, even + way * (1.0 - last));
+    let d = node_value(values, even + way);
+    let growth = first * (b - a) + (1.0 - first - last) * (c - b) + last * (d - c);
+    return vec4(growth * way, a + dot(growth, f));
+}
+
+// The lowest corner of the cell around a point. Points on the far sides belong to the last cell, not to one
+// past the end of the grid.
+fn cell_of(node: vec3<f32>, dims: vec3<f32>) -> vec3<f32> {
+    return clamp(floor(node), vec3(0.0), max(dims - 2.0, vec3(0.0)));
+}
+
+@if(FACETED)
+fn node_value(values: texture_3d<f32>, node: vec3<f32>) -> f32 {
+    let last = vec3<i32>(textureDimensions(values)) - 1;
+    return textureLoad(values, clamp(vec3<i32>(round(node)), vec3(0), last), 0).r;
 }
 
 fn trace(origin: vec3<f32>, dir: vec3<f32>, t_min: f32) -> Hit {
@@ -201,13 +247,39 @@ fn depth_below(p: vec3<f32>, normal: vec3<f32>) -> f32 {
     return depth;
 }
 
+// The way out of the material at a carved point.
 fn carved_normal(p: vec3<f32>) -> vec3<f32> {
-    let e = vec2(piece.cell * 0.75, 0.0);
-    return normalize(vec3(
+    let node = (p + piece.half_size) / piece.cell;
+    @if(FACETED) {
+        let growth = faceted(grid, piece.dims, node, round(piece.tower_corner / piece.cell)).xyz;
+        if dot(growth, growth) > 1e-6 {
+            return normalize(growth);
+        }
+    }
+    @if(FLAT_SHADED) {
+        // That of the middle of the cell, all over the cell.
+        let middle = (cell_of(node, piece.dims) + 0.5) * piece.cell - piece.half_size;
+        let growth = growth_at(middle, 0.5 * piece.cell);
+        // Next to nothing if there is a wall in there that is thinner than the cell.
+        if length(growth) > 0.2 * piece.cell {
+            return normalize(growth);
+        }
+    }
+    return rounded_normal(p);
+}
+
+// Which way the distance grows around a point.
+fn growth_at(p: vec3<f32>, reach: f32) -> vec3<f32> {
+    let e = vec2(reach, 0.0);
+    return vec3(
         distance_at(p + e.xyy) - distance_at(p - e.xyy),
         distance_at(p + e.yxy) - distance_at(p - e.yxy),
         distance_at(p + e.yyx) - distance_at(p - e.yyx),
-    ) + vec3(0.0, 1e-5, 0.0));
+    );
+}
+
+fn rounded_normal(p: vec3<f32>) -> vec3<f32> {
+    return normalize(growth_at(p, piece.cell * 0.75) + vec3(0.0, 1e-5, 0.0));
 }
 
 // Debris that fades is drawn smaller than its grid, by the same factor along all axes. This is that factor,
@@ -379,9 +451,7 @@ fn on_skin(pattern: vec3<f32>) -> bool {
     if piece.skin_dims.x == 0.0 {
         return false;
     }
-    let node = (pattern - piece.skin_corner) / piece.cell;
-    let old = textureSampleLevel(skin, grid_sampler, (node + 0.5) / piece.skin_dims, 0.0).r;
-    return old > -0.12 * piece.cell;
+    return skin_at(pattern) > -0.12 * piece.cell;
 }
 
 // How deep a point was below the edges of the original outside. Zero if there is no skin.
@@ -390,8 +460,18 @@ fn in_skin(pattern: vec3<f32>) -> f32 {
     if piece.skin_dims.x == 0.0 {
         return 0.0;
     }
+    return -skin_at(pattern);
+}
+
+@if(!PREPASS_PIPELINE)
+fn skin_at(pattern: vec3<f32>) -> f32 {
     let node = (pattern - piece.skin_corner) / piece.cell;
-    return -textureSampleLevel(skin, grid_sampler, (node + 0.5) / piece.skin_dims, 0.0).r;
+    @if(FACETED) {
+        return faceted(skin, piece.skin_dims, node, round(piece.skin_corner / piece.cell)).w;
+    }
+    @if(!FACETED) {
+        return textureSampleLevel(skin, grid_sampler, (node + 0.5) / piece.skin_dims, 0.0).r;
+    }
 }
 
 // Whether a carved point of a sheet of glass is as good as on a side of its box, facing out. Glass that is
@@ -403,7 +483,7 @@ fn barely_scraped(p: vec3<f32>) -> bool {
         return false;
     }
     let out = step(to_side, vec3(0.03)) * sign(p);
-    let facing_out = out * carved_normal(p);
+    let facing_out = out * rounded_normal(p);
     return max(facing_out.x, max(facing_out.y, facing_out.z)) > 0.98;
 }
 

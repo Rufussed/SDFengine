@@ -84,6 +84,7 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 | Preview | Switch it off to see the original. |
 | Show Cells | Shows the box that the grid fills, and its cells, unless there are more than 150 along a side. |
 | Inside Material | What shows where the object is cut or broken. It can have images too. SDFify puts it in the GLB, although no face uses it. |
+| Surface | Smooth, Flat Shaded, Faceted or Chiselled: [how smooth or faceted](../../docs/blender-naming.md#smooth-or-faceted) it looks. The preview shows the first three. Chiselled only shows in the game, where something is cut. |
 | Strength, Crumble | How much it carries, and into how many pieces it breaks. Unticked, that is up to the outside material. |
 | Loose Block | Not joined to what it touches, like a stone in a dry wall. Friction says how much it takes to slide it. |
 | Bonds | The sides that are joined to what they touch. Laid out as an unfolded cube, in the object's own directions: Front is what Blender's front view shows if the object isn't turned. |

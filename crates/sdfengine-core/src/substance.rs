@@ -25,7 +25,7 @@ pub const MAX_ROUGHNESS: f32 = 0.9;
 const MAX_JAGGEDNESS: f32 = 0.75;
 /// Distances to a very rough cut are scaled down by this, so that its slopes can't make them too
 /// long. Drawing and collision both rely on that.
-const SAFETY: f32 = 0.75;
+pub(crate) const SAFETY: f32 = 0.75;
 /// Size of the lumps in concrete, in metres.
 const LUMPS: f32 = 2.2;
 /// Width of the teeth around a hole in glass, in metres.
@@ -142,7 +142,7 @@ impl Substance {
 }
 
 /// The size of everything around a hole, compared to one that a ball makes.
-fn scale_of(radius: f32) -> f32 {
+pub(crate) fn scale_of(radius: f32) -> f32 {
     (radius / 3.0).min(1.0)
 }
 
@@ -177,7 +177,7 @@ fn teeth(p: Vec3, centre: Vec3, axis: Vec3, radius: f32) -> f32 {
 }
 
 /// A wave with straight flanks, from -1 at whole numbers to 1 halfway between them.
-fn zigzag(x: f32) -> f32 {
+pub(crate) fn zigzag(x: f32) -> f32 {
     1.0 - 4.0 * (x.rem_euclid(1.0) - 0.5).abs()
 }
 
@@ -194,7 +194,7 @@ fn noise(p: Vec3) -> f32 {
 }
 
 /// A number from 0 to 1 that only depends on the place.
-fn random(n: IVec3) -> f32 {
+pub(crate) fn random(n: IVec3) -> f32 {
     let n = n.as_uvec3();
     let mut h = n.x.wrapping_mul(0x9E37_79B1)
         ^ n.y.wrapping_mul(0x85EB_CA77)

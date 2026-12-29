@@ -23,7 +23,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 8, 1),
+    "version": (1, 9, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -34,7 +34,7 @@ bl_info = {
 import bpy
 from bpy.app.handlers import persistent
 
-from . import add_castle, add_skyscraper, opening, panel, scene_settings, settings
+from . import add_castle, add_skyscraper, nodes, opening, panel, scene_settings, settings
 # Blender's glTF exporter and importer look for these here.
 from .materials import glTF2ExportUserExtension  # noqa: F401
 from .opening import glTF2ImportUserExtension  # noqa: F401
@@ -53,6 +53,13 @@ def keep_up(_scene, depsgraph):
         elif isinstance(thing, bpy.types.Scene):
             # Its custom properties can be edited without the panel.
             settings.follow_all(thing)
+
+
+@persistent
+def bring_up_to_date(*_):
+    """Runs when a file is opened, which can have the modifier of an older version."""
+    if nodes.is_outdated():
+        nodes.group()
 
 
 def _show_again():
@@ -94,9 +101,11 @@ def register():
     opening.register()
     panel.register()
     bpy.app.handlers.depsgraph_update_post.append(keep_up)
+    bpy.app.handlers.load_post.append(bring_up_to_date)
 
 
 def unregister():
+    bpy.app.handlers.load_post.remove(bring_up_to_date)
     bpy.app.handlers.depsgraph_update_post.remove(keep_up)
     panel.unregister()
     opening.unregister()

@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import add_castle, add_skyscraper, bake, checks, holes, names, opening, scene_settings, settings
+from . import add_castle, add_skyscraper, bake, checks, holes, names, nodes, opening, scene_settings, settings
 from .baking import models
 
 # What the last check found, by the name of the object.
@@ -359,6 +359,8 @@ class SDFIFY_PT_main(bpy.types.Panel):
         self.draw_setting(column, one, "Preview")
         self.draw_setting(column, one, "Show Cells")
         self.draw_setting(column, one, "Inside Material")
+        if not nodes.is_outdated():
+            self.draw_setting(column, one, nodes.SURFACE)
         self.draw_tools(layout, thing)
         layout.operator(SDFIFY_OT_apply.bl_idname, icon="CHECKMARK")
         layout.operator(SDFIFY_OT_remove.bl_idname, icon="X")

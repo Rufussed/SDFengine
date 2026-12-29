@@ -8,7 +8,7 @@ import bpy
 
 GROUP = "SDFify"
 # Goes up when the group changes, so that files with an older one get the new one.
-VERSION = 4
+VERSION = 5
 
 BONDS = ("left", "right", "front", "back", "top", "bottom")
 
@@ -41,12 +41,29 @@ SETTINGS = (
     *((f"Bond {side.title()}", "Bool", True, None, None,
        f"Whether its {side} side is joined to what it touches") for side in BONDS),
 )
-# This goes last, so that the others keep the numbers that files know them by.
+# These go last, so that the others keep the numbers that files know them by.
 HOLES = "Holes"
+SURFACE = "Surface"
+# The choices of Surface: what the game calls it, its name here, whether the preview is lit smoothly, and what it
+# does. The first is what the game does if it isn't told.
+STYLES = (
+    ("smooth", "Smooth", True, "Light rolls over the surface. Good for round and worn things"),
+    ("flat", "Flat Shaded", False,
+     "Each cell is lit as if it were flat, like Blender's Shade Flat. Outlines stay smooth"),
+    ("faceted", "Faceted", False,
+     "Made of flat triangles about the size of a cell, outlines and shadows too. A little slower to draw"),
+    ("chiselled", "Chiselled", True,
+     "Cuts and cracks get big flat sides and sharp edges. Only shows in the game, where something is cut"),
+)
 
 
 # Those before the first panel.
 SETTINGS_ON_TOP = SETTINGS[:next(n for n, (_, *rest) in enumerate(SETTINGS) if not rest)]
+
+
+def is_outdated():
+    """Whether the file still has the group of an older version."""
+    return any(one.get("sdfify_version", VERSION) != VERSION for one in bpy.data.node_groups)
 
 
 def group():
@@ -85,7 +102,10 @@ def add_sockets(tree):
             socket.subtype = "DISTANCE"
     holes = face.new_socket(HOLES, in_out="INPUT", socket_type="NodeSocketCollection",
                             description="What is taken away from the shape. SDFify fills this in")
-    face.move(holes, len(SETTINGS_ON_TOP) + 2)
+    surface = face.new_socket(SURFACE, in_out="INPUT", socket_type="NodeSocketMenu",
+                              description="What the surface looks like where it isn't a plain side of a box")
+    for socket in (holes, surface):
+        face.move(socket, len(SETTINGS_ON_TOP) + 2)
 
 
 class Builder:
@@ -147,6 +167,18 @@ def only_near(b, holes, original):
     return b.add("GeometryNodeDeleteGeometry", {"Geometry": holes, "Selection": away}, domain="POINT").outputs[0]
 
 
+def lit(b, shape, surface):
+    """The shape, smooth or with flat faces. The node for this also gives the menu its choices."""
+    menu = b.tree.nodes.new("GeometryNodeMenuSwitch")
+    menu.data_type = "BOOLEAN"
+    menu.enum_items.clear()
+    for _, label, smooth, description in STYLES:
+        menu.enum_items.new(label).description = description
+        menu.inputs[label].default_value = smooth
+    b.tree.links.new(surface, menu.inputs["Menu"])
+    return b.add("GeometryNodeSetShadeSmooth", {0: shape, "Shade Smooth": menu.outputs[0]}, domain="FACE").outputs[0]
+
+
 def build(tree):
     add_sockets(tree)
     b = Builder(tree)
@@ -205,7 +237,7 @@ def build(tree):
                  domain="POINT").outputs[0]
     seen = b.add("GeometryNodeRemoveAttribute", {"Geometry": seen, "Name": "sdfify_old"}).outputs[0]
     seen = b.add("GeometryNodeSetMaterialIndex", {"Geometry": seen, "Material Index": nearest}).outputs[0]
-    shown = b.switch(given["Preview"], drilled, seen)
+    shown = b.switch(given["Preview"], drilled, lit(b, seen, given[SURFACE]))
 
     # The box of whole cells around it, as wires.
     bounds = b.add("GeometryNodeBoundBox", {"Geometry": scaled}).outputs
@@ -235,3 +267,6 @@ def build(tree):
     tree.links.new(shown, result.inputs[0])
     out = b.add("NodeGroupOutput")
     tree.links.new(result.outputs[0], out.inputs[0])
+    # Only now that it is linked does the menu have choices.
+    surface = next(item for item in tree.interface.items_tree if item.name == SURFACE)
+    surface.default_value = STYLES[0][1]

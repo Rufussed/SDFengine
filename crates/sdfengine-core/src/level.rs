@@ -14,6 +14,7 @@ use crate::{
     solid::Solid,
     substance::Substance,
     surface::{self, Surface},
+    surface_style::SurfaceStyle,
 };
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use std::{f32::consts::FRAC_PI_4, sync::Arc};
@@ -142,6 +143,8 @@ pub struct Carvable {
     pub surface: Surface,
     /// The one on the inside, if that isn't up to its substance.
     pub inside: Option<Surface>,
+    /// Whether its surface is smooth or faceted.
+    pub style: SurfaceStyle,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
     /// What it can carry and how it breaks, if that isn't up to its substance. See `Properties`.
@@ -423,6 +426,7 @@ impl Level {
                     let volume = shape.size.element_product();
                     let cell = self.choose_cell(name, volume, &properties);
                     return self.carvables.push(Carvable {
+                        style: properties.style,
                         cell,
                         strength: properties.strength,
                         crumble: properties.crumble,
@@ -481,6 +485,7 @@ impl Level {
                             self.report(name, GAPS);
                         }
                         return self.carvables.push(Carvable {
+                            style: properties.style,
                             cell,
                             strength: properties.strength,
                             crumble: properties.crumble,

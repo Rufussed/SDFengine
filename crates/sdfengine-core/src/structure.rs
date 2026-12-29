@@ -16,6 +16,7 @@ use crate::{
     piece::{Burden, Piece},
     rubble::{LUMP, is_lump},
     substance::Substance,
+    surface_style::SurfaceStyle,
 };
 use glam::{Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
@@ -108,6 +109,8 @@ pub struct Block {
     pub keep_skin: bool,
     /// What it is made of. Concrete can carry things. Glass only hangs on them, unless it is very thick.
     pub substance: Substance,
+    /// Whether its surface is smooth or faceted.
+    pub style: SurfaceStyle,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
     /// What it can carry and how it breaks, if that isn't up to its substance.
@@ -199,6 +202,7 @@ impl World {
             substance: carvable.substance(),
             mesh: carvable.mesh.clone(),
             keep_skin: carvable.mesh.is_some() || carvable.inside.is_some(),
+            style: carvable.style,
             cell: carvable.cell,
             strength: carvable.strength,
             crumble: carvable.crumble,
@@ -345,6 +349,7 @@ impl World {
                     };
                     piece.tower_corner = lo.as_vec3() * cell;
                     piece.substance = block.substance;
+                    piece.style = block.style;
                     piece.set_density(block.substance.density());
                     let middle = corner + (lo + hi).as_vec3() * 0.5 * cell;
                     let mut position = shape.centre + shape.rotation * middle;
@@ -379,6 +384,7 @@ impl World {
                             b.piece.tower_corner == piece.tower_corner
                                 && b.piece.cell == piece.cell
                                 && b.piece.substance == piece.substance
+                                && b.piece.style == piece.style
                                 && b.piece.dims == piece.dims
                                 && b.piece.grid == piece.grid
                         });
@@ -1524,6 +1530,7 @@ pub mod tests {
             } else {
                 Substance::Glass
             },
+            style: SurfaceStyle::Smooth,
             hinge: None,
             unbreakable: false,
             cell: if inset { 0.1 } else { 0.25 },
@@ -1624,6 +1631,7 @@ pub mod tests {
             keep_skin: mesh.is_some(),
             mesh,
             substance: Substance::Concrete,
+            style: SurfaceStyle::Smooth,
             hinge: None,
             unbreakable: false,
             strength: None,
@@ -1701,6 +1709,7 @@ pub mod tests {
                 mesh: None,
                 keep_skin: false,
                 substance: Substance::Concrete,
+                style: SurfaceStyle::Smooth,
                 hinge: None,
                 unbreakable: false,
                 cell: 0.5,

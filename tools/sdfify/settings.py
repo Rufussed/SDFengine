@@ -15,7 +15,7 @@ from .scene_settings import FOLLOWS
 
 NUMBERS = {"strength": ("Own Strength", "Strength"), "crumble": ("Own Crumble", "Crumble"),
            "friction": ("Loose Block", "Friction")}
-KEYS = ("cell_size", *NUMBERS, "inside_material", "inside_color",
+KEYS = ("cell_size", *NUMBERS, "surface", "inside_material", "inside_color",
         *(f"bond_{side}" for side in nodes.BONDS))
 
 def modifier(thing):
@@ -49,6 +49,15 @@ def setting(one, name):
         if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.name == name:
             return getattr(one.properties.inputs, item.identifier)
     raise KeyError(name)
+
+
+def style(one):
+    """What the game calls the surface that was chosen."""
+    try:
+        chosen = setting(one, nodes.SURFACE).value
+    except KeyError:  # From an older version, and not brought up to date yet.
+        chosen = ""
+    return next((key for key, label, *_ in nodes.STYLES if label == chosen), nodes.STYLES[0][0])
 
 
 def follow(thing, one, scene):
@@ -94,6 +103,8 @@ def wanted(thing, one):
     for key, (switch, name) in NUMBERS.items():
         if value(switch):
             made[key] = round(value(name), 5)
+    if style(one) != nodes.STYLES[0][0]:
+        made["surface"] = style(one)
     inside = value("Inside Material")
     if inside:
         made["inside_material"] = inside.name
@@ -129,6 +140,9 @@ def read(thing, one):
         if key in thing:
             setting(one, switch).value = True
             setting(one, name).value = float(thing[key])
+    for key, label, *_ in nodes.STYLES:
+        if str(thing.get("surface", "")).lower() == key:
+            setting(one, nodes.SURFACE).value = label
     inside = bpy.data.materials.get(str(thing.get("inside_material", "")))
     if inside:
         setting(one, "Inside Material").value = inside

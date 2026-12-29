@@ -993,6 +993,7 @@ mod tests {
         level::{BoxShape, Cut},
         structure::Block,
         substance::Substance,
+        surface_style::SurfaceStyle,
         trebuchet::Stone,
     };
     use std::sync::Arc;
@@ -1013,6 +1014,7 @@ mod tests {
             mesh: None,
             keep_skin: false,
             substance: Substance::Concrete,
+            style: SurfaceStyle::Smooth,
             hinge: None,
             unbreakable: false,
             cell: 0.2,
