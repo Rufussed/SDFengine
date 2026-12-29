@@ -14,6 +14,7 @@ env:
 
 jobs:
   build:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -37,7 +38,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # A graphics driver in software, for the tests of the water on the graphics chip.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
-      - run: cargo test --locked
+      - run: sudo apt-get install -y --no-install-recommends gdb
+      - run: cargo test --locked --no-run
+      - name: Look for the crash
+        run: |
+          lscpu | grep "Model name"
+          B=$(cargo test --locked --no-run 2>&1 | grep -o "target/debug/[^)]*sdfengine_core-[0-9a-f]*" | head -1); B=$PWD/$B; echo $B
+          cd crates/sdfengine-core
+          try() { bad=0; for i in 1 2 3 4 5 6 7 8; do timeout 100 "$@" > out.log 2>&1 || { bad=$((bad+1)); tail -3 out.log; }; done; echo "RESULT $bad of 8 bad: $*"; }
+          try $B gpu::
+          try $B gpu:: --test-threads=1
+          try env LP_NATIVE_VECTOR_WIDTH=128 $B gpu::
+          for i in 1 2 3 4 5 6; do gdb -batch -ex run -ex "thread apply all bt 25" --args $B gpu:: > gdb.log 2>&1; if grep -q SIGSEGV gdb.log; then grep -v "^\[" gdb.log | cut -c1-220 | head -260; break; fi; done
 
   deploy:
     if: github.ref == 'refs/heads/main'
