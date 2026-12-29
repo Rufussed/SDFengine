@@ -230,7 +230,7 @@ Where something is cut or broken, its inside shows. That can be another material
 - `inside_material` is the custom property with the name of the material. If the GLB has a material of that name, that is what shows, images included. Blender only exports materials that some face uses, which SDFify takes care of.
 - `inside_color` is its Base Color as three numbers, in case the material isn't in the file.
 
-Glass with another inside isn't see-through: it is a pane in front of that. If both are left out, the inside is up to the outside: the same glass, a paler or rougher version of stone and concrete, and the same images.
+Glass with another inside isn't see-through: it is a pane in front of that. If both are left out, the inside is up to the outside: for glass a dark edge with a dull metallic sheen, a paler or rougher version of stone and concrete, and the same images.
 
 ## How a carvable shape is measured
 

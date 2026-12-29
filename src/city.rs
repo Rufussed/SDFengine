@@ -72,6 +72,8 @@ pub struct SceneLook {
     pub insides: Vec<Option<Color>>,
     /// The shape of each round tower, or the size of each stone block, as for [`PieceMaterial::new`].
     pub tubes: Vec<Vec3>,
+    /// The side of each pane that faces out of its building, or zero. See `facades.rs`.
+    pub outward: Vec<Vec3>,
     /// The material from the scene's file on the outside of each tower, and where it is cut or broken. See
     /// [`Look::outside`].
     pub surfaces: Vec<[SurfaceUniform; 2]>,
@@ -249,6 +251,11 @@ pub fn draw_pieces(
                         color: tint,
                         inside,
                         tube,
+                        outward: look
+                            .outward
+                            .get(body.tower as usize)
+                            .copied()
+                            .unwrap_or(Vec3::ZERO),
                         outside: surfaces[0],
                         within: surfaces[1],
                         images: look.images.clone(),

@@ -4,11 +4,11 @@ The game shows that file as it is, and nothing runs this script by itself. To st
 change the numbers below and run: python3 tools/make_scene4.py --replace
 That loses whatever was changed in Blender. It needs only Python.
 
-Two are skyscrapers like the one in scene 3. The third, smaller one is a solid block of mirror glass,
-like the towers of scene 1. How the parts fit together is in building.py.
+Two are skyscrapers like the one in scene 3. The third, smaller one is a solid block with mirror glass
+on the outside, like the towers of scene 1. How the parts fit together is in building.py.
 """
 
-from building import add_ground, add_materials, add_skyscraper, add_tank
+from building import NOISE_INSIDE, add_ground, add_materials, add_skyscraper, add_tank
 from glb import Scene
 from output import scene_file
 
@@ -61,7 +61,8 @@ for number, (x, z) in enumerate(SKYSCRAPERS, start=1):
     add_tank(scene, looks, x=x, z=z, bottom=roof, prefix=prefix, diameter=TANK_DIAMETER, **tank)
 
 x, z = GLASS_TOWER
-scene.box("solid-cuboid-sdf", (GLASS_WIDTH, GLASS_HEIGHT, GLASS_WIDTH), (x, GLASS_HEIGHT / 2, z), looks["glass"])
+scene.box("solid-cuboid-sdf", (GLASS_WIDTH, GLASS_HEIGHT, GLASS_WIDTH), (x, GLASS_HEIGHT / 2, z), looks["glass"],
+          **NOISE_INSIDE)
 add_tank(scene, looks, x=x, z=z, bottom=GLASS_HEIGHT, prefix="solid-", diameter=GLASS_WIDTH, **tank)
 
 # High enough to look down into the tanks.

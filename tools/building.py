@@ -12,6 +12,10 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent / "sdfify"))
 import skyscraper  # noqa: E402
 
+# Coarse grey noise where something is cut or broken, for towers that are glass only on the outside. The name says
+# that it is noise, and the colour is that of its middle shade.
+NOISE_INSIDE = {"inside_material": "coarse noise", "inside_color": [0.415, 0.415, 0.415]}
+
 
 def add_materials(scene):
     """The looks that the parts below use."""

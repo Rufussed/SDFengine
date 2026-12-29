@@ -64,6 +64,8 @@ pub struct PieceUniform {
     /// [`sdfengine_core::piece::Skin`].
     skin_dims: Vec3,
     skin_corner: Vec3,
+    /// See [`Look::outward`].
+    outward: Vec3,
     /// See [`Look::outside`] and [`Look::within`].
     outside: SurfaceUniform,
     within: SurfaceUniform,
@@ -120,6 +122,8 @@ pub struct Look {
     /// For round towers, and zero for others: the outer radius, the radius of the space inside, and
     /// the height at which that space starts. For stone blocks, it is the size they were cut to.
     pub tube: Vec3,
+    /// The direction out of the building for a pane of glass, along its own axes. Zero for anything else.
+    pub outward: Vec3,
     /// The material from the scene's file on the outside, and where it is cut or broken. They count
     /// for more than the colours, unless they are [`SurfaceUniform::NONE`].
     pub outside: SurfaceUniform,
@@ -135,6 +139,7 @@ impl Look {
             color,
             inside: None,
             tube: Vec3::ZERO,
+            outward: Vec3::ZERO,
             outside: SurfaceUniform::NONE,
             within: SurfaceUniform::NONE,
             images,
@@ -168,6 +173,7 @@ impl PieceMaterial {
                 inside: inside.unwrap_or(Vec4::NEG_ONE),
                 skin_dims: first.map_or(Vec3::ZERO, |skin| skin.dims.as_vec3()),
                 skin_corner: first.map_or(Vec3::ZERO, |skin| skin.corner),
+                outward: look.outward,
                 outside: look.outside,
                 within: look.within,
                 mirrored: [default(); MAX_MIRRORED],

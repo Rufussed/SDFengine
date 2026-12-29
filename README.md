@@ -85,6 +85,7 @@ The game, at the top of the repository:
 | `src/scenes.rs` | The list of scenes, and going to the next, the one before or one by its number key. |
 | `web/webgpu-check.html` | A page that shows whether a phone can run the water on its graphics chip, and how fast. |
 | `src/files.rs` | Reading the GLB files while the game runs: from the disk in the Linux app, and by download on the web. |
+| `src/facades.rs` | Which side of a pane faces out of its building. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
 | `src/weapons.rs` | Which weapon a tap fires. |
@@ -102,7 +103,7 @@ The game, at the top of the repository:
 | `src/main.rs` | Puts the parts together. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
-The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. It reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken it is the same glass without the frames, and concrete is coarse there. The towers of the first scene are different: their glass is only on the outside, and inside they are coarse grey noise that nothing shows through.
+The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. The panes of a building mirror more seen from outside (`MIRROR_OUTSIDE` in `src/piece.wesl`) than from inside. Glass reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken, its edge is dark green with a dull metallic sheen. Nothing shows through that and it mirrors only the sky, which is cheap to draw. Concrete is coarse there. The simple towers of the first, second and fourth scene are different: their glass is only on the outside, and inside they are coarse grey noise.
 
 Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`, which can also be set for a whole scene. Rendering and collision both read it, so what you see is what things bump into.
 

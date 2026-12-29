@@ -24,7 +24,7 @@ PREFIX = "SDFengine "
 # Where the material of the inside hangs on its object in a GLB file, so that it gets into the file.
 INSIDE = "SDFENGINE_inside"
 # Goes up when a pattern changes, so that files with an older one get the new one.
-VERSION = 1
+VERSION = 2
 
 
 class Tools(Builder):
@@ -130,15 +130,16 @@ def concrete(t, inside):
 
 def glass(t, inside):
     """A tinted mirror that shows what is behind it, in panels of 1 x 2 m with dark frames. Where it is
-    broken there are no frames."""
+    broken it is dark and dull, as metal is, and nothing shows through."""
+    if inside:
+        greyer = t.mix(0.5, t.color, (0.6, 0.6, 0.6, 1.0))
+        return {"Color": t.vector("MULTIPLY", greyer, (0.34, 0.50, 0.47)), "Metallic": 1.0, "Roughness": 0.5}
     tint = t.mix(0.3, t.color, (1.0, 1.0, 1.0, 1.0))
     # The thicker it is, and the flatter it is seen, the less shows through.
     thick = t.add("ShaderNodeVectorMath", {0: t.normal, 1: t.size}, operation="DOT_PRODUCT").outputs["Value"]
     murk = t.math("EXPONENT", t.math("MULTIPLY", thick, -0.2))
     away = t.add("ShaderNodeLayerWeight", {"Blend": 0.5}).outputs["Facing"]
     clear = t.math("MULTIPLY", t.between(t.math("POWER", away, 5.0), 0.82, 0.0), murk)
-    if inside:
-        return {"Color": tint, "Metallic": 1.0, "Alpha": t.math("SUBTRACT", 1.0, clear)}
     across, up = t.on_face()
     frame = t.math("MAXIMUM", t.lines(across, 1.0, 0.09), t.lines(up, 2.0, 0.09))
     mirror = t.math("SUBTRACT", 1.0, frame)
@@ -315,8 +316,9 @@ def dress(material, kind, inside=False):
     for output in node.outputs:
         tree.links.new(output, shader.inputs["Base Color" if output.name == "Color" else output.name])
     shader.inputs["Roughness"].default_value = KINDS[kind].roughness
-    material.diffuse_color = (*color, KINDS[kind].see_through)
-    if KINDS[kind].see_through < 1:
+    see_through = 1.0 if inside else KINDS[kind].see_through
+    material.diffuse_color = (*color, see_through)
+    if see_through < 1:
         # Otherwise the view draws it as a pattern of dots.
         material.surface_render_method = "BLENDED"
 

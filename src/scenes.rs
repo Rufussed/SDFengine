@@ -3,7 +3,7 @@
 use crate::{
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
-    controls, files,
+    controls, facades, files,
     render::MirroredBox,
     sky::SkyShine,
     surfaces::{Pictures, Stack, SurfaceUniform},
@@ -345,6 +345,7 @@ fn build_level(
     let mut look = SceneLook::default();
     let mut stack = Stack::new(pictures);
     let physics = Physics::from_level(&mut level);
+    look.outward = facades::outward_sides(&physics, level.carvables.len());
     for carvable in level.carvables {
         look.tubes.push(if carvable.mesh.is_some() {
             Vec3::ZERO

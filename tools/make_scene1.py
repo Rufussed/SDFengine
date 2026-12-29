@@ -6,6 +6,7 @@ That loses whatever was changed in Blender. It needs only Python.
 """
 
 import math
+from building import NOISE_INSIDE
 from glb import Scene
 from output import scene_file
 
@@ -25,10 +26,6 @@ TOWERS = [
     ("violet",  54, -38, 14, 78, 14, -0.15, (0.72, 0.62, 0.92)),
     ("copper",   2, -84, 18, 96, 16,  0.20, (0.90, 0.62, 0.46)),
 ]
-
-# What shows where a tower is cut or broken: coarse grey noise. The name says that it is noise, and the
-# colour is that of its middle shade.
-INSIDE = {"inside_material": "coarse noise", "inside_color": [0.415, 0.415, 0.415]}
 
 START = (0, 32, 95)     # Where the player starts...
 TILT = -0.05            # ...looking ahead and a little down, in radians.
@@ -50,7 +47,7 @@ for name, x, z, width, height, depth, turn, tint in TOWERS:
     # "glass" in the name makes it carve, break and look like glass.
     glass = scene.material(f"{name} glass", linear(tint), 0.1)
     scene.box(
-        f"{name}-tower-cuboid-sdf", (width, height, depth), (x, height / 2, z), glass, turn=turn, **INSIDE)
+        f"{name}-tower-cuboid-sdf", (width, height, depth), (x, height / 2, z), glass, turn=turn, **NOISE_INSIDE)
 x, y, z = START
 scene.camera("start", START, (x, y + math.sin(TILT), z - math.cos(TILT)))
 scene.save(OUTPUT)

@@ -4,6 +4,7 @@ mod camera;
 mod city;
 mod controls;
 mod effects;
+mod facades;
 mod files;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]

@@ -47,6 +47,8 @@ struct Piece {
     // The grid that `skin` holds. Zero if there is none.
     skin_dims: vec3<f32>,
     skin_corner: vec3<f32>,
+    // The direction out of the building for a pane of glass, along its own axes. Zero for anything else.
+    outward: vec3<f32>,
     // The material from the file for the outside and for the inside, if that is what they look like.
     outside: Surface,
     within: Surface,
@@ -70,7 +72,9 @@ const PANEL: vec2<f32> = vec2<f32>(1.0, 2.0);
 const FRAME_WIDTH: f32 = 0.09;
 // The share of the light that glass mirrors when seen straight on, and how much of the rest it stops per
 // metre. A wall of 1 m is easy to see through, and a tower of 15 m or more is as good as a mirror.
+// Panes mirror more on the outside of their building, so that it shines and the view out stays clear.
 const MIRROR: f32 = 0.18;
+const MIRROR_OUTSIDE: f32 = 0.3;
 const MURK: f32 = 0.2;
 // Light coming off the ground.
 const GROUND: vec3<f32> = vec3<f32>(0.170, 0.212, 0.128);
@@ -582,6 +586,23 @@ fn coarse_noise(color: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>, pattern: vec3<f3
     return spots * (direct * 0.9 + ambient);
 }
 
+// The edge of glass where it was cut or broken: dark, with the sheen of dull metal. `ray` and `normal` are in world
+// space. Such edges are narrow, so nothing shows through them, and of all there is to mirror they only have
+// the sky. That is a lot less work than the panes.
+@if(!PREPASS_PIPELINE)
+fn glass_edge(color: vec3<f32>, ray: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    // Thick glass is dark and a little green when seen from the side, whatever its colour.
+    let tint = mix(color, vec3(0.6), 0.5) * vec3(0.34, 0.50, 0.47);
+    let mirrored = reflect(ray, normal);
+    let lift = smoothstep(-0.3, 0.7, mirrored.y);
+    // Seldom straight down, where there is no photograph.
+    let above = sky(normalize(vec3(mirrored.x, max(mirrored.y, 0.1), mirrored.z)));
+    let around = mix(GROUND * 0.7, above, lift);
+    let glancing = pow(1.0 - max(-dot(ray, normal), 0.0), 3.0);
+    let glint = pow(max(dot(mirrored, piece.sun), 0.0), 16.0);
+    return tint * (0.25 * ambient_light(normal) + around * mix(0.45, 1.6, glancing)) + vec3(1.0, 0.95, 0.85) * 0.6 * glint;
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
@@ -604,7 +625,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     // Size of one pixel at a distance of 1 m.
     let pixel = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
     var color: vec3<f32>;
-    // Only glass lets anything through.
+    // Only panes of glass let anything through.
     var opacity = 1.0;
     // Whether this is a surface that wasn't there at first.
     var fresh = hit.carved && !on_skin(pattern);
@@ -639,6 +660,8 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     } else if look.a > 0.275 && look.a < 0.5 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         color = coarse_noise(look.rgb, m, p, pattern, normal);
+    } else if look.a >= 0.5 && fresh {
+        color = to_screen(glass_edge(look.rgb, ray, (m * vec4(carved_normal(p), 0.0)).xyz));
     } else if look.a < 0.5 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let world_normal = (m * vec4(normal, 0.0)).xyz;
@@ -674,8 +697,8 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let panel = vec3(floor(at / PANEL + 0.5 * FRAME_WIDTH / PANEL), dot(normal, vec3(1.0, 2.0, 3.0)));
         let tilt = vec3(hash(panel), hash(panel + 7.7), hash(panel + 13.3)) - 0.5;
         let steady = clamp(1.0 - blur.x, 0.0, 1.0);
-        // Glass that isn't a box is one piece, without panels. Nor are there any where it broke.
-        let panels = !fresh && (piece.skin_dims.x == 0.0 || piece.tube.x > 0.0);
+        // Glass that isn't a box is one piece, without panels.
+        let panels = piece.skin_dims.x == 0.0 || piece.tube.x > 0.0;
         let bent = select(vec3(0.0), tilt * 0.012 * steady, panels);
         let mirrored = reflect(dir, normalize(normal + bent));
         let world_dir = (m * vec4(mirrored, 0.0)).xyz;
@@ -688,7 +711,8 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let frame = select(0.0, frame_coverage(at, blur), panels);
         color = mix(to_screen(glass), FRAME_COLOR, frame);
         // What is behind it shows through, but less the thicker the glass is and the flatter it is seen.
-        let clear = (1.0 - mix(MIRROR, 1.0, glancing)) * exp(-MURK * depth_below(p, normal));
+        let mirror = select(MIRROR, MIRROR_OUTSIDE, dot(normal, piece.outward) > 0.5);
+        let clear = (1.0 - mix(mirror, 1.0, glancing)) * exp(-MURK * depth_below(p, normal));
         // Glass that is filled with something else is only a pane in front of that.
         let filled = piece.inside.a >= 0.0 && piece.inside.a < 0.5;
         opacity = select(mix(1.0 - clear, 1.0, frame), 1.0, filled);
