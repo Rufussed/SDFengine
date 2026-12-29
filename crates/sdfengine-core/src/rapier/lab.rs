@@ -1,233 +1,98 @@
-//! What our own physics can't do and Rapier can: crates, ragdolls, and somebody who walks about among the
-//! pieces and gets knocked over by them. Everything here is ordinary Rapier. Masses are as elsewhere: 1 is a
-//! cubic metre of concrete.
+//! Somebody who walks about among the pieces and gets knocked over by them, and the crates and ragdolls of the
+//! experiment with Rapier. Masses are as elsewhere: 1 is a cubic metre of concrete.
 
-use super::{Engine, Pose};
+use super::{BODY, Engine, Pose};
+use crate::{
+    physics::World,
+    props::{CHEST, DOLL, FALLEN_PLAYER},
+};
 use glam::{Quat, Vec2, Vec3};
-use rapier3d::{control::*, prelude::*};
-use std::f32::consts::PI;
+use rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
 
-/// Somewhat lighter than pine, and somewhat heavier than people are.
-const CRATE_DENSITY: f32 = 0.2;
-const DOLL_DENSITY: f32 = 0.45;
 /// The walker, in metres and metres a second.
 const RADIUS: f32 = 0.35;
-const HALF_HEIGHT: f32 = 0.55;
+const HALF_HEIGHT: f32 = 0.65;
 const WALK_SPEED: f32 = 7.0;
 /// How high a jump from the ground goes, and how much further each one in the air, in metres. There can be
 /// any number of those.
 const JUMP: f32 = 2.0;
 const AIR_JUMP: f32 = 3.0;
 const FALLS: f32 = 9.81;
-/// As heavy as this when pushing crates.
+/// The space that is left between the walker and everything else, and how far down they follow the ground
+/// without falling, in metres.
+const GAP: f32 = 0.03;
+const STEP_DOWN: f32 = 0.4;
+/// Only something as level as this can be stood on, as the height of its normal.
+const LEVEL: f32 = 0.5;
+/// Seconds after leaving the ground in which a jump still counts as one from there.
+const GROUNDED_FOR: f32 = 0.1;
+/// As heavy as this when pushing crates. Sleeping things that are heavier than the other number stay asleep
+/// when the walker bumps into them.
 const WALKER_MASS: f32 = 0.05;
+const PUSHABLE: f32 = 5.0;
 /// Something this fast and heavy knocks the walker over, for this many seconds.
 const KNOCK_SPEED: f32 = 4.0;
 const KNOCK_MASS: f32 = 0.05;
 const DOWN_FOR: f32 = 4.0;
 
-/// Something to draw, besides the pieces.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Look {
-    /// By its half size.
-    Crate(Vec3),
-    /// A capsule along the y axis: its radius, and half the length of its straight part.
-    Limb(f32, f32),
-}
-
-pub struct Thing {
-    pub collider: ColliderHandle,
-    pub look: Look,
-}
-
-/// Bones that hang together.
-pub struct Doll {
-    chest: RigidBodyHandle,
-    bones: Vec<RigidBodyHandle>,
-}
-
+/// Somebody who walks about, or lies on the ground for a while.
 pub struct Walker {
     body: RigidBodyHandle,
     collider: ColliderHandle,
+    /// Where its middle was last.
+    at: Vec3,
     fall: f32,
-    grounded: bool,
-    /// While it lies on the ground, the doll in its place and the seconds left.
-    down: Option<(Doll, f32)>,
+    /// Seconds since there was ground under the feet. See [`Walker::is_grounded`].
+    in_air: f32,
+    /// How fast it walks, in metres a second.
+    speed: f32,
+    /// While it lies on the ground, the limbs of the ragdoll in its place and the seconds left.
+    down: Option<(Vec<u32>, f32)>,
+}
+
+/// What there is to draw about the walker.
+#[derive(Clone, Copy, Debug)]
+pub struct Stance {
+    /// The middle of the body, 1 m above the feet.
+    pub at: Vec3,
+    /// Whether they are on their feet. If not, a ragdoll lies in their place.
+    pub upright: bool,
+    pub grounded: bool,
+    pub speed: f32,
 }
 
 #[derive(Default)]
 pub struct Lab {
-    pub things: Vec<Thing>,
     pub walker: Option<Walker>,
 }
 
 impl Lab {
-    pub fn add_crate(&mut self, engine: &mut Engine, pose: Pose, half: Vec3, velocity: Vec3) {
-        let body = RigidBodyBuilder::dynamic().pose(pose).linvel(velocity);
-        let body = engine.rapier.insert_body(body);
-        let shape = ColliderBuilder::cuboid(half.x, half.y, half.z).density(CRATE_DENSITY);
-        let collider = engine.rapier.insert_collider(shape, Some(body));
-        let look = Look::Crate(half);
-        self.things.push(Thing { collider, look });
-    }
-
     /// Puts a walker and a pyramid of crates in front of the skyscraper of scene 3, which is 50 m wide,
     /// and dolls and more crates on its roof, above them.
-    pub fn furnish_skyscraper(&mut self, engine: &mut Engine) {
-        self.add_walker(engine, Vec3::new(-10.0, 0.0, 48.0));
-        self.stack_crates(engine, Vec3::new(0.0, 0.0, 36.0), 6);
+    pub fn furnish_skyscraper(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(-10.0, 0.0, 48.0));
+        stack_crates(world, Vec3::new(0.0, 0.0, 36.0), 6);
+        // Somebody to shoot at. They stand asleep, until something hits them.
+        for i in 0..3 {
+            let at = Vec3::new(-14.0 - 2.5 * i as f32, 0.02, 38.0);
+            for limb in world.add_doll(at, Quat::IDENTITY, DOLL, Vec3::ZERO) {
+                if let Some(body) = world.bodies.iter_mut().find(|b| b.id == limb) {
+                    body.asleep = true;
+                }
+            }
+        }
         for i in 0..5 {
             let at = Vec3::new(-16.0 + 8.0 * i as f32, 81.0, 22.0);
-            self.add_doll(engine, at, Quat::from_rotation_y(i as f32), Vec3::ZERO);
-            self.stack_crates(engine, at + Vec3::new(4.0, 0.0, 0.0), 2);
+            world.add_doll(at, Quat::from_rotation_y(i as f32), DOLL, Vec3::ZERO);
+            stack_crates(world, at + Vec3::new(4.0, 0.0, 0.0), 2);
         }
     }
 
-    /// A pyramid of crates, with the middle of its lowest row at `foot`.
-    pub fn stack_crates(&mut self, engine: &mut Engine, foot: Vec3, rows: usize) {
-        for row in 0..rows {
-            let count = rows - row;
-            for n in 0..count {
-                let across = (n as f32 - (count - 1) as f32 * 0.5) * 1.05;
-                let at = foot + Vec3::new(across, 0.5 + row as f32, 0.0);
-                let pose = Pose::from_parts(at, Quat::IDENTITY);
-                self.add_crate(engine, pose, Vec3::splat(0.5), Vec3::ZERO);
-            }
-        }
-    }
-
-    /// Somebody without any strength, 1.8 m tall, standing at `feet`.
-    pub fn add_doll(
-        &mut self,
-        engine: &mut Engine,
-        feet: Vec3,
-        turn: Quat,
-        velocity: Vec3,
-    ) -> Doll {
-        // Each bone: where its middle is above the feet, its radius, half its straight part, and how far
-        // it is turned from upright about the z axis.
-        let bones: [(Vec3, f32, f32, f32); 11] = [
-            (Vec3::new(0.0, 1.28, 0.0), 0.15, 0.10, 0.0),
-            (Vec3::new(0.0, 1.00, 0.0), 0.14, 0.05, 0.5),
-            (Vec3::new(0.0, 1.66, 0.0), 0.12, 0.03, 0.0),
-            (Vec3::new(-0.33, 1.42, 0.0), 0.05, 0.12, 0.5),
-            (Vec3::new(0.33, 1.42, 0.0), 0.05, 0.12, 0.5),
-            (Vec3::new(-0.62, 1.42, 0.0), 0.045, 0.12, 0.5),
-            (Vec3::new(0.62, 1.42, 0.0), 0.045, 0.12, 0.5),
-            (Vec3::new(-0.11, 0.69, 0.0), 0.075, 0.16, 0.0),
-            (Vec3::new(0.11, 0.69, 0.0), 0.075, 0.16, 0.0),
-            (Vec3::new(-0.11, 0.25, 0.0), 0.06, 0.18, 0.0),
-            (Vec3::new(0.11, 0.25, 0.0), 0.06, 0.18, 0.0),
-        ];
-        let stands = Pose::from_parts(feet, turn);
-        let place = |n: usize| {
-            let (at, _, _, lies) = bones[n];
-            Pose::from_parts(at, Quat::from_rotation_z(lies * PI))
+    /// Puts somebody at `feet` who can be told where to go. Only with Rapier.
+    pub fn add_walker(&mut self, world: &mut World, feet: Vec3) {
+        let Some(engine) = &mut world.engine else {
+            return;
         };
-        // Neighbouring bones overlap at the joints, so those don't push each other apart. The groups keep
-        // the others of one doll out of each other, but not out of everything else.
-        let mut handles = Vec::new();
-        for (n, &(_, radius, half, _)) in bones.iter().enumerate() {
-            let body = RigidBodyBuilder::dynamic()
-                .pose(stands * place(n))
-                .linvel(velocity)
-                .angular_damping(0.5);
-            let body = engine.rapier.insert_body(body);
-            let shape = ColliderBuilder::capsule_y(half, radius)
-                .density(DOLL_DENSITY)
-                .friction(0.8);
-            let collider = engine.rapier.insert_collider(shape, Some(body));
-            let look = Look::Limb(radius, half);
-            self.things.push(Thing { collider, look });
-            handles.push(body);
-        }
-        // Which bones meet where, and how far they bend, in radians: about x, y and z.
-        let joints: [(usize, usize, Vec3, [[f32; 2]; 3]); 10] = [
-            (
-                0,
-                1,
-                Vec3::new(0.0, 1.12, 0.0),
-                [[-0.4, 0.8], [-0.4, 0.4], [-0.3, 0.3]],
-            ),
-            (
-                0,
-                2,
-                Vec3::new(0.0, 1.52, 0.0),
-                [[-0.6, 0.6], [-0.9, 0.9], [-0.4, 0.4]],
-            ),
-            (
-                0,
-                3,
-                Vec3::new(-0.18, 1.42, 0.0),
-                [[-1.4, 1.4], [-1.2, 1.2], [-1.4, 1.4]],
-            ),
-            (
-                0,
-                4,
-                Vec3::new(0.18, 1.42, 0.0),
-                [[-1.4, 1.4], [-1.2, 1.2], [-1.4, 1.4]],
-            ),
-            (
-                3,
-                5,
-                Vec3::new(-0.48, 1.42, 0.0),
-                [[-0.1, 0.1], [0.0, 2.3], [-0.1, 0.1]],
-            ),
-            (
-                4,
-                6,
-                Vec3::new(0.48, 1.42, 0.0),
-                [[-0.1, 0.1], [-2.3, 0.0], [-0.1, 0.1]],
-            ),
-            (
-                1,
-                7,
-                Vec3::new(-0.11, 0.92, 0.0),
-                [[-1.8, 0.4], [-0.4, 0.4], [-0.5, 0.2]],
-            ),
-            (
-                1,
-                8,
-                Vec3::new(0.11, 0.92, 0.0),
-                [[-1.8, 0.4], [-0.4, 0.4], [-0.2, 0.5]],
-            ),
-            (
-                7,
-                9,
-                Vec3::new(-0.11, 0.47, 0.0),
-                [[0.0, 2.2], [-0.05, 0.05], [-0.05, 0.05]],
-            ),
-            (
-                8,
-                10,
-                Vec3::new(0.11, 0.47, 0.0),
-                [[0.0, 2.2], [-0.05, 0.05], [-0.05, 0.05]],
-            ),
-        ];
-        for (a, b, at, limits) in joints {
-            // Both ends of a joint are upright where the doll stands, whichever way the bones lie.
-            let frame = |n: usize| place(n).inv_mul(&Pose::from_parts(at, Quat::IDENTITY));
-            let mut joint = SphericalJointBuilder::new()
-                .local_frame1(frame(a))
-                .local_frame2(frame(b))
-                .contacts_enabled(false);
-            let axes = [JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
-            for (axis, limit) in axes.into_iter().zip(limits) {
-                joint = joint.limits(axis, limit);
-            }
-            let joint = joint.build();
-            engine
-                .rapier
-                .insert_impulse_joint(handles[a], handles[b], joint);
-        }
-        Doll {
-            chest: handles[0],
-            bones: handles,
-        }
-    }
-
-    /// Puts somebody at `feet` who can be told where to go.
-    pub fn add_walker(&mut self, engine: &mut Engine, feet: Vec3) {
         let at = feet + Vec3::Y * (RADIUS + HALF_HEIGHT + 0.05);
         let body = RigidBodyBuilder::kinematic_position_based().translation(at);
         let body = engine.rapier.insert_body(body);
@@ -236,58 +101,86 @@ impl Lab {
         self.walker = Some(Walker {
             body,
             collider,
+            at,
             fall: 0.0,
-            grounded: false,
+            in_air: 1.0,
+            speed: 0.0,
             down: None,
         });
     }
 
-    /// Where the walker is, and whether they are on their feet.
-    pub fn walker_at(&self, engine: &Engine) -> Option<(Vec3, bool)> {
+    pub fn stance(&self) -> Option<Stance> {
         let walker = self.walker.as_ref()?;
-        let (body, upright) = match &walker.down {
-            Some((doll, _)) => (doll.chest, false),
-            None => (walker.body, true),
-        };
-        Some((engine.rapier.bodies.get(body)?.translation(), upright))
+        Some(Stance {
+            at: walker.at,
+            upright: walker.down.is_none(),
+            grounded: walker.is_grounded(),
+            speed: walker.speed,
+        })
     }
 
     /// Moves the walker by one step, before the physics. `go` is the way on the ground, at most 1 long.
-    pub fn walk(&mut self, engine: &mut Engine, go: Vec2, jump: bool, dt: f32) {
-        let Some(mut walker) = self.walker.take() else {
+    pub fn walk(&mut self, world: &mut World, go: Vec2, jump: bool, dt: f32) {
+        let (Some(walker), Some(mut engine)) = (&mut self.walker, world.engine.take()) else {
             return;
         };
-        if let Some((doll, left)) = walker.down.take() {
-            if left > 0.0 {
-                walker.down = Some((doll, left - dt));
-            } else {
-                self.get_up(engine, &mut walker, doll);
+        let mut bumped = Vec::new();
+        if let Some((limbs, left)) = &mut walker.down {
+            *left -= dt;
+            if let Some(chest) = world.bodies.iter().find(|b| b.id == limbs[CHEST]) {
+                walker.at = chest.position;
             }
-        } else if let Some(blow) = blow(engine, &walker) {
-            let rapier = &mut engine.rapier;
-            let feet = rapier.bodies[walker.body].translation() - Vec3::Y * (HALF_HEIGHT + RADIUS);
-            rapier.bodies[walker.body].set_enabled(false);
-            let doll = self.add_doll(engine, feet, Quat::IDENTITY, blow * 0.5);
-            walker.down = Some((doll, DOWN_FOR));
+            if *left <= 0.0 {
+                for limb in std::mem::take(limbs) {
+                    world.remove(limb);
+                }
+                walker.get_up(&mut engine);
+            }
+        } else if let Some(blow) = blow(&engine, walker) {
+            engine.rapier.bodies[walker.body].set_enabled(false);
+            let feet = walker.at - Vec3::Y * (HALF_HEIGHT + RADIUS);
+            let limbs = world.add_doll(feet, Quat::IDENTITY, FALLEN_PLAYER, blow * 0.5);
+            walker.down = Some((limbs, DOWN_FOR));
         } else {
-            step_walker(engine, &mut walker, go, jump, dt);
+            bumped = step_walker(&mut engine, walker, go, jump, dt);
         }
-        self.walker = Some(walker);
+        world.engine = Some(engine);
+        for id in bumped {
+            // It can be pushed from the next step on.
+            let light =
+                |b: &&crate::physics::Body| b.id == id && b.asleep && b.piece.mass < PUSHABLE;
+            if let Some(cluster) = world.bodies.iter().find(light).map(|b| b.cluster) {
+                world.wake_cluster(cluster);
+            }
+        }
+    }
+}
+
+/// A pyramid of crates, with the middle of its lowest row at `foot`.
+pub fn stack_crates(world: &mut World, foot: Vec3, rows: usize) {
+    for row in 0..rows {
+        let count = rows - row;
+        for n in 0..count {
+            let across = (n as f32 - (count - 1) as f32 * 0.5) * 1.05;
+            let at = foot + Vec3::new(across, 0.5 + row as f32, 0.0);
+            world.add_crate(at, Quat::IDENTITY, Vec3::ONE, Vec3::ZERO);
+        }
+    }
+}
+
+impl Walker {
+    /// This lasts for a moment, as somebody who runs over rubble is in the air all the time.
+    fn is_grounded(&self) -> bool {
+        self.in_air < GROUNDED_FOR
     }
 
-    /// Takes the doll away, and lets the walker stand where it was.
-    fn get_up(&mut self, engine: &mut Engine, walker: &mut Walker, doll: Doll) {
-        let rapier = &mut engine.rapier;
-        let at = rapier.bodies[doll.chest].translation();
-        for bone in doll.bones {
-            let colliders = rapier.bodies[bone].colliders().to_vec();
-            self.things.retain(|t| !colliders.contains(&t.collider));
-            rapier.remove_body_with_colliders(bone, true);
-        }
-        let body = &mut rapier.bodies[walker.body];
+    /// Stands up where the ragdoll in its place was.
+    fn get_up(&mut self, engine: &mut Engine) {
+        self.at += Vec3::Y * HALF_HEIGHT;
+        let body = &mut engine.rapier.bodies[self.body];
         body.set_enabled(true);
-        body.set_position(Pose::from_translation(at + Vec3::Y * HALF_HEIGHT), true);
-        walker.fall = 0.0;
+        body.set_position(Pose::from_translation(self.at), true);
+        (self.fall, self.down) = (0.0, None);
     }
 }
 
@@ -313,19 +206,35 @@ fn blow(engine: &Engine, walker: &Walker) -> Option<Vec3> {
     blows.max_by(|a, b| a.length().total_cmp(&b.length()))
 }
 
-fn step_walker(engine: &mut Engine, walker: &mut Walker, go: Vec2, jump: bool, dt: f32) {
+/// How far below the walker there is something to stand on, if that is within `reach`.
+fn ground_below(queries: &QueryPipeline, shape: &dyn Shape, at: Vec3, reach: f32) -> Option<f32> {
+    let options = ShapeCastOptions::with_max_time_of_impact(reach);
+    let pose = Pose::from_translation(at);
+    let (_, hit) = queries.cast_shape(&pose, Vec3::NEG_Y, shape, options)?;
+    (hit.normal1.y > LEVEL).then_some(hit.time_of_impact)
+}
+
+/// Returns the ids of the bodies that the walker bumps into.
+fn step_walker(
+    engine: &mut Engine,
+    walker: &mut Walker,
+    go: Vec2,
+    jump: bool,
+    dt: f32,
+) -> Vec<u32> {
     let rapier = &mut engine.rapier;
     if jump {
-        let height = if walker.grounded { JUMP } else { AIR_JUMP };
+        let height = if walker.is_grounded() { JUMP } else { AIR_JUMP };
         // The second part makes up for the length of the steps.
         walker.fall = (2.0 * FALLS * height).sqrt() - 0.5 * FALLS * dt;
-    } else if walker.grounded {
+        walker.in_air = GROUNDED_FOR;
+    } else if walker.in_air == 0.0 {
         walker.fall = -0.5;
     } else {
         walker.fall = (walker.fall - FALLS * dt).max(-50.0);
     }
     let controller = KinematicCharacterController {
-        offset: CharacterLength::Absolute(0.03),
+        offset: CharacterLength::Absolute(GAP),
         autostep: Some(CharacterAutostep {
             max_height: CharacterLength::Absolute(0.6),
             min_width: CharacterLength::Absolute(0.25),
@@ -333,7 +242,7 @@ fn step_walker(engine: &mut Engine, walker: &mut Walker, go: Vec2, jump: bool, d
         }),
         max_slope_climb_angle: 0.9,
         min_slope_slide_angle: 1.0,
-        snap_to_ground: (!jump && walker.fall <= 0.0).then_some(CharacterLength::Absolute(0.4)),
+        snap_to_ground: None,
         ..Default::default()
     };
     let shape = rapier.colliders[walker.collider].shared_shape().clone();
@@ -344,7 +253,20 @@ fn step_walker(engine: &mut Engine, walker: &mut Walker, go: Vec2, jump: bool, d
     let mut hits = Vec::new();
     let queries = rapier.query_pipeline_with_filter(filter);
     let moved = controller.move_shape(dt, &queries, &*shape, &pose, wish, |hit| hits.push(hit));
-    walker.grounded = moved.grounded;
+    let mut to = pose.translation + moved.translation;
+    // Rapier's own test for this doesn't know our shapes. Somebody who was on the ground follows it down.
+    let reach = if walker.in_air == 0.0 {
+        STEP_DOWN
+    } else {
+        2.0 * GAP
+    };
+    let below = ground_below(&queries, &*shape, to, reach).filter(|_| walker.fall <= 0.0);
+    if let Some(gap) = below {
+        to.y -= (gap - GAP).max(0.0);
+        walker.in_air = 0.0;
+    } else {
+        walker.in_air += dt;
+    }
     if moved.translation.y < 0.5 * wish.y && wish.y > 0.0 {
         // Bumped their head.
         walker.fall = 0.0;
@@ -356,14 +278,18 @@ fn step_walker(engine: &mut Engine, walker: &mut Walker, go: Vec2, jump: bool, d
         filter,
     );
     controller.solve_character_collision_impulses(dt, &mut queries, &*shape, WALKER_MASS, &hits);
-    let to = pose.translation + moved.translation;
     rapier.bodies[walker.body].set_next_kinematic_translation(to);
+    (walker.at, walker.speed) = (to, moved.translation.with_y(0.0).length() / dt);
+    let owners = (hits.iter())
+        .filter_map(|hit| rapier.colliders.get(hit.handle))
+        .filter(|c| c.user_data & !0xFFFF_FFFF == BODY);
+    owners.map(|c| c.user_data as u32).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{level::Level, physics::World};
+    use crate::level::Level;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -384,57 +310,59 @@ mod tests {
 
     fn run(world: &mut World, lab: &mut Lab, go: Vec2, seconds: f32) {
         for _ in 0..(seconds / DT) as usize {
-            lab.walk(world.engine.as_mut().unwrap(), go, false, DT);
+            lab.walk(world, go, false, DT);
             world.step(DT);
         }
     }
 
-    fn place(world: &World, thing: &Thing) -> Vec3 {
-        let colliders = &world.engine.as_ref().unwrap().rapier.colliders;
-        colliders[thing.collider].translation()
-    }
-
     #[test]
     fn the_walker_jumps_from_the_ground_and_again_and_again_in_the_air() {
-        let (mut world, mut lab) = world();
-        lab.add_walker(world.engine.as_mut().unwrap(), Vec3::new(8.0, 0.0, 0.0));
-        run(&mut world, &mut lab, Vec2::ZERO, 0.5);
-        let height =
-            |world: &World, lab: &Lab| lab.walker_at(world.engine.as_ref().unwrap()).unwrap().0.y;
-        let ground = height(&world, &lab);
-        let mut from = ground;
-        for rise in [JUMP, AIR_JUMP, AIR_JUMP, AIR_JUMP] {
-            let mut top = from;
-            // Up to the highest point, where the next one starts.
-            for step in 0..200 {
-                lab.walk(world.engine.as_mut().unwrap(), Vec2::ZERO, step == 0, DT);
-                world.step(DT);
-                let now = height(&world, &lab);
-                if now < top {
-                    break;
-                }
-                top = now;
+        // On endless ground, and on the solid floor of a level.
+        let level = include_bytes!("../../tests/data/scene3.glb");
+        for is_level in [false, true] {
+            let (mut world, mut lab) = world();
+            if is_level {
+                world = World::from_level(&mut Level::from_glb(level).unwrap());
+                world.use_rapier();
             }
-            assert!((top - from - rise).abs() < 0.1, "{from} to {top}");
-            from = top;
+            lab.add_walker(&mut world, Vec3::new(8.0, 0.0, 48.0));
+            run(&mut world, &mut lab, Vec2::ZERO, 0.5);
+            assert!(lab.stance().unwrap().grounded);
+            let height = |lab: &Lab| lab.stance().unwrap().at.y;
+            let ground = height(&lab);
+            let mut from = ground;
+            for rise in [JUMP, AIR_JUMP, AIR_JUMP, AIR_JUMP] {
+                let mut top = from;
+                // Up to the highest point, where the next one starts.
+                for step in 0..200 {
+                    lab.walk(&mut world, Vec2::ZERO, step == 0, DT);
+                    world.step(DT);
+                    let now = height(&lab);
+                    if now < top {
+                        break;
+                    }
+                    top = now;
+                }
+                assert!((top - from - rise).abs() < 0.1, "{from} to {top}");
+                from = top;
+            }
+            run(&mut world, &mut lab, Vec2::ZERO, 4.0);
+            assert!((height(&lab) - ground).abs() < 0.05);
         }
-        run(&mut world, &mut lab, Vec2::ZERO, 4.0);
-        assert!((height(&world, &lab) - ground).abs() < 0.05);
     }
 
     #[test]
     fn a_crate_and_a_doll_lie_in_a_slot() {
         let (mut world, mut lab) = world();
-        let engine = world.engine.as_mut().unwrap();
-        let pose = Pose::from_parts(Vec3::new(-1.0, 5.0, 0.0), Quat::from_rotation_x(0.5));
-        lab.add_crate(engine, pose, Vec3::splat(0.5), Vec3::ZERO);
-        lab.add_doll(engine, Vec3::new(1.0, 4.0, 0.0), Quat::IDENTITY, Vec3::ZERO);
+        let turn = Quat::from_rotation_x(0.5);
+        world.add_crate(Vec3::new(-1.0, 5.0, 0.0), turn, Vec3::ONE, Vec3::ZERO);
+        world.add_doll(Vec3::new(1.0, 4.0, 0.0), Quat::IDENTITY, DOLL, Vec3::ZERO);
         run(&mut world, &mut lab, Vec2::ZERO, 8.0);
         // The bottom of the slot is at 2 m, and a crate reaches 0.5 m below its middle.
-        let height = place(&world, &lab.things[0]).y;
+        let height = world.bodies[1].position.y;
         assert!((height - 2.5).abs() < 0.02, "crate at {height}");
-        for thing in &lab.things[1..] {
-            let at = place(&world, thing);
+        for limb in &world.bodies[2..] {
+            let at = limb.position;
             assert!(at.y > 2.0 && at.y < 3.0, "bone at {at}");
         }
     }
@@ -443,13 +371,12 @@ mod tests {
     fn a_walker_is_stopped_by_walls_and_walks_through_holes() {
         for (x, stops) in [(-2.6, true), (0.0, false)] {
             let (mut world, mut lab) = world();
-            let engine = world.engine.as_mut().unwrap();
             // At the height of the bottom of the slot, on a crate.
-            let pose = Pose::from_parts(Vec3::new(x, 0.95, 5.0), Quat::IDENTITY);
-            lab.add_crate(engine, pose, Vec3::new(1.0, 0.95, 1.9), Vec3::ZERO);
-            lab.add_walker(engine, Vec3::new(x, 2.0, 5.5));
+            let (at, size) = (Vec3::new(x, 0.95, 5.0), Vec3::new(2.0, 1.9, 3.8));
+            world.add_crate(at, Quat::IDENTITY, size, Vec3::ZERO);
+            lab.add_walker(&mut world, Vec3::new(x, 2.0, 5.5));
             run(&mut world, &mut lab, Vec2::NEG_Y, 1.2);
-            let (at, upright) = lab.walker_at(world.engine.as_ref().unwrap()).unwrap();
+            let Stance { at, upright, .. } = lab.stance().unwrap();
             assert!(upright);
             assert_eq!(at.z > 3.0, stops, "at {at}");
         }
@@ -460,14 +387,14 @@ mod tests {
         let mut world = World::default();
         world.use_rapier();
         let mut lab = Lab::default();
-        lab.add_walker(world.engine.as_mut().unwrap(), Vec3::ZERO);
+        lab.add_walker(&mut world, Vec3::ZERO);
         let piece = crate::piece::Piece::cuboid(Vec3::new(3.0, 1.0, 3.0));
         world.place(piece, Vec3::new(1.0, 9.0, 0.0), Quat::IDENTITY, false);
         run(&mut world, &mut lab, Vec2::ZERO, 2.5);
-        let (_, upright) = lab.walker_at(world.engine.as_ref().unwrap()).unwrap();
+        let upright = lab.stance().unwrap().upright;
         assert!(!upright);
         run(&mut world, &mut lab, Vec2::X, 5.0);
-        let (_, upright) = lab.walker_at(world.engine.as_ref().unwrap()).unwrap();
+        let upright = lab.stance().unwrap().upright;
         assert!(upright);
     }
 
@@ -476,10 +403,10 @@ mod tests {
         let level = include_bytes!("../../tests/data/scene3.glb");
         let mut world = World::from_level(&mut Level::from_glb(level).unwrap());
         world.use_rapier();
-        let mut lab = Lab::default();
-        lab.stack_crates(world.engine.as_mut().unwrap(), Vec3::new(0.0, 0.0, 40.0), 5);
-        run(&mut world, &mut lab, Vec2::ZERO, 5.0);
-        let top = lab.things.iter().map(|t| place(&world, t).y);
+        stack_crates(&mut world, Vec3::new(0.0, 0.0, 40.0), 5);
+        run(&mut world, &mut Lab::default(), Vec2::ZERO, 5.0);
+        let crates = world.bodies.iter().filter(|b| b.is_prop());
+        let top = crates.map(|b| b.position.y);
         let top = top.fold(0.0, f32::max);
         assert!((top - 4.5).abs() < 0.05, "top crate at {top}");
     }

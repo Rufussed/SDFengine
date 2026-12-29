@@ -4,12 +4,14 @@
 //! [`World::bodies`]. In each step the bodies are copied to Rapier, which finds the contacts, works out how
 //! everything moves, and has its results copied back. Bodies that move as one (see `movers.rs`) are one
 //! rigid body with several colliders. Anything that Rapier can do by itself, such as crates and ragdolls,
-//! can be added to [`Engine::rapier`] and collides with the pieces.
+//! can be added to [`Engine::rapier`] and collides with the pieces. Doors and ragdolls hang on its joints, see
+//! `rapier/joints.rs`.
 //!
-//! Doors don't hang on their hinges yet, and scoops of ice cream don't stick.
+//! Scoops of ice cream don't stick yet.
 
 pub mod afloat;
 mod dispatch;
+mod joints;
 pub mod lab;
 pub mod shape;
 
@@ -22,6 +24,7 @@ use crate::{
 };
 use dispatch::FieldDispatcher;
 use glam::{Mat3, Quat, Vec3};
+use joints::Joints;
 use rapier3d::{
     parry::query::{DefaultQueryDispatcher, QueryDispatcher},
     prelude::*,
@@ -37,6 +40,8 @@ const TYPICAL_SIZE: f32 = 1.0;
 const SUBSTEPS: usize = 8;
 /// Speeds and places that differ by less than this are the same.
 const SAME: f32 = 1e-5;
+/// How quickly the limbs of ragdolls stop turning, as a share of their spin per second.
+const LIMB_DAMPING: f32 = 0.5;
 
 /// What a collider stands for, in its `user_data`. Anything that isn't ours has 0.
 const BODY: u128 = 1 << 40;
@@ -67,6 +72,7 @@ pub struct Engine {
     /// Everything that Rapier knows. More can be added here, but leave the colliders with `user_data` alone.
     pub rapier: PhysicsWorld,
     groups: HashMap<u32, Group>,
+    joints: Joints,
     solids: usize,
     /// Where the time of the last step went, in milliseconds: copying, finding contacts, and solving.
     pub times: [f32; 3],
@@ -83,6 +89,7 @@ impl Default for Engine {
         Self {
             rapier,
             groups: HashMap::default(),
+            joints: Joints::default(),
             solids: 0,
             times: [0.0; 3],
         }
@@ -168,7 +175,10 @@ impl Engine {
             [_] => pose_of(first),
             _ => Pose::from_parts(mover.position, Quat::IDENTITY),
         };
-        let builder = RigidBodyBuilder::dynamic().pose(pose).can_sleep(false);
+        let builder = RigidBodyBuilder::dynamic()
+            .pose(pose)
+            .can_sleep(false)
+            .angular_damping(if first.is_limb() { LIMB_DAMPING } else { 0.0 });
         let handle = self.rapier.bodies.insert(builder);
         let members = mover.members.iter().map(|&i| {
             let body = &bodies[i];
@@ -372,6 +382,7 @@ impl World {
         };
         let start = clock();
         engine.follow(&self.bodies, &self.solids, self.ground, dt);
+        engine.follow_joints(&self.bodies, &self.hinges, &self.links);
         let followed = clock();
         // A step that takes no time only finds the contacts.
         engine.rapier.integration_parameters.dt = 0.0;
@@ -393,6 +404,7 @@ impl World {
         };
         let start = clock();
         engine.follow(&self.bodies, &self.solids, self.ground, dt);
+        engine.follow_joints(&self.bodies, &self.hinges, &self.links);
         let followed = clock();
         engine.rapier.integration_parameters.dt = dt;
         engine.rapier.step();
@@ -416,6 +428,23 @@ impl World {
             }
             after.push(Some((*rigid.position(), rigid.center_of_mass())));
         }
+        let pushed = |id: u32| {
+            let i = self.bodies.iter().position(|b| b.id == id)?;
+            let (mover, (velocity, _)) = (&movers[mover_of[i]], before[mover_of[i]]);
+            if mover.inv_mass == 0.0 {
+                return None;
+            }
+            let mut touched = Vec3::ZERO;
+            for (contact, &impulse) in contacts.iter().zip(&impulses) {
+                if contact.a == i {
+                    touched += impulse;
+                } else if contact.b == Some(i) {
+                    touched -= impulse;
+                }
+            }
+            Some(((mover.velocity - velocity) / mover.inv_mass, touched))
+        };
+        let torn = joints::torn_doors(&self.hinges, pushed, dt);
         let (breaks, stopped) =
             self.find_breaks(&movers, &mover_of, &before, &contacts, &impulses, dt);
         for (m, mover) in movers.iter_mut().enumerate() {
@@ -433,6 +462,9 @@ impl World {
                 mover.position = centre;
             }
             self.settle_in_place(mover, dt);
+        }
+        for door in torn {
+            self.tear_off(door);
         }
         self.engine = Some(engine);
         self.finish_solve(breaks, &movers, &contacts);

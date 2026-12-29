@@ -64,8 +64,9 @@ impl World {
         let mut pushes: Vec<Vec3> = Vec::new();
         let members = (0..self.bodies.len()).filter(|&i| self.bodies[i].cluster == cluster);
         for i in members {
-            // Doors hang on their hinges, which has nothing to do with what they touch.
-            if self.is_door(self.bodies[i].id) {
+            // Doors hang on their hinges and limbs on each other, which has nothing to do with what they
+            // touch.
+            if self.is_door(self.bodies[i].id) || self.is_linked(self.bodies[i].id) {
                 return true;
             }
             for push in self.pushes_on(i) {
@@ -89,6 +90,12 @@ impl World {
             for body in self.bodies.iter().filter(|b| b.cluster == cluster) {
                 if body.anchored || self.is_door(body.id) || self.is_grounded(body) {
                     return Vec::new();
+                }
+                for id in self.linked_to(body.id) {
+                    let other = self.bodies.iter().find(|b| b.id == id);
+                    if let Some(other) = other.filter(|b| !found.contains(&b.cluster)) {
+                        found.push(other.cluster);
+                    }
                 }
                 let (lo, hi) = body.bounds();
                 for other in &self.bodies {

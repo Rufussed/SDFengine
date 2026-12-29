@@ -242,6 +242,7 @@ impl World {
             let least = first.piece.least_volume() * first.piece.density;
             if first.is_scoop()
                 || first.is_stone()
+                || first.is_prop()
                 || first.unbreakable
                 || first.is_laid()
                 || mass < 2.0 * LEAST_PART * least

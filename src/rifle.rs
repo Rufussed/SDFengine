@@ -62,21 +62,20 @@ fn fire(
     look: Res<RoundLook>,
     weapon: Res<Weapon>,
     simulation: Res<Simulation>,
-    camera: Single<(&Camera, &Transform), With<Pov>>,
+    camera: Single<(&Camera, &Transform, &Pov)>,
 ) {
     if *weapon != Weapon::AutoRifle {
         taps.clear();
         return;
     }
-    let (camera, transform) = *camera;
+    let (camera, transform, pov) = *camera;
     for Tap(tapped) in taps.read() {
         let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
             continue;
         };
-        let bullet =
-            simulation
-                .0
-                .launch_bullet(transform.translation, *ray.direction, BULLET_RANGE);
+        // From beside the player, if there is one, and not from the camera behind them.
+        let from = transform.translation + *ray.direction * pov.distance();
+        let bullet = (simulation.0).launch_bullet(from, *ray.direction, BULLET_RANGE);
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),

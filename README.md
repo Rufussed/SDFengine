@@ -45,14 +45,20 @@ The game opens in the skyscraper scene with crates, ragdolls and somebody to wal
 
 - P swaps between Rapier and our own physics, and starts the scene again.
 - B shoots the foot of the building away, the same way each time.
-- V goes from walking to flying and back. WASD walks. Space jumps 2 m high, and 3 m
-  further each time it is pressed in the air. Shift also reaches a `crateThrower` and a
-  `ragdollThrower`.
+- V goes from walking to flying and back. In other scenes it drops somebody to walk around as from where the
+  camera is. WASD walks. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
+- Shift goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
+  `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
+  L and back with J, or another way with each tap. Its cut is 10 cm wide, or as wide as a cell where the grid of
+  what it cuts is coarser than that.
+- Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
+  them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - The title bar, or the top left of the page, tells how long the steps take.
-- Doors don't hang on hinges, ice cream doesn't stick, and crates and ragdolls can't be carved.
+- Doors hang on their hinges. Ice cream doesn't stick yet.
 
 The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, behind the feature `rapier`, and in
-`src/lab.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
+`src/lab.rs`, `src/figure.rs` and `src/saber.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
+engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
 plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
 
 ## How it works

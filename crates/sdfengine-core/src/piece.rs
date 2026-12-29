@@ -29,6 +29,9 @@ const CRACK_WIDTH: f32 = 0.6;
 const SHELL_BLOCK: u32 = 4;
 /// Pieces with more grid nodes than this have them twice as far apart, to keep phones fast.
 const BIG: usize = 60_000;
+/// Nodes that are closer together than this belong to something small and round, like the limbs of a ragdoll.
+/// Those get twice as many points along each side, or they would sink in between them. In metres.
+const FINE: f32 = 0.05;
 
 /// Fraction of a node's cell that lies inside the box, along an axis with `count` nodes.
 fn share(i: u32, count: u32) -> f32 {
@@ -282,6 +285,17 @@ impl Piece {
         let mut piece = Self::with_cell(Vec3::splat((radius + margin) * 2.0), cell);
         piece.density = density;
         piece.carve_shape(EVERYWHERE, |p| radius - p.length());
+        piece.recentre();
+        piece
+    }
+
+    /// The same for a capsule along the y axis, whose straight part is twice `half` long.
+    pub fn capsule(radius: f32, half: f32, margin: f32, cell: f32) -> Self {
+        let size = (Vec3::splat(radius + margin) + Vec3::Y * half) * 2.0;
+        let mut piece = Self::with_cell(size, cell);
+        piece.carve_shape(EVERYWHERE, |p| {
+            radius - p.with_y(p.y - p.y.clamp(-half, half)).length()
+        });
         piece.recentre();
         piece
     }
@@ -854,10 +868,20 @@ impl Piece {
         (inside && self.sample_grid(p).abs() < near).then(|| self.grid_gradient(p))
     }
 
+    /// How many nodes a block of its shell has per side.
+    fn shell_block(&self) -> u32 {
+        if self.grid.len() > BIG {
+            SHELL_BLOCK * 2
+        } else if self.cell < FINE {
+            SHELL_BLOCK / 2
+        } else {
+            SHELL_BLOCK
+        }
+    }
+
     /// About how far apart the points of its shell are.
     pub fn shell_spacing(&self) -> f32 {
-        let blocks = if self.grid.len() > BIG { 2 } else { 1 };
-        (SHELL_BLOCK * blocks) as f32 * self.cell
+        self.shell_block() as f32 * self.cell
     }
 
     /// Whether a point on the surface is on the original outside, and not on a cut.
@@ -1325,11 +1349,7 @@ impl Piece {
     }
 
     fn rebuild_shell(&mut self) {
-        let block = if self.grid.len() > BIG {
-            SHELL_BLOCK * 2
-        } else {
-            SHELL_BLOCK
-        };
+        let block = self.shell_block();
         let blocks = self.dims.map(|d| d.div_ceil(block));
         let mut best: Vec<Option<(f32, UVec3)>> = vec![None; blocks.element_product() as usize];
         // Thin walls standing on end need points in the middle of their ends as well. Those at the

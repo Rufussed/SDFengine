@@ -5,6 +5,7 @@ mod city;
 mod controls;
 mod effects;
 mod facades;
+mod figure;
 mod files;
 mod lab;
 mod lobber;
@@ -13,6 +14,7 @@ mod mouse;
 mod patches;
 mod render;
 mod rifle;
+mod saber;
 mod scenes;
 mod shots;
 mod sky;
@@ -57,6 +59,7 @@ fn main() {
             trebuchet::TrebuchetPlugin,
             patches::PatchesPlugin,
             lab::LabPlugin,
+            (figure::FigurePlugin, saber::SaberPlugin),
         ),
         effects::EffectsPlugin,
         water_view::WaterPlugin,

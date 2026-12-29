@@ -12,6 +12,7 @@ use crate::{
     movers::{self, Mover},
     patch_gun::{self, PatchLimits},
     piece::{Piece, Snap, points_in_groups, points_within},
+    props::Link,
     solid::{PLANTED, Solid},
     strain::Break,
     structure::{Part, Weld},
@@ -558,6 +559,8 @@ pub struct World {
     pub(crate) planned: Vec<Break>,
     /// What doors hang on. See `hinges.rs`.
     pub(crate) hinges: Vec<Hinge>,
+    /// What holds ragdolls together. See `props.rs`.
+    pub(crate) links: Vec<Link>,
     /// The walls of blocks.
     pub(crate) masonry: Masonry,
     /// The sleeping cluster that `support.rs` looked at last.
@@ -590,6 +593,7 @@ impl Default for World {
             check_pause: 0.0,
             planned: Vec::new(),
             hinges: Vec::new(),
+            links: Vec::new(),
             masonry: Masonry::default(),
             last_looked_at: 0,
             crack_cost: 0.0,
@@ -910,6 +914,7 @@ impl World {
             }
         }
         self.pass_on_hinges(old.id, &placed);
+        self.pass_on_links(old.id, &placed);
         if old.part.is_some() || self.welds.iter().any(|w| w.ids.contains(&old.id)) {
             let cut_from = (old.part == Some(Part::Cladding) && old.anchored && placed.len() > 1)
                 .then(|| self.away_from_building(&old, Vec3::ZERO))
@@ -1009,6 +1014,7 @@ impl World {
         self.step_masonry(dt);
         self.tend_hinges();
         self.wake_hanging();
+        self.tend_links();
         for body in &mut self.bodies {
             // For those that stand still as well, or they could only be broken once.
             body.crack_pause = (body.crack_pause - dt).max(0.0);
@@ -1018,7 +1024,8 @@ impl World {
         }
 
         let mut contacts = self.contacts_now(dt);
-        // Scoops of ice cream are meant to build things up, so they don't break anything.
+        // Scoops of ice cream are meant to build things up, so they don't break anything, and props are
+        // too light for that.
         let hard = self.sort_contacts(&mut contacts);
         for c in &contacts[..hard] {
             let speed = self.closing_speed(c);
@@ -1177,18 +1184,20 @@ impl World {
         }
     }
 
-    /// How many things can move separately, not counting buildings that still stand.
+    /// How many things can move separately, not counting buildings that still stand, nor props.
     pub fn count_loose(&self) -> usize {
-        let loose = self.bodies.iter().filter(|b| !b.anchored);
+        let loose = self.bodies.iter().filter(|b| !b.anchored && !b.is_prop());
         // Each cluster is named after one of its members.
         loose.filter(|b| b.id == b.cluster).count()
     }
 
-    /// Puts the contacts that involve scoops last, and returns how many come before them.
+    /// Puts the contacts that involve scoops or props last, and returns how many come before them.
     fn sort_contacts(&self, contacts: &mut [Contact]) -> usize {
         let soft = |c: &Contact| {
             let sides = [Some(c.a), c.b].into_iter().flatten();
-            sides.into_iter().any(|i| self.bodies[i].is_scoop())
+            sides
+                .into_iter()
+                .any(|i| self.bodies[i].is_scoop() || self.bodies[i].is_prop())
         };
         // This keeps the contacts between the same two things together.
         contacts.sort_by_key(soft);

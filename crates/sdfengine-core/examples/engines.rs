@@ -157,7 +157,7 @@ fn main() {
         world.use_rapier();
         // The crates, ragdolls and walker of the game, which only Rapier can have.
         if args[0] == "furnished" {
-            lab.furnish_skyscraper(world.engine.as_mut().unwrap());
+            lab.furnish_skyscraper(&mut world);
         }
         let params = &mut world.engine.as_mut().unwrap().rapier.integration_parameters;
         // For trying out settings.
@@ -206,9 +206,7 @@ fn main() {
             }
             flying.retain(|s| !s.finished());
             let start = Instant::now();
-            if let Some(engine) = &mut world.engine {
-                lab.walk(engine, glam::Vec2::ZERO, false, DT);
-            }
+            lab.walk(&mut world, glam::Vec2::ZERO, false, DT);
             world.step(DT);
             times.push(start.elapsed().as_secs_f32() * 1e3);
             // Nothing here falls far enough to get this fast by itself.
@@ -246,7 +244,7 @@ fn main() {
             }
         }
         if std::env::var("AFLOAT").is_ok() {
-            let now = afloat::floating(&world, world.engine.as_deref(), &lab);
+            let now = afloat::floating(&world);
             let hangs = |a: &&Afloat| hung.iter().any(|b| b.at.distance(a.at) < 0.02);
             for a in now.iter().filter(hangs) {
                 println!("afloat at {second} s: {a:.2?}");

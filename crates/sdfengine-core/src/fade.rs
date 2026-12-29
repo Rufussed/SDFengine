@@ -106,7 +106,9 @@ impl FadeRule {
 impl Body {
     /// Whether it broke off something and holds nothing up.
     fn is_debris(&self) -> bool {
-        self.version > 0 && !self.anchored && !self.is_scoop() && !self.is_stone()
+        let worth_keeping =
+            self.is_scoop() || self.is_stone() || self.is_prop() && !self.is_scrap();
+        self.version > 0 && !self.anchored && !worth_keeping
     }
 
     /// Whether the fade rule has started to shrink it.
@@ -129,7 +131,7 @@ impl World {
         for i in small {
             let (id, cluster) = (self.bodies[i].id, self.bodies[i].cluster);
             let is_joined = (self.bodies.iter()).any(|b| b.id != id && b.cluster == cluster);
-            let hangs = self.hinges.iter().any(|h| h.involves(id));
+            let hangs = self.hinges.iter().any(|h| h.involves(id)) || self.is_linked(id);
             if is_joined || hangs {
                 continue;
             }

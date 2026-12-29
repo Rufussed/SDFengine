@@ -1,19 +1,20 @@
 //! The experiment with the physics engine Rapier: swapping it for our own, and the crates, ragdolls and
-//! somebody to walk around as that come with it. What they do is in the engine's `rapier/lab.rs`.
+//! somebody to walk around as that come with it. What they do is in the engine's `props.rs` and
+//! `rapier/lab.rs`, and `figure.rs` draws the one who walks.
 
 use crate::{
     camera::{self, Pov, Tap},
-    city::{self, SceneObject, Simulation, StepTimes},
+    city::{self, Simulation, StepTimes},
     controls,
     weapons::{self, Weapon},
 };
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::prelude::*;
 use sdfengine_core::{
     physics::World as Physics,
+    props::DOLL,
     rapier::{
-        Engine,
-        lab::{Lab, Look},
-        rapier3d::prelude::{ColliderHandle, Pose, QueryFilter, Ray},
+        lab::{Lab, Stance},
+        rapier3d::prelude::{QueryFilter, Ray},
     },
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,16 +40,12 @@ pub struct LabPlugin;
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LabState>()
-            .init_resource::<Drawn>()
             .add_systems(FixedUpdate, walk.before(city::step))
             .add_systems(
                 Update,
                 (
                     (choose_view, follow_walker).chain().before(camera::fly),
-                    (throw, draw)
-                        .chain()
-                        .after(camera::fly)
-                        .after(weapons::swap),
+                    throw.after(camera::fly).after(weapons::swap),
                     show_speed,
                 ),
             );
@@ -89,11 +86,10 @@ impl LabState {
             return;
         }
         physics.use_rapier();
-        let Some(engine) = physics.engine.as_mut().filter(|_| is_lab) else {
-            return;
-        };
-        self.lab.furnish_skyscraper(engine);
-        self.walks = true;
+        if is_lab {
+            self.lab.furnish_skyscraper(physics);
+            self.walks = true;
+        }
     }
 
     /// The shots that are due now: where they start, and which way they fly. They are the same each time,
@@ -110,20 +106,36 @@ impl LabState {
         due
     }
 
+    /// Changes with every scene that is opened.
+    pub fn scene(&self) -> u32 {
+        self.scene
+    }
+
+    /// The one who walks, if there is anybody.
+    pub fn stance(&self) -> Option<Stance> {
+        self.lab.stance()
+    }
+
     pub fn is_walking(&self) -> bool {
         self.walks && self.lab.walker.is_some()
     }
 }
 
-/// V goes from walking to flying and back, Space jumps, and B shoots at the foot of the building.
+/// V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is.
+/// Space jumps, and B shoots at the foot of the building.
 fn choose_view(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<LabState>,
+    mut simulation: ResMut<Simulation>,
     mut pov: Single<&mut Pov>,
 ) {
     if keys.just_pressed(KeyCode::KeyV) | controls::take_walk_button() {
         state.walks = !state.walks;
+        if state.walks && state.lab.walker.is_none() {
+            let at = pov.transform().translation;
+            state.lab.add_walker(&mut simulation.0, at - Vec3::Y);
+        }
         if let Some(before) = state.flew_at.take() {
             **pov = before;
         }
@@ -143,9 +155,6 @@ fn walk(
     pov: Single<&Pov>,
     time: Res<Time>,
 ) {
-    let Some(engine) = &mut simulation.0.engine else {
-        return;
-    };
     let jumps = std::mem::take(&mut state.jumps);
     let mut go = Vec2::ZERO;
     if state.is_walking() {
@@ -155,7 +164,7 @@ fn walk(
         let ahead = Vec2::new(ahead.x, ahead.z).normalize_or(Vec2::NEG_Y);
         go = ahead * held.y - ahead.perp() * -held.x;
     }
-    state.lab.walk(engine, go, jumps, time.delta_secs());
+    (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
 }
 
 /// Keeps the camera behind the walker, and out of walls.
@@ -167,10 +176,10 @@ fn follow_walker(
     let Some(engine) = simulation.0.engine.as_ref().filter(|_| state.is_walking()) else {
         return;
     };
-    let Some((at, _)) = state.lab.walker_at(engine) else {
+    let Some(stance) = state.stance() else {
         return;
     };
-    let pivot = at + Vec3::Y * ABOVE;
+    let pivot = stance.at + Vec3::Y * ABOVE;
     let back = Ray::new(pivot, -pov.ahead());
     // Only walls that stand get in its way.
     let fixed = QueryFilter::only_fixed();
@@ -185,15 +194,16 @@ fn follow_walker(
 fn throw(
     mut taps: MessageReader<Tap>,
     weapon: Res<Weapon>,
-    mut state: ResMut<LabState>,
+    state: Res<LabState>,
     mut simulation: ResMut<Simulation>,
     camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
     let throws = matches!(*weapon, Weapon::CrateThrower | Weapon::RagdollThrower);
-    let (Some(engine), true) = (&mut simulation.0.engine, throws) else {
+    let physics = &mut simulation.0;
+    if !throws || physics.engine.is_none() {
         taps.clear();
         return;
-    };
+    }
     let ahead = if state.is_walking() { BEHIND } else { 0.0 } + THROW_FROM;
     let (camera, transform) = *camera;
     for Tap(tapped) in taps.read() {
@@ -205,95 +215,12 @@ fn throw(
             *ray.direction * THROW_SPEED,
         );
         if *weapon == Weapon::CrateThrower {
-            let pose = Pose::from_parts(from, transform.rotation);
-            (state.lab).add_crate(engine, pose, Vec3::splat(0.5), velocity);
+            physics.add_crate(from, transform.rotation, Vec3::ONE, velocity);
         } else {
             let turn = Quat::from_rotation_y(transform.rotation.to_euler(EulerRot::YXZ).0);
-            state.lab.add_doll(engine, from - Vec3::Y, turn, velocity);
+            physics.add_doll(from - Vec3::Y, turn, DOLL, velocity);
         }
     }
-}
-
-/// What is on screen for each collider, and for the walker.
-#[derive(Resource, Default)]
-struct Drawn {
-    scene: u32,
-    things: HashMap<ColliderHandle, Entity>,
-    walker: Option<Entity>,
-}
-
-fn draw(
-    state: Res<LabState>,
-    simulation: Res<Simulation>,
-    mut drawn: ResMut<Drawn>,
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    if drawn.scene != state.scene {
-        // The entities went with the old scene.
-        *drawn = Drawn {
-            scene: state.scene,
-            ..default()
-        };
-    }
-    let Some(engine) = &simulation.0.engine else {
-        return;
-    };
-    let mut spawn = |look: Look, color: Color, commands: &mut Commands| {
-        let mesh = match look {
-            Look::Crate(half) => meshes.add(Cuboid::from_size(half * 2.0)),
-            Look::Limb(radius, half) => meshes.add(Capsule3d::new(radius, half * 2.0)),
-        };
-        let material = StandardMaterial {
-            base_color: color,
-            perceptual_roughness: 0.8,
-            ..default()
-        };
-        let material = MeshMaterial3d(materials.add(material));
-        commands.spawn((Mesh3d(mesh), material, SceneObject)).id()
-    };
-    let mut gone = drawn.things.clone();
-    for thing in &state.lab.things {
-        let Some(at) = place(engine, thing.collider) else {
-            continue;
-        };
-        gone.remove(&thing.collider);
-        let entity = *drawn.things.entry(thing.collider).or_insert_with(|| {
-            let color = match thing.look {
-                Look::Crate(_) => Color::linear_rgb(0.45, 0.24, 0.09),
-                Look::Limb(..) => Color::linear_rgb(0.8, 0.3, 0.05),
-            };
-            spawn(thing.look, color, &mut commands)
-        });
-        commands.entity(entity).insert(at);
-    }
-    for (collider, entity) in gone {
-        drawn.things.remove(&collider);
-        commands.entity(entity).despawn();
-    }
-    let walker = state.lab.walker_at(engine);
-    let Some((at, upright)) = walker else {
-        return;
-    };
-    let entity = *drawn.walker.get_or_insert_with(|| {
-        let color = Color::linear_rgb(0.05, 0.25, 0.8);
-        spawn(Look::Limb(0.35, 0.55), color, &mut commands)
-    });
-    let shown = if upright {
-        Visibility::Inherited
-    } else {
-        // There is a doll in its place.
-        Visibility::Hidden
-    };
-    commands
-        .entity(entity)
-        .insert((Transform::from_translation(at), shown));
-}
-
-fn place(engine: &Engine, collider: ColliderHandle) -> Option<Transform> {
-    let pose = engine.rapier.colliders.get(collider)?.position();
-    Some(Transform::from_translation(pose.translation).with_rotation(pose.rotation))
 }
 
 /// Tells once a second which physics runs, and how long its steps take.
