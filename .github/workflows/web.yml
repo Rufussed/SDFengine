@@ -48,7 +48,7 @@ jobs:
           cd crates/sdfengine-core
           for n in 1 2; do for w in before after; do
             bad=0; other=0
-            for i in $(seq 40); do timeout 1.5 /tmp/$w gpu:: > out.log 2>&1; c=$?; if [ $c = 139 ]; then bad=$((bad+1)); elif [ $c != 124 ]; then other=$((other+1)); echo "code $c"; fi; done
+            for i in $(seq 40); do c=0; timeout 1.5 /tmp/$w gpu:: > out.log 2>&1 || c=$?; if [ $c = 139 ]; then bad=$((bad+1)); elif [ $c != 124 ]; then other=$((other+1)); echo "code $c"; fi; done
             echo "RESULT $w: $bad of 40 crashed, $other other"
           done; done
       - run: cargo test --locked
