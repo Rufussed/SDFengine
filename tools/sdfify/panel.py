@@ -4,7 +4,8 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import add_castle, add_skyscraper, bake, checks, holes, names, nodes, opening, scene_settings, settings
+from . import (
+    add_castle, add_skyscraper, bake, checks, holes, names, nodes, opening, scene_settings, settings, substances)
 from .baking import models
 
 # What the last check found, by the name of the object.
@@ -141,7 +142,7 @@ class SDFIFY_OT_remove(NeedsMesh, bpy.types.Operator):
             if one:
                 thing.modifiers.remove(one)
             if one or settings.is_carvable(thing):
-                for key in settings.KEYS:
+                for key in (*settings.KEYS, settings.SUBSTANCE):
                     if key in thing:
                         del thing[key]
                 if holes.makes_room(thing):
@@ -358,8 +359,12 @@ class SDFIFY_PT_main(bpy.types.Panel):
         self.draw_cell_size(column, thing, one)
         self.draw_setting(column, one, "Preview")
         self.draw_setting(column, one, "Show Cells")
-        self.draw_setting(column, one, "Inside Material")
-        if not nodes.is_outdated():
+        self.draw_substance(column, context, thing)
+        if settings.SUBSTANCE in thing:
+            column.operator("object.sdfify_show_substance", icon="TRIA_DOWN")
+        else:
+            self.draw_setting(column, one, "Inside Material")
+        if settings.SUBSTANCE not in thing and not nodes.is_outdated():
             self.draw_setting(column, one, nodes.SURFACE)
         self.draw_tools(layout, thing)
         layout.operator(SDFIFY_OT_apply.bl_idname, icon="CHECKMARK")
@@ -379,6 +384,15 @@ class SDFIFY_PT_main(bpy.types.Panel):
         SDFIFY_PT_main.draw_setting(value, one, "Cell Size")
         if value.active:
             row.operator(SDFIFY_OT_follow.bl_idname, text="", icon="LOOP_BACK")
+
+    @staticmethod
+    def draw_substance(layout, context, thing):
+        """What it is made of, with a menu to pick another."""
+        name = thing.get(settings.SUBSTANCE)
+        split = layout.split(factor=0.4)
+        split.label(text="Substance")
+        missing = name is not None and not substances.of(thing, context.scene)
+        split.menu("SDFIFY_MT_substance", text=str(name or "None"), icon="ERROR" if missing else "NONE")
 
     @staticmethod
     def draw_uses(layout, thing):
@@ -423,6 +437,9 @@ class SDFIFY_PT_breaking(Section, bpy.types.Panel):
 
     def draw(self, context):
         one = settings.modifier(context.object)
+        if settings.SUBSTANCE in context.object:
+            self.layout.label(text="Up to its substance", icon="INFO")
+            return
         for switch, name in settings.NUMBERS.values():
             row = self.layout.row()
             SDFIFY_PT_main.draw_setting(row, one, switch, "Loose Block" if name == "Friction" else name)
@@ -457,6 +474,7 @@ class SDFIFY_PT_fluid(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "SDFengine"
+    bl_order = 2
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
@@ -475,6 +493,7 @@ class SDFIFY_PT_generate(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "SDFengine"
+    bl_order = 2
 
     def draw(self, _context):
         self.layout.operator(add_skyscraper.SDFIFY_OT_skyscraper.bl_idname, icon="MESH_CUBE")
@@ -486,6 +505,7 @@ class SDFIFY_PT_export(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "SDFengine"
+    bl_order = 2
 
     def draw(self, _context):
         self.layout.operator(opening.SDFIFY_OT_open.bl_idname, icon="IMPORT")

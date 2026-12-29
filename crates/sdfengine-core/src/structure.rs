@@ -109,6 +109,8 @@ pub struct Block {
     pub keep_skin: bool,
     /// What it is made of. Concrete can carry things. Glass only hangs on them, unless it is very thick.
     pub substance: Substance,
+    /// Mass of a cubic metre, if that isn't up to its substance.
+    pub density: Option<f32>,
     /// Whether its surface is smooth or faceted.
     pub style: SurfaceStyle,
     /// Distance between the nodes of its carving grid, in metres.
@@ -200,6 +202,7 @@ impl World {
         let block = |carvable: &Carvable| Block {
             shape: carvable.shape,
             substance: carvable.substance(),
+            density: carvable.density,
             mesh: carvable.mesh.clone(),
             keep_skin: carvable.mesh.is_some() || carvable.inside.is_some(),
             style: carvable.style,
@@ -350,7 +353,7 @@ impl World {
                     piece.tower_corner = lo.as_vec3() * cell;
                     piece.substance = block.substance;
                     piece.style = block.style;
-                    piece.set_density(block.substance.density());
+                    piece.set_density(block.density.unwrap_or(block.substance.density()));
                     let middle = corner + (lo + hi).as_vec3() * 0.5 * cell;
                     let mut position = shape.centre + shape.rotation * middle;
 
@@ -384,6 +387,7 @@ impl World {
                             b.piece.tower_corner == piece.tower_corner
                                 && b.piece.cell == piece.cell
                                 && b.piece.substance == piece.substance
+                                && b.piece.density == piece.density
                                 && b.piece.style == piece.style
                                 && b.piece.dims == piece.dims
                                 && b.piece.grid == piece.grid
@@ -1530,6 +1534,7 @@ pub mod tests {
             } else {
                 Substance::Glass
             },
+            density: None,
             style: SurfaceStyle::Smooth,
             hinge: None,
             unbreakable: false,
@@ -1631,6 +1636,7 @@ pub mod tests {
             keep_skin: mesh.is_some(),
             mesh,
             substance: Substance::Concrete,
+            density: None,
             style: SurfaceStyle::Smooth,
             hinge: None,
             unbreakable: false,
@@ -1709,6 +1715,7 @@ pub mod tests {
                 mesh: None,
                 keep_skin: false,
                 substance: Substance::Concrete,
+                density: None,
                 style: SurfaceStyle::Smooth,
                 hinge: None,
                 unbreakable: false,

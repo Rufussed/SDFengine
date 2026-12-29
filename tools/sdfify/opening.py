@@ -6,6 +6,7 @@ and this file adds what it doesn't know about:
 - Carvable objects get the SDFify modifier, with the settings from their custom properties.
 - The materials of their insides are made. No face has those, so Blender leaves them out.
 - The game's own concrete, glass, stone, wood, iron and noise get their patterns, as only their colour is in the file.
+- The substances that the level defines are added to those of the scene.
 - Holes are cut out in the preview, and the level's camera becomes that of the scene.
 """
 
@@ -16,7 +17,8 @@ import bpy
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
 
-from . import holes, materials, names, settings
+from . import holes, materials, names, settings, substances
+from .scene_settings import SUBSTANCES
 
 
 class glTF2ImportUserExtension:
@@ -29,7 +31,7 @@ class glTF2ImportUserExtension:
         if node and thing:
             self.things.append((thing, node))
 
-    def gather_import_scene_after_animation_hook(self, _gltf_scene, scene, gltf):
+    def gather_import_scene_after_animation_hook(self, gltf_scene, scene, gltf):
         carvable = [(thing, node) for thing, node in self.things
                     if thing.type == "MESH" and thing.data.vertices and settings.is_carvable(thing)]
         cameras = [thing for thing, _ in self.things if thing.type == "CAMERA"]
@@ -38,13 +40,18 @@ class glTF2ImportUserExtension:
         if cameras:
             scene.camera = cameras[0]
         insides = [inside_material(thing, node, gltf) for thing, node in carvable]
-        dress_all([thing for thing, _ in self.things], insides)
+        defined = (gltf_scene.extras or {}).get(SUBSTANCES)
+        defined = substances.merge(scene, defined if isinstance(defined, dict) else {},
+                                   [thing for thing, _ in carvable], MaterialFinder(gltf))
+        dress_all([thing for thing, _ in self.things], insides + [one.inside for one in defined])
         weld_all(carvable)
         for (thing, _), inside in zip(carvable, insides):
             if settings.modifier(thing):
                 continue
             exact = names.carvable_shape(thing.name) in ("cuboid", "cylinder")
             settings.add_modifier(thing, preview=not exact, inside=inside)
+            if substances.of(thing, scene):
+                substances.show(thing, substances.of(thing, scene))
             settings.write(thing)  # The material can have got another name, if there was one of that name.
             if names.use(thing.name) == "hole":
                 thing.display_type = "WIRE"
@@ -65,6 +72,22 @@ def inside_material(thing, node, gltf):
     if index is not None:
         return imported_material(gltf, index)
     return colored_material(name, thing.get("inside_color"))
+
+
+class MaterialFinder:
+    """Finds a material by the name that it has in a file. Its name in Blender can be another."""
+
+    def __init__(self, gltf):
+        self.gltf = gltf
+
+    def __call__(self, name, color=None):
+        if not isinstance(name, str) or not name:
+            return None
+        known = self.gltf.data.materials or []
+        index = next((n for n, one in enumerate(known) if one.name == name), None)
+        if index is not None:
+            return imported_material(self.gltf, index)
+        return colored_material(name, color) if color else None
 
 
 def imported_material(gltf, index):

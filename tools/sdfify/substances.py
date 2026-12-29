@@ -1,0 +1,337 @@
+"""Substances: named sets of properties that say how something behaves, and which materials it has.
+
+They work like materials in Blender. Many objects can share one, and a change to it changes all of them. The scene
+holds them, in its field `sdfengine_substances`. An object says which one it is made of in its custom property
+`substance`.
+
+The game reads them from the custom property `substances` of the scene, which `write` keeps up to date. There, each has
+the same keys as the custom properties of objects (`crates/sdfengine-core/src/own_substances.rs`).
+
+To add a property, add a field to SDFIFY_PG_substance, and its key to `describe` and `_fill`.
+"""
+
+import json
+from typing import NamedTuple
+
+import bpy
+from bpy.props import (
+    BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty)
+
+from . import materials, nodes, settings
+from .scene_settings import SUBSTANCES
+from .settings import SUBSTANCE
+
+FIELD = "sdfengine_substances"
+INDEX = "sdfengine_substance_index"
+
+
+class Usual(NamedTuple):
+    """What the game takes for the substances that it has itself, from crates/sdfengine-core/src/substance.rs."""
+    strength: float
+    crumble: float
+    density: float  # Compared to water.
+    breaks: str
+
+
+USUAL = {
+    "concrete": Usual(14000.0, 0.4, 2.38, "Lumps and dust. Weak when it is bent or pulled"),
+    "glass": Usual(350.0, 0.7, 2.38, "Jagged teeth and shards. It can't carry a building, unless it is very thick"),
+    "wood": Usual(5000.0, 0.5, 0.71, "Upright splinters"),
+    "iron": Usual(100000.0, 0.0, 7.62, "Smooth cuts"),
+}
+# Stone only looks different.
+KINDS = ("concrete", "stone", "glass", "wood", "iron")
+
+# While this is set, changes to fields don't call for anything. For changing many at once.
+_quiet = False
+
+
+def usual_of(kind):
+    """The substance of the game that something of this kind of material behaves like."""
+    return kind if kind in USUAL else "concrete"
+
+
+def _changed(_one, context):
+    if not _quiet:
+        update(context.scene)
+
+
+def _renamed(one, context):
+    """Gives the objects the new name, and makes sure that there is just one of it."""
+    global _quiet
+    if _quiet or one.name == one.known_as:
+        return
+    scene = one.id_data
+    _quiet = True
+    try:
+        old, one.name = one.known_as, free_name(scene, one.name, one)
+        one.known_as = one.name
+    finally:
+        _quiet = False
+    for thing in _with(scene, old):
+        thing[SUBSTANCE] = one.name
+    write(scene)
+
+
+class SDFIFY_PG_substance(bpy.types.PropertyGroup):
+    name: StringProperty(name="Name", update=_renamed)
+    known_as: StringProperty(options={"HIDDEN"})  # The name that objects have.
+    breaks_like: EnumProperty(
+        name="Breaks Like", update=_changed,
+        description="What cuts and breaks look like, and whether dust or shards fly",
+        items=[(key, key.title(), usual.breaks) for key, usual in USUAL.items()])
+    strength: FloatProperty(
+        name="Strength", default=14000, min=1, max=1e6, precision=0, step=10000, update=_changed,
+        description="How much it can carry, as the height in metres of a pillar that would crush its own base. "
+                    "Concrete has 14000 and glass 350")
+    crumble: FloatProperty(
+        name="Crumble", default=0.4, min=0, max=1, subtype="FACTOR", update=_changed,
+        description="0 is one clean break, and 1 is many small pieces. Concrete has 0.4 and glass 0.7")
+    density: FloatProperty(
+        name="Density", default=2.38, min=0.01, max=20, precision=2, step=10, update=_changed,
+        description="How many times heavier than water it is, or tonnes in a cubic metre. "
+                    "Concrete has 2.38, wood 0.71 and iron 7.62")
+    loose: BoolProperty(
+        name="Loose Blocks", update=_changed,
+        description="Objects lie on others without being joined to them, like the stones of a dry wall")
+    friction: FloatProperty(
+        name="Friction", default=0.6, min=0, max=5, update=_changed,
+        description="The push it takes to slide a loose block, as a share of the weight on it")
+    surface: EnumProperty(
+        name="Surface", update=_changed, description="What it looks like where it isn't a plain side of a box",
+        items=[(key, label, text) for key, label, _, text in nodes.STYLES])
+    outside: PointerProperty(
+        name="Outside", type=bpy.types.Material, update=_changed,
+        description="The material of objects that get this substance. Left empty, they keep their own")
+    inside: PointerProperty(
+        name="Inside", type=bpy.types.Material, update=_changed,
+        description="What shows where it is cut or broken. Left empty, that is up to the outside")
+    # What else a level says about it, as JSON. It isn't shown, but goes into the export again.
+    others: StringProperty(options={"HIDDEN"})
+
+
+def of_scene(scene):
+    return getattr(scene, FIELD)
+
+
+def named(scene, name):
+    return next((one for one in of_scene(scene) if one.name == name), None) if name else None
+
+
+def of(thing, scene):
+    """The substance of an object, or None. Also None if it asks for one that the scene doesn't have."""
+    return named(scene, thing.get(SUBSTANCE))
+
+
+def _with(scene, name):
+    return [thing for thing in scene.objects if thing.get(SUBSTANCE) == name and not thing.library]
+
+
+def users(scene, one):
+    """The objects that are made of a substance."""
+    return _with(scene, one.name)
+
+
+def free_name(scene, name, besides=None):
+    """The name itself, or with a number if another substance has it."""
+    name = name.strip() or "substance"
+    taken = {one.name.lower() for one in of_scene(scene) if one != besides}
+    start, count, free = name, 1, name
+    while free.lower() in taken:
+        free, count = f"{start}.{count:03}", count + 1
+    return free
+
+
+def _fill(one, values, outside, inside):
+    """Sets everything but the name, from the keys that the game reads. What isn't there is as usual."""
+    kind = str(values.get("breaks_like") or (outside and materials.kind_of(outside.name))).lower()
+    one.breaks_like = usual_of(kind)
+    usual = USUAL[one.breaks_like]
+
+    def number(key, default):
+        value = values.get(key)
+        return float(value) if isinstance(value, (int, float)) else default
+
+    one.strength = number("strength", usual.strength)
+    one.crumble = number("crumble", usual.crumble)
+    one.density = number("density", usual.density)
+    one.loose = "friction" in values
+    one.friction = number("friction", 0.6)
+    surface = str(values.get("surface", "")).lower()
+    one.surface = surface if surface in {key for key, *_ in nodes.STYLES} else nodes.STYLES[0][0]
+    one.outside, one.inside = outside, inside
+    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface", "material", "inside_material",
+             "inside_color"}
+    others = {key: value for key, value in values.items() if key not in known}
+    one.others = json.dumps(others) if others else ""
+
+
+def add(scene, name, values, outside=None, inside=None):
+    """Defines a substance. `values` has the keys that the game reads."""
+    global _quiet
+    _quiet = True
+    try:
+        name = free_name(scene, name)
+        one = of_scene(scene).add()
+        one.name = one.known_as = name
+        _fill(one, values, outside, inside)
+    finally:
+        _quiet = False
+    setattr(scene, INDEX, len(of_scene(scene)) - 1)
+    write(scene)
+    return one
+
+
+def add_usual(scene, kind):
+    """One that is like those of the game, to start from."""
+    usual = USUAL[usual_of(kind)]
+    values = {"breaks_like": usual_of(kind), **usual._asdict()}
+    del values["breaks"]
+    return add(scene, kind.title(), values, materials.get(kind), materials.get(kind, inside=True))
+
+
+def add_like(scene, thing):
+    """One that behaves as an object does now."""
+    outside = thing.active_material
+    one = settings.modifier(thing)
+    values = {key: value for key, value in settings.wanted(thing, one).items() if key in settings.BEHAVIOUR}
+    values.update({key: thing[key] for key in ("breaks_like", "density") if key in thing})
+    name = outside.name.split(".")[0] if outside else "substance"
+    return add(scene, name.title(), values, outside, settings.setting(one, "Inside Material").value)
+
+
+def copy(scene, one):
+    return add(scene, one.name.split(".")[0], describe(one), one.outside, one.inside)
+
+
+def remove(scene, one):
+    """Its objects are up to their materials again."""
+    for thing in users(scene, one):
+        take(thing)
+    all_ = of_scene(scene)
+    all_.remove(next(n for n, other in enumerate(all_) if other == one))
+    setattr(scene, INDEX, max(0, min(getattr(scene, INDEX), len(all_) - 1)))
+    if not all_ and SUBSTANCES in scene:
+        del scene[SUBSTANCES]
+    write(scene)
+
+
+def describe(one):
+    """What the game gets to know about a substance."""
+    made = json.loads(one.others) if one.others else {}
+    made.update(breaks_like=one.breaks_like, surface=one.surface, strength=round(one.strength, 5),
+                crumble=round(one.crumble, 5), density=round(one.density, 5))
+    if one.loose:
+        made["friction"] = round(one.friction, 5)
+    if one.outside:
+        made["material"] = one.outside.name  # Only for opening the level in Blender again.
+    if one.inside:
+        made.update(settings.inside_keys(one.inside))
+    return made
+
+
+def write(scene):
+    """Brings the custom property of the scene up to date."""
+    if scene.library or not of_scene(scene):
+        return  # What somebody typed in there by hand stays.
+    made = {one.name: describe(one) for one in of_scene(scene)}
+    now = scene.get(SUBSTANCES)
+    if not hasattr(now, "to_dict") or now.to_dict() != made:
+        scene[SUBSTANCES] = made
+
+
+def update(scene):
+    """After a change: tells the game, and shows it on all objects."""
+    write(scene)
+    for thing in scene.objects:
+        one = of(thing, scene) if SUBSTANCE in thing and not thing.library else None
+        if one:
+            show(thing, one)
+
+
+def show(thing, one):
+    """Makes an object look like its substance."""
+    if one.outside:
+        dress(thing, one.outside)
+    modifier = settings.modifier(thing)
+    if modifier:
+        label = next(label for key, label, *_ in nodes.STYLES if key == one.surface)
+        for name, value in ((nodes.SURFACE, label), ("Inside Material", one.inside)):
+            socket = settings.setting(modifier, name)
+            if socket.value != value:
+                socket.value = value
+                thing.update_tag()
+
+
+def dress(thing, material):
+    """Gives an object this material and no other. Others that share its mesh keep theirs."""
+    slots = thing.material_slots
+    if len(slots) and all(slot.material == material for slot in slots):
+        return
+    if not len(slots):
+        thing.data.materials.append(None)
+    for slot in thing.material_slots:
+        if thing.data.users > 1:
+            slot.link = "OBJECT"
+        slot.material = material
+
+
+def give(thing, one):
+    """Makes an object of a substance. What it had set for itself goes."""
+    for key in settings.BEHAVIOUR + settings.ONLY_IN_FILES:
+        if key in thing:
+            del thing[key]
+    thing[SUBSTANCE] = one.name
+    show(thing, one)
+    settings.write(thing)
+
+
+def take(thing):
+    """An object without a substance is up to its materials again."""
+    if SUBSTANCE in thing:
+        del thing[SUBSTANCE]
+    one = settings.modifier(thing)
+    if one:
+        for switch, _ in settings.NUMBERS.values():
+            settings.setting(one, switch).value = False
+        settings.setting(one, nodes.SURFACE).value = nodes.STYLES[0][1]
+        settings.setting(one, "Inside Material").value = None
+        thing.update_tag()
+        settings.write(thing)
+
+
+def merge(scene, found, things, material_of):
+    """Adds the substances of a level that was opened. One that differs from what the scene has under its name gets
+    another name, also in the objects that came with it. `material_of` finds a material by its name in the file.
+    Returns those that are used now."""
+    names, used = {}, []
+    for name, values in found.items():
+        if not isinstance(values, dict):
+            continue
+        outside, inside = (material_of(values.get(key), values.get(color)) for key, color in (
+            ("material", None), ("inside_material", "inside_color")))
+        one = add(scene, name, values, outside, inside)
+        twin = next((other for other in of_scene(scene) if other.name == name and other != one), None)
+        if twin and describe(twin) == describe(one):
+            remove(scene, one)
+            used.append(name)
+        else:
+            used.append(one.name)
+        names[name.strip().lower()] = used[-1]
+    for thing in things:
+        new = names.get(str(thing.get(SUBSTANCE, "")).strip().lower())
+        if new:
+            thing[SUBSTANCE] = new
+    return [named(scene, name) for name in used]
+
+
+def register():
+    bpy.utils.register_class(SDFIFY_PG_substance)
+    setattr(bpy.types.Scene, FIELD, CollectionProperty(type=SDFIFY_PG_substance))
+    setattr(bpy.types.Scene, INDEX, IntProperty(name="Substance", options={"HIDDEN"}))
+
+
+def unregister():
+    delattr(bpy.types.Scene, INDEX)
+    delattr(bpy.types.Scene, FIELD)
+    bpy.utils.unregister_class(SDFIFY_PG_substance)

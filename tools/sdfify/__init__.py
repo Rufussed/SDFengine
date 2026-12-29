@@ -3,6 +3,8 @@
 - nodes.py: the modifier, which previews an object as the game will see it
 - settings.py: copies the modifier's settings into the custom properties that the game reads
 - scene_settings.py: settings of the whole scene, such as which debris fades
+- substances.py: named substances that say how objects behave, and which materials they have
+- substance_panel.py: the part of the sidebar for those
 - holes.py: objects that are cut out of others, or set into them
 - names.py: the endings that the game looks for in the names of objects
 - materials.py: concrete, glass, stone and wood that look as in the game
@@ -23,7 +25,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 10, 0),
+    "version": (1, 11, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -34,7 +36,8 @@ bl_info = {
 import bpy
 from bpy.app.handlers import persistent
 
-from . import add_castle, add_skyscraper, nodes, opening, panel, scene_settings, settings
+from . import (
+    add_castle, add_skyscraper, nodes, opening, panel, scene_settings, settings, substance_panel, substances)
 # Blender's glTF exporter and importer look for these here.
 from .materials import glTF2ExportUserExtension  # noqa: F401
 from .opening import glTF2ImportUserExtension  # noqa: F401
@@ -75,6 +78,9 @@ def glTF2_pre_export_callback(export_settings):
     _show_again()  # In case the last export failed.
     if any(scene_settings.is_set(bpy.context.scene, key) for key in scene_settings.SETTINGS):
         export_settings["gltf_extras"] = True
+    if substances.of_scene(bpy.context.scene) or scene_settings.SUBSTANCES in bpy.context.scene:
+        export_settings["gltf_extras"] = True
+        substances.write(bpy.context.scene)
     settings.follow_all(bpy.context.scene)
     for thing in bpy.data.objects:
         one = settings.modifier(thing)
@@ -98,8 +104,10 @@ def register():
     add_castle.register()
     scene_settings.register()
     settings.register()
+    substances.register()
     opening.register()
     panel.register()
+    substance_panel.register()
     bpy.app.handlers.depsgraph_update_post.append(keep_up)
     bpy.app.handlers.load_post.append(bring_up_to_date)
 
@@ -107,8 +115,10 @@ def register():
 def unregister():
     bpy.app.handlers.load_post.remove(bring_up_to_date)
     bpy.app.handlers.depsgraph_update_post.remove(keep_up)
+    substance_panel.unregister()
     panel.unregister()
     opening.unregister()
+    substances.unregister()
     settings.unregister()
     scene_settings.unregister()
     add_castle.unregister()

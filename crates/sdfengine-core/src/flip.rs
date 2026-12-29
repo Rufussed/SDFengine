@@ -38,7 +38,7 @@ const DT: f32 = 1.0 / RATE;
 /// In metres per second squared.
 const GRAVITY: f32 = 9.81;
 /// Mass of a cubic metre, compared to concrete.
-const DENSITY: f32 = 0.42;
+pub(crate) const DENSITY: f32 = 0.42;
 /// Share of the way that the weight on each body goes towards its new value per step.
 const LOAD_CHANGE: f32 = 0.2;
 /// Particles along each side of a full cell.

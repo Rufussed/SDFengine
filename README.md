@@ -47,6 +47,7 @@ The engine, in `crates/sdfengine-core`:
 | --- | --- |
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
 | `src/substance.rs` | How strong concrete and glass are, how much they crumble, and what they do to the shape of a cut. |
+| `src/own_substances.rs` | Substances that a level defines itself, in Blender. |
 | `src/surface_style.rs` | The five ways a surface can look, from smooth to faceted. |
 | `src/chisel.rs` | Cuts with big flat sides, or jagged as in glass, for objects that ask for them. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |

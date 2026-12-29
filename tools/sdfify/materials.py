@@ -18,7 +18,7 @@ from typing import Callable, NamedTuple
 import bpy
 
 from .nodes import Builder
-from .scene_settings import FOLLOWS
+from .scene_settings import FOLLOWS, SUBSTANCES
 
 PREFIX = "SDFengine "
 # Where the material of the inside hangs on its object in a GLB file, so that it gets into the file.
@@ -283,6 +283,15 @@ def kind_of(name):
     return next((kind for kind in ("stone", "concrete", "glass", "wood") if kind in name), None)
 
 
+def inside_name(thing):
+    """The name of the material that the game shows inside an object: its own, or that of its substance."""
+    if "inside_material" in thing or "inside_color" in thing:
+        return thing.get("inside_material")
+    known = bpy.context.scene.get(SUBSTANCES)
+    substance = known.get(str(thing.get("substance", ""))) if hasattr(known, "to_dict") else None
+    return substance.get("inside_material") if hasattr(substance, "to_dict") else None
+
+
 def shader_of(material):
     nodes = material.node_tree.nodes if material.node_tree else ()
     return next((node for node in nodes if node.type == "BSDF_PRINCIPLED"), None)
@@ -362,6 +371,8 @@ class glTF2ExportUserExtension:
 
     def gather_scene_hook(self, made, scene, _export_settings):
         """The game starts at the first camera in the file, so that should be the active one."""
+        for key in ("sdfengine_substances", "sdfengine_substance_index"):
+            (made.extras or {}).pop(key, None)  # Only Blender needs these. The game has its own list.
         camera = scene.camera
         while camera and camera.parent:
             camera = camera.parent
@@ -372,7 +383,7 @@ class glTF2ExportUserExtension:
         if made.extras:
             made.extras.pop(FOLLOWS, None)  # Only Blender needs it.
             made.extras = made.extras or None
-        name = thing.get("inside_material") if isinstance(thing, bpy.types.Object) else None
+        name = inside_name(thing) if isinstance(thing, bpy.types.Object) else None
         material = bpy.data.materials.get(name) if isinstance(name, str) else None
         if not material:
             return

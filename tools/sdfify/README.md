@@ -85,11 +85,34 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 | Show Cells | Shows the box that the grid fills, and its cells, unless there are more than 150 along a side. |
 | Inside Material | What shows where the object is cut or broken. It can have images too. SDFify puts it in the GLB, although no face uses it. |
 | Surface | Smooth, Flat Shaded, Faceted, Chiselled or Jagged: [how smooth or faceted](../../docs/blender-naming.md#smooth-or-faceted) it looks. The preview shows the first three. Chiselled and Jagged only show in the game, where something is cut. |
+| Substance | What it is made of: a named set of the settings below and of materials. See [Substances](#substances). |
 | Strength, Crumble | How much it carries, and into how many pieces it breaks. Unticked, that is up to the outside material. |
 | Loose Block | Not joined to what it touches, like a stone in a dry wall. Friction says how much it takes to slide it. |
 | Bonds | The sides that are joined to what they touch. Laid out as an unfolded cube, in the object's own directions: Front is what Blender's front view shows if the object isn't turned. |
 
 [Naming objects in Blender](../../docs/blender-naming.md) says more about each of them.
+
+## Substances
+
+A material is what something looks like. A substance is how it behaves, and it comes with materials too. They work like materials in Blender: define one, give it to many objects, and a change to it changes all of them. The game follows without being rebuilt.
+
+1. Open **Substances** in the SDFengine tab and press **New Substance**. **From Active Object** takes over the settings and materials that the object has now. The others start from the game's own concrete, stone, glass, wood or iron.
+2. Double-click its name in the list to change it, and set its properties below.
+3. Select objects and press **Give to Selected**, or pick it under **Substance** in the SDFify panel. That SDFifies them too, if they aren't yet.
+
+| Property | What it does |
+| --- | --- |
+| Breaks Like | The shape of cuts, whether dust or shards fly, and whether it can carry a building. |
+| Strength, Crumble | How much it carries, and into how many pieces it breaks. |
+| Density | How many times heavier than water it is. |
+| Loose Blocks, Friction | Objects made of it lie on each other without being joined. |
+| Surface | Smooth, Flat Shaded, Faceted, Chiselled or Jagged. |
+| Outside, Inside | Its materials. If Outside is empty, objects keep their own. |
+
+- **An object with a substance** has no Strength, Surface or Inside Material of its own. To make one that differs, copy the substance with the button beside the list. Cell Size and Bonds still belong to the object.
+- **None** makes an object behave as the name of its material says, as before.
+- **Opening a level** brings its substances. If the scene already has another one of the same name, the new one gets a number.
+- **One that no object has** is exported too, but without its materials.
 
 ## Scene settings
 
@@ -138,7 +161,7 @@ SDFify keeps these objects in the collection "SDFify Holes" as well. Leave it th
 
 ## For developers
 
-`tools/test_sdfify.py` tests all this with Blender's Python module.
+`tools/test_sdfify.py` tests all this with Blender's Python module, and `tools/test_substances.py` the substances.
 
 `castle.py` decides which parts a castle is made of, and doesn't need Blender either. `scenery.py` has what the generators share, for the next one.
 

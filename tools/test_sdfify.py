@@ -66,7 +66,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.preferences.addon_install(filepath=str(FOLDER / "sdfify.zip"))
 bpy.ops.preferences.addon_enable(module="sdfify")
 import sdfify  # noqa: E402
-from sdfify import checks, holes, materials, names, nodes, opening, panel, settings  # noqa: E402
+from sdfify import checks, holes, materials, names, nodes, opening, panel, settings, substance_panel  # noqa: E402
 
 assert "sdfify" in bpy.context.preferences.addons
 
@@ -201,6 +201,18 @@ class Layout:
         self.drawn.append(name)
         return type("Properties", (), {})()
 
+    split = _inner
+
+    def menu(self, name, text="", icon="NONE"):
+        assert hasattr(bpy.types, name) and icon in ICONS
+        self.drawn.append(text)
+
+    def operator_menu_enum(self, name, _key, icon="NONE"):
+        self.operator(name, icon)
+
+    def template_list(self, _kind, _name, data, key, *_rest, **_options):
+        self.drawn += [one.name for one in getattr(data, key)]
+
     def label(self, text="", icon="NONE"):
         assert icon in ICONS, icon
         self.drawn.append(text)
@@ -209,7 +221,7 @@ class Layout:
 def draw(thing):
     select(thing)
     layout = Layout()
-    for one in panel.CLASSES:
+    for one in panel.CLASSES + substance_panel.CLASSES:
         if issubclass(one, bpy.types.Panel) and getattr(one, "poll", lambda _: True)(bpy.context):
             stand_in = type("Panel", (), {"layout": layout, **{
                 name: one.__dict__[name] for name in one.__dict__ if not name.startswith("__")}})
@@ -221,6 +233,17 @@ def draw(thing):
 
 print(draw(monkey))
 assert {"Cell Size", "Left", "Friction", "object.sdfify_apply"} <= set(draw(monkey))
+
+# With a substance, the panel leaves its settings to that.
+bpy.ops.mesh.primitive_cube_add(size=2, location=(90, 0, 0))
+block = bpy.context.object
+bpy.ops.scene.sdfify_new_substance(like="glass")
+bpy.ops.object.sdfify_give_substance(substance="Glass")
+with_substance = draw(block)
+assert {"Glass", "Up to its substance", "1 object made of it"} <= set(with_substance), with_substance
+assert "Strength" not in with_substance and "Inside Material" not in with_substance
+bpy.data.objects.remove(block)
+bpy.ops.scene.sdfify_remove_substance()
 
 # A fluid.
 bpy.ops.mesh.primitive_cube_add(size=2, location=(80, 0, 0))

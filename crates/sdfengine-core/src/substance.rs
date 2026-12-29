@@ -4,6 +4,8 @@
 //! Most of this bends the distance to a smooth cut. A hole only ever gets wider than whatever made
 //! it, never narrower, because nothing can stay where that went through. Positions are relative to the corner of the
 //! tower, so a cut has the same shape whichever way a tower has broken up.
+//!
+//! A level can define more of them, which start from one of these. See `own_substances.rs`.
 
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
@@ -31,7 +33,26 @@ const LUMPS: f32 = 2.2;
 /// Width of the teeth around a hole in glass, in metres.
 const TEETH: f32 = 1.4;
 
+/// What they are called in the custom property `breaks_like`.
+const NAMES: [(&str, Substance); 5] = [
+    ("concrete", Substance::Concrete),
+    ("stone", Substance::Concrete),
+    ("glass", Substance::Glass),
+    ("wood", Substance::Wood),
+    ("iron", Substance::Iron),
+];
+
 impl Substance {
+    pub fn named(name: &str) -> Option<Self> {
+        let found = NAMES.iter().find(|(own, _)| own.eq_ignore_ascii_case(name));
+        found.map(|(_, substance)| *substance)
+    }
+
+    /// All names, for a message.
+    pub fn names() -> String {
+        NAMES.map(|(name, _)| name).join(", ")
+    }
+
     /// What it can carry, as the height in metres of a pillar that would crush its own base. The core
     /// of the first sample skyscraper carried about 3900 there. Objects can have their own.
     pub fn strength(self) -> f32 {

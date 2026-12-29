@@ -17,6 +17,13 @@ NUMBERS = {"strength": ("Own Strength", "Strength"), "crumble": ("Own Crumble", 
            "friction": ("Loose Block", "Friction")}
 KEYS = ("cell_size", *NUMBERS, "surface", "inside_material", "inside_color",
         *(f"bond_{side}" for side in nodes.BONDS))
+# The custom property with the name of the substance that an object is made of. See substances.py.
+SUBSTANCE = "substance"
+# Those that are up to the substance, if the object has one. What is there already then is left alone, because it
+# came with a level, and counts for more than the substance.
+BEHAVIOUR = (*NUMBERS, "surface", "inside_material", "inside_color")
+# These have no place in the modifier, only in substances and in files.
+ONLY_IN_FILES = ("breaks_like", "density")
 
 def modifier(thing):
     """The SDFify modifier of an object, if it has one."""
@@ -94,6 +101,12 @@ def cell_size(thing, scene):
     return float(thing.get("cell_size", scene_settings.value(scene, "cell_size")))
 
 
+def inside_keys(material):
+    """The custom properties that tell the game about the material on the inside."""
+    return {"inside_material": material.name,
+            "inside_color": [round(min(max(c, 0.0), 1.0), 5) for c in materials.base_color(material)]}
+
+
 def wanted(thing, one):
     """The custom properties that fit the settings of a modifier."""
     def value(name):
@@ -105,10 +118,8 @@ def wanted(thing, one):
             made[key] = round(value(name), 5)
     if style(one) != nodes.STYLES[0][0]:
         made["surface"] = style(one)
-    inside = value("Inside Material")
-    if inside:
-        made["inside_material"] = inside.name
-        made["inside_color"] = [round(min(max(c, 0.0), 1.0), 5) for c in materials.base_color(inside)]
+    if value("Inside Material"):
+        made.update(inside_keys(value("Inside Material")))
     for side in nodes.BONDS:
         if not value(f"Bond {side.title()}"):
             made[f"bond_{side}"] = False
@@ -124,6 +135,8 @@ def write(thing):
         setattr(thing, FOLLOWS, 0)  # Somebody gave it a cell size of its own.
     made = wanted(thing, one)
     for key in KEYS:
+        if SUBSTANCE in thing and key in BEHAVIOUR:
+            continue
         now = thing.get(key)
         if hasattr(now, "to_list"):
             now = [round(part, 5) for part in now.to_list()]

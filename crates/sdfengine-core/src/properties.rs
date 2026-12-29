@@ -4,10 +4,12 @@
 use crate::{
     bonds::{Bonds, SIDES},
     fade::OwnFade,
+    flip,
     fluid::Fluid,
     hinges::{Hanging, Side},
     level::Inside,
     patch_gun::{PatchLimits, USUAL_LIMITS},
+    substance::Substance,
     surface_style::SurfaceStyle,
 };
 use glam::Vec3;
@@ -40,6 +42,11 @@ pub struct Properties {
     pub strength: Option<f32>,
     /// `crumble`: how it breaks, from 0 for one clean break to 1 for many small pieces.
     pub crumble: Option<f32>,
+    /// `breaks_like`: what it is made of as far as the physics is concerned, if that isn't up to the name of
+    /// its material.
+    pub breaks_like: Option<Substance>,
+    /// `density`: mass of a cubic metre, where concrete has 1. In the file, water has 1.
+    pub density: Option<f32>,
     /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
     /// slide it, as a share of what presses on it. See `masonry.rs`.
     pub friction: Option<f32>,
@@ -66,9 +73,19 @@ impl Properties {
         let Some(raw) = extras else {
             return Ok(Self::default());
         };
-        let all: Value = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+        Self::from_json(&serde_json::from_str(raw.get()).map_err(|e| e.to_string())?)
+    }
+
+    /// Reads them from what is in the file, or from that and a substance. See `own_substances.rs`.
+    pub fn from_json(all: &Value) -> Result<Self, String> {
         let mut properties = Self::default();
-        properties.cell_size = cell_size(&all)?;
+        properties.cell_size = cell_size(all)?;
+        if let Some(like) = all.get("breaks_like") {
+            let known = like.as_str().and_then(Substance::named);
+            let names = Substance::names();
+            let known = known.ok_or(format!("needs a breaks_like that is one of {names}"))?;
+            properties.breaks_like = Some(known);
+        }
         if let Some(strength) = all.get("strength") {
             let strength = strength.as_f64().filter(|s| STRENGTHS.contains(s));
             let strength = strength.ok_or("needs a strength between 1 and 1000000 metres")?;
@@ -103,14 +120,18 @@ impl Properties {
             }
             properties.hinge = Some(hanging);
         }
-        properties.inside = read_inside(&all)?;
+        properties.inside = read_inside(all)?;
         for (off, (key, ..)) in properties.bonds.off.iter_mut().zip(SIDES) {
             if let Some(value) = all.get(key) {
                 *off = !read_switch(value)
                     .ok_or_else(|| format!("needs a {key} that is on or off"))?;
             }
         }
-        properties.fluid = read_fluid(&all)?;
+        properties.fluid = read_fluid(all)?;
+        // The same property says how heavy a fluid is, which has checked it.
+        if let Some(density) = all.get("density").and_then(Value::as_f64) {
+            properties.density = Some(density as f32 * flip::DENSITY);
+        }
         Ok(properties)
     }
 }

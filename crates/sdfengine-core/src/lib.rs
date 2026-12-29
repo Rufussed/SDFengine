@@ -59,6 +59,7 @@ mod touch;
 pub mod trebuchet;
 
 // Dust, shards and spray.
+pub mod own_substances;
 pub mod particles;
 
 // The two kinds of water, and the meshes to draw them with.

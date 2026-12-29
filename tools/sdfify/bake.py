@@ -11,7 +11,7 @@ from contextlib import contextmanager
 
 import bpy
 
-from . import materials, names, settings
+from . import materials, names, settings, substances
 from .baking import models, portable, tiles
 
 
@@ -32,8 +32,10 @@ def _users(things):
     found = {}
     for thing in things:
         one = settings.modifier(thing)
-        inner = settings.setting(one, "Inside Material").value if one else bpy.data.materials.get(
-            thing.get("inside_material", ""))
+        if one and settings.SUBSTANCE not in thing:
+            inner = settings.setting(one, "Inside Material").value
+        else:
+            inner = bpy.data.materials.get(materials.inside_name(thing) or "")
         size = thing.dimensions.x * thing.dimensions.y * thing.dimensions.z
         shown = [(slot.material, False) for slot in thing.material_slots]
         for material, inside in [*shown, (inner, True)]:
@@ -47,6 +49,7 @@ def _users(things):
 @contextmanager
 def for_export(things, tile_size=4.0, pixels=512, tell=None):
     """The scene has baked materials for as long as this lasts. Gives lines for the user."""
+    substances.write(bpy.context.scene)
     seen = [thing for thing in things if thing.type == "MESH" and thing.data.vertices and _is_seen(thing)]
     carvable = [thing for thing in seen if settings.is_carvable(thing)]
     ordinary = [thing for thing in seen if not settings.is_carvable(thing)]
@@ -71,6 +74,7 @@ def for_export(things, tile_size=4.0, pixels=512, tell=None):
         # The names of materials went into the custom properties.
         for thing in carvable:
             settings.write(thing)
+        substances.write(bpy.context.scene)
 
 
 @contextmanager

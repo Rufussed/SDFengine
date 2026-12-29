@@ -8,6 +8,7 @@ use crate::{
     hinges::Hanging,
     mesh::{self, Copies},
     names::{Role, Shape, role},
+    own_substances::OwnSubstances,
     patch_gun::{self, PatchLimits},
     piece::{CELL, Piece},
     properties::{Properties, read_fade, read_patch_limits, read_scene_cell},
@@ -48,6 +49,8 @@ pub struct Level {
     pub visuals: Vec<Visual>,
     /// The images that surfaces refer to, as PNG or JPEG files. Those that weren't in the file are empty.
     pub images: Vec<Vec<u8>>,
+    /// The substances that the scene defines.
+    substances: OwnSubstances,
     /// Every material in the file, by its name.
     materials: Vec<(String, Surface)>,
     /// Objects that couldn't be used as their names ask, and why.
@@ -74,6 +77,7 @@ impl Default for Level {
             solids: Vec::new(),
             visuals: Vec::new(),
             images: Vec::new(),
+            substances: OwnSubstances::default(),
             materials: Vec::new(),
             problems: Vec::new(),
             start: None,
@@ -137,7 +141,7 @@ pub struct Carvable {
     pub visible: bool,
     /// Linear red, green and blue.
     pub color: Vec3,
-    /// What it looks like on the outside, and what it is made of.
+    /// What it looks like on the outside. Also says what it is made of, unless `breaks_like` does.
     pub finish: Finish,
     /// The whole material on the outside.
     pub surface: Surface,
@@ -147,6 +151,9 @@ pub struct Carvable {
     pub style: SurfaceStyle,
     /// Distance between the nodes of its carving grid, in metres.
     pub cell: f32,
+    /// What it is made of, and the mass of a cubic metre, if that isn't up to its material.
+    pub breaks_like: Option<Substance>,
+    pub density: Option<f32>,
     /// What it can carry and how it breaks, if that isn't up to its substance. See `Properties`.
     pub strength: Option<f32>,
     pub crumble: Option<f32>,
@@ -165,11 +172,14 @@ pub struct Carvable {
 impl Carvable {
     /// Whether it behaves as concrete does, or else as glass.
     pub fn is_concrete(&self) -> bool {
-        self.finish != Finish::Glass
+        self.substance() != Substance::Glass
     }
 
     /// What it is made of, as far as the physics is concerned.
     pub fn substance(&self) -> Substance {
+        if let Some(substance) = self.breaks_like {
+            return substance;
+        }
         match self.finish {
             Finish::Glass => Substance::Glass,
             Finish::Wood => Substance::Wood,
@@ -249,6 +259,11 @@ impl Level {
             Ok(cell) => level.cell = cell.unwrap_or(CELL),
             Err(problem) => level.report("The scene", &problem),
         }
+        let mut problems = Vec::new();
+        level.substances = OwnSubstances::read(scene.extras(), |name, problem| {
+            problems.push(format!("{name} {problem}"));
+        });
+        level.problems.append(&mut problems);
         let mut copies = Copies::default();
         for node in scene.nodes() {
             level.add_node(&node, Mat4::IDENTITY, &blob, &mut copies);
@@ -261,7 +276,17 @@ impl Level {
         let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         if let Some(mesh) = node.mesh() {
             let name = node.name().unwrap_or("an object without a name");
-            let properties = Properties::read(node.extras()).unwrap_or_else(|problem| {
+            let properties = if matches!(role(name), Ok(Role::Fluid { .. })) {
+                // A substance is something solid.
+                Properties::read(node.extras())
+            } else {
+                let (all, problem) = self.substances.complete(node.extras());
+                if let Some(problem) = problem {
+                    self.report(name, &problem);
+                }
+                Properties::from_json(&all)
+            };
+            let properties = properties.unwrap_or_else(|problem| {
                 self.report(name, &problem);
                 Properties::default()
             });
@@ -428,6 +453,8 @@ impl Level {
                     return self.carvables.push(Carvable {
                         style: properties.style,
                         cell,
+                        breaks_like: properties.breaks_like,
+                        density: properties.density,
                         strength: properties.strength,
                         crumble: properties.crumble,
                         friction: properties.friction,
@@ -487,6 +514,8 @@ impl Level {
                         return self.carvables.push(Carvable {
                             style: properties.style,
                             cell,
+                            breaks_like: properties.breaks_like,
+                            density: properties.density,
                             strength: properties.strength,
                             crumble: properties.crumble,
                             friction: properties.friction,
@@ -1053,6 +1082,32 @@ mod tests {
     fn noise_has_to_be_a_word_of_its_own() {
         assert_eq!(Finish::named("Coarse noise.001"), Finish::Noise);
         assert_eq!(Finish::named("noiseless"), Finish::Plain);
+    }
+
+    /// Its substance decides what an object is made of, whatever it looks like.
+    #[test]
+    fn a_substance_counts_for_more_than_the_name_of_the_material() {
+        let mut level = Level::default();
+        let mut glass = part(unit_box());
+        glass.surface.finish = Finish::Glass;
+        let all = serde_json::json!({"breaks_like": "iron", "density": 1.0, "strength": 9.0});
+        let properties = Properties::from_json(&all).unwrap();
+        let matrix = Mat4::from_scale(Vec3::splat(8.0));
+        let copies = &mut Copies::default();
+        level.add_object("a-cuboid-sdf", matrix, vec![glass], properties, copies);
+        let made = &level.carvables[0];
+        assert_eq!(
+            (made.finish, made.substance()),
+            (Finish::Glass, Substance::Iron)
+        );
+        let world = crate::physics::World::from_level(&mut level);
+        let body = &world.bodies[0];
+        assert_eq!(
+            (body.piece.substance, body.strength()),
+            (Substance::Iron, 9.0)
+        );
+        // As heavy as water.
+        assert!((body.piece.mass / (512.0 * 0.42) - 1.0).abs() < 0.01);
     }
 
     /// The simple skyscrapers are glass that is filled with coarse noise, and stand by themselves.

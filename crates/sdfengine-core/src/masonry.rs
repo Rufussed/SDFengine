@@ -1014,6 +1014,7 @@ mod tests {
             mesh: None,
             keep_skin: false,
             substance: Substance::Concrete,
+            density: None,
             style: SurfaceStyle::Smooth,
             hinge: None,
             unbreakable: false,

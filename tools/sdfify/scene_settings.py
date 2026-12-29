@@ -36,6 +36,9 @@ SETTINGS = {
 # The field of an object that holds the cell size it got from the scene. 0 if it has its own. See settings.py.
 FOLLOWS = "sdfengine_follows"
 
+# The custom property of a scene that has its substances. See substances.py.
+SUBSTANCES = "substances"
+
 # Functions that are called with the scene after one of its settings changed.
 listeners = []
 

@@ -114,6 +114,9 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
+| `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
+| `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood` or `iron`. |
+| `substance` | carvable objects | String | The name of a [substance](#substances), which has all of these at once. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
 | `hinge` | carvable objects, colliders | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
 | `hinge_friction` | doors | Float | How hard it is to turn, from 0 to 1000. 0.02 if left out. See [Doors](#doors). |
@@ -130,6 +133,26 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Something like steel:** a `strength` of 200000 and a `crumble` of 0.
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
+
+### Substances
+
+A **material** is what something looks like. A **substance** is how it behaves: how strong and heavy it is, how it breaks, and which materials it has outside and inside. Without one, an object behaves as the [name of its material](#concrete-stone-wood-iron-and-glass) says.
+
+You can define as many as you like, and many objects can share one. [SDFify](../tools/sdfify/README.md#substances) has buttons for all this. In the file, it looks like this:
+
+- **The scene** has a custom property `substances`, with a name for each and its properties:
+
+      {"toffee": {"breaks_like": "glass", "strength": 900, "crumble": 0.2, "density": 1.3,
+                  "surface": "jagged", "inside_material": "caramel", "inside_color": [0.5, 0.2, 0.05]}}
+
+- **An object** has a custom property `substance` with one of those names. Capitals don't matter.
+- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `friction`, `surface`, `inside_material` and `inside_color`.
+- **What an object says itself** counts for more than its substance.
+- **`breaks_like` decides what no number does:** the shape of cuts, whether dust or shards fly, and whether it can carry a building. Glass can't, unless it is very thick. It also fills in the numbers you leave out. If it is left out, the name of the material decides.
+- **`material`** is the name of the material outside. The game takes that from the object's faces, so this is only a note for SDFify.
+- **`concrete`, `stone`, `glass`, `wood` and `iron`** are there without being defined.
+- **`strength` is relative to weight,** because it is the height of a pillar. Something twice as heavy with the same `strength` holds up just as high a tower of itself.
+- **Fluids** can't have one yet.
 
 ### Smooth or faceted
 
@@ -232,7 +255,7 @@ Ordinary objects keep their own UV map.
 
 ### Concrete, stone, wood, iron and glass
 
-If the name of the material contains one of these words, that is what a carvable object is made of. It decides how heavy and strong it is, and how it breaks. Anything else is as strong as concrete.
+If the name of the material contains one of these words, that is what a carvable object is made of, unless it has a [substance](#substances). It decides how heavy and strong it is, and how it breaks. Anything else is as strong as concrete.
 
 If such a material has no images, the game also draws its own version, starting from the Base Color. Concrete is cast in panels, and stone is cut into blocks with dark gaps between them. Wood is upright planks with iron bands. Iron is plates with riveted straps. For iron, the word has to stand by itself, as in `old iron`. Glass has panes, is see-through where it is thin, and a mirror where it is many metres thick.
 
@@ -273,7 +296,6 @@ Nothing is dropped silently. The game lists the object's name and the reason at 
 
 - **Compound objects:** parenting one object to another in Blender will mean "these are one body", for example an iron pyramid parented to `column-cylinder-sdf`. The names above won't need to change.
 - **More shapes:** `sphere-sdf` and `pyramid-sdf` are reserved.
-- **Weight** will come from the Blender material or custom properties, not from the name.
 
 ## Seeing it in the game
 

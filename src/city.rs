@@ -342,7 +342,11 @@ pub fn draw_pieces(
             .take(MAX_MIRRORED)
             .collect();
         let mirrors = bodies.iter().filter(|body| {
+            // Something can look like glass without breaking like it.
             body.piece.substance == Substance::Glass
+                || look
+                    .glass_tint(body.tower)
+                    .is_some_and(|tint| tint.alpha() == 1.0)
                 || look.surfaces(body.tower).iter().any(|s| s.is_shiny())
         });
         for drawn in mirrors.filter_map(|body| drawn.get(&body.id)) {

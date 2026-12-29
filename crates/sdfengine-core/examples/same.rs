@@ -60,8 +60,9 @@ fn lines(path: &str) -> Vec<String> {
     let mut lines = Vec::new();
     for one in &level.carvables {
         lines.push(format!(
-            "carvable {} mesh {:?} cell {} style {:?} strength {:?} crumble {:?} friction {:?} {:?} inset {} unbreakable {} hinge {} look {} INSIDE {:?}",
-            shape(&one.shape), one.mesh.as_ref().map(|mesh| mesh.grid.len()), one.cell, one.style, one.strength,
+            "carvable {} mesh {:?} cell {} style {:?} breaks like {:?} density {:?} strength {:?} crumble {:?} friction {:?} {:?} inset {} unbreakable {} hinge {} look {} INSIDE {:?}",
+            shape(&one.shape), one.mesh.as_ref().map(|mesh| mesh.grid.len()), one.cell, one.style, one.breaks_like,
+            one.density, one.strength,
             one.crumble, one.friction, one.bonds, one.inset, one.unbreakable, one.hinge.is_some(),
             look(&one.surface, &level), one.inside.as_ref().map(|inside| look(inside, &level)),
         ));

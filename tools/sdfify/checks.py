@@ -7,7 +7,7 @@ import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import bake, holes, names, settings
+from . import bake, holes, names, settings, substances
 
 # As in crates/sdfengine-core/src/level.rs.
 MAX_POINTS = 4_000_000
@@ -119,11 +119,25 @@ def check(thing, context):
         mesh.free()
 
 
+def _substance(thing):
+    """Whether its substance is there, and what it doesn't leave up to that."""
+    name = thing.get(settings.SUBSTANCE)
+    if name is None:
+        return
+    if not substances.of(thing, bpy.context.scene) and str(name).lower() not in substances.KINDS:
+        yield True, f"The scene has no substance {name}. Pick another"
+    own = [key for key in settings.BEHAVIOUR + settings.ONLY_IN_FILES if key in thing]
+    if own:
+        yield False, (f"Its own {', '.join(own)} counts for more than its substance. Give it the substance "
+                      "again to change that")
+
+
 def find(thing, mesh):
     if not mesh.faces:
         yield True, "It has no faces"
         return
     cell = settings.cell_size(thing, bpy.context.scene)
+    yield from _substance(thing)
     shape = names.carvable_shape(thing.name)
     low, high = bounds(mesh)
 
