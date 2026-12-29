@@ -64,6 +64,7 @@ fn leg(side: f32, phase: f32, share: f32) -> [Transform; 2] {
     [between(hip, knee), between(knee, foot)]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw(
     mut on_screen: ResMut<OnScreen>,
     mut commands: Commands,

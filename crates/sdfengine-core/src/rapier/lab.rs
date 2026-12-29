@@ -121,7 +121,11 @@ impl Lab {
 
     /// Moves the walker by one step, before the physics. `go` is the way on the ground, at most 1 long.
     pub fn walk(&mut self, world: &mut World, go: Vec2, jump: bool, dt: f32) {
-        let (Some(walker), Some(mut engine)) = (&mut self.walker, world.engine.take()) else {
+        // One after the other, as the engine has to go back to the world.
+        let Some(walker) = &mut self.walker else {
+            return;
+        };
+        let Some(mut engine) = world.engine.take() else {
             return;
         };
         let mut bumped = Vec::new();
@@ -408,6 +412,10 @@ mod tests {
         let crates = world.bodies.iter().filter(|b| b.is_prop());
         let top = crates.map(|b| b.position.y);
         let top = top.fold(0.0, f32::max);
+        assert!(
+            world.engine.is_some(),
+            "nobody walks here, but Rapier stays"
+        );
         assert!((top - 4.5).abs() < 0.05, "top crate at {top}");
     }
 }
