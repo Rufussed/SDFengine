@@ -1319,9 +1319,9 @@ mod tests {
     #[test]
     fn what_nobody_shot_at_is_far_from_breaking() {
         let scenes: [&[u8]; 3] = [
-            include_bytes!("../../../assets/scenes/scene3.glb"),
-            include_bytes!("../../../assets/scenes/scene4.glb"),
-            include_bytes!("../../../assets/scenes/scene6.glb"),
+            include_bytes!("../tests/data/scene3.glb"),
+            include_bytes!("../tests/data/scene4.glb"),
+            include_bytes!("../tests/data/scene6.glb"),
         ];
         for (n, scene) in scenes.into_iter().enumerate() {
             let world = from_glb(scene).0;

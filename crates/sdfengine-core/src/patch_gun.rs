@@ -812,7 +812,7 @@ mod tests {
 
     /// The castle of the seventh scene. Its front wall is between z = 18 and 20.
     fn castle() -> World {
-        let bytes = include_bytes!("../../../assets/scenes/scene7.glb");
+        let bytes = include_bytes!("../tests/data/scene7.glb");
         World::from_level(&mut Level::from_glb(bytes).unwrap())
     }
 
@@ -983,7 +983,7 @@ mod tests {
 
     #[test]
     fn the_inside_of_a_round_tower_stays_empty() {
-        let bytes = include_bytes!("../../../assets/scenes/scene9.glb");
+        let bytes = include_bytes!("../tests/data/scene9.glb");
         let castle = World::from_level(&mut Level::from_glb(bytes).unwrap());
         // The middle of a corner tower.
         let hi = castle
@@ -1020,7 +1020,7 @@ mod tests {
 
     #[test]
     fn a_broken_window_is_filled_but_not_the_room_behind_it() {
-        let bytes = include_bytes!("../../../assets/scenes/scene3.glb");
+        let bytes = include_bytes!("../tests/data/scene3.glb");
         let mut world = World::from_level(&mut Level::from_glb(bytes).unwrap());
         // The glass is between z = 25 and 25.5.
         let mut shot = world.launch(Vec3::new(20.0, 30.0, 60.0), Vec3::NEG_Z, 3.0, 36.0);

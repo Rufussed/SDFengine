@@ -37,7 +37,7 @@ fn main() {
 }
 
 fn siege(targets: &[Vec3], friction: Option<f32>) {
-    let bytes = include_bytes!("../../../assets/scenes/scene7.glb");
+    let bytes = include_bytes!("../tests/data/scene7.glb");
     let mut level = Level::from_glb(bytes).expect("the scene can be read");
     for block in &mut level.carvables {
         block.friction = friction.or(block.friction);
@@ -88,7 +88,7 @@ fn siege(targets: &[Vec3], friction: Option<f32>) {
 
 /// Cuts the foot off all four sides at once, so that the whole castle comes down.
 fn undermine() {
-    let bytes = include_bytes!("../../../assets/scenes/scene7.glb");
+    let bytes = include_bytes!("../tests/data/scene7.glb");
     let mut world = World::from_level(&mut Level::from_glb(bytes).expect("the scene can be read"));
     for n in 0..10 {
         let along = n as f32 * 4.5 - 20.0;

@@ -1,17 +1,16 @@
 """Makes assets/scenes/scene4.glb: three buildings with a tank of water on each roof.
 
-Change the numbers below, then run: python3 tools/make_scene4.py
-It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
-runs this script every time it is published.
+The game shows that file as it is, and nothing runs this script by itself. To start over from here,
+change the numbers below and run: python3 tools/make_scene4.py --replace
+That loses whatever was changed in Blender. It needs only Python.
 
 Two are skyscrapers like the one in scene 3. The third, smaller one is a solid block of mirror glass,
 like the towers of scene 1. How the parts fit together is in building.py.
 """
 
-from pathlib import Path
-
 from building import add_ground, add_materials, add_skyscraper, add_tank
 from glb import Scene
+from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
 # Sizes are in metres. Simple water moves in cells of 1 m, so whole numbers work best.
@@ -41,7 +40,7 @@ GLASS_TOWER = (0, -30)
 # ---------------------------------------------------------------------------------------------
 
 HEIGHT = STOREYS * STOREY_HEIGHT
-OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene4.glb"
+OUTPUT = scene_file("scene4.glb")
 
 scene = Scene()
 looks = add_materials(scene)

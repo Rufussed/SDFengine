@@ -1,7 +1,7 @@
 """Makes assets/scenes/scene10.glb: things to break, with materials that come straight from Blender.
 
 The photographs are from Poly Haven, which gives them away (CC0). Needs Blender's Python module and
-Pillow: pip install bpy pillow, then python tools/make_scene10.py
+Pillow: pip install bpy pillow, then python tools/make_scene10.py --replace
 """
 
 import sys
@@ -14,8 +14,10 @@ import addon_utils  # Comes with bpy, so it has to be after it.
 from mathutils import Vector
 from PIL import Image
 
+from output import scene_file
+
 HERE = Path(__file__).resolve().parent
-OUTPUT = HERE.parent / "assets/scenes/scene10.glb"
+OUTPUT = scene_file("scene10.glb")
 SOURCE = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/{0}/{0}_{1}_1k.jpg"
 # Pixels along each side. The scenes are part of the game's download.
 SIDE = 512

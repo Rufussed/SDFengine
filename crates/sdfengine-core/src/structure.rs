@@ -1355,7 +1355,7 @@ pub mod tests {
     /// inside of a tank can be seen.
     #[test]
     fn tanks_have_openings_and_floors_around_a_core_do_not() {
-        let (world, _) = from_glb(include_bytes!("../../../assets/scenes/scene6.glb"));
+        let (world, _) = from_glb(include_bytes!("../tests/data/scene6.glb"));
         let open = world.bodies.iter().filter(|b| b.has_opening);
         assert_eq!(open.count(), 5);
         let (world, _) = from_glb(include_bytes!("../tests/data/tanks.glb"));
@@ -1381,10 +1381,9 @@ pub mod tests {
         assert!(world.surface_at(Vec3::new(0.0, 349.0, 0.0)).is_some());
     }
 
-    /// Has to hold for any sizes that `tools/make_scene3.py` accepts.
     #[test]
     fn the_scene_in_the_game_stands() {
-        let mut world = from_glb(include_bytes!("../../../assets/scenes/scene3.glb")).0;
+        let mut world = from_glb(include_bytes!("../tests/data/scene3.glb")).0;
         let height = top(&world);
         assert_eq!(standing(&world), world.bodies.len());
         run(&mut world, 1.0);
@@ -1461,7 +1460,7 @@ pub mod tests {
 
     #[test]
     fn odd_shapes_stand_and_break_like_everything_else() {
-        let (mut world, level) = from_glb(include_bytes!("../../../assets/scenes/scene8.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../tests/data/scene8.glb"));
         assert_eq!(level.problems, Vec::<String>::new());
         let count = world.bodies.len();
         // The boulder rocks to and fro before it finds its place.
@@ -1792,7 +1791,7 @@ pub mod tests {
 
     #[test]
     fn a_solid_glass_tower_stands_until_one_side_is_cut_and_then_falls_over() {
-        let (mut world, _) = from_glb(include_bytes!("../../../assets/scenes/scene4.glb"));
+        let (mut world, _) = from_glb(include_bytes!("../tests/data/scene4.glb"));
         assert_eq!(standing(&world), world.bodies.len());
         // The only building between the other two. Debris can end up anywhere.
         let height = |world: &World| {

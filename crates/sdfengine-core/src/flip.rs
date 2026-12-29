@@ -523,7 +523,7 @@ pub mod tests {
     use glam::Quat;
 
     fn scene() -> (World, Flip) {
-        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene5.glb"));
+        let (world, level) = from_glb(include_bytes!("../tests/data/scene5.glb"));
         let flip = Flip::new(&level.water, &world, 1.0).unwrap();
         (world, flip)
     }
@@ -602,7 +602,7 @@ pub mod tests {
 
     /// Five small tanks on blocks, with cells of half a metre.
     fn small_tanks() -> (World, Flip) {
-        let (world, level) = from_glb(include_bytes!("../../../assets/scenes/scene6.glb"));
+        let (world, level) = from_glb(include_bytes!("../tests/data/scene6.glb"));
         let flip = Flip::new(&level.water, &world, level.water_cell).unwrap();
         (world, flip)
     }

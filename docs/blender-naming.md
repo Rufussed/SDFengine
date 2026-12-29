@@ -270,4 +270,4 @@ On the web page, drop the file on the game. To see a new version, drop it again.
 
 ## Adding a scene to the game
 
-Export to `assets/scenes`. A new version of a scene that is already in the game needs nothing else. For a new scene, add the name of the file to `SCENES` in `src/scenes.rs`. `tools/make_scene2.py` makes the sample scene with Blender's Python module.
+Export to `assets/scenes`. A new version of a scene that is already in the game needs nothing else. For a new scene, add the name of the file to `SCENES` in `src/scenes.rs`. No script changes the files there by itself. `tools/make_scene2.py` made the sample scene with Blender's Python module.

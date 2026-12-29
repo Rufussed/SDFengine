@@ -210,7 +210,7 @@ pub mod tests {
 
     #[test]
     fn still_water_is_flat_and_flowing_water_has_no_wrong_sides() {
-        let (mut world, level) = from_glb(include_bytes!("../../../assets/scenes/scene5.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../tests/data/scene5.glb"));
         let mut water = Flip::new(&level.water, &world, level.water_cell).unwrap();
         let still = surfaces(&water);
         assert!(check(&still) > 100);

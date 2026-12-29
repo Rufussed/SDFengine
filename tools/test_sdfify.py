@@ -400,10 +400,11 @@ for x, cut in ((4, 1), (0, 2)):
     assert len(own) == cut and all(abs(volume(t) - 6) < 0.01 for t in own), [volume(t) for t in own]
     assert [problem for problem, _ in panel._found[door.name]] == [False], panel._found[door.name]
 
-# A skyscraper has the same parts as the third scene of the game, whose script doesn't need Blender.
+# A skyscraper has the same parts as the one that tools/make_scene3.py makes without Blender.
 for thing in list(bpy.data.objects):
     bpy.data.objects.remove(thing)
-subprocess.run([sys.executable, str(TOOLS / "make_scene3.py")], check=True)
+scripted = FOLDER / "scene3.glb"
+subprocess.run([sys.executable, str(TOOLS / "make_scene3.py"), str(scripted)], check=True)
 assert bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80) == {"FINISHED"}
 foot = bpy.context.object
 assert foot.name == "skyscraper" and "mesh.sdfify_skyscraper" in draw(foot)
@@ -434,7 +435,7 @@ def boxes_in(path):
     return found
 
 
-ours, theirs = boxes_in(tower), boxes_in(TOOLS.parent / "assets/scenes/scene3.glb")
+ours, theirs = boxes_in(tower), boxes_in(scripted)
 assert ours.keys() == theirs.keys(), ours.keys() ^ theirs.keys()
 for name, (middle, size, finish, cell) in theirs.items():
     assert near(ours[name][0], middle, 1e-3) and near(ours[name][1], size, 1e-3), (name, ours[name])

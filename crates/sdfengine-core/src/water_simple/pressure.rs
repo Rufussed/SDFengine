@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn connected_chambers_level_out_and_then_rest() {
-        let (mut world, level) = from_glb(include_bytes!("../../../../assets/scenes/scene5.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../../tests/data/scene5.glb"));
         let mut water = Water::new(&level.water, &world).unwrap();
         let volume = water.volume();
         assert_eq!(depths(&mut water), [17.0, 0.0]);

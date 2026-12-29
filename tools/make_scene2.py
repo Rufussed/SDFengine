@@ -1,13 +1,13 @@
 """Makes assets/scenes/scene2.glb, the sample of the names in docs/blender-naming.md.
 
-Needs Blender's Python module: pip install bpy, then python tools/make_scene2.py
+Needs Blender's Python module: pip install bpy, then python tools/make_scene2.py --replace
 """
-
-from pathlib import Path
 
 import bpy
 
-OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene2.glb"
+from output import scene_file
+
+OUTPUT = scene_file("scene2.glb")
 
 
 def material(name, color, roughness):

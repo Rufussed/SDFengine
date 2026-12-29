@@ -68,7 +68,7 @@ fn depth(flip: &Flip, left: f32, right: f32) -> f32 {
 }
 
 fn scene(chip: &Chip) -> (World, Flip) {
-    let (world, level) = from_glb(include_bytes!("../../../../../assets/scenes/scene5.glb"));
+    let (world, level) = from_glb(include_bytes!("../../../tests/data/scene5.glb"));
     let mut flip = Flip::new(&level.water, &world, 1.0).unwrap();
     flip.move_to_gpu(chip);
     (world, flip)
@@ -95,8 +95,7 @@ fn chambers_level_out_as_on_the_processor() {
     let down = Vec3::new(1.0, -1.0, 0.0).normalize();
     let from = Vec3::new(-15.0, 14.0, 0.0);
     let (mut world, mut flip) = scene(&chip);
-    let (mut same_world, level) =
-        from_glb(include_bytes!("../../../../../assets/scenes/scene5.glb"));
+    let (mut same_world, level) = from_glb(include_bytes!("../../../tests/data/scene5.glb"));
     let mut same = Flip::new(&level.water, &same_world, 1.0).unwrap();
     shoot(&mut world, from, down);
     shoot(&mut same_world, from, down);

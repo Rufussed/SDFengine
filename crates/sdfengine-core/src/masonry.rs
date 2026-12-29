@@ -1239,7 +1239,7 @@ mod tests {
     /// Round towers of wedge-shaped blocks, floors on ledges, doorways, a pointed arch, and doors.
     #[test]
     fn the_castle_of_the_ninth_scene_stands_and_stones_open_its_doors() {
-        let bytes = include_bytes!("../../../assets/scenes/scene9.glb");
+        let bytes = include_bytes!("../tests/data/scene9.glb");
         let mut level = crate::level::Level::from_glb(bytes).unwrap();
         assert!(level.problems.is_empty(), "{:?}", level.problems);
         // They would be white if the file had lost them.

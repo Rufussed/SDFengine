@@ -1,17 +1,16 @@
 """Makes assets/scenes/scene6.glb: small tanks of water, standing on small blocks.
 
-Change the numbers below, then run: python3 tools/make_scene6.py
-It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
-runs this script every time it is published.
+The game shows that file as it is, and nothing runs this script by itself. To start over from here,
+change the numbers below and run: python3 tools/make_scene6.py --replace
+That loses whatever was changed in Blender. It needs only Python.
 
 Everything here is much smaller than the buildings, so it gets finer grids: CELL_SIZE for what can be
 carved, and WATER_CELL_SIZE for the water.
 """
 
-from pathlib import Path
-
 from building import add_ground, add_materials
 from glb import Scene
+from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
 # Sizes are in metres. Keep them to whole water cells, so that the tanks don't leak.
@@ -36,7 +35,7 @@ WATER_CELL_SIZE = 0.5
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene6.glb"
+OUTPUT = scene_file("scene6.glb")
 
 scene = Scene()
 looks = add_materials(scene)

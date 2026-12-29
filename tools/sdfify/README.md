@@ -141,4 +141,4 @@ SDFify keeps these objects in the collection "SDFify Holes" as well. Leave it th
 
 `castle.py` decides which parts a castle is made of, and doesn't need Blender either. `scenery.py` has what the generators share, for the next one.
 
-`skyscraper.py` decides which boxes a skyscraper is made of. It doesn't need Blender, and `tools/make_scene3.py` and `tools/make_scene4.py` use it too, so a change to it changes the game's scenes as well.
+`skyscraper.py` decides which boxes a skyscraper is made of. It doesn't need Blender, and `tools/make_scene3.py` and `tools/make_scene4.py` use it too, so a change to it changes what those make as well. The game's scenes stay as they are.

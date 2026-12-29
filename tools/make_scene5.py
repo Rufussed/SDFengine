@@ -1,18 +1,17 @@
 """Makes assets/scenes/scene5.glb: a basin with three chambers, to try out water pressure.
 
-Change the numbers below, then run: python3 tools/make_scene5.py
-It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
-runs this script every time it is published.
+The game shows that file as it is, and nothing runs this script by itself. To start over from here,
+change the numbers below and run: python3 tools/make_scene5.py --replace
+That loses whatever was changed in Blender. It needs only Python.
 
 The first chamber is full of water and the others are empty. Shoot a hole in the concrete between
 two of them, below the water, and the water rises on the other side until both stand equally high.
 The outside of the basin can't be broken.
 """
 
-from pathlib import Path
-
 from building import add_ground, add_materials
 from glb import Scene
+from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
 # Sizes are in metres. Water is simulated in cells of 1 m, so whole numbers work best.
@@ -27,7 +26,7 @@ WATER_GAP = 1               # From the rim down to the water.
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene5.glb"
+OUTPUT = scene_file("scene5.glb")
 
 scene = Scene()
 looks = add_materials(scene)

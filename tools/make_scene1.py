@@ -1,14 +1,13 @@
 """Makes assets/scenes/scene1.glb, eight simple skyscrapers of mirror glass.
 
-Change the numbers below, then run: python3 tools/make_scene1.py
-It needs only Python. On a phone, edit this file on github.com and commit it to main: the website
-runs this script every time it is published.
+The game shows that file as it is, and nothing runs this script by itself. To start over from here,
+change the numbers below and run: python3 tools/make_scene1.py --replace
+That loses whatever was changed in Blender. It needs only Python.
 """
 
 import math
-from pathlib import Path
-
 from glb import Scene
+from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
 # The towers. Sizes are in metres, in steps of 0.5. Colours are red, green and blue from 0 to 1, as a
@@ -36,7 +35,7 @@ TILT = -0.05            # ...looking ahead and a little down, in radians.
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene1.glb"
+OUTPUT = scene_file("scene1.glb")
 
 
 def linear(color):

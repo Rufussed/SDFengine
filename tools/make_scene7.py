@@ -1,17 +1,17 @@
 """Makes assets/scenes/scene7.glb: a square castle wall of dry-stacked stone blocks.
 
-The game's wall comes from assets/blender/scene7.blend now, and publishing the website doesn't run
-this script any more. It is here for making a wall of another size without Blender: change the numbers
-below, then run python3 tools/make_scene7.py. That replaces the wall that was exported from Blender.
+The game's wall comes from assets/blender/scene7.blend now, and nothing runs
+this script by itself. It is here for making a wall of another size without Blender: change the numbers
+below, then run python3 tools/make_scene7.py --replace. That replaces the wall that was exported from Blender.
 
 Nothing joins the blocks but their weight and FRICTION. Shoot at them with the trebuchet.
 """
 
 import random
-from pathlib import Path
 
 from building import add_ground, add_materials
 from glb import Scene
+from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
 # Sizes are in metres.
@@ -27,7 +27,7 @@ CELL_SIZE = 0.2             # Smaller cells give sharper cracks, but cost more.
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = Path(__file__).resolve().parent.parent / "assets/scenes/scene7.glb"
+OUTPUT = scene_file("scene7.glb")
 
 scene = Scene()
 looks = add_materials(scene)
