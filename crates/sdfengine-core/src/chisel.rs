@@ -1,5 +1,6 @@
 //! What shape a cut gets. That is up to the substance, as described in `substance.rs`, unless the object asks
-//! for chiselled cuts. Those have flat sides that meet in edges, as if somebody had knocked off big flakes.
+//! for another. Jagged cuts are those of glass. Chiselled ones have flat sides that meet in edges, as if
+//! somebody had knocked off big flakes.
 //!
 //! The same rules hold as for the substances: a hole only ever gets wider than what made it, and no distance is
 //! longer than the way to the cut really is.
@@ -25,12 +26,17 @@ const FLAKE_HEIGHT: f32 = 0.55;
 /// How holes and cracks in one object come out.
 #[derive(Clone, Copy)]
 pub struct CutShape {
+    /// The one that it breaks like, which can be another than what it is made of.
     substance: Substance,
     chiselled: bool,
 }
 
 impl CutShape {
     pub fn of(substance: Substance, style: SurfaceStyle) -> Self {
+        let substance = match style {
+            SurfaceStyle::Jagged => Substance::Glass,
+            _ => substance,
+        };
         Self {
             substance,
             chiselled: style == SurfaceStyle::Chiselled,
@@ -224,6 +230,24 @@ mod tests {
                 assert!((one - other).abs() <= 0.0102, "{} at {p}", one - other);
             }
         }
+    }
+
+    #[test]
+    fn anything_can_break_like_glass() {
+        let (centre, axis) = (Vec3::new(20.3, 41.0, 6.1), Vec3::Z);
+        let hole = |substance, style, p: Vec3| {
+            let radial = p.truncate().length() - 3.0;
+            CutShape::of(substance, style).roughen_hole(radial, centre + p, centre, axis, 3.0, 0.5)
+        };
+        let mut differ = 0;
+        for i in 0..1000 {
+            let p = spot(i, 0) * 5.0;
+            let glass = hole(Substance::Glass, SurfaceStyle::Smooth, p);
+            assert_eq!(hole(Substance::Iron, SurfaceStyle::Jagged, p), glass);
+            let concrete = hole(Substance::Concrete, SurfaceStyle::Smooth, p);
+            differ += usize::from((concrete - glass).abs() > 0.05);
+        }
+        assert!(differ > 500);
     }
 
     #[test]

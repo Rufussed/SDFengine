@@ -257,9 +257,9 @@ impl Material for PieceMaterial {
             descriptor.primitive.cull_mode = Some(Face::Back);
             return Ok(());
         }
-        // Chiselled pieces got their flat sides when they were cut.
+        // Chiselled and jagged pieces got their shape when they were cut.
         let style = match key.bind_group_data.style {
-            SurfaceStyle::Smooth | SurfaceStyle::Chiselled => None,
+            SurfaceStyle::Smooth | SurfaceStyle::Chiselled | SurfaceStyle::Jagged => None,
             SurfaceStyle::FlatShaded => Some("FLAT_SHADED"),
             SurfaceStyle::Faceted => Some("FACETED"),
         };

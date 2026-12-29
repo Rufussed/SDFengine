@@ -8,7 +8,7 @@ import bpy
 
 GROUP = "SDFify"
 # Goes up when the group changes, so that files with an older one get the new one.
-VERSION = 5
+VERSION = 6
 
 BONDS = ("left", "right", "front", "back", "top", "bottom")
 
@@ -54,6 +54,9 @@ STYLES = (
      "Made of flat triangles about the size of a cell, outlines and shadows too. A little slower to draw"),
     ("chiselled", "Chiselled", True,
      "Cuts and cracks get big flat sides and sharp edges. Only shows in the game, where something is cut"),
+    # New ones go at the end, so that the choices in older files stay what they are.
+    ("jagged", "Jagged", True,
+     "Cuts and cracks get pointed teeth, as in glass. Only shows in the game, where something is cut"),
 )
 
 

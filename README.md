@@ -47,8 +47,8 @@ The engine, in `crates/sdfengine-core`:
 | --- | --- |
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
 | `src/substance.rs` | How strong concrete and glass are, how much they crumble, and what they do to the shape of a cut. |
-| `src/surface_style.rs` | The four ways a surface can look, from smooth to faceted. |
-| `src/chisel.rs` | Cuts with big flat sides, for objects that ask for them. |
+| `src/surface_style.rs` | The five ways a surface can look, from smooth to faceted. |
+| `src/chisel.rs` | Cuts with big flat sides, or jagged as in glass, for objects that ask for them. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/mesh.rs` | Turns any closed mesh into a grid of distances, so that it can be carved. |
