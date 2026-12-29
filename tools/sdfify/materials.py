@@ -17,6 +17,7 @@ from typing import Callable, NamedTuple
 
 import bpy
 
+from . import components
 from .nodes import Builder
 from .scene_settings import FOLLOWS, SUBSTANCES
 
@@ -373,6 +374,9 @@ class glTF2ExportUserExtension:
         """The game starts at the first camera in the file, so that should be the active one."""
         for key in ("sdfengine_substances", "sdfengine_substance_index"):
             (made.extras or {}).pop(key, None)  # Only Blender needs these. The game has its own list.
+        # Only the instances of components are part of the level.
+        idle = {thing.name for thing in components.of_scene(scene)}
+        made.nodes = [node for node in made.nodes or [] if node.name not in idle]
         camera = scene.camera
         while camera and camera.parent:
             camera = camera.parent

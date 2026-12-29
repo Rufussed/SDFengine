@@ -7,10 +7,12 @@ import bpy
 from bpy.props import FloatProperty
 from mathutils import Matrix, Vector
 
-from . import holes, materials, names
+from . import components, holes, materials, names
 
 GROUND_COLOR = (0.214, 0.274, 0.196)
 GROUND_SIZE = (4000.0, 4000.0, 2.0)
+# Between components that are laid out beside a building, in metres.
+GAP = 1.0
 
 
 def ground_material():
@@ -41,8 +43,9 @@ def box_mesh(name, size, material):
 
 
 class Building:
-    """The objects of one building. They are parented to an empty at its foot, which moves and turns all of
-    them, and are in a collection of their own."""
+    """The objects of one building. They are instances of components, of which there is one for each distinct part.
+    They are parented to an empty at its foot, which moves and turns all of them, and are in a collection of their own,
+    with the components in another one inside that."""
 
     def __init__(self, scene, name, size):
         self.collection = bpy.data.collections.new(name.title())
@@ -53,23 +56,49 @@ class Building:
         self.foot.matrix_world = Matrix.Translation(scene.cursor.location)
         self.collection.objects.link(self.foot)
 
-    def add(self, name, mesh, location, turn=0.0):
-        """Adds an object, turned about the vertical axis. Its settings are up to the caller."""
+        self.home = components.new_home(self.collection)
+        self.parts = {}  # The collection of each component.
+
+    def component(self, name, mesh):
+        """Adds a component, to place later. Its settings are up to the caller."""
         thing = bpy.data.objects.new(f"{self.foot.name.split('.')[0]}-{name}", mesh)
-        thing.location = location
-        thing.rotation_euler.z = turn
-        thing.parent = self.foot
-        self.collection.objects.link(thing)
+        self.parts[thing] = components.add(self.home, thing)
         if names.use(thing.name) == "hole":
             thing.display_type = "WIRE"
         return thing
 
-    def finish(self, context):
-        """To be called once all objects have their settings. Selects them, so that all of it can be moved,
-        deleted or zoomed to right after this."""
+    def place(self, name, component, location, turn=0.0):
+        """Puts an instance of a component somewhere, turned about the vertical axis."""
+        thing = components.instance(f"{self.foot.name.split('.')[0]}-{name}", self.parts[component])
+        thing.location = location
+        thing.rotation_euler.z = turn
+        thing.parent = self.foot
+        self.collection.objects.link(thing)
+
+    def lay_out(self, width):
+        """Puts the components in rows beside the building, where they can be seen when they are switched on."""
+        x, y, deepest = 0.0, 0.0, 0.0
+        corner = self.foot.location + Vector((0.75 * width, -0.5 * width, 0))
+        for own in self.home.children:
+            thing = own.objects[0]
+            low, high = ([pick(c[axis] for c in thing.bound_box) for axis in range(3)] for pick in (min, max))
+            if x and x + high[0] - low[0] > width:
+                x, y, deepest = 0.0, y + deepest + GAP, 0.0
+            thing.location = corner + Vector((x - low[0], y - low[1], -low[2]))
+            own.instance_offset = thing.location
+            x += high[0] - low[0] + GAP
+            deepest = max(deepest, high[1] - low[1])
+
+    def finish(self, context, width):
+        """To be called once everything is in place. Selects it, so that all of it can be moved, deleted or zoomed to
+        right after this. `width` is that of the building."""
+        # First without holes, as a component can only show those that all its instances have.
+        holes.split({own: self.home for own in self.parts.values()})
+        self.lay_out(width)
         holes.sync()
         for thing in context.selected_objects:
             thing.select_set(False)
+        components.show(context, self.home, False)
         for thing in (self.foot, *self.foot.children):
             thing.select_set(True)
         context.view_layer.objects.active = self.foot

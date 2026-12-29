@@ -35,6 +35,7 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 - **Sizes** are rounded to half metres, which is the size of the game's cells, and the height to whole storeys. The glass is added outside the width and depth.
 - **Core** is a share of the width and depth, but never less than its walls and a shaft of 2 m.
 - **Substances:** the core, floors, roof and pillars are made of `Skyscraper Concrete`, and the walls of `Skyscraper Glass`. They have the game's concrete and glass outside and inside. Change one, and all parts made of it change. See [Substances](#substances).
+- **Components:** all floors but the lowest are instances of one component, and so are the pillars, and the panes that face each other. See [Components](#components).
 - **Ground and Camera** adds ground if there is none under the tower, and a camera if the scene has none. A camera inside the tower is moved outside, because the player starts there.
 - **From a script:** `bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80)`. Move the 3D cursor first to choose the place.
 
@@ -46,11 +47,21 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 - **Towers:** their blocks are bent, about as long as the others, so that a whole number of them goes around. The number is always a multiple of four, so that one faces along each wall. A room has a stone floor level with the walkways, a doorway 3 m high and 2 m wide to each of the two, and arrow slits in the two directions that face out. Windows are higher up. Another round floor is at the very top. It lies on the last ring and is set into the feet of the battlements, which it holds together.
 - **Gate:** a pointed arch in a frame that is a single piece of stone, and two iron doors that open inwards. They are colliders (`-colvis`), so nothing breaks them, but several stones from the trebuchet push them open. **Door Friction** sets how hard that is. If the frame is smashed, they fall.
 - **Bevel** cuts that many cells straight off all edges of the blocks. One cell is the least that shows. If you change the cell size, the size of a block has to be a whole number of cells.
-- **Same blocks, same mesh:** blocks of the same shape and shade share one mesh. Edit it, and all of them change. To change just one, first make its mesh its own with Object > Relations > Make Single User.
+- **Same blocks, same component:** every block is an instance of one of some 190 components. See [Components](#components).
 - **Substances:** the blocks are made of `Castle Stone 1` to `6`, one for each shade, frames and floors of `Castle Frame`, and the doors of `Castle Iron`. To change how all blocks behave, change all six, or set Friction when you add the castle. See [Substances](#substances).
-- **Openings are Holes and Insets**, so you can move them, or copy an arrow slit to somewhere else. What falls because of that only falls in the game.
+- **Openings are Holes and Insets**, so you can move them, or copy an arrow slit to somewhere else. Then press **Check**, and **Show in Copies** if it asks for that. What falls because of that only falls in the game.
 - **To move or turn all of it**, use the arrows in its middle, called `castle`.
 - **From a script:** `bpy.ops.mesh.sdfify_castle(size=40, courses=8, inner_courses=8, tower_diameter=10)`. `add_castle.py` lists all settings.
+
+## Components
+
+Everything that stands in a generated castle or skyscraper is an instance. The collection **Components**, inside that of the building, has one of each distinct part. It is switched off, and what is in it doesn't get into the game. Only the instances do.
+
+- **Select an instance**, and the SDFify panel shows the settings of its component and how many instances that has. Whatever you change there changes all of them: cell size, substance, materials, bonds.
+- **Edit Component** switches the collection on and selects the component, which stands beside the building. Change its shape in Edit Mode, and all instances follow. **Hide Components** switches the collection off again.
+- **Make Separate** turns the selected instances into objects of their own, with settings of their own. They still share their mesh with the component. To change that too, use Object > Relations > Make Single User > Object & Data.
+- **Blocks with a hole** are components of their own, so that they can show it. They share their mesh with those without. So a new shape reaches both, but a new cell size only the ones that you changed.
+- **Opening the GLB again** gives ordinary objects that share their meshes, as a GLB has no collections. Keep your .blend file.
 
 ## Doors
 
@@ -147,7 +158,7 @@ A window as thick as the wall only takes an Inset. For a thin pane, make two obj
 
 The preview shows the hole in every object that has the SDFify modifier, and follows when you move something. A few things differ from the game:
 
-- **Copies of a collection** all look the same, so none can show a hole of its own. The game cuts them anyway. To see it in Blender too, select the hole and press **Show in Copies**. That turns the ones it overlaps into separate objects, which still share their mesh but no longer follow the settings of the original. Press it again if you move the hole.
+- **Copies of a collection**, such as the [components](#components) of a castle, all look the same. If all are cut in the same way, they show it, and **Check** brings that up to date after you move something. Otherwise none can show a hole of its own. The game cuts them anyway. To see it in Blender too, select the hole and press **Show in Copies**. That turns the ones it overlaps into separate objects, which still share their mesh but no longer follow the settings of the original. Press it again if you move the hole.
 - **Edges** of the hole look rounder than in the game, by up to a cell. With Preview off they are exact, and sharper than in the game.
 - **An Inset in another Inset** doesn't show its hole.
 - **What falls** because of a hole only falls in the game.

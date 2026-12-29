@@ -3,8 +3,8 @@
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import settings, substances
-from .panel import NeedsMesh, SDFIFY_OT_add, meshes
+from . import components, settings, substances
+from .panel import NeedsMesh, SDFIFY_OT_add, active, meshes
 
 
 def chosen(scene):
@@ -35,7 +35,7 @@ class SDFIFY_OT_new_substance(bpy.types.Operator):
         if self.like != "object":
             substances.add_usual(context.scene, self.like)
             return {"FINISHED"}
-        thing = context.object
+        thing = active(context)
         if context.mode != "OBJECT" or not thing or thing.type != "MESH" or thing.library:
             self.report({"WARNING"}, "Select a mesh first, in Object Mode")
             return {"CANCELLED"}
@@ -110,10 +110,10 @@ class SDFIFY_OT_show_substance(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return bool(context.object and substances.of(context.object, context.scene))
+        return bool(context.object and substances.of(active(context), context.scene))
 
     def execute(self, context):
-        choose(context.scene, substances.of(context.object, context.scene))
+        choose(context.scene, substances.of(active(context), context.scene))
         return {"FINISHED"}
 
 
@@ -162,7 +162,10 @@ class SDFIFY_PT_substances(bpy.types.Panel):
         column.prop(one, "inside")
         column.prop(one, "outside_surface")
         column.prop(one, "inside_surface")
-        count = len(substances.users(scene, one))
+        things = substances.users(scene, one)
+        idle = components.of_scene(scene)
+        count = len(set(things) - idle) + sum(components.behind(thing) in things for thing in scene.objects
+                                              if components.is_instance(thing))
         layout.label(text=f"{count} object{'' if count == 1 else 's'} made of it")
 
 

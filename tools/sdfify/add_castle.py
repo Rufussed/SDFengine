@@ -143,7 +143,7 @@ def is_box(part):
 def build(context, plan, friction, hinge_friction, seed):
     """Makes the objects of a castle at the 3D cursor. Returns how many blocks it has."""
     made = scenery.Building(context.scene, "castle", 5.0)
-    meshes = {}  # All blocks of the same shape and shade share one.
+    known = {}  # The components. All blocks of the same shape and shade are instances of one.
     pick = random.Random(seed)
     blocks = 0
     stuff = Stuff(context.scene, friction)
@@ -160,25 +160,28 @@ def build(context, plan, friction, hinge_friction, seed):
         elif part.look == "iron":
             ending, substance = "-colvis", stuff.iron()
         else:
-            ending, substance = "", stuff.stone(pick.randrange(SHADES))
+            n = pick.randrange(SHADES)
+            ending, substance = f"-{n + 1}", stuff.stone(n)
         material = substance.outside if substance else shade(0)[0]
         rounded = tuple((round(x, 4), round(y, 4)) for x, y in part.outline)
-        key = (rounded, part.low, part.high, part.upright, material.name)
-        if key not in meshes:
-            meshes[key] = solid_mesh(name.split("-")[0], part, material)
-        marker = ending if part.hinge else f"-{shape}-sdf{ending}"
-        thing = made.add(name + marker, meshes[key], part.place, part.turn)
-        if part.hinge:
-            # Nothing carves these, so they need no modifier.
-            thing["hinge"], thing["hinge_friction"] = part.hinge, hinge_friction
-            thing["cell_size"] = part.cell_size
-        else:
-            settings.add_modifier(thing, part.cell_size or plan["cell_size"], preview=False)
-            settings.write(thing)
-        if substance:
-            substances.give(thing, substance)
-            blocks += substance.loose
-    made.finish(context)
+        key = (rounded, part.low, part.high, part.upright, part.look, material.name, part.hinge)
+        if key not in known:
+            # Without the numbers that say where one is, as it is for all of them.
+            kind = "-".join(word for word in name.split("-") if word and not word.isdigit())
+            marker = {"iron": ending, "stone": f"{ending}-{shape}-sdf"}.get(part.look, f"-{shape}-sdf{ending}")
+            thing = known[key] = made.component(kind + marker, solid_mesh(kind, part, material))
+            if part.hinge:
+                # Nothing carves these, so they need no modifier.
+                thing["hinge"], thing["hinge_friction"] = part.hinge, hinge_friction
+                thing["cell_size"] = part.cell_size
+            else:
+                settings.add_modifier(thing, part.cell_size or plan["cell_size"], preview=False)
+                settings.write(thing)
+            if substance:
+                substances.give(thing, substance)
+        made.place(name, known[key], part.place, part.turn)
+        blocks += bool(substance and substance.loose)
+    made.finish(context, 2 * (plan["middle"] + plan["radius"]))
     return blocks
 
 

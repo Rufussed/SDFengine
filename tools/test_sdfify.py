@@ -67,7 +67,7 @@ bpy.ops.preferences.addon_install(filepath=str(FOLDER / "sdfify.zip"))
 bpy.ops.preferences.addon_enable(module="sdfify")
 import sdfify  # noqa: E402
 from sdfify import (  # noqa: E402
-    checks, holes, materials, names, nodes, opening, panel, settings, substance_panel, substances)
+    checks, components, holes, materials, names, nodes, opening, panel, settings, substance_panel, substances)
 
 assert "sdfify" in bpy.context.preferences.addons
 
@@ -471,7 +471,7 @@ def boxes_in(path):
     document = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
     nodes, found = document["nodes"], {}
 
-    def walk(node, x, y, z):
+    def walk(node, x, y, z, above=""):
         x, y, z = (a + b for a, b in zip((x, y, z), node.get("translation", (0, 0, 0))))
         if "mesh" in node:
             first = document["meshes"][node["mesh"]]["primitives"][0]
@@ -479,9 +479,10 @@ def boxes_in(path):
             size = [(b - a) * s for a, b, s in zip(ends["min"], ends["max"], node.get("scale", (1, 1, 1)))]
             name = document["materials"][first["material"]]["name"]
             cell = node.get("extras", {}).get("cell_size", 0.5)
-            found[node["name"].removeprefix("skyscraper-")] = ((x, y, z), size, name, cell)
+            # An instance has the name that tells which one it is, and the component below it has the ending.
+            found[names.without_markers(above or node["name"]).removeprefix("skyscraper-")] = ((x, y, z), size, name, cell)
         for child in node.get("children", ()):
-            walk(nodes[child], x, y, z)
+            walk(nodes[child], x, y, z, node["name"])
 
     for n in document["scenes"][0]["nodes"]:
         walk(nodes[n], 0, 0, 0)
@@ -504,7 +505,7 @@ for file in (tower, FOLDER / "own.glb"):
     for kind in ("concrete", "glass"):
         assert near(colors[kind], (*materials.KINDS[kind].color, 1), 1e-4), colors
     extras = {node["name"]: node.get("extras", {}) for node in document["nodes"]}
-    for name, inside in (("glass-front-cuboid-sdf", "glass"), ("floor-3-cuboid-sdf", "concrete")):
+    for name, inside in (("glass-front-cuboid-sdf", "glass"), ("floor-cuboid-sdf", "concrete")):
         assert extras[f"skyscraper-{name}"]["substance"] == f"Skyscraper {inside.title()}"
         found = document["scenes"][0]["extras"]["substances"][f"Skyscraper {inside.title()}"]
         assert (found["material"], found["inside_material"]) == (inside, f"{inside} inside")
@@ -515,11 +516,84 @@ for file in (tower, FOLDER / "own.glb"):
         assert near(found["inside_color"], materials.KINDS[inside].color, 1e-4), found
     assert not {"substance", "inside_material"} & set(extras["skyscraper-core-inside-cuboid-sdf-sub"])
     made_of = {name.split("-")[1]: e.get("substance") for name, e in extras.items()
-               if name.startswith("skyscraper-") and not name.endswith("-sub")}
+               if name.startswith("skyscraper-") and "-sdf" in name and not name.endswith("-sub")}
     assert made_of == {"glass": "Skyscraper Glass", **dict.fromkeys(
-        ("core", "floor", "roof", "pillar"), "Skyscraper Concrete")}, made_of
-wall = next(t for t in foot.children if "glass-front" in t.name)
+        ("core", "floor", "pillar"), "Skyscraper Concrete")}, made_of
+wall = components.behind(next(t for t in foot.children if "glass-front" in t.name))
 assert not any(problem for problem, _ in checks.check(wall, bpy.context)), checks.check(wall, bpy.context)
+
+# Everything in it is an instance of a component, and those are in a collection that is switched off.
+scene = bpy.context.scene
+home = components.homes(scene)[0]
+assert home.name == "Components" and not components.are_shown(bpy.context, home)
+assert all(components.is_instance(t) and components.behind(t) in components.of_scene(scene) for t in foot.children)
+assert not any(t.visible_get() for t in components.of_scene(scene))
+count = {t.name: len(components.instances(scene, t)) for t in home.all_objects}
+assert sorted(count.values()) == [1, 1, 2, 2, 2, 4, 15] and len(foot.children) == 27, count
+storey = next(t for t in foot.children if "-floor-3" in t.name)
+floor = components.behind(storey)
+assert len(components.instances(scene, floor)) == 15
+# The shaft goes through all of these floors in the same way, so they show it. The lowest is above its floor.
+bpy.context.view_layer.update()
+assert abs(volume(floor) - (50 * 50 - 6 * 6)) < 1, volume(floor)
+drawn = draw(storey)
+assert {floor.name, "Changes reach 15 instances", "object.sdfify_component", "object.sdfify_own"} <= set(drawn), drawn
+assert LOOK <= set(drawn)
+shaft = next(t for t in foot.children if "core-inside" in t.name)
+assert "object.sdfify_separate" in draw(shaft)
+bpy.ops.object.sdfify_check()
+assert not any(problem for problem, _ in panel._found[components.behind(shaft).name]), panel._found
+
+# A change to one, by way of any of its instances, reaches all of them in the game.
+select(storey)
+settings.setting(settings.modifier(floor), "Bond Left").value = False
+floor.data.vertices[0].co.x -= 1
+bpy.ops.scene.sdfify_new_substance(like="wood")
+bpy.ops.object.sdfify_give_substance(substance="Wood")
+assert floor["substance"] == "Wood" and "substance" not in storey and floor.active_material.name == "wood"
+assert "15 objects made of it" in draw(storey)
+places = [t.location.copy() for t in home.all_objects]
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "changed.glb"))
+data = (FOLDER / "changed.glb").read_bytes()
+document = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+changed = [n["extras"] for n in document["nodes"] if n.get("extras", {}).get("substance") == "Wood"]
+assert len(changed) == 15 and all(one["bond_left"] is False for one in changed), changed
+# The components themselves aren't in it, and are back in their places.
+assert len([n for n in document["nodes"] if "mesh" in n]) == 27 + 1
+assert places == [t.location for t in home.all_objects] and len({tuple(p) for p in places}) == len(places)
+# Only what is selected, on request.
+select(storey)
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "one.glb"), selected=True)
+assert [n for n in nodes_in(FOLDER / "one.glb") if "sdf" in n] == [floor.name]
+
+# The button shows the component for editing, and hides it again.
+select(storey)
+bpy.ops.object.sdfify_component()
+assert bpy.context.object == floor and floor.visible_get() and components.are_shown(bpy.context, home)
+assert "Changes reach 15 instances" in draw(floor)
+bpy.ops.object.sdfify_component()
+assert components.is_instance(bpy.context.object) and not floor.visible_get()
+# One of them on its own. It stays where it is, and the others stay instances.
+where = storey.matrix_world.copy()
+select(storey)
+bpy.ops.object.sdfify_own()
+alone = bpy.context.object
+bpy.context.view_layer.update()
+assert alone.type == "MESH" and alone.data == floor.data and near(alone.matrix_world.translation, where.translation)
+assert alone.parent == foot and len(components.instances(scene, floor)) == 14
+assert abs(volume(alone) - volume(floor)) < 1 and not components.home_of(scene, alone)
+# A shaft that moves cuts all of them in its new place. If it is turned out of one, they can't show it.
+shaft.location.x += 5
+bpy.context.view_layer.update()
+holes.sync()
+bpy.context.view_layer.update()
+cut = settings.setting(settings.modifier(floor), "Holes").value
+assert near([cut.objects[0].matrix_world.translation.x - floor.matrix_world.translation.x], [5], 1e-3)
+shaft.location.z += 20
+bpy.context.view_layer.update()
+holes.sync()
+assert settings.setting(settings.modifier(floor), "Holes").value is None
+assert any("copies" in line for _, line in checks.check(components.behind(shaft), bpy.context))
 
 # Plain ones from an older SDFify get the patterns too, but one that somebody changed stays.
 for name, color in (("stone", materials.KINDS["stone"].color), ("stone mine", (0.1, 0.2, 0.3))):
@@ -539,7 +613,7 @@ count = [t.name.split(".")[0] for t in bpy.context.scene.objects]
 assert count.count("ground-colvis") == 1 and count.count("start") == 1 and count.count("skyscraper") == 2
 other = bpy.context.object
 assert near(other.matrix_world.translation, (100, 0, 0)) and near(bpy.context.scene.cursor.location, (100, 0, 0))
-floor = next(t for t in other.children if "-floor-0-" in t.name)
+floor = components.behind(next(t for t in other.children if "-floor-0" in t.name))
 assert near(floor.dimensions, (33.5, 20, 1)) and len(other.children) == 1 + 1 + 4 + 6 + 1 + 4
 # A camera inside the building moves out.
 camera = bpy.context.scene.camera
@@ -566,9 +640,12 @@ bpy.data.orphans_purge()
 assert bpy.ops.mesh.sdfify_castle() == {"FINISHED"}
 foot = bpy.context.object
 assert foot.name == "castle" and "mesh.sdfify_castle" in draw(foot)
-stones = [t for t in foot.children if names.use(t.name) == "solid"]
-assert len(stones) > 700 and len({t.data for t in stones}) < 100
-for thing in foot.children:
+assert all(components.is_instance(t) for t in foot.children)
+standing = {t: components.behind(t) for t in foot.children}
+stones = [t for t in foot.children if names.use(standing[t].name) == "solid"]
+assert len(stones) > 700 and len({standing[t].data for t in stones}) < 100
+assert len(set(standing.values())) == len(foot.users_collection[0].children[0].all_objects) < 200
+for thing in set(standing.values()):
     one = substances.of(thing, bpy.context.scene)
     if names.use(thing.name) == "hole":
         assert one is None, thing.name
@@ -580,37 +657,43 @@ for thing in foot.children:
     assert (one.outside_surface, one.inside_surface) == ("smooth", "smooth")
     assert "hinge" in thing or one.loose and abs(one.friction - 0.6) < 1e-4
     assert "friction" not in thing
-assert len({t["substance"] for t in stones}) == 6
-for mesh in {t.data for t in foot.children}:
+assert len({standing[t]["substance"] for t in stones}) == 6
+# All blocks show their holes, as those with others are components of their own.
+bpy.context.view_layer.update()
+for cutter in {t for t in foot.children if names.use(standing[t].name) in ("hole", "inset")}:
+    found = checks.check(standing[cutter], bpy.context)
+    assert not any("copies" in line or "overlap" in line for _, line in found), (standing[cutter].name, found)
+for mesh in {t.data for t in standing.values()}:
     shape = bmesh.new()
     shape.from_mesh(mesh)
     assert all(edge.is_manifold for edge in shape.edges) and shape.calc_volume(signed=True) > 0.1, mesh.name
     shape.free()
-block = next(t for t in stones if t.name.startswith("castle-wall-2-0-0-0-"))
+block = standing[next(t for t in stones if t.name.startswith("castle-wall-2-0-0-0"))]
 # 4 x 2 x 2 m, with the edges cut off by one cell of 0.2 m. Every corner loses a bit less than its edges do.
 assert near(block.dimensions, (4, 2, 2), 1e-4) and 15.2 < abs(volume(block)) < 15.5, volume(block)
-doors = [t for t in foot.children if "hinge" in t]
+doors = [t for t in set(standing.values()) if "hinge" in t]
 assert sorted(t["hinge"] for t in doors) == ["left", "right"]
-assert {"Castle Iron", "Outside Material", "Inside Material"} <= set(draw(doors[0])), draw(doors[0])
-assert "object.sdfify" not in draw(doors[0])
+door = next(t for t in foot.children if "gate-door-left" in t.name)
+assert {"Castle Iron", "Outside Material", "Inside Material"} <= set(draw(door)), draw(door)
+assert "object.sdfify" not in draw(door)
 walk = 8 * 2
-tops = [t for t in foot.children if "-top-" in t.name]
+tops = [t for t in foot.children if t.name.endswith("-top")]
 assert len(tops) == 4 and all(abs(t.location.z - 0.5 - 12 * 2) < 1e-5 for t in tops)
-floors = [t for t in foot.children if "-floor-" in t.name]
-frames = [t for t in foot.children if "-doorway-" in t.name and "-frame-" in t.name]
-assert len(floors) == 4 and len(frames) == 8 and len({t.data for t in frames}) == 1
+floors = [t for t in foot.children if t.name.endswith("-floor")]
+frames = [t for t in foot.children if "-doorway-" in t.name and "-frame" in t.name]
+assert len(floors) == 4 and len(frames) == 8 and len({standing[t] for t in frames}) == 1
 assert all(abs(t.location.z + 0.5 - walk) < 1e-5 for t in floors)
-assert all(near(t.dimensions, (2, 2, 3), 1e-4) and abs(t.location.z - walk) < 1e-5 for t in frames)
+assert all(near(standing[t].dimensions, (2, 2, 3), 1e-4) and abs(t.location.z - walk) < 1e-5 for t in frames)
 bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "castle.glb"))
 out = nodes_in(FOLDER / "castle.glb")
-stone, iron = out[stones[0].name]["extras"], out[doors[0].name]["extras"]
+stone, iron = out[standing[stones[0]].name]["extras"], out[doors[0].name]["extras"]
 made_of = json.loads(json.dumps(bpy.context.scene["substances"].to_dict()))
 assert made_of[stone["substance"]]["inside_material"].startswith("stone-")
 assert made_of[stone["substance"]]["material"].startswith("stone-")
 assert made_of[iron["substance"]]["breaks_like"] == "iron"
 assert doors[0].name.endswith("-colvis") and near([iron["hinge_friction"], iron["cell_size"]], (30, 0.1), 1e-4)
 assert materials.pattern_node(materials.get("wood")) and materials.pattern_node(materials.get("iron"))
-assert len(out) > 850 and out[doors[0].name]["extras"]["hinge"] == doors[0]["hinge"]
+assert out[doors[0].name]["extras"]["hinge"] == doors[0]["hinge"]
 before = len(bpy.data.objects)
 try:
     bpy.ops.mesh.sdfify_castle(gate_height=16)

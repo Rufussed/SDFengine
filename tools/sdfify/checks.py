@@ -7,7 +7,7 @@ import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import bake, holes, names, settings, substances
+from . import bake, components, holes, names, settings, substances
 
 # As in crates/sdfengine-core/src/level.rs.
 MAX_POINTS = 4_000_000
@@ -166,13 +166,17 @@ def find(thing, mesh):
             advice = f". Try cells of {typical / 2:.2g} m" if typical and typical / 2 >= 0.01 else ""
             yield True, f"{thin:.0%} of it is thinner than two cells and may vanish{advice}"
     if holes.makes_room(thing):
-        objects, empties = holes.touched([thing])
-        hidden, _ = holes.hidden_by_copying([thing])
+        scene = bpy.context.scene
+        # A component does nothing itself, so what its instances cut counts.
+        idle = thing in components.of_scene(scene)
+        cutters = components.instances(scene, thing) + ([] if idle else [thing])
+        objects, empties = holes.touched(cutters)
+        hidden, copies = holes.hidden_by_copying(cutters)
         if not objects and not empties:
             yield True, "It doesn't overlap anything carvable, so it makes no hole"
-        elif hidden or empties:
+        elif hidden or copies:
             yield True, ("Some of what it cuts are copies, which can't show the hole here. The game cuts "
-                         f"them anyway. Press Show in Copies ({len(hidden) + len(empties)})")
+                         f"them anyway. Press Show in Copies ({len(hidden) + len(copies)})")
     if names.use(thing.name) == "hole":
         return  # Its materials don't show.
     if any(bake.baked_by(slot.material) for slot in thing.material_slots):

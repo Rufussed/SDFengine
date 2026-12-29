@@ -29,19 +29,24 @@ def build(context, plan):
     """Makes the objects of a skyscraper at the 3D cursor."""
     made_of = {look: substance(context.scene, look).name for look in SUBSTANCES}
     made = scenery.Building(context.scene, "skyscraper", 5.0)
-    meshes = {}  # Parts of the same size share one, such as the floors.
+    known = {}  # The components. Parts of the same size and look are instances of one, such as the floors.
     for part in skyscraper.parts(**plan):
         size = tuple(abs(side) for side in z_up(part.size))
-        if (size, part.look) not in meshes:
-            meshes[size, part.look] = scenery.box_mesh(part.name.split("-")[0], size, materials.get(part.look))
-        thing = made.add(part.name, meshes[size, part.look], z_up(part.middle))
-        # Without a cell size of its own, a part follows that of the scene.
-        # These are plain boxes, which the game draws exactly, so there is no need for the preview.
-        settings.add_modifier(thing, part.cell_size, preview=False)
-        settings.write(thing)
-        if names.use(thing.name) != "hole":  # There is nothing of those.
-            substances.give(thing, substances.named(context.scene, made_of[part.look]))
-    made.finish(context)
+        is_hole = names.use(part.name) == "hole"
+        key = (size, part.look, is_hole)
+        if key not in known:
+            # Without the numbers that say which one it is.
+            kind = "-".join(word for word in part.name.split("-") if word and not word.isdigit())
+            mesh = scenery.box_mesh(part.name.split("-")[0], size, materials.get(part.look))
+            thing = known[key] = made.component(kind, mesh)
+            # Without a cell size of its own, a part follows that of the scene.
+            # These are plain boxes, which the game draws exactly, so there is no need for the preview.
+            settings.add_modifier(thing, part.cell_size, preview=False)
+            settings.write(thing)
+            if not is_hole:  # There is nothing of those.
+                substances.give(thing, substances.named(context.scene, made_of[part.look]))
+        made.place(names.without_markers(part.name), known[key], z_up(part.middle))
+    made.finish(context, plan["width"])
 
 
 class SDFIFY_OT_skyscraper(bpy.types.Operator):

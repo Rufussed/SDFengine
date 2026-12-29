@@ -6,6 +6,7 @@
 - substances.py: named substances that say how objects behave, and which materials they have
 - substance_panel.py: the part of the sidebar for those
 - holes.py: objects that are cut out of others, or set into them
+- components.py: the parts of a building, and the instances that it consists of
 - names.py: the endings that the game looks for in the names of objects
 - materials.py: concrete, glass, stone and wood that look as in the game
 - bake.py, baking/: turns materials that a GLB can't carry into images during the export. baking/ is a
@@ -25,7 +26,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 13, 0),
+    "version": (1, 14, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -37,7 +38,7 @@ import bpy
 from bpy.app.handlers import persistent
 
 from . import (
-    add_castle, add_skyscraper, nodes, opening, panel, scene_settings, settings, substance_panel, substances)
+    add_castle, add_skyscraper, components, nodes, opening, panel, scene_settings, settings, substance_panel, substances)
 # Blender's glTF exporter and importer look for these here.
 from .materials import glTF2ExportUserExtension  # noqa: F401
 from .opening import glTF2ImportUserExtension  # noqa: F401
@@ -69,6 +70,7 @@ def bring_up_to_date(*_):
 
 
 def _show_again():
+    components.back_again()
     while _hidden:
         thing, name = _hidden.pop()
         one = thing.modifiers.get(name)
@@ -86,6 +88,7 @@ def glTF2_pre_export_callback(export_settings):
         export_settings["gltf_extras"] = True
         substances.write(bpy.context.scene)
     settings.follow_all(bpy.context.scene)
+    components.to_origin(bpy.context.scene)
     for thing in bpy.data.objects:
         one = settings.modifier(thing)
         if not one:

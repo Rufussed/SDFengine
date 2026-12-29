@@ -5,7 +5,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
 from . import (
-    add_castle, add_skyscraper, bake, checks, holes, names, nodes, opening, scene_settings, settings, substances)
+    add_castle, add_skyscraper, bake, checks, components, holes, names, nodes, opening, scene_settings, settings, substances)
 from .baking import models
 
 # What the last check found, by the name of the object.
@@ -15,7 +15,14 @@ FLUIDS = {"water": (1.0, 1.0), "oil": (100.0, 0.9), "honey": (5000.0, 1.4), "lav
 
 
 def meshes(context):
-    return [thing for thing in context.selected_objects if thing.type == "MESH" and not thing.library]
+    """What the buttons change: the selected meshes, and for instances the components that they show."""
+    found = dict.fromkeys(components.behind(thing) for thing in context.selected_objects)
+    return [thing for thing in found if thing.type == "MESH" and not thing.library]
+
+
+def active(context):
+    """What the panel shows: the active object, or the component behind it."""
+    return components.behind(context.object)
 
 
 class NeedsMesh:
@@ -120,14 +127,71 @@ class SDFIFY_OT_separate(NeedsMesh, bpy.types.Operator):
     bl_label = "Show in Copies"
 
     def execute(self, context):
-        cutters = [thing for thing in meshes(context) if holes.makes_room(thing)]
+        cutters = [thing for thing in context.selected_objects if holes.is_cutter(thing)]
         done, failed = holes.separate(cutters)
-        for thing in cutters:
+        for thing in map(components.behind, cutters):
             _found[thing.name] = checks.check(thing, context)
         if failed:
             self.report({"WARNING"}, f"Can't show the hole in {failed} objects that others copy")
         else:
             self.report({"INFO"}, f"Copies that are objects of their own now: {done}")
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_component(bpy.types.Operator):
+    """Switch the collection Components on and select the component that this is an instance of, to edit its shape. All instances follow. On a component, it switches the collection off again"""
+    bl_idname = "object.sdfify_component"
+    bl_label = "Edit Component"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        thing = active(context)
+        return context.mode == "OBJECT" and bool(thing) and bool(components.home_of(context.scene, thing))
+
+    def execute(self, context):
+        thing = active(context)
+        home = components.home_of(context.scene, thing)
+        back = thing == context.object
+        if back:
+            thing = next(iter(components.instances(context.scene, thing)), None)
+        for one in context.selected_objects:
+            one.select_set(False)
+        components.show(context, home, not back)
+        if thing:
+            thing.select_set(True)
+            context.view_layer.objects.active = thing
+            self.look_at_selected(context)
+        return {"FINISHED"}
+
+    @staticmethod
+    def look_at_selected(context):
+        """Components stand beside the building, so they may be out of sight."""
+        if context.area and context.area.type == "VIEW_3D":
+            region = next(one for one in context.area.regions if one.type == "WINDOW")
+            with context.temp_override(region=region):
+                bpy.ops.view3d.view_selected()
+
+
+class SDFIFY_OT_own(bpy.types.Operator):
+    """Turn the selected instances into objects of their own, with settings of their own. They keep sharing their mesh with the component until you make it single-user"""
+    bl_idname = "object.sdfify_own"
+    bl_label = "Make Separate"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and any(components.is_instance(thing) for thing in context.selected_objects)
+
+    def execute(self, context):
+        context.view_layer.update()
+        made = [new for thing in context.selected_objects if components.is_instance(thing)
+                for new in holes.realize(thing)]
+        holes.sync()
+        for thing in made:
+            thing.select_set(True)
+        if made:
+            context.view_layer.objects.active = made[0]
         return {"FINISHED"}
 
 
@@ -191,14 +255,14 @@ class SDFIFY_OT_snap(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        thing = context.object
+        thing = active(context)
         return bool(thing and thing.type == "MESH" and thing.mode in ("OBJECT", "EDIT")
                     and settings.is_carvable(thing))
 
     def execute(self, context):
         import bmesh
 
-        thing = context.object
+        thing = active(context)
         cell = settings.cell_size(thing, context.scene)
         steps = [cell / max(abs(s), 1e-9) for s in thing.matrix_world.to_scale()]
         editing = thing.mode == "EDIT"
@@ -338,8 +402,9 @@ class SDFIFY_PT_main(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        thing = context.object
+        thing = active(context)
         one = settings.modifier(thing) if thing else None
+        self.draw_component(layout, context, thing)
         if not one:
             if thing and substances.is_door(thing):
                 layout.label(text="A door that nothing breaks", icon="INFO")
@@ -358,7 +423,7 @@ class SDFIFY_PT_main(bpy.types.Panel):
 
         self.draw_checks(layout, thing)
         self.draw_uses(layout, thing)
-        if holes.makes_room(thing):
+        if holes.is_cutter(context.object):
             layout.operator(SDFIFY_OT_separate.bl_idname, icon="DUPLICATE")
         column = layout.column()
         column.use_property_split = True
@@ -369,6 +434,24 @@ class SDFIFY_PT_main(bpy.types.Panel):
         self.draw_tools(layout, thing)
         layout.operator(SDFIFY_OT_apply.bl_idname, icon="CHECKMARK")
         layout.operator(SDFIFY_OT_remove.bl_idname, icon="X")
+
+    @staticmethod
+    def draw_component(layout, context, thing):
+        """For an instance, or for the component itself: how many things change along with it."""
+        is_instance = thing != context.object
+        home = components.home_of(context.scene, thing) if thing else None
+        if not is_instance and not home:
+            return
+        box = layout.box()
+        count = len(components.instances(context.scene, thing))
+        box.label(text=thing.name, icon="OUTLINER_OB_GROUP_INSTANCE" if is_instance else "OUTLINER_COLLECTION")
+        box.label(text=f"Changes reach {count} instance{'' if count == 1 else 's'}")
+        row = box.row(align=True)
+        if home:
+            row.operator(SDFIFY_OT_component.bl_idname, text="Edit Component" if is_instance else "Hide Components",
+                         icon="EDITMODE_HLT" if is_instance else "HIDE_ON")
+        if is_instance:
+            row.operator(SDFIFY_OT_own.bl_idname, icon="UNLINKED")
 
     @staticmethod
     def draw_setting(layout, one, name, text=None):
@@ -456,15 +539,15 @@ class Section:
 
     @classmethod
     def poll(cls, context):
-        return bool(context.object and settings.modifier(context.object))
+        return bool(context.object and settings.modifier(active(context)))
 
 
 class SDFIFY_PT_breaking(Section, bpy.types.Panel):
     bl_label = "Breaking"
 
     def draw(self, context):
-        one = settings.modifier(context.object)
-        if settings.SUBSTANCE in context.object:
+        one = settings.modifier(active(context))
+        if settings.SUBSTANCE in active(context):
             self.layout.label(text="Up to its substance", icon="INFO")
             return
         for switch, name in settings.NUMBERS.values():
@@ -483,7 +566,7 @@ class SDFIFY_PT_bonds(Section, bpy.types.Panel):
               (None, "bottom", None))
 
     def draw(self, context):
-        one = settings.modifier(context.object)
+        one = settings.modifier(active(context))
         self.layout.label(text="Sides joined to what they touch")
         grid = self.layout.column(align=True)
         for sides in self.LAYOUT:
@@ -540,7 +623,7 @@ class SDFIFY_PT_export(bpy.types.Panel):
 
 
 CLASSES = (
-    SDFIFY_OT_add, SDFIFY_OT_use, SDFIFY_OT_separate, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap,
+    SDFIFY_OT_add, SDFIFY_OT_use, SDFIFY_OT_separate, SDFIFY_OT_component, SDFIFY_OT_own, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap,
     SDFIFY_OT_follow, SDFIFY_OT_check,
     SDFIFY_OT_fluid, SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
     SDFIFY_PT_fluid, SDFIFY_PT_generate, SDFIFY_PT_export,
