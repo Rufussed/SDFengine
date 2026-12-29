@@ -175,6 +175,8 @@ trunk serve
 
 `cargo run --release -p sdfengine-core --example collapse` brings down the skyscraper of the third scene without drawing it, and times the physics. Run it before and after a change to the physics to see whether collapses still run smoothly and the rubble still comes to rest.
 
+`cargo run --release -p sdfengine-core --example same -- one.glb other.glb` tells whether the game sees the same in two scenes, for example before and after a trip through Blender.
+
 `cargo run --release -p sdfengine-core --example siege` does the same for the castle: it throws stones at it, and tells how many hits it takes to break through at each height. Add `-- 0.3` to try another friction.
 
 ### On Linux

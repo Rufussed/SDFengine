@@ -8,6 +8,7 @@
 - materials.py: concrete, glass, stone and wood that look as in the game
 - bake.py, baking/: turns materials that a GLB can't carry into images during the export. baking/ is a
   link to the folder of the addon GLB Baker
+- opening.py: makes the levels that Blender imports from GLB files ready to edit
 - checks.py: finds gaps, thin parts and grids that are too big
 - skyscraper.py: works out the parts of a skyscraper, without needing Blender
 - castle.py: the same for a castle
@@ -22,7 +23,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 7, 0),
+    "version": (1, 8, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -33,9 +34,10 @@ bl_info = {
 import bpy
 from bpy.app.handlers import persistent
 
-from . import add_castle, add_skyscraper, panel, scene_settings, settings
-# Blender's glTF exporter looks for this here.
+from . import add_castle, add_skyscraper, opening, panel, scene_settings, settings
+# Blender's glTF exporter and importer look for these here.
 from .materials import glTF2ExportUserExtension  # noqa: F401
+from .opening import glTF2ImportUserExtension  # noqa: F401
 
 # Modifiers that were hidden for an export.
 _hidden = []
@@ -89,6 +91,7 @@ def register():
     add_castle.register()
     scene_settings.register()
     settings.register()
+    opening.register()
     panel.register()
     bpy.app.handlers.depsgraph_update_post.append(keep_up)
 
@@ -96,6 +99,7 @@ def register():
 def unregister():
     bpy.app.handlers.depsgraph_update_post.remove(keep_up)
     panel.unregister()
+    opening.unregister()
     settings.unregister()
     scene_settings.unregister()
     add_castle.unregister()

@@ -8,7 +8,7 @@ import bpy
 
 GROUP = "SDFify"
 # Goes up when the group changes, so that files with an older one get the new one.
-VERSION = 3
+VERSION = 4
 
 BONDS = ("left", "right", "front", "back", "top", "bottom")
 
@@ -171,7 +171,11 @@ def build(tree):
                     operation="DIFFERENCE", solver="EXACT").outputs[0]
     # Its sides would have the material of what was cut out, and not of what is left.
     index = b.add("GeometryNodeInputMaterialIndex").outputs[0]
-    nearest = b.add("GeometryNodeSampleNearestSurface", {"Mesh": original, "Value": index},
+    # Objects can share their mesh, and with it what Blender looks this up in. That made Blender 5.3 crash
+    # after exports, so each looks in a copy. Setting the positions, even to the same, makes one.
+    same = b.vector("ADD", b.add("GeometryNodeInputPosition").outputs[0], (0.0, 0.0, 0.0))
+    copy = b.add("GeometryNodeSetPosition", {"Geometry": original, "Position": same}).outputs[0]
+    nearest = b.add("GeometryNodeSampleNearestSurface", {"Mesh": copy, "Value": index},
                     data_type="INT").outputs[0]
     drilled = b.add("GeometryNodeSetMaterialIndex", {"Geometry": drilled, "Material Index": nearest}).outputs[0]
     drilled = b.switch(near, original, drilled)

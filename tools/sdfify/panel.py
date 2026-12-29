@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from . import add_castle, add_skyscraper, bake, checks, holes, names, scene_settings, settings
+from . import add_castle, add_skyscraper, bake, checks, holes, names, opening, scene_settings, settings
 from .baking import models
 
 # What the last check found, by the name of the object.
@@ -480,12 +480,13 @@ class SDFIFY_PT_generate(bpy.types.Panel):
 
 
 class SDFIFY_PT_export(bpy.types.Panel):
-    bl_label = "Export"
+    bl_label = "GLB File"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "SDFengine"
 
     def draw(self, _context):
+        self.layout.operator(opening.SDFIFY_OT_open.bl_idname, icon="IMPORT")
         self.layout.operator(SDFIFY_OT_export.bl_idname, icon="EXPORT")
 
 
@@ -501,13 +502,19 @@ def menu(self, _context):
     self.layout.operator(SDFIFY_OT_export.bl_idname, text="SDFengine (.glb)")
 
 
+def import_menu(self, _context):
+    self.layout.operator(opening.SDFIFY_OT_open.bl_idname, text="SDFengine (.glb)")
+
+
 def register():
     for one in CLASSES:
         bpy.utils.register_class(one)
     bpy.types.TOPBAR_MT_file_export.append(menu)
+    bpy.types.TOPBAR_MT_file_import.append(import_menu)
 
 
 def unregister():
+    bpy.types.TOPBAR_MT_file_import.remove(import_menu)
     bpy.types.TOPBAR_MT_file_export.remove(menu)
     for one in reversed(CLASSES):
         bpy.utils.unregister_class(one)

@@ -37,9 +37,9 @@ def add_modifier(thing, cell_size=None, preview=True, inside=None):
     else:
         follow(thing, one, bpy.context.scene)
     setting(one, "Preview").value = preview
-    if inside:
-        setting(one, "Inside Material").value = inside
     read(thing, one)
+    if inside:  # It counts for more than the name of one.
+        setting(one, "Inside Material").value = inside
     return one
 
 

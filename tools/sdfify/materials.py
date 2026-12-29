@@ -1,4 +1,4 @@
-"""Materials that look in Blender as the game draws them: concrete, glass, stone, wood and iron, each with one
+"""Materials that look in Blender as the game draws them: concrete, glass, stone, wood, iron and noise, each with one
 for the outside and one for where it is cut or broken.
 
 The game doesn't take these from the file, as it does other materials. It goes by the names, and has its own patterns in
@@ -12,6 +12,7 @@ the colour that a pattern starts from, which is the input "Color" of its node.
 To add a kind, write a function that makes its pattern, and add it to KINDS.
 """
 
+import re
 from typing import Callable, NamedTuple
 
 import bpy
@@ -20,6 +21,8 @@ from .nodes import Builder
 from .scene_settings import FOLLOWS
 
 PREFIX = "SDFengine "
+# Where the material of the inside hangs on its object in a GLB file, so that it gets into the file.
+INSIDE = "SDFENGINE_inside"
 # Goes up when a pattern changes, so that files with an older one get the new one.
 VERSION = 1
 
@@ -208,6 +211,12 @@ def iron(t, inside):
     return {"Color": t.mix(t.math("LESS_THAN", t.facing[2], 0.5), metal, t.scale(metal, shade))}
 
 
+def noise(t, inside):
+    """Coarse spots from nearly black to pale. The same on the outside."""
+    grain = t.noises(t.at, 1.0, 3.0, 0.6, moved=17.0)
+    return {"Color": t.scale(t.color, t.between(t.smooth(grain, 0.2, 0.8), 0.2, 1.8))}
+
+
 def paler(color, pale, share):
     return tuple(c * (1 - share) + p * share for c, p in zip(color, pale))
 
@@ -236,6 +245,7 @@ KINDS = {
     "stone": Kind(stone, (0.50, 0.46, 0.38), 0.95, inner_color=fresh_stone),
     "wood": Kind(wood, (0.23, 0.13, 0.065), 0.8, inner_color=fresh_wood),
     "iron": Kind(iron, (0.085, 0.088, 0.095), 0.6),
+    "noise": Kind(noise, (0.415, 0.415, 0.415), 1.0),
 }
 
 
@@ -259,6 +269,17 @@ def pattern_group(kind, inside):
         bpy.data.node_groups.remove(found)
         tree.name = name
     return tree
+
+
+def kind_of(name):
+    """The kind that the game sees in the name of a material, or None. As `Finish::named` in
+    crates/sdfengine-core/src/level.rs."""
+    name = name.lower()
+    words = re.split(r"[\W\d_]+", name)
+    for kind in ("iron", "noise"):
+        if kind in words:  # As words of their own, or iron would be in "environment" too.
+            return kind
+    return next((kind for kind in ("stone", "concrete", "glass", "wood") if kind in name), None)
 
 
 def shader_of(material):
@@ -330,15 +351,20 @@ class glTF2ExportUserExtension:
     file would have white instead. And it leaves out materials that no face has, such as those of the
     inside."""
 
-    # Where the material of the inside hangs on its object, so that it gets into the file.
-    INSIDE = "SDFENGINE_inside"
-
     def gather_material_hook(self, made, material, _export_settings):
         surface = made.pbr_metallic_roughness
         if surface and pattern_node(material):
             surface.base_color_factor = [*base_color(material), 1.0]
             surface.metallic_factor = 0.0
             made.alpha_mode = None
+
+    def gather_scene_hook(self, made, scene, _export_settings):
+        """The game starts at the first camera in the file, so that should be the active one."""
+        camera = scene.camera
+        while camera and camera.parent:
+            camera = camera.parent
+        if camera and made.nodes:
+            made.nodes.sort(key=lambda node: node.name != camera.name)
 
     def gather_node_hook(self, made, thing, export_settings):
         if made.extras:
@@ -355,4 +381,4 @@ class glTF2ExportUserExtension:
         inside = gather_material(material, export_settings)[1]
         if inside:
             made.extensions = made.extensions or {}
-            made.extensions[self.INSIDE] = Extension(self.INSIDE, {"material": inside}, required=False)
+            made.extensions[INSIDE] = Extension(INSIDE, {"material": inside}, required=False)

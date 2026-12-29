@@ -15,6 +15,16 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 3. Read the box at the top of the tab. It tells how many cells there are and warns about gaps and thin parts, and says if the material will be baked. **Check** looks again after you changed something.
 4. **Export for SDFengine** saves the scene as a GLB with the right options. Blender's own glTF export works too. Both leave out the preview and save the original shape, which the game converts itself.
 
+## Opening a level
+
+**Open SDFengine Level** adds what is in a GLB file to the scene, ready to edit and to export again. The game's own scenes are in [assets/scenes](../../assets/scenes). Blender's own glTF import and dropping the file on the window do the same, but only the button clears away the cube, camera and light that Blender starts with.
+
+- **Carvable objects** get the SDFify modifier with the settings they were exported with, and holes are cut out in the preview.
+- **Settings without a button,** such as `texture_size` and `hinge`, are under Custom Properties of the object. They are exported again too.
+- **Concrete, glass, stone, wood, iron and noise** get the game's patterns back, as the file only has their colour. Materials for the inside come along as well.
+- **The start** is the camera of the level. If a scene has several cameras, the game starts at the active one.
+- **What a GLB can't hold** is gone: modifiers of your own, faces with more than three sides, and collections. So keep your .blend file as the original of what you make yourself.
+
 ## Skyscrapers
 
 **Generate > Skyscraper**, also under Add > Mesh, adds a whole tower at the 3D cursor: a hollow concrete core, floors, a roof, glass walls and pillars, with their names, materials and cell sizes set. Fill in the width, depth and height, and press Add. The other settings start at those of the game's third scene.

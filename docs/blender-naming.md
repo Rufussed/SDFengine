@@ -148,7 +148,7 @@ The game has a bigger `fade_volume` of its own for its castles and skyscrapers. 
 
 ## Where the player starts
 
-If the scene has a camera, the player starts there, looking the same way. Tick Cameras under Include when you export.
+If the scene has a camera, the player starts there, looking the same way. Tick Cameras under Include when you export. If a file has several, the first one counts, which SDFify makes the active one.
 
 ## Carvable shapes
 

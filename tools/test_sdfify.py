@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 FOLDER = Path(tempfile.mkdtemp())
+SCENES = Path(__file__).resolve().parent.parent / "assets/scenes"
 os.environ["BLENDER_USER_RESOURCES"] = str(FOLDER / "blender")
 
 import bpy  # noqa: E402  It reads the line above when it starts.
@@ -65,7 +66,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.preferences.addon_install(filepath=str(FOLDER / "sdfify.zip"))
 bpy.ops.preferences.addon_enable(module="sdfify")
 import sdfify  # noqa: E402
-from sdfify import checks, holes, materials, names, nodes, panel, settings  # noqa: E402
+from sdfify import checks, holes, materials, names, nodes, opening, panel, settings  # noqa: E402
 
 assert "sdfify" in bpy.context.preferences.addons
 
@@ -687,6 +688,100 @@ assert scene["fade_volume"] == 5.5
 del scene["fade_volume"]
 bpy.ops.mesh.sdfify_castle()
 assert abs(scene["fade_volume"] - 8) < 1e-6
+
+# A level that was exported can be opened again with all its settings, and exported as the same.
+
+
+def start_again():
+    """The scene that Blender starts with."""
+    bpy.ops.wm.read_factory_settings()
+    bpy.ops.preferences.addon_enable(module="sdfify")
+
+
+start_again()
+for thing in list(bpy.context.scene.objects):
+    bpy.data.objects.remove(thing)
+bpy.context.scene["fade_volume"] = 3.0
+bpy.context.scene["cell_size"] = 0.4
+lump = cube("lump", 4, 0)
+lump.data.materials.append(materials.get("stone"))
+bpy.ops.object.sdfify()
+lump.name = "lump-mesh-sdf"
+one = settings.modifier(lump)
+settings.setting(one, "Inside Material").value = material("jam", (0.7, 0.0, 0.2))
+settings.setting(one, "Own Strength").value, settings.setting(one, "Strength").value = True, 77.0
+settings.setting(one, "Bond Left").value = False
+settings.setting(one, "Cell Size").value = 0.25
+lump["texture_size"] = 3.0
+pane = cube("pane", 2, 2)
+pane.data.materials.append(materials.get("glass"))
+bpy.ops.object.sdfify_use(use="inset")
+settings.setting(settings.modifier(pane), "Inside Material").value = materials.get("glass", inside=True)
+cube("gap", 1, -2)
+bpy.ops.object.sdfify_use(use="hole")
+first, second, third = (str(FOLDER / f"{name}.glb") for name in ("first", "second", "third"))
+bpy.ops.export_scene.sdfengine(filepath=first)
+
+
+def told(path):
+    """What a file says to the game about each object."""
+    file = contents(path)
+    inside = {node["name"]: file["materials"][node["extensions"]["SDFENGINE_inside"]["material"]]["name"]
+              for node in file["nodes"] if "SDFENGINE_inside" in node.get("extensions", {})}
+    return ({node["name"]: node.get("extras") for node in file["nodes"]}, inside,
+            {made["name"]: made["pbrMetallicRoughness"] for made in file["materials"]},
+            file["scenes"][0]["extras"])
+
+
+start_again()
+bpy.ops.import_scene.sdfengine(filepath=first)
+scene = bpy.context.scene
+assert {thing.name for thing in scene.objects} == set(told(first)[0]), "Blender's own cube should make way"
+lump = next(thing for thing in scene.objects if thing.name.startswith("lump"))
+one = settings.modifier(lump)
+value = {name: settings.setting(one, name).value for name in ("Cell Size", "Strength", "Bond Left", "Own Strength")}
+assert value == {"Cell Size": 0.25, "Strength": 77.0, "Bond Left": False, "Own Strength": True}, value
+assert settings.setting(one, "Inside Material").value.name == "jam"
+assert settings.setting(one, "Preview").value and len(lump.data.vertices) == 8, "its corners should be welded"
+assert materials.pattern_node(bpy.data.materials["stone"]).node_tree.name.endswith("stone")
+assert materials.pattern_node(bpy.data.materials["glass inside"]).node_tree.name.endswith("glass inside")
+assert volume(lump) < 4 ** 3 - 1, "the hole and the pane should be cut out"
+gap = next(thing for thing in scene.objects if thing.name.startswith("gap"))
+assert gap.display_type == "WIRE" and settings.follows(gap, settings.modifier(gap))
+bpy.ops.export_scene.sdfengine(filepath=second)
+assert told(second) == told(first), (told(first), told(second))
+
+# With Blender's own importer, into a scene that has things of the same names. Its own camera stays, but the
+# game starts at that of the level.
+scene.camera = bpy.data.objects.new("a", bpy.data.cameras.new("a"))
+scene.collection.objects.link(scene.camera)
+bpy.ops.import_scene.gltf(filepath=first)
+again = bpy.data.objects[f"{lump.name}.001"]
+assert settings.setting(settings.modifier(again), "Inside Material").value.name == "jam.001"
+assert again["inside_material"] == "jam.001"
+view = bpy.data.objects.new("z", bpy.data.cameras.new("z"))
+scene.collection.objects.link(view)
+scene.camera = view
+bpy.ops.export_scene.sdfengine(filepath=third)
+file = contents(third)
+order = [file["nodes"][index] for index in file["scenes"][0]["nodes"]]
+assert next(node["name"] for node in order if "camera" in node) == "z"
+
+# Files from before SDFify 1.5 say no more of the inside than a name and a colour.
+old = opening.colored_material("old jam", (0.1, 0.2, 0.3))
+assert near(materials.base_color(old), (0.1, 0.2, 0.3)) and opening.colored_material("old jam", (0.1, 0.2, 0.3)) == old
+assert opening.colored_material("old jam", (0.3, 0.2, 0.3)) != old
+
+# The names of materials mean what they do in the game.
+assert [materials.kind_of(name) for name in ("Cast iron", "environment", "Stone.002", "green glass", "iron_wood", "coarse noise")] == [
+    "iron", None, "stone", "glass", "iron", "noise"]
+
+# Objects that share a mesh and have holes made Blender crash after an export.
+if (SCENES / "scene6.glb").exists():
+    start_again()
+    bpy.ops.import_scene.sdfengine(filepath=str(SCENES / "scene6.glb"))
+    bpy.ops.export_scene.sdfengine(filepath=third)
+    assert set(nodes_in(third)) == {node["name"] for node in contents(SCENES / "scene6.glb")["nodes"]}
 
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:
