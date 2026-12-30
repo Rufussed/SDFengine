@@ -733,6 +733,7 @@ impl Look {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::bullets::Hole;
     use crate::structure::tests::{from_glb, run, shoot};
 
     /// The middle of the tank on the glass tower.
@@ -842,7 +843,12 @@ pub mod tests {
         // The tank of the skyscraper on the right.
         let (lo, hi) = (Vec3::new(30.0, 103.0, -15.0), Vec3::new(60.0, 110.0, 15.0));
         let volume = wet_in(&mut water, lo, hi);
-        let mut bullet = world.launch_bullet(Vec3::new(45.0, 106.4, 50.0), Vec3::NEG_Z, 500.0);
+        let mut bullet = world.launch_bullet(
+            Vec3::new(45.0, 106.4, 50.0),
+            Vec3::NEG_Z,
+            500.0,
+            Hole::default(),
+        );
         while !bullet.finished() {
             world.advance_bullet(&mut bullet, 2.0);
         }

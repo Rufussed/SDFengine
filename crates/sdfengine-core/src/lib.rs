@@ -54,6 +54,7 @@ pub mod structure;
 mod support;
 
 // What weapons shoot besides the plain cut of `physics::Shot`.
+pub mod balls;
 pub mod bullets;
 pub mod patch_gun;
 pub mod props;

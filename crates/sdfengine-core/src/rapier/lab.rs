@@ -39,6 +39,31 @@ const KNOCK_SPEED: f32 = 4.0;
 const KNOCK_MASS: f32 = 0.05;
 const DOWN_FOR: f32 = 4.0;
 
+/// What the walker is able to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Abilities {
+    /// In metres a second, and how many times faster it is to run.
+    pub walk_speed: f32,
+    pub running: f32,
+    /// How high a jump from the ground goes, and how much further each one in the air, in metres.
+    pub jump: f32,
+    pub air_jump: f32,
+    /// How hard they push, with their body and arms together, in newtons.
+    pub push: f32,
+}
+
+impl Default for Abilities {
+    fn default() -> Self {
+        Self {
+            walk_speed: WALK_SPEED,
+            running: RUNNING,
+            jump: JUMP,
+            air_jump: AIR_JUMP,
+            push: push::NEWTONS,
+        }
+    }
+}
+
 /// Somebody who walks about, or lies on the ground for a while.
 pub struct Walker {
     body: RigidBodyHandle,
@@ -71,6 +96,7 @@ pub struct Stance {
 #[derive(Default)]
 pub struct Lab {
     pub walker: Option<Walker>,
+    pub abilities: Abilities,
 }
 
 impl Lab {
@@ -95,12 +121,18 @@ impl Lab {
         }
     }
 
-    /// Puts somebody at `feet` who can be told where to go. Only with Rapier.
+    /// Puts somebody at `feet` who can be told where to go. If there is somebody already, they go there. Only
+    /// with Rapier.
     pub fn add_walker(&mut self, world: &mut World, feet: Vec3) {
         let Some(engine) = &mut world.engine else {
             return;
         };
         let at = feet + Vec3::Y * (RADIUS + HALF_HEIGHT + 0.05);
+        if let Some(walker) = &mut self.walker {
+            walker.at = at;
+            engine.rapier.bodies[walker.body].set_position(Pose::from_translation(at), true);
+            return;
+        }
         let body = RigidBodyBuilder::kinematic_position_based().translation(at);
         let body = engine.rapier.insert_body(body);
         let shape = ColliderBuilder::capsule_y(HALF_HEIGHT, RADIUS).solver_groups(push::gentle());
@@ -153,7 +185,7 @@ impl Lab {
     }
 
     /// Moves the walker by one step, before the physics. `go` is the way on the ground: 1 long
-    /// to walk, and up to [`RUNNING`] to run.
+    /// to walk, and up to [`Abilities::running`] to run.
     pub fn walk(&mut self, world: &mut World, go: Vec2, jump: bool, dt: f32) {
         // One after the other, as the engine has to go back to the world.
         let Some(walker) = &mut self.walker else {
@@ -180,7 +212,7 @@ impl Lab {
             let limbs = world.add_doll(feet, Quat::IDENTITY, FALLEN_PLAYER, blow * 0.5);
             walker.down = Some((limbs, DOWN_FOR));
         } else {
-            bumped = step_walker(&mut engine, walker, go, jump, dt);
+            bumped = step_walker(&mut engine, walker, &self.abilities, go, jump, dt);
         }
         world.engine = Some(engine);
         for id in bumped {
@@ -256,13 +288,18 @@ fn ground_below(queries: &QueryPipeline, shape: &dyn Shape, at: Vec3, reach: f32
 fn step_walker(
     engine: &mut Engine,
     walker: &mut Walker,
+    able: &Abilities,
     go: Vec2,
     jump: bool,
     dt: f32,
 ) -> Vec<u32> {
     let rapier = &mut engine.rapier;
     if jump {
-        let height = if walker.is_grounded() { JUMP } else { AIR_JUMP };
+        let height = if walker.is_grounded() {
+            able.jump
+        } else {
+            able.air_jump
+        };
         // The second part makes up for the length of the steps.
         walker.fall = (2.0 * FALLS * height).sqrt() - 0.5 * FALLS * dt;
         walker.in_air = GROUNDED_FOR;
@@ -285,8 +322,8 @@ fn step_walker(
     };
     let shape = rapier.colliders[walker.collider].shared_shape().clone();
     let pose = *rapier.bodies[walker.body].position();
-    let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(RUNNING);
-    let wish = (ahead * WALK_SPEED + Vec3::Y * walker.fall) * dt;
+    let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(able.running);
+    let wish = (ahead * able.walk_speed + Vec3::Y * walker.fall) * dt;
     let not_arms = InteractionGroups::new(Group::ALL, !arms::ARMS, InteractionTestMode::And);
     let filter = (QueryFilter::new())
         .exclude_rigid_body(walker.body)
@@ -312,10 +349,10 @@ fn step_walker(
         // Bumped their head.
         walker.fall = 0.0;
     }
-    walker.strength = Strength::fresh(dt);
+    walker.strength = Strength::fresh(able.push, dt);
     if let Some(dir) = ahead.try_normalize() {
         let shoulders = pose.translation + Vec3::Y * SHOULDERS + dir * RADIUS;
-        let speed = ahead.length() * WALK_SPEED;
+        let speed = ahead.length() * able.walk_speed;
         // Not what they stand on.
         for hit in hits.iter().filter(|hit| hit.hit.normal1.y.abs() < LEVEL) {
             let parent = rapier.colliders.get(hit.handle).and_then(|c| c.parent());
