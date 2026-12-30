@@ -4,6 +4,7 @@ use crate::{
     camera::Pov,
     city::{self, SceneLook, Simulation},
     debris::Debris,
+    rehearsal,
     sky::sun_direction,
 };
 use bevy::{
@@ -73,12 +74,24 @@ impl Material for ParticleMaterial {
     }
 }
 
-fn spawn_cloud(mut commands: Commands, mut materials: ResMut<Assets<ParticleMaterial>>) {
+fn spawn_cloud(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ParticleMaterial>>,
+) {
+    let material = materials.add(ParticleMaterial {
+        sun: sun_direction().extend(0.0),
+    });
+    let nothing = cloud_mesh(Vertices {
+        positions: vec![[0.0; 3]; 3],
+        normals: vec![[0.0, 1.0, 0.0]; 3],
+        uvs: vec![[0.0; 2]; 3],
+        colors: vec![[0.0; 4]; 3],
+    });
+    commands.spawn(rehearsal::of(meshes.add(nothing), material.clone()));
     commands.spawn((
         ParticleCloud,
-        MeshMaterial3d(materials.add(ParticleMaterial {
-            sun: sun_direction().extend(0.0),
-        })),
+        MeshMaterial3d(material),
         Transform::default(),
         Visibility::Hidden,
         // The mesh changes shape all the time, so its bounds can't be trusted.

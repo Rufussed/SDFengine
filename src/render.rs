@@ -90,6 +90,9 @@ pub enum DrawnAs {
     Loose,
 }
 
+/// See [`PieceMaterial::variant`].
+pub type Variant = (PieceKey, bool);
+
 /// Picks the variant of the shader.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PieceKey {
@@ -242,6 +245,19 @@ impl PieceMaterial {
             drawn: DrawnAs::Loose,
             style: SurfaceStyles::default(),
         }
+    }
+
+    /// The same, but drawn in another way.
+    pub fn drawn_as(&self, drawn: DrawnAs) -> Self {
+        Self {
+            drawn,
+            ..self.clone()
+        }
+    }
+
+    /// Two materials for which this is the same can be drawn by the same program on the graphics card.
+    pub fn variant(&self) -> Variant {
+        (PieceKey::from(self), self.is_see_through())
     }
 
     /// Its materials outside and inside, if they come from a file.

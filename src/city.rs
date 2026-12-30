@@ -200,7 +200,7 @@ pub struct Drawn {
     inside: Option<Color>,
     transform: Transform,
     mesh: Handle<Mesh>,
-    material: Handle<PieceMaterial>,
+    pub material: Handle<PieceMaterial>,
     /// The grid on the graphics card, and the one it was made from. Copies of a piece share both.
     image: Handle<Image>,
     grid: Arc<Vec<f32>>,

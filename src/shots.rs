@@ -4,6 +4,7 @@ use crate::{
     cast::{self, Fire},
     city::{self, SceneObject, Simulation},
     lab::LabState,
+    rehearsal,
     settings::{Settings, Singularity},
     weapons::Weapon,
 };
@@ -57,10 +58,12 @@ fn prepare_look(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<SingularityMaterial>>,
 ) {
-    commands.insert_resource(BallLook(
+    let look = BallLook(
         meshes.add(Sphere::new(1.0)),
         materials.add(SingularityMaterial {}),
-    ));
+    );
+    commands.spawn(rehearsal::of(look.0.clone(), look.1.clone()));
+    commands.insert_resource(look);
 }
 
 /// Launches a ball from the camera towards whatever was aimed at.

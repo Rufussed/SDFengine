@@ -102,6 +102,16 @@ fn draw_chunks(
     });
 }
 
+/// A mesh with everything that the graphics card has to know about chunks, but nothing to see.
+pub fn sample() -> Mesh {
+    mesh_of(Vertices {
+        positions: vec![[0.0; 3]; 3],
+        normals: vec![[0.0, 1.0, 0.0]; 3],
+        patterns: vec![[0.0; 3]; 3],
+        rotations: vec![[0.0, 0.0, 0.0, 1.0]; 3],
+    })
+}
+
 /// The shader finds the pattern in both sets of texture coordinates, and the rotation in the colour.
 fn mesh_of(vertices: Vertices) -> Mesh {
     let patterns = vertices.patterns;
