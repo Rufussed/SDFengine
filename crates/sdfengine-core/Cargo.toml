@@ -35,10 +35,10 @@ wgpu = { version = "30", optional = true, default-features = false, features = [
 [features]
 # Lets the graphics chip simulate the water. In a browser, that takes wgpu's own `webgpu` feature too.
 gpu = ["dep:bytemuck", "dep:wgpu"]
-# Lets the physics engine Rapier move the bodies, instead of our own solver. An experiment.
+# Lets the physics engine Rapier move the bodies, instead of our own solver. The game uses it.
 rapier = ["dep:rapier3d"]
 
-# For the `rapier` feature, an experiment. See `src/rapier.rs`.
+# For the `rapier` feature. See `src/rapier.rs`.
 [dependencies.rapier3d]
 version = "0.36.1"
 optional = true

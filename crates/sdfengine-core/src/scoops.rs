@@ -542,6 +542,30 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "rapier")]
+    #[test]
+    fn it_sticks_to_walls_and_the_ground_with_rapier_too() {
+        let mut world = world();
+        world.use_rapier();
+        lob(&mut world, Vec3::new(1.0, 30.0, 20.0), Vec3::NEG_Z);
+        lob(&mut world, Vec3::new(9.0, 30.0, 20.0), Vec3::NEG_Z);
+        let places = |world: &World| scoops(world).iter().map(|b| b.position).collect::<Vec<_>>();
+        let before = places(&world);
+        assert_eq!(before.len(), 2);
+        run(&mut world, 3.0);
+        assert_eq!(places(&world), before);
+        // The one on the wall falls once it is shot loose.
+        let at = before[0];
+        shoot(&mut world, Vec3::new(40.0, at.y, 5.0), Vec3::NEG_X);
+        run(&mut world, 6.0);
+        assert!(
+            world
+                .bodies
+                .iter()
+                .all(|b| b.tower != TOWER || b.position.y < 5.0)
+        );
+    }
+
     #[test]
     fn grazing_a_corner_is_enough() {
         let mut world = world();

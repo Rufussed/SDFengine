@@ -204,8 +204,7 @@ fn choose_scene(
     let next = match (files::take_opened(), chosen, &showing.scene) {
         (Some(path), ..) => Choice::Opened(path),
         (None, Some(index), _) => Choice::Listed(index),
-        // The one where the experiment with Rapier takes place.
-        (None, None, None) => Choice::Listed(lab::SCENE),
+        (None, None, None) => Choice::Listed(0),
         (None, None, Some(shown)) if step != 0 => shown.stepped(step),
         (None, None, Some(shown)) if restart => shown.clone(),
         _ => return,

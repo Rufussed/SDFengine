@@ -1,5 +1,5 @@
-//! The experiment with the physics engine Rapier: swapping it for our own, and the crates, ragdolls and
-//! somebody to walk around as that come with it. What they do is in the engine's `props.rs` and
+//! Somebody to walk around as in any scene, the crates and ragdolls of one of them, and swapping the physics
+//! engine Rapier for our own. What they do is in the engine's `props.rs` and
 //! `rapier/lab.rs`, and `figure.rs` draws the one who walks.
 
 use crate::{
@@ -80,7 +80,7 @@ pub fn take_other_engine(keys: &ButtonInput<KeyCode>) -> bool {
 }
 
 impl LabState {
-    /// Called for each new scene. Only the one of the experiment gets things to play with.
+    /// Called for each new scene. Only one of them gets things to play with.
     pub fn open(&mut self, physics: &mut Physics, is_lab: bool) {
         *self = Self {
             scene: self.scene + 1,

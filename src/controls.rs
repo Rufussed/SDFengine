@@ -108,7 +108,7 @@ pub fn take_swap_weapon() -> bool {
 
 static LAB: Mutex<(bool, bool, bool, bool)> = Mutex::new((false, false, false, false));
 
-/// Called by the page for the buttons of the experiment with Rapier: "engine", "walk", "jump" or
+/// Called by the page for the buttons of `lab.rs`: "engine", "walk", "jump" or
 /// "blast".
 #[wasm_bindgen]
 pub fn press_lab(button: &str) {

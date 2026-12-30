@@ -1,4 +1,4 @@
-//! An experiment: the physics engine Rapier moves the bodies, instead of our own solver.
+//! The physics engine Rapier moves the bodies, instead of our own solver.
 //!
 //! Carving, cracking, welds, castle walls and fading stay as they are and still work on
 //! [`World::bodies`]. In each step the bodies are copied to Rapier, which finds the contacts, works out how
@@ -6,8 +6,6 @@
 //! rigid body with several colliders. Anything that Rapier can do by itself, such as crates and ragdolls,
 //! can be added to [`Engine::rapier`] and collides with the pieces. Doors and ragdolls hang on its joints, see
 //! `rapier/joints.rs`.
-//!
-//! Scoops of ice cream don't stick yet.
 
 pub mod afloat;
 pub mod arms;
