@@ -4,11 +4,15 @@
 // PLAIN is for undamaged pieces, where no ray has to march. It draws the near side of the box and
 // leaves the depth alone, which lets the graphics card skip whatever is hidden behind other pieces.
 //
+// MODEL is for undamaged pieces too. It draws the mesh that the grid was made from, and needs no ray to find the
+// surface. It is lit as the grid is, so that little changes when the first cut swaps one for the other.
+//
 // OWN_LOOK is for pieces with a material that comes from a file.
 //
 // OUTSIDE_FLAT lights each cell of the grid as if its surface were flat. OUTSIDE_FACETED draws flat triangles
 // instead of a smooth surface. Both are for the surface that a piece had at first. INSIDE_FLAT and INSIDE_FACETED
-// do the same where it was cut or broken. None of them is ever on together with PLAIN.
+// do the same where it was cut or broken. None of them is ever on together with PLAIN. With MODEL they only
+// decide how the surface is lit.
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -386,7 +390,7 @@ fn to_local_dir(m: mat4x4<f32>, v: vec3<f32>) -> vec3<f32> {
     return vec3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v));
 }
 
-@if(PREPASS_PIPELINE)
+@if(PREPASS_PIPELINE && !PLAIN && !MODEL)
 struct ShadowOutput {
     @builtin(frag_depth) depth: f32,
 }
@@ -404,7 +408,12 @@ fn fragment(in: VertexOutput) {
 }
 
 // Casts shadows with the holes in them.
-@if(PREPASS_PIPELINE && !PLAIN)
+@if(PREPASS_PIPELINE && MODEL)
+@fragment
+fn fragment(in: VertexOutput) {
+}
+
+@if(PREPASS_PIPELINE && !PLAIN && !MODEL)
 @fragment
 fn fragment(in: VertexOutput) -> ShadowOutput {
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
@@ -426,7 +435,7 @@ fn fragment(in: VertexOutput) -> ShadowOutput {
 @if(!PREPASS_PIPELINE)
 struct ColorOutput {
     @location(0) color: vec4<f32>,
-    @if(!PLAIN) @builtin(frag_depth) depth: f32,
+    @if(!PLAIN && !MODEL) @builtin(frag_depth) depth: f32,
 }
 
 // Share of a pixel covered by lines of the given width, one per unit of x. `blur` is the size of
@@ -748,6 +757,26 @@ fn glass_edge(color: vec3<f32>, ray: vec3<f32>, normal: vec3<f32>) -> vec3<f32> 
     return tint * (0.25 * ambient_light(normal) + around * mix(0.45, 1.6, glancing)) + vec3(1.0, 0.95, 0.85) * 0.6 * glint;
 }
 
+// The point of the mesh that is being drawn, `t` away from the eye.
+@if(!PREPASS_PIPELINE && MODEL)
+fn on_model(in: VertexOutput, m: mat4x4<f32>, t: f32) -> Hit {
+    var hit: Hit;
+    hit.found = true;
+    hit.t = t;
+    hit.carved = false;
+    // Lit as the grid would be, or everything would look a little different after the first cut. The grid doesn't
+    // know the sides of the box, though.
+    let p = to_local_dir(m, in.world_position.xyz - m[3].xyz) / scale_of(mesh_functions::get_world_from_local(in.instance_index));
+    let modelled = normalize(to_local_dir(m, in.world_normal));
+    let side = step(vec3(0.9999), abs(modelled)) * step(piece.half_size - abs(p), vec3(0.01 * piece.cell));
+    if max(side.x, max(side.y, side.z)) > 0.0 {
+        hit.face_normal = side * sign(modelled);
+    } else {
+        hit.face_normal = outside_normal(p);
+    }
+    return hit;
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
@@ -758,9 +787,14 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     let ray = normalize(in.world_position.xyz - eye);
     let origin = to_local_dir(m, eye - m[3].xyz) / scale;
     let dir = to_local_dir(m, ray);
+    @if(MODEL)
+    let hit = on_model(in, m, distance(in.world_position.xyz, eye) / scale);
+    @if(!MODEL)
     let hit = trace(origin, dir, 0.0);
-    if !hit.found {
-        discard;
+    @if(!MODEL) {
+        if !hit.found {
+            discard;
+        }
     }
 
     let p = origin + dir * hit.t;
@@ -865,7 +899,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
 
     var out: ColorOutput;
     out.color = vec4(min(color, vec3(1.0)) * opacity, opacity);
-    @if(!PLAIN) {
+    @if(!PLAIN && !MODEL) {
         let clip = view.clip_from_world * vec4(world_p, 1.0);
         out.depth = clip.z / clip.w;
     }

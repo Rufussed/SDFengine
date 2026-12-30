@@ -3,7 +3,7 @@
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
-    mesh::MeshVertexBufferLayoutRef,
+    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     render::render_resource::{
@@ -75,10 +75,23 @@ pub struct PieceUniform {
     mirrored: [MirroredBox; MAX_MIRRORED],
 }
 
+/// What the graphics card gets to draw for a piece.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DrawnAs {
+    /// A box, in which every ray looks for the surface in the grid. Works for everything.
+    Grid,
+    /// The same box and nothing else, which is a lot faster. For what is undamaged, if any openings it was
+    /// built with are filled by other pieces.
+    Box,
+    /// The mesh that the grid was made from, which is a lot faster too. For what is undamaged. See
+    /// [`Piece::model`].
+    Model,
+}
+
 /// Picks the variant of the shader.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PieceKey {
-    plain: bool,
+    drawn: DrawnAs,
     /// Whether any of its materials come from a file. Everything else is drawn faster without those.
     own: bool,
     /// Whether its surface is smooth or faceted.
@@ -88,7 +101,7 @@ pub struct PieceKey {
 impl From<&PieceMaterial> for PieceKey {
     fn from(material: &PieceMaterial) -> Self {
         Self {
-            plain: material.plain,
+            drawn: material.drawn,
             own: material.surfaces().iter().any(SurfaceUniform::is_own),
             style: material.style,
         }
@@ -113,9 +126,7 @@ pub struct PieceMaterial {
     #[texture(6, dimension = "2d_array")]
     #[sampler(7)]
     images: Handle<Image>,
-    /// Whether it can be drawn as an ordinary box, which is a lot faster. True if it is undamaged,
-    /// and any openings it was built with are filled by other pieces.
-    plain: bool,
+    drawn: DrawnAs,
     style: SurfaceStyles,
 }
 
@@ -163,7 +174,7 @@ impl PieceMaterial {
         skin: Option<Handle<Image>>,
         look: Look,
         sun: Vec3,
-        plain: bool,
+        drawn: DrawnAs,
     ) -> Self {
         let first = piece.skin.as_ref();
         let inside = look.inside.map(|color| color.to_linear().to_vec4());
@@ -189,7 +200,7 @@ impl PieceMaterial {
             grid,
             sky,
             images: look.images,
-            plain,
+            drawn,
             style: piece.style,
         }
     }
@@ -229,6 +240,9 @@ impl Material for PieceMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         if self.is_see_through() {
             AlphaMode::Premultiplied
+        } else if self.drawn == DrawnAs::Model {
+            // It has no holes that don't show in the mesh.
+            AlphaMode::Opaque
         } else {
             AlphaMode::Mask(0.5)
         }
@@ -250,7 +264,8 @@ impl Material for PieceMaterial {
         {
             fragment.shader_defs.push("OWN_LOOK".into());
         }
-        if key.bind_group_data.plain {
+        let drawn = key.bind_group_data.drawn;
+        if drawn == DrawnAs::Box {
             if let Some(fragment) = &mut descriptor.fragment {
                 fragment.shader_defs.push("PLAIN".into());
             }
@@ -272,10 +287,32 @@ impl Material for PieceMaterial {
         if let Some(fragment) = &mut descriptor.fragment {
             fragment.shader_defs.extend(defs.map(Into::into));
         }
+        if drawn == DrawnAs::Model {
+            if let Some(fragment) = &mut descriptor.fragment {
+                fragment.shader_defs.push("MODEL".into());
+            }
+            descriptor.primitive.cull_mode = Some(Face::Back);
+            return Ok(());
+        }
         // Draw the far side of the box, so each ray runs once and still works from inside it.
         descriptor.primitive.cull_mode = Some(Face::Front);
         Ok(())
     }
+}
+
+/// What to draw a piece on.
+pub fn mesh_of(piece: &Piece, drawn: DrawnAs) -> Mesh {
+    let model = piece.model().filter(|_| drawn == DrawnAs::Model);
+    let Some(model) = model else {
+        return Cuboid::from_size(piece.size()).into();
+    };
+    let list = |corners: &[Vec3]| corners.iter().map(Vec3::to_array).collect::<Vec<_>>();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, list(&model.positions))
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, list(&model.normals))
 }
 
 /// Packs a piece's grid into a 3D texture.

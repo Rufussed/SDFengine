@@ -349,6 +349,8 @@ impl World {
                     let n = UVec3::new(x, y, z);
                     let (lo, hi) = (cells * n / segments, cells * (n + 1) / segments);
                     let mut piece = match &block.mesh {
+                        // All of it, so it can share the grid until something cuts it.
+                        Some(mesh) if segments == UVec3::ONE => (**mesh).clone(),
                         Some(mesh) => mesh.section(lo, hi),
                         None => Piece::with_cell((hi - lo).as_vec3() * cell, cell),
                     };
@@ -391,8 +393,7 @@ impl World {
                                 && b.piece.substance == piece.substance
                                 && b.piece.density == piece.density
                                 && b.piece.style == piece.style
-                                && b.piece.dims == piece.dims
-                                && b.piece.grid == piece.grid
+                                && b.piece.looks_like(&piece)
                         });
                         let before = piece.min;
                         if let Some(same) = same {
@@ -401,18 +402,19 @@ impl World {
                             piece.recentre();
                         }
                         position += shape.rotation * (before - piece.min);
-                        if block.keep_skin && piece.skin.is_none() {
+                        let is_known =
+                            |skin: &Arc<crate::piece::Skin>| Arc::ptr_eq(&skin.grid, &piece.grid);
+                        if block.keep_skin && !piece.skin.as_ref().is_some_and(is_known) {
                             piece.keep_skin();
                         }
                         if piece.mass <= 0.0 {
                             continue;
                         }
                     }
-                    if !cut && block.friction.is_some() {
-                        // The blocks of a wall share their memory as well, until they crack.
+                    if !cut {
+                        // Boxes of the same size share their memory as well, until something cuts them.
                         let same = self.bodies.iter().find(|b| {
-                            b.friction.is_some()
-                                && b.piece.dims == piece.dims
+                            b.piece.dims == piece.dims
                                 && b.piece.cell == piece.cell
                                 && b.piece.is_whole()
                         });
@@ -1468,6 +1470,30 @@ pub mod tests {
             .map(|b| b.position.xz().length())
             .fold(0.0, f32::max);
         assert!(furthest > 60.0, "{furthest}");
+    }
+
+    #[test]
+    fn copies_share_everything_until_one_is_cut() {
+        let (mut world, _) = from_glb(include_bytes!("../tests/data/scene9.glb"));
+        let model = |b: &Body| b.piece.model().map(Arc::as_ptr);
+        let shares = |b: &Body| (Arc::as_ptr(&b.piece.grid), model(b));
+        // The shape that most blocks of the castle have.
+        let mut copies: HashMap<_, Vec<u32>> = HashMap::default();
+        for body in world.bodies.iter().filter(|b| model(b).is_some()) {
+            copies.entry(shares(body)).or_default().push(body.id);
+        }
+        let (master, ids) = copies.into_iter().max_by_key(|(_, ids)| ids.len()).unwrap();
+        assert!(ids.len() > 100, "{}", ids.len());
+
+        let find = |world: &World, id: u32| world.bodies.iter().position(|b| b.id == id).unwrap();
+        let cut = find(&world, ids[0]);
+        let piece = &mut world.bodies[cut].piece;
+        assert!(piece.carve_cylinder(Vec3::Z * -5.0, Vec3::Z * 5.0, 0.3));
+        assert!(piece.model().is_none() && piece.skin.is_some());
+        assert_ne!(Arc::as_ptr(&piece.grid), master.0);
+        for &id in &ids[1..] {
+            assert_eq!(shares(&world.bodies[find(&world, id)]), master);
+        }
     }
 
     #[test]

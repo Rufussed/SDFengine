@@ -10,7 +10,7 @@
 
 use crate::{
     level::BoxShape,
-    piece::{BAND, Piece},
+    piece::{BAND, Model, Piece, Skin},
 };
 use glam::{IVec3, Quat, UVec3, Vec3};
 use std::sync::Arc;
@@ -41,22 +41,27 @@ pub struct Copies(Vec<Known>);
 struct Known {
     /// As seen from its object.
     triangles: Vec<[Vec3; 3]>,
+    normals: Vec<Vec3>,
     cell: f32,
     made: Solidified,
 }
 
 impl Copies {
     /// Does the same as [`solidify`], unless it knows the shape. The triangles are given as seen from the
-    /// object, as by [`to_object`].
+    /// object, as by [`to_object`], and so are the normals of their corners. The piece remembers both as its
+    /// [`Model`].
     pub fn solidify(
         &mut self,
         triangles: Vec<[Vec3; 3]>,
+        normals: Vec<Vec3>,
         origin: Vec3,
         rotation: Quat,
         cell: f32,
     ) -> Result<Solidified, &'static str> {
         /// Rounding moves corners by less than this, in cells.
         const SAME: f32 = 1e-3;
+        /// The same for the directions of normals.
+        const SAME_WAY: f32 = 1e-2;
         let same = |known: &&Known| {
             let mut pairs = known
                 .triangles
@@ -66,13 +71,26 @@ impl Copies {
             known.cell == cell
                 && known.triangles.len() == triangles.len()
                 && pairs.all(|(a, b)| a.abs_diff_eq(*b, SAME * cell))
+                && (known.normals.iter().zip(&normals)).all(|(a, b)| a.abs_diff_eq(*b, SAME_WAY))
         };
         let at = match self.0.iter().position(|known| same(&known)) {
             Some(at) => at,
             None => {
-                let made = solidify(&triangles, Vec3::ZERO, Quat::IDENTITY, cell)?;
+                let mut made = solidify(&triangles, Vec3::ZERO, Quat::IDENTITY, cell)?;
+                // The grid mends gaps, so the mesh would look different.
+                if !made.has_gaps {
+                    let model = model_of(&triangles, &normals, made.shape.centre);
+                    let piece = Arc::make_mut(&mut made.piece);
+                    piece.skin = Some(Arc::new(Skin {
+                        dims: piece.dims,
+                        grid: piece.grid.clone(),
+                        corner: piece.tower_corner,
+                        model: Some(Arc::new(model)),
+                    }));
+                }
                 self.0.push(Known {
                     triangles,
+                    normals,
                     cell,
                     made,
                 });
@@ -90,6 +108,28 @@ impl Copies {
             has_gaps: made.has_gaps,
         })
     }
+}
+
+/// A mesh as it is drawn, with `middle` as its origin.
+fn model_of(triangles: &[[Vec3; 3]], normals: &[Vec3], middle: Vec3) -> Model {
+    let volume: f32 = (triangles.iter())
+        .map(|&[a, b, c]| (a - middle).dot((b - middle).cross(c - middle)))
+        .sum();
+    let mut positions: Vec<Vec3> = triangles.iter().flatten().map(|&p| p - middle).collect();
+    let mut normals = normals.to_vec();
+    if volume < 0.0 {
+        // It is inside out, which the grid doesn't mind.
+        for corners in positions.chunks_exact_mut(3) {
+            corners.swap(1, 2);
+        }
+        for corners in normals.chunks_exact_mut(3) {
+            corners.swap(1, 2);
+        }
+        for normal in &mut normals {
+            *normal = -*normal;
+        }
+    }
+    Model { positions, normals }
 }
 
 /// The box of whole cells around a mesh, in the object's own space.
@@ -465,6 +505,30 @@ pub mod tests {
             // Sweeping is a little less exact far from the surface.
             let off = if exact.abs() < 0.5 { 0.03 } else { 0.05 };
             assert!((d - exact).abs() < off, "{q}: {d}, not {exact}");
+        }
+    }
+
+    #[test]
+    fn models_lie_on_the_surface_and_face_outwards() {
+        let ring = ring(3.0, 1.0);
+        let turned_in = ring.iter().map(|&[a, b, c]| [a, c, b]).collect::<Vec<_>>();
+        for triangles in [ring, turned_in] {
+            let normal = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).normalize();
+            let normals = triangles.iter().flat_map(|t| [normal(t); 3]).collect();
+            let made =
+                Copies::default().solidify(triangles, normals, Vec3::X, Quat::IDENTITY, 0.25);
+            let piece = made.unwrap_or_else(|e| panic!("{e}")).piece;
+            let model = piece.model().unwrap();
+            let corners = model.positions.chunks_exact(3);
+            for (t, n) in corners.zip(model.normals.chunks_exact(3)) {
+                let middle = (t[0] + t[1] + t[2]) / 3.0;
+                let d = piece.distance(middle);
+                assert!(d.abs() < 0.05, "{d} at {middle}");
+                let d = piece.distance(middle + n[0] * 0.3);
+                // Beyond the box, only the distance to that counts.
+                assert!(d > 0.1, "{d} above {middle}");
+                assert!(normal(&[t[0], t[1], t[2]]).dot(n[0]) > 0.99);
+            }
         }
     }
 

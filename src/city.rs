@@ -3,7 +3,9 @@
 use crate::{
     camera, controls, figure,
     patches::Growing,
-    render::{Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, skin_image},
+    render::{
+        DrawnAs, Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, mesh_of, skin_image,
+    },
     sky::{SkyImage, sun_direction},
     surfaces::SurfaceUniform,
 };
@@ -143,11 +145,15 @@ pub struct Drawn {
     version: u32,
     /// The distance between grid nodes when it was uploaded. Fading debris has less than that by now.
     cell: f32,
-    /// See [`PieceMaterial`].
-    plain: bool,
+    drawn_as: DrawnAs,
     style: SurfaceStyles,
-    /// Whether nothing was ever cut from it.
-    whole: bool,
+    /// Whether it is a floor with the hole in it filled by a column.
+    filled: bool,
+    /// Where its box starts within its tower.
+    corner: Vec3,
+    /// See [`SceneLook::tubes`] and [`SceneLook::outward`].
+    tube: Vec3,
+    outward: Vec3,
     /// What it is tinted with. See [`SceneLook::tints`].
     tint: Color,
     /// See [`SceneLook::surfaces`].
@@ -216,7 +222,7 @@ pub fn draw_pieces(
         let filled = body.version == 0 && floor && body.cluster != body.id;
         if let Some(drawn) = drawn.get_mut(&body.id)
             && drawn.version == body.version
-            && (drawn.plain == filled || drawn.whole)
+            && drawn.filled == filled
         {
             // Debris that fades is drawn from the same grid, only smaller.
             transform.scale = Vec3::splat(body.piece.cell / drawn.cell);
@@ -250,18 +256,34 @@ pub fn draw_pieces(
             };
             (skin.clone(), skin_image)
         });
-        // Scoops, props and blocks of a wall that were never cut look alike, and can be drawn together if they
-        // have the same colour and material.
+        let drawn_as = if filled || whole {
+            DrawnAs::Box
+        } else if body.piece.model().is_some() {
+            DrawnAs::Model
+        } else {
+            DrawnAs::Grid
+        };
+        // Copies that were never cut look alike, and the graphics card can draw them all at once if they
+        // also share their mesh and material.
         let surfaces = look.surfaces(body.tower);
-        let untouched = whole || body.version == 0;
         let inside = look.insides.get(body.tower as usize).copied().flatten();
-        let alike = body.is_scoop() || (untouched && (body.friction.is_some() || body.is_prop()));
+        let outward = look.outward.get(body.tower as usize).copied();
+        let outward = outward.unwrap_or(Vec3::ZERO);
+        let corner = body.piece.tower_corner;
+        let same_skin = |other: &Option<(Arc<Skin>, _)>| match (other, &body.piece.skin) {
+            (Some((a, _)), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
         let twin = drawn.values().find(|drawn| {
-            alike
-                && Arc::ptr_eq(&drawn.grid, &body.piece.grid)
+            Arc::ptr_eq(&drawn.grid, &body.piece.grid)
+                && drawn.cell == body.piece.cell
+                && same_skin(&drawn.skin)
+                && drawn.drawn_as == drawn_as
                 && (drawn.tint, drawn.inside) == (tint, inside)
                 && drawn.style == body.piece.style
                 && drawn.surfaces == surfaces
+                && (drawn.tube, drawn.outward, drawn.corner) == (tube, outward, corner)
         });
         let (mesh, material) = twin.map_or_else(
             || {
@@ -274,19 +296,15 @@ pub fn draw_pieces(
                         color: tint,
                         inside,
                         tube,
-                        outward: look
-                            .outward
-                            .get(body.tower as usize)
-                            .copied()
-                            .unwrap_or(Vec3::ZERO),
+                        outward,
                         outside: surfaces[0],
                         within: surfaces[1],
                         images: look.images.clone(),
                     },
                     sun_direction(),
-                    filled || whole,
+                    drawn_as,
                 );
-                let mesh = Cuboid::from_size(body.piece.size());
+                let mesh = mesh_of(&body.piece, drawn_as);
                 (meshes.add(mesh), materials.add(material))
             },
             |twin| (twin.mesh.clone(), twin.material.clone()),
@@ -313,12 +331,15 @@ pub fn draw_pieces(
                 entity,
                 version: body.version,
                 cell: body.piece.cell,
-                plain: filled || whole,
+                drawn_as,
+                filled,
+                corner,
+                tube,
+                outward,
                 style: body.piece.style,
                 tint,
                 surfaces,
                 inside,
-                whole,
                 transform,
                 mesh,
                 material,
@@ -369,7 +390,12 @@ pub fn draw_pieces(
                     .is_some_and(|tint| tint.alpha() == 1.0)
                 || look.surfaces(body.tower).iter().any(|s| s.is_shiny())
         });
+        // Copies share one material.
+        let mut done = HashSet::new();
         for drawn in mirrors.filter_map(|body| drawn.get(&body.id)) {
+            if !done.insert(drawn.material.id()) {
+                continue;
+            }
             if let Some(mut material) = materials.get_mut(&drawn.material) {
                 material.reflect(&boxes);
             }

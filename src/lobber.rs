@@ -5,7 +5,7 @@ use crate::{
     camera::Pov,
     cast::{self, Fire},
     city::{self, ICE_CREAM, SceneObject, Simulation},
-    render::{Look, PieceMaterial, grid_image},
+    render::{DrawnAs, Look, PieceMaterial, grid_image},
     sky::{SkyImage, sun_direction},
     surfaces::{Pictures, Stack},
     weapons::Weapon,
@@ -58,7 +58,7 @@ fn fire(
                 None,
                 Look::of(ICE_CREAM, images.add(Stack::new(&Pictures::none()).image())),
                 sun_direction(),
-                false,
+                DrawnAs::Grid,
             )),
         )
     });

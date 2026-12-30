@@ -60,7 +60,7 @@ impl Field {
 
     /// The points on its surface that are tested against other shapes, as far as they lie in a box.
     pub fn points(&self, area: Bounds) -> impl Iterator<Item = Vec3> {
-        let (points, groups) = match self {
+        let (points, groups): (&[Vec3], &[Bounds]) = match self {
             Self::Piece(piece) => (&piece.shell, &piece.shell_groups),
             Self::Solid(solid) => (&solid.points, &solid.point_groups),
         };

@@ -405,6 +405,7 @@ impl Level {
             }
         }
         let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
+        let normals: Vec<Vec3> = parts.iter().flat_map(|p| p.normals.clone()).collect();
         let mut role = role(name);
         // A collider that can't move is a list of triangles. One that hangs on a hinge moves, so it is a
         // grid like anything carvable, except that nothing carves it.
@@ -488,7 +489,7 @@ impl Level {
             }
             Ok(Role::Subtracted(_)) => {
                 let cell = self.choose_cell(name, bounds_volume(&local, matrix), &properties);
-                match solidify(&local, matrix, cell, copies) {
+                match solidify(&local, &normals, matrix, cell, copies) {
                     Ok(made) => {
                         if made.has_gaps {
                             self.report(name, GAPS);
@@ -506,7 +507,7 @@ impl Level {
             }
             Ok(Role::Carvable { .. }) => {
                 let cell = self.choose_cell(name, bounds_volume(&local, matrix), &properties);
-                match solidify(&local, matrix, cell, copies) {
+                match solidify(&local, &normals, matrix, cell, copies) {
                     Ok(made) => {
                         if made.has_gaps {
                             self.report(name, GAPS);
@@ -645,6 +646,7 @@ fn bounds_volume(local: &[Vec3], matrix: Mat4) -> f32 {
 /// Fills any mesh, on a grid that follows the object's own axes.
 fn solidify(
     local: &[Vec3],
+    normals: &[Vec3],
     matrix: Mat4,
     cell: f32,
     copies: &mut Copies,
@@ -673,23 +675,33 @@ fn solidify(
     {
         return Err("is longer than 500 m");
     }
-    copies.solidify(along, origin, rotation, cell)
+    let back = rotation.inverse();
+    let normals = world_normals(normals, matrix).into_iter();
+    let normals = normals.map(|n| back * n).collect();
+    copies.solidify(along, normals, origin, rotation, cell)
 }
 
-/// Moves a part to where its object stands.
-fn place(part: Part, matrix: Mat4, mirrored: Option<BoxShape>) -> Visual {
+/// The normals of the corners of [`triangles`], in world space as well.
+fn world_normals(local: &[Vec3], matrix: Mat4) -> Vec<Vec3> {
     let turn = Mat3::from_mat4(matrix).inverse().transpose();
-    let mut normals: Vec<Vec3> = part
-        .normals
+    let mut normals: Vec<Vec3> = local
         .iter()
         .map(|&n| (turn * n).normalize_or(Vec3::Y))
         .collect();
-    let mut uvs = part.uvs;
     if matrix.determinant() < 0.0 {
         // The corners swap places in `triangles`, and what belongs to them has to follow.
         for corners in normals.chunks_exact_mut(3) {
             corners.swap(1, 2);
         }
+    }
+    normals
+}
+
+/// Moves a part to where its object stands.
+fn place(part: Part, matrix: Mat4, mirrored: Option<BoxShape>) -> Visual {
+    let normals = world_normals(&part.normals, matrix);
+    let mut uvs = part.uvs;
+    if matrix.determinant() < 0.0 {
         for corners in uvs.chunks_exact_mut(3) {
             corners.swap(1, 2);
         }

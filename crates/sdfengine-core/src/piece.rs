@@ -96,9 +96,10 @@ pub struct Piece {
     pub density: f32,
     pub inv_inertia: Mat3,
     /// Points on the surface used to detect contacts, relative to the centre of mass.
-    pub shell: Vec<Vec3>,
+    /// Copies of a piece share them, like the grid.
+    pub shell: Arc<Vec<Vec3>>,
     /// As given by [`group_bounds`].
-    pub shell_groups: Vec<Bounds>,
+    pub shell_groups: Arc<Vec<Bounds>>,
     /// Decides how rough the holes shot in it are.
     pub substance: Substance,
     /// Whether its surface is smooth or faceted, and its cuts too.
@@ -114,6 +115,15 @@ pub struct Skin {
     pub grid: Arc<Vec<f32>>,
     /// Its corner, relative to that of the tower. See [`Piece::tower_corner`].
     pub corner: Vec3,
+    /// What it looks like in detail, as long as nothing is cut from it.
+    pub model: Option<Arc<Model>>,
+}
+
+/// The mesh that a grid was made from. Drawing that is a lot faster than looking for the surface in the grid.
+pub struct Model {
+    /// Relative to the middle of the piece's box. Every three corners make a triangle.
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
 }
 
 /// What is left of a piece that broke up.
@@ -186,8 +196,8 @@ impl Piece {
             mass: 0.0,
             density: 1.0,
             inv_inertia: Mat3::ZERO,
-            shell: Vec::new(),
-            shell_groups: Vec::new(),
+            shell: Arc::default(),
+            shell_groups: Arc::default(),
             substance: Substance::default(),
             style: SurfaceStyles::default(),
             skin: None,
@@ -209,8 +219,8 @@ impl Piece {
             mass: 0.0,
             density: 1.0,
             inv_inertia: Mat3::ZERO,
-            shell: Vec::new(),
-            shell_groups: Vec::new(),
+            shell: Arc::default(),
+            shell_groups: Arc::default(),
             substance: Substance::default(),
             style: SurfaceStyles::default(),
             skin: None,
@@ -244,7 +254,28 @@ impl Piece {
             dims: self.dims,
             grid: self.grid.clone(),
             corner: self.tower_corner,
+            model: None,
         }));
+    }
+
+    /// The mesh it was made from, until the first cut. Cutting it gives it a grid of its own, because its
+    /// [`Skin`] keeps the one it had, so nothing has to remember to swap the two.
+    pub fn model(&self) -> Option<&Arc<Model>> {
+        let skin = self.skin.as_ref()?;
+        let is_uncut = Arc::ptr_eq(&skin.grid, &self.grid);
+        skin.model.as_ref().filter(|_| is_uncut)
+    }
+
+    /// Whether another piece has the same grid, and the same mesh to draw. Copies usually share them.
+    pub fn looks_like(&self, other: &Self) -> bool {
+        let same_model = match (self.model(), other.model()) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        same_model
+            && self.dims == other.dims
+            && (Arc::ptr_eq(&self.grid, &other.grid) || self.grid == other.grid)
     }
 
     /// The nodes inside it, each with the radius of a ball around it that is all material.
@@ -482,16 +513,24 @@ impl Piece {
         let half = turned.x_axis.abs() * half.x
             + turned.y_axis.abs() * half.y
             + turned.z_axis.abs() * half.z;
-        let between = (centre + to_middle - self.box_centre()).abs();
-        if between.cmpgt(half + self.size() * 0.5).any() {
+        let (lo, hi) = (centre + to_middle - half, centre + to_middle + half);
+        let end = self.min + self.size();
+        if lo.cmpgt(end).any() || hi.cmplt(self.min).any() {
             return false;
         }
+        // Outside of the other's box there is nothing to find either.
+        let last = (self.dims - 1).as_vec3();
+        let first = ((lo - self.min) / self.cell).floor().max(Vec3::ZERO);
+        let last = ((hi - self.min) / self.cell).ceil().min(last);
+        let (first, last) = (first.as_uvec3(), last.as_uvec3());
         let back = rotation.inverse();
         let hole = |p: Vec3| other.distance(back * (p - centre));
         let deep = -TOUCHING * self.cell.min(other.cell);
-        let mut nodes = self.nodes().zip(self.grid.iter());
-        let overlaps = |(n, &d): (UVec3, &f32)| d < deep && hole(self.position(n)) < deep;
-        if !nodes.any(overlaps) {
+        let overlaps = |n: UVec3| self.grid[self.index(n)] < deep && hole(self.position(n)) < deep;
+        let any_overlap = (first.z..=last.z).any(|z| {
+            (first.y..=last.y).any(|y| (first.x..=last.x).any(|x| overlaps(UVec3::new(x, y, z))))
+        });
+        if !any_overlap {
             return false;
         }
         self.carve_shape(EVERYWHERE, hole)
@@ -1219,8 +1258,8 @@ impl Piece {
                     mass: 0.0,
                     density: self.density,
                     inv_inertia: Mat3::ZERO,
-                    shell: Vec::new(),
-                    shell_groups: Vec::new(),
+                    shell: Arc::default(),
+                    shell_groups: Arc::default(),
                     substance: self.substance,
                     style: self.style,
                     skin: self.skin.clone(),
@@ -1406,7 +1445,7 @@ impl Piece {
             }
         }
         let (lo, hi) = (self.min, self.min + self.size());
-        self.shell = best
+        let shell = best
             .into_iter()
             .chain(caps)
             .flatten()
@@ -1420,7 +1459,8 @@ impl Piece {
                 (p - self.grid_gradient(p) * d).clamp(lo, hi)
             })
             .collect();
-        self.shell_groups = group_bounds(&self.shell);
+        self.shell = Arc::new(shell);
+        self.shell_groups = Arc::new(group_bounds(&self.shell));
     }
 }
 

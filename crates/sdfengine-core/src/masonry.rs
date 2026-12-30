@@ -875,7 +875,7 @@ fn notch_joints(a: &Body, b: &Body) -> Vec<Joint> {
     }
     // As in `crack_joint`.
     let share = |_: &Body| 0.5 * a.piece.shell_spacing().powi(2);
-    sides_that_touch(a, b, share, |piece, _| piece.shell.clone())
+    sides_that_touch(a, b, share, |piece, _| piece.shell.to_vec())
 }
 
 /// `share` is the part of a joint that each point on the side of a body stands for, in square metres. Both
@@ -978,7 +978,7 @@ fn crack_joint(a: &Body, b: &Body) -> Option<Joint> {
     let mut normal = Vec3::ZERO;
     let mut points = Vec::new();
     for (one, other, sign) in [(a, b, 1.0), (b, a, -1.0)] {
-        for &p in &one.piece.shell {
+        for &p in one.piece.shell.iter() {
             let p = one.to_world(p);
             if let Some(out) = other.piece.touches_cut(other.to_local(p)) {
                 normal += other.rotation * out * sign;

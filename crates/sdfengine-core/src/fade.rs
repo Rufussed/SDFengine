@@ -197,10 +197,10 @@ impl Piece {
         for d in Arc::make_mut(&mut self.grid) {
             *d *= factor;
         }
-        for p in &mut self.shell {
+        for p in Arc::make_mut(&mut self.shell) {
             *p *= factor;
         }
-        for (lo, hi) in &mut self.shell_groups {
+        for (lo, hi) in Arc::make_mut(&mut self.shell_groups) {
             (*lo, *hi) = (*lo * factor, *hi * factor);
         }
         self.mass *= factor.powi(3);
