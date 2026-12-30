@@ -44,16 +44,30 @@ pub fn name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
+/// What the file of one of the game's own scenes is called.
+pub fn scene_file(number: usize) -> String {
+    format!("scene{number}.glb")
+}
+
+/// The number of the scene whose file is called this, if it is one of the game's own.
+pub fn scene_number(file: &str) -> Option<usize> {
+    let number = file.strip_prefix("scene")?.strip_suffix(".glb")?;
+    // This leaves out names like scene07.glb, which would never be found again.
+    let number = number.parse().ok()?;
+    (number > 0 && scene_file(number) == file).then_some(number)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-pub use disk::{Watch, listed, open, request};
+pub use disk::{Watch, listed, numbers, open, request};
 #[cfg(target_arch = "wasm32")]
-pub use page::{listed, request};
+pub use page::{listed, numbers, request};
 
 /// The Linux app.
 #[cfg(not(target_arch = "wasm32"))]
 mod disk {
-    use super::{ARRIVED, Arrived, OPENED, put};
+    use super::{ARRIVED, Arrived, OPENED, put, scene_number};
     use std::{
+        collections::BTreeSet,
         fs,
         path::{Path, PathBuf},
         time::{Duration, Instant, SystemTime},
@@ -64,13 +78,27 @@ mod disk {
     /// How often a file is looked at to see whether it changed.
     const LOOK_EVERY: Duration = Duration::from_millis(250);
 
-    /// The path of one of the game's own scenes.
-    pub fn listed(file: &str) -> String {
-        // The folder the game was started from, the one the program is in, and the one it was built in.
+    /// Where scenes may be: in the folder the game was started from, the one it was built in, and the one
+    /// the program is in.
+    fn folders() -> impl Iterator<Item = PathBuf> {
         let program = std::env::current_exe().ok();
         let beside = program.as_deref().and_then(Path::parent);
-        let folders = [Path::new(""), Path::new(env!("CARGO_MANIFEST_DIR"))];
-        let mut paths = (folders.into_iter().chain(beside)).map(|f| f.join(SCENES).join(file));
+        let folders = [Path::new(""), Path::new(env!("CARGO_MANIFEST_DIR"))].into_iter();
+        let folders: Vec<_> = folders.chain(beside).map(|f| f.join(SCENES)).collect();
+        folders.into_iter()
+    }
+
+    /// The numbers of the scenes that there are now, in order.
+    pub fn numbers() -> Vec<usize> {
+        let files = folders().filter_map(|folder| fs::read_dir(folder).ok());
+        let names = files.flatten().flatten().map(|file| file.file_name());
+        let numbers: BTreeSet<_> = names.filter_map(|n| scene_number(n.to_str()?)).collect();
+        numbers.into_iter().collect()
+    }
+
+    /// The path of one of the game's own scenes.
+    pub fn listed(file: &str) -> String {
+        let mut paths = folders().map(|folder| folder.join(file));
         let found = paths.find(|path| path.exists());
         let path = found.unwrap_or_else(|| PathBuf::from(SCENES).join(file));
         path.to_string_lossy().into_owned()
@@ -167,6 +195,21 @@ mod disk {
         #[test]
         fn the_scenes_are_found() {
             assert!(Path::new(&listed("scene2.glb")).exists());
+            assert!(numbers().contains(&2));
+        }
+
+        #[test]
+        fn names_have_numbers() {
+            assert_eq!(scene_number("scene11.glb"), Some(11));
+            for other in [
+                "scene.glb",
+                "scene0.glb",
+                "scene07.glb",
+                "scene1.blend",
+                "my-scene1.glb",
+            ] {
+                assert_eq!(scene_number(other), None, "{other}");
+            }
         }
     }
 }
@@ -174,7 +217,7 @@ mod disk {
 /// The web page.
 #[cfg(target_arch = "wasm32")]
 mod page {
-    use super::{ARRIVED, Arrived, OPENED, put};
+    use super::{ARRIVED, Arrived, OPENED, put, scene_number};
     use wasm_bindgen::prelude::wasm_bindgen;
 
     #[wasm_bindgen]
@@ -186,6 +229,15 @@ mod page {
     /// The address of one of the game's own scenes, from that of the page.
     pub fn listed(file: &str) -> String {
         format!("scenes/{file}")
+    }
+
+    /// The numbers of the scenes that there are, in order. A page can't look into a folder, so `build.rs`
+    /// wrote down what was there when the page was built, which is also when they were put next to it.
+    pub fn numbers() -> Vec<usize> {
+        let mut numbers: Vec<_> =
+            (env!("SCENE_FILES").split('/').filter_map(scene_number)).collect();
+        numbers.sort_unstable();
+        numbers
     }
 
     /// Has the page download a file, or look up one that was dropped on it.

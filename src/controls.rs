@@ -56,10 +56,9 @@ pub fn go_to_scene(number: usize) {
     SCENE.store(number, Ordering::Relaxed);
 }
 
-/// The index of the scene that was asked for since this was last asked, if there are that many.
-pub fn take_scene(count: usize) -> Option<usize> {
-    let number = SCENE.swap(0, Ordering::Relaxed);
-    number.checked_sub(1).filter(|index| *index < count)
+/// The number of the scene that was asked for since this was last asked. The first one is 1.
+pub fn take_scene() -> Option<usize> {
+    Some(SCENE.swap(0, Ordering::Relaxed)).filter(|&number| number > 0)
 }
 
 /// Called by the page if its address has numbers for the fade rule, as in `?fade=1,2,6`: the thickness and

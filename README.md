@@ -17,7 +17,7 @@ On a laptop or desktop, click the game to take control:
 - **Move the mouse** to look around, and **click** to fire at the crosshair.
 - **WASD** or the **arrow keys** fly. **R** goes straight up and **F** straight down, wherever you look.
 - **1** to **9** go straight to that scene, and **0** to the tenth. The number of the scene you are in starts it afresh, and so does **Enter**.
-- **+** and **-** go to the next scene and the one before.
+- **+** and **-** go to the next scene and the one before. They also reach the scenes after the tenth, and go round at both ends.
 - **Shift** swaps weapons.
 - **Esc** lets go of the mouse.
 
@@ -31,7 +31,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **trebuchet** throws a 2 m ball along the same arc, twice as heavy as stone of that size. It hands its momentum to what it hits, and bounces back a little. In glass and concrete it leaves the pattern of a bullet in thick glass: two planes that cross on the line of the shot, 10 m wide, and a ring of 4 m radius, all 5 m deep. Anything thinner is knocked out within the ring, and anything thicker only cracks at first: the next hit on the same spot leaves a crater. Made for the castle of the seventh scene.
 - **patchGun** repairs holes. It fires a small white cube, lined up with the axes of the world, that stays where it hits something and grows from there until it fills the hole, up to 6 m across and 2.2 m deep. Bigger holes take several shots, and a scene from Blender can have [its own limits](docs/blender-naming.md). It only grows where there is something solid on two opposite sides, so it stops at the face of a wall and never grows into the sky. There it bulges out by 10%, as far as that depth allows. Aimed right through a hole, it stops halfway through the wall. The patch is stone: it holds up what is above it, and can be broken again. If there is nothing solid on two opposite sides of where it hits, as on open ground or a bare wall, the cube pops.
 
-**Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens the seventh at once. All but the first come from GLB files. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
+**Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens the seventh at once. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
 To play a GLB file of your own, drop it on the page, or start the Linux app with it: `cargo run --release -- my-level.glb`. The Linux app loads the file again whenever it is saved, and leaves you where you are. So with the game and Blender side by side, exporting is all it takes to see a change. Nothing is compiled.
 
@@ -91,7 +91,7 @@ The game, at the top of the repository:
 | File | What it does |
 | --- | --- |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
-| `src/scenes.rs` | The list of scenes, and going to the next, the one before or one by its number key. |
+| `src/scenes.rs` | Finding the scenes, and going to the next, the one before or one by its number key. |
 | `web/webgpu-check.html` | A page that shows whether a phone can run the water on its graphics chip, and how fast. |
 | `src/files.rs` | Reading the GLB files while the game runs: from the disk in the Linux app, and by download on the web. |
 | `src/facades.rs` | Which side of a pane faces out of its building. |
@@ -139,7 +139,7 @@ Two numbers decide how things break, and objects can have their own (see [custom
 
 The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#settings-of-the-whole-scene), which counts for more. To try others without building anything, add them to the address of the page: `?scene=7&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=7&fade=2,4,6` debris under 2 x 2 x 4 m.
 
-Every scene is a GLB file in `assets/scenes`, and the game shows those as they are. To change one, open it in Blender with [SDFify](tools/sdfify/README.md) and export it to the same file. `tools` has the scripts that first made them. Nothing runs those by itself, and they only replace a scene when told to with `--replace`.
+Every scene is a GLB file in `assets/scenes`, and the game shows those as they are. They are called `scene1.glb`, `scene2.glb` and so on, and a new one with the next number joins in by itself. To change one, open it in Blender with [SDFify](tools/sdfify/README.md) and export it to the same file. `tools` has the scripts that first made them. Nothing runs those by itself, and they only replace a scene when told to with `--replace`.
 
 The first scene has eight simple skyscrapers of mirror glass, each a single box. `tools/make_scene1.py` made it.
 
@@ -161,7 +161,9 @@ The eighth scene has odd shapes made in Blender: a monkey's head, a ring, a ches
 
 The ninth scene is a castle that SDFify generates: some 930 loose blocks with cut edges, laid without mortar, in two rows with battlements and a walkway. The round corner towers have wedge-shaped blocks, a room with a stone floor and doorways to the walkways, and another floor at the top. The gate has a pointed stone arch and two iron doors that nothing can break. Their hinges are so stiff that it takes several stones from the trebuchet to push them open. Blocks of the same shape share one grid until something breaks them, so all of it takes about as much memory as a single tower of the first scene. `tools/make_scene9.py` makes it.
 
-The tenth scene shows materials that come straight from Blender, on things to break: brick with rubble inside, wood, painted metal with gold inside, a mirror ball, a ball of rock that is molten inside, and jelly to look through. The photographs are from [Poly Haven](https://polyhaven.com) (CC0). `tools/make_scene10.py` makes it.
+The tenth scene is a hexagonal dungeon of 1,333 basalt pillars with paved rooms and corridors between them. Rufus made it with [DungeonBuilder](tools/dungeon_builder.py), an addon for Blender. The pillars can be carved, and the floor can't. All pillars share one grid until something breaks them. Its source is `assets/blender/hexadungeon.blend`. Export that to `assets/scenes/scene10.glb` with SDFify after a change. Objects that are hidden in Blender are exported too, so remove those you don't want.
+
+The eleventh scene shows materials that come straight from Blender, on things to break: brick with rubble inside, wood, painted metal with gold inside, a mirror ball, a ball of rock that is molten inside, and jelly to look through. The photographs are from [Poly Haven](https://polyhaven.com) (CC0). `tools/make_scene11.py` makes it.
 
 There are two kinds of water, and each scene has one of them. The fourth has `water-simple`, which follows a few rules and is cheap enough for skyscrapers. The others have `water-complex`, which is a simulation.
 
