@@ -20,8 +20,29 @@ const CAST_BELOW: f32 = 0.1;
 pub struct Arms {
     /// The left and the right one, unless there is nobody on their feet.
     pub now: Option<[Arm; 2]>,
+    /// Where the blade points.
+    blade: Vec3,
+    /// Both one step ago.
+    before: Option<([Arm; 2], Vec3)>,
     /// How far through their two steps the player is, in turns, and how briskly they walk, from 0 to 1.
     pub gait: (f32, f32),
+}
+
+impl Arms {
+    /// The arms and the way of the blade for drawing, between the last two steps. See `LabState::seen`.
+    pub fn seen(&self, share: f32) -> Option<([Arm; 2], Vec3)> {
+        let now = self.now?;
+        let Some((before, blade)) = self.before else {
+            return Some((now, self.blade));
+        };
+        let arms = [0, 1].map(|n| Arm {
+            shoulder: before[n].shoulder.lerp(now[n].shoulder, share),
+            elbow: before[n].elbow.lerp(now[n].elbow, share),
+            hand: before[n].hand.lerp(now[n].hand, share),
+        });
+        let blade = blade.lerp(self.blade, share).normalize_or(self.blade);
+        Some((arms, blade))
+    }
 }
 
 /// The turn from the player to the world, and where they stand.
@@ -57,6 +78,7 @@ pub fn hold(
     cast: Res<Cast>,
     pov: Single<&Pov>,
 ) {
+    arms.before = arms.now.map(|now| (now, arms.blade));
     let Some((feet, turn)) = stand(&lab, &pov) else {
         arms.now = None;
         // Takes the colliders away.
@@ -64,6 +86,7 @@ pub fn hold(
         return;
     };
     let pitch = pov.ahead().y.asin();
+    arms.blade = saber.grip(pitch).dir;
     let hands = [-1.0, 1.0].map(|side| {
         let hangs = hanging(side, arms.gait);
         let hand = match *weapon {

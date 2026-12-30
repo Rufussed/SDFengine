@@ -216,9 +216,12 @@ assert one.strength == 100000 and substances.describe(one)["texture_size"] == 3
 # The same again uses the one that is there. With other settings, it gets a number.
 count = len(substances.of_scene(scene))
 glass = {"breaks_like": "glass"}
-pane, again = (substances.ensure(scene, "Pane", glass, candy.outside, candy.inside).name for _ in range(2))
+# Looked up again and read once, as adding others can move it in memory.
+candy = substances.named(scene, "Candy")
+looks_of_candy = candy.outside, candy.inside
+pane, again = (substances.ensure(scene, "Pane", glass, *looks_of_candy).name for _ in range(2))
 assert pane == again == "Pane" and "strength" not in substances.describe(substances.named(scene, pane))
-other = [substances.ensure(scene, "Pane", {**glass, "strength": 9}, candy.outside, candy.inside).name for _ in "ab"]
+other = [substances.ensure(scene, "Pane", {**glass, "strength": 9}, *looks_of_candy).name for _ in "ab"]
 assert other == ["Pane.001"] * 2 and len(substances.of_scene(scene)) == count + 2
 
 # A door on a hinge can have one too, without becoming carvable.
@@ -226,7 +229,97 @@ door = cube("door-colvis", 2, 60)
 door["hinge"] = "left"
 select(door)
 bpy.ops.object.sdfify_give_substance(substance="Pane")
-assert door.name == "door-colvis" and not settings.modifier(door) and door.active_material == candy.outside
+assert door.name == "door-colvis" and not settings.modifier(door) and door.active_material == looks_of_candy[0]
+
+# Materials that were picked for an object count for more than those of its substance, outside and inside apart.
+scene = start_again()
+for kind in ("stone", "glass"):
+    bpy.ops.scene.sdfify_new_substance(like=kind)
+stone, pane = substances.of_scene(scene)
+basalt, lava = plain("basalt", (0.1, 0.1, 0.1)), plain("lava", (1, 0.2, 0))
+both, outer, inner, neither = (cube(name, 4, 10 * n, basalt if n < 2 else None) for n, name in enumerate(
+    ("both", "outer", "inner", "neither")))
+everything = both, outer, inner, neither
+select(both, inner)
+bpy.ops.object.sdfify()
+for thing in (both, inner):
+    settings.setting(settings.modifier(thing), "Inside Material").value = lava
+
+
+def looks():
+    bpy.context.view_layer.update()
+    return [(thing.active_material, value(thing, "Inside Material")) for thing in everything]
+
+
+def expected(one):
+    return [(basalt, lava), (basalt, one.inside), (one.outside, lava), (one.outside, one.inside)]
+
+
+select(*everything)
+bpy.ops.object.sdfify_give_substance(substance="Stone")
+assert looks() == expected(stone), looks()
+assert [thing.get("inside_material") for thing in everything] == ["lava", None, "lava", None]
+assert settings.styles(settings.modifier(both)) == (stone.outside_surface, stone.inside_surface)
+assert not any("counts for more" in line for _, line in checks.check(both, bpy.context))
+# What came from one substance makes room for that of the next, and follows when that changes.
+bpy.ops.object.sdfify_give_substance(substance="Glass")
+assert looks() == expected(pane), looks()
+pane.outside, pane.inside = plain("ice", (0.5, 0.8, 1)), plain("snow", (1, 1, 1))
+assert looks() == expected(pane), looks()
+# The game gets to know, and so does Blender when it opens the level or the file.
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "own.glb"))
+known, things = told(FOLDER / "own.glb")
+assert known["Glass"]["inside_material"] == "snow"
+assert [things[thing.name][1:] for thing in everything] == [
+    ("lava", ["basalt"]), ("snow", ["basalt"]), ("lava", ["ice"]), ("snow", ["ice"])], things
+assert [things[thing.name][0].get("inside_material") for thing in everything] == ["lava", None, "lava", None]
+called = [thing.name for thing in everything]
+bpy.ops.wm.save_as_mainfile(filepath=str(FOLDER / "own.blend"))
+start_again()
+bpy.ops.import_scene.sdfengine(filepath=str(FOLDER / "own.glb"))
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "own again.glb"))
+again = told(FOLDER / "own again.glb")
+assert (again[0]["Glass"], again[1]) == (known["Glass"], things), again
+bpy.ops.wm.open_mainfile(filepath=str(FOLDER / "own.blend"))
+scene = bpy.context.scene
+both, outer, inner, neither = everything = [scene.objects[name] for name in called]
+basalt, lava, pane = bpy.data.materials["basalt"], bpy.data.materials["lava"], substances.named(scene, "Glass")
+assert looks() == expected(pane), looks()
+# As in a file from before SDFify 1.15, where objects don't know what they got.
+for thing in everything:
+    setattr(thing, settings.GIVEN_OUTSIDE, None)
+    setattr(thing, settings.GIVEN_INSIDE, None)
+substances.bring_up_to_date(scene)
+pane.outside, pane.inside = plain("fog", (0.6, 0.6, 0.6)), plain("mist", (0.7, 0.7, 0.7))
+assert looks() == expected(pane), looks()
+# One that is picked later counts too, and so does taking it away again.
+neither.active_material = basalt
+settings.setting(settings.modifier(neither), "Inside Material").value = lava
+neither.update_tag()
+assert looks()[3] == (basalt, lava) and neither["inside_material"] == "lava"
+neither.active_material = None
+settings.setting(settings.modifier(neither), "Inside Material").value = None
+neither.update_tag()
+assert looks()[3] == (pane.outside, pane.inside) and "inside_material" not in neither
+# A substance that is made from an object has the materials of that.
+select(both)
+bpy.ops.scene.sdfify_new_substance(like="object")
+mine = substances.of(both, scene)
+assert (mine.name, mine.outside, mine.inside) == ("Glass.001", basalt, lava) and mine.breaks_like == "glass"
+pane = substances.named(scene, "Glass")
+bpy.ops.object.sdfify_give_substance(substance="Glass")
+assert looks()[0] == (pane.outside, pane.inside)
+# The arrows go back to the substance, one side at a time.
+select(outer, inner)
+bpy.ops.object.sdfify_follow_substance(inside=False)
+assert looks()[1:3] == [(pane.outside, pane.inside), (pane.outside, lava)]
+bpy.ops.object.sdfify_follow_substance(inside=True)
+assert looks()[2] == (pane.outside, pane.inside) and "inside_material" not in inner
+# Without a substance, only what was picked stays on the inside.
+settings.setting(settings.modifier(inner), "Inside Material").value = lava
+inner.update_tag()
+bpy.ops.object.sdfify_give_substance(substance="")
+assert looks()[1][1] is None and looks()[2][1] == lava and inner["inside_material"] == "lava"
 
 bpy.ops.preferences.addon_disable(module="sdfify")
 print("Substances work")

@@ -2,7 +2,7 @@
 
 They work like materials in Blender. Many objects can share one, and a change to it changes all of them. The scene
 holds them, in its field `sdfengine_substances`. An object says which one it is made of in its custom property
-`substance`.
+`substance`. Materials that somebody picked for an object count for more than those of its substance.
 
 The game reads them from the custom property `substances` of the scene, which `write` keeps up to date. There, each has
 the same keys as the custom properties of objects (`crates/sdfengine-core/src/own_substances.rs`).
@@ -110,10 +110,11 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
         options={"HIDDEN"}, items=[(key, label, "") for key, label, *_ in nodes.INSIDE_STYLES])
     outside: PointerProperty(
         name="Outside", type=bpy.types.Material, update=_changed,
-        description="The material of objects that get this substance. Left empty, they keep their own")
+        description="The material of objects made of this that have none of their own")
     inside: PointerProperty(
         name="Inside", type=bpy.types.Material, update=_changed,
-        description="What shows where it is cut or broken. Left empty, that is up to the outside")
+        description="What shows where they are cut or broken, unless they have one of their own for that. "
+                    "Left empty, it is up to the outside")
     # What else a level says about it, as JSON. It isn't shown, but goes into the export again.
     others: StringProperty(options={"HIDDEN"})
 
@@ -223,8 +224,16 @@ def add_like(scene, thing):
     return add(scene, name.title(), values, outside, settings.setting(one, "Inside Material").value)
 
 
-def copy(scene, one):
-    return add(scene, one.name.split(".")[0], describe(one), one.outside, one.inside)
+def copy(scene, one, thing=None):
+    """Another like it. With the materials of an object, if there is one."""
+    # All of it is read before `add`, after which Blender can have `one` in another place.
+    outside, inside = one.outside, one.inside
+    values = {key: value for key, value in describe(one).items() if key not in settings.INSIDE_KEYS}
+    if thing:
+        modifier = settings.modifier(thing)
+        outside = thing.active_material or outside
+        inside = settings.setting(modifier, "Inside Material").value if modifier else inside
+    return add(scene, one.name.split(".")[0], values, outside, inside)
 
 
 def remove(scene, one):
@@ -279,7 +288,8 @@ def bring_up_to_date(scene):
             one.property_unset("surface")
     finally:
         _quiet = False
-    if old:
+    # Also for objects from before SDFify 1.15, which don't know yet which materials they got from it.
+    if of_scene(scene) and not scene.library:
         update(scene)
 
 
@@ -293,18 +303,64 @@ def update(scene):
 
 
 def show(thing, one):
-    """Makes an object look like its substance."""
-    if one.outside:
-        dress(thing, one.outside)
+    """Makes an object look like its substance, except for materials of its own."""
+    show_outside(thing, one)
     modifier = settings.modifier(thing)
     if modifier:
         changed = settings.show_styles(modifier, one.outside_surface, one.inside_surface)
+        own = has_own_inside(thing, one)
         inside = settings.setting(modifier, "Inside Material")
-        if inside.value != one.inside:
+        if not own and inside.value != one.inside:
             inside.value = one.inside
             changed = True
+        _remember(thing, settings.GIVEN_INSIDE, None if own else one.inside)
         if changed:
             thing.update_tag()
+
+
+def show_outside(thing, one):
+    if one.outside:
+        own = has_own_outside(thing, one)
+        if not own:
+            dress(thing, one.outside)
+        _remember(thing, settings.GIVEN_OUTSIDE, None if own else one.outside)
+
+
+def _remember(thing, field, material):
+    if getattr(thing, field) != material:
+        setattr(thing, field, material)
+
+
+def has_own_outside(thing, one):
+    """Whether somebody picked a material for an object, so that it doesn't have that of its substance."""
+    return any(slot.material and slot.material not in (getattr(thing, settings.GIVEN_OUTSIDE), one.outside)
+               for slot in thing.material_slots)
+
+
+def has_own_inside(thing, one):
+    """The same for the inside."""
+    modifier = settings.modifier(thing)
+    inside = settings.setting(modifier, "Inside Material").value if modifier else None
+    return bool(inside) and inside not in (getattr(thing, settings.GIVEN_INSIDE), one.inside)
+
+
+def drop_own(thing, one, inside):
+    """Gives an object the material of its substance again, outside or inside."""
+    modifier = settings.modifier(thing)
+    if not inside and one.outside:
+        dress(thing, one.outside)
+    elif inside and modifier:
+        settings.setting(modifier, "Inside Material").value = one.inside
+        thing.update_tag()
+    show(thing, one)
+    settings.write(thing)
+
+
+def keep_up(thing, scene):
+    """After a change to an object. A material that was taken away makes room for that of the substance."""
+    one = of(thing, scene) if SUBSTANCE in thing and not thing.library else None
+    if one:
+        show(thing, one)
 
 
 def is_door(thing):
@@ -326,7 +382,7 @@ def dress(thing, material):
 
 
 def give(thing, one):
-    """Makes an object of a substance. What it had set for itself goes."""
+    """Makes an object of a substance. What it had set for itself goes, except for its materials."""
     for key in settings.BEHAVIOUR + settings.ONLY_IN_FILES:
         if key in thing:
             del thing[key]
@@ -344,7 +400,9 @@ def take(thing):
         for switch, _ in settings.NUMBERS.values():
             settings.setting(one, switch).value = False
         settings.show_styles(one, *settings.read_styles({}))
-        settings.setting(one, "Inside Material").value = None
+        if not settings.own_inside(thing, one):
+            settings.setting(one, "Inside Material").value = None
+        _remember(thing, settings.GIVEN_INSIDE, None)
         thing.update_tag()
         settings.write(thing)
 

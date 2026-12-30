@@ -35,6 +35,9 @@ SETTINGS = {
 
 # The field of an object that holds the cell size it got from the scene. 0 if it has its own. See settings.py.
 FOLLOWS = "sdfengine_follows"
+# The materials that an object got from its substance. As with FOLLOWS, any other that it has was picked by
+# somebody. It is the object's own then, and counts for more than the substance.
+GIVEN_OUTSIDE, GIVEN_INSIDE = "sdfengine_given_outside", "sdfengine_given_inside"
 
 # The custom property of a scene that has its substances. See substances.py.
 SUBSTANCES = "substances"

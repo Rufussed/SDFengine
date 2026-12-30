@@ -1,9 +1,7 @@
 //! What the player looks like: the simple shape of a ragdoll, with a crude walk. What the arms
 //! do is up to `arms.rs`. Only for looks, the physics sees a capsule.
 
-use crate::{
-    arms::Arms, camera::Pov, city::SceneObject, lab::LabState, saber::Saber, weapons::Weapon,
-};
+use crate::{arms::Arms, camera::Pov, city::SceneObject, lab::LabState, weapons::Weapon};
 use bevy::{light::NotShadowCaster, prelude::*};
 use sdfengine_core::{
     props::{LIMBS, LOWER_ARMS, SHINS, THIGHS, UPPER_ARMS},
@@ -72,10 +70,10 @@ fn draw(
     mut materials: ResMut<Assets<StandardMaterial>>,
     lab: Res<LabState>,
     weapon: Res<Weapon>,
-    blade: Res<Saber>,
     mut arms: ResMut<Arms>,
     pov: Single<&Pov>,
     time: Res<Time>,
+    steps: Res<Time<Fixed>>,
 ) {
     if on_screen.scene != lab.scene() {
         // The entities went with the old scene.
@@ -84,7 +82,8 @@ fn draw(
             ..default()
         };
     }
-    let Some(stance) = lab.stance() else {
+    let share_of_step = steps.overstep_fraction();
+    let Some(stance) = lab.seen(share_of_step) else {
         return;
     };
     if on_screen.root.is_none() {
@@ -122,15 +121,16 @@ fn draw(
         set(SHINS[n], shin);
     }
     let holds = *weapon == Weapon::Lightsaber;
-    let grip = blade.grip(ahead.y.asin());
-    let Some(now) = &arms.now else { return };
+    let Some((now, dir)) = arms.seen(share_of_step) else {
+        return;
+    };
     for (n, arm) in now.iter().enumerate() {
         set(UPPER_ARMS[n], between(arm.shoulder, arm.elbow));
         set(LOWER_ARMS[n], between(arm.elbow, arm.hand));
     }
     // From where the hand got to, as something may be in its way.
-    let middle = now[1].hand + grip.dir * saber::LENGTH * 0.5;
-    let along = Quat::from_rotation_arc(Vec3::Y, grip.dir);
+    let middle = now[1].hand + dir * saber::LENGTH * 0.5;
+    let along = Quat::from_rotation_arc(Vec3::Y, dir);
     for &part in &on_screen.blade {
         let at = Transform::from_translation(middle).with_rotation(along);
         commands.entity(part).insert((at, shown(holds)));

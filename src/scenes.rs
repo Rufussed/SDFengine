@@ -3,7 +3,9 @@
 use crate::{
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
-    controls, facades, files, lab,
+    controls, facades, files,
+    ground::{self, Ground, MatteMaterial},
+    lab,
     render::MirroredBox,
     sky::SkyShine,
     surfaces::{Pictures, Stack, SurfaceUniform},
@@ -248,7 +250,10 @@ fn change_scene(
     old: Query<Entity, With<SceneObject>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut materials, mut mattes): (
+        ResMut<Assets<StandardMaterial>>,
+        ResMut<Assets<MatteMaterial>>,
+    ),
     mut images: ResMut<Assets<Image>>,
     mut simulation: ResMut<Simulation>,
     mut look: ResMut<SceneLook>,
@@ -299,16 +304,24 @@ fn change_scene(
     });
     fade_rule = level.fade.change(fade_rule);
     let mut pictures = Pictures::of(&mut level);
-    if level.visuals.iter().any(|visual| mirrors(&visual.surface)) {
+    let shiny = level.visuals.iter().any(|visual| mirrors(&visual.surface));
+    if shiny {
         commands.entity(camera).insert(shine.light());
     }
-    for visual in &level.visuals {
-        let material = pictures.material(&visual.surface, &mut images);
-        commands.spawn((
-            Mesh3d(meshes.add(visual_mesh(visual))),
-            MeshMaterial3d(materials.add(material)),
-            SceneObject,
-        ));
+    let ground = ground::ground_among(&level.visuals);
+    for (n, visual) in level.visuals.iter().enumerate() {
+        let mut entity = commands.spawn((Mesh3d(meshes.add(visual_mesh(visual))), SceneObject));
+        // In a scene with something shiny, the sky shows a little in everything.
+        let matte = MatteMaterial::of(&visual.surface).filter(|_| !shiny);
+        if let Some(matte) = matte {
+            entity.insert(MeshMaterial3d(mattes.add(matte)));
+            if ground == Some(n) {
+                entity.insert(Ground);
+            }
+        } else {
+            let material = pictures.material(&visual.surface, &mut images);
+            entity.insert(MeshMaterial3d(materials.add(material)));
+        }
     }
     info!(
         "{title}: {} carvable, {} solid, {} drawn as modelled",

@@ -58,6 +58,8 @@ impl Plugin for LabPlugin {
 #[derive(Resource, Default)]
 pub struct LabState {
     lab: Lab,
+    /// Where the walker was one step ago.
+    was_at: Vec3,
     walks: bool,
     jumps: bool,
     /// Where the camera flew before it went behind the walker.
@@ -68,9 +70,9 @@ pub struct LabState {
     scene: u32,
 }
 
-/// Whether P or its button asks for the other physics. The scene starts again then.
+/// Whether O or its button asks for the other physics. The scene starts again then.
 pub fn take_other_engine(keys: &ButtonInput<KeyCode>) -> bool {
-    let asked = keys.just_pressed(KeyCode::KeyP) | controls::take_engine_button();
+    let asked = keys.just_pressed(KeyCode::KeyO) | controls::take_engine_button();
     if asked {
         USE_RAPIER.fetch_xor(true, Ordering::Relaxed);
     }
@@ -118,6 +120,14 @@ impl LabState {
         self.lab.stance()
     }
 
+    /// The same for drawing. The physics takes 60 steps a second, and many screens show more pictures than that,
+    /// so this is between the last two steps. `share` is how far, from 0 to 1.
+    pub fn seen(&self, share: f32) -> Option<Stance> {
+        let stance = self.lab.stance()?;
+        let at = between_steps(self.was_at, stance.at, share);
+        Some(Stance { at, ..stance })
+    }
+
     /// See [`Lab::hold`].
     pub fn hold(
         &mut self,
@@ -133,7 +143,17 @@ impl LabState {
     }
 }
 
-/// V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is.
+/// A place between those of the last two steps, unless something was moved there at once.
+fn between_steps(before: Vec3, now: Vec3, share: f32) -> Vec3 {
+    const JUMPED: f32 = 2.0;
+    if before.distance(now) < JUMPED {
+        before.lerp(now, share)
+    } else {
+        now
+    }
+}
+
+/// P or V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is.
 /// Space jumps, and B shoots at the foot of the building.
 fn choose_view(
     time: Res<Time>,
@@ -142,7 +162,7 @@ fn choose_view(
     mut simulation: ResMut<Simulation>,
     mut pov: Single<&mut Pov>,
 ) {
-    if keys.just_pressed(KeyCode::KeyV) | controls::take_walk_button() {
+    if keys.any_just_pressed([KeyCode::KeyP, KeyCode::KeyV]) | controls::take_walk_button() {
         state.walks = !state.walks;
         if state.walks && state.lab.walker.is_none() {
             let at = pov.transform().translation;
@@ -176,6 +196,9 @@ pub fn walk(
         let ahead = Vec2::new(ahead.x, ahead.z).normalize_or(Vec2::NEG_Y);
         go = ahead * held.y - ahead.perp() * -held.x;
     }
+    if let Some(stance) = state.stance() {
+        state.was_at = stance.at;
+    }
     (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
 }
 
@@ -183,12 +206,13 @@ pub fn walk(
 fn follow_walker(
     mut state: ResMut<LabState>,
     simulation: Res<Simulation>,
+    steps: Res<Time<Fixed>>,
     mut pov: Single<&mut Pov>,
 ) {
     let Some(engine) = simulation.0.engine.as_ref().filter(|_| state.is_walking()) else {
         return;
     };
-    let Some(stance) = state.stance() else {
+    let Some(stance) = state.seen(steps.overstep_fraction()) else {
         return;
     };
     let pivot = stance.at + Vec3::Y * ABOVE;
@@ -265,5 +289,18 @@ fn show_speed(
     #[cfg(not(target_arch = "wasm32"))]
     {
         window.title = format!("SDFengine, {text}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_walker_is_drawn_between_two_steps_but_not_on_the_way_of_a_jump_in_place() {
+        let (before, now) = (Vec3::ZERO, Vec3::X * 0.1);
+        assert_eq!(between_steps(before, now, 0.0), before);
+        assert!(between_steps(before, now, 0.5).distance(Vec3::X * 0.05) < 1e-6);
+        assert_eq!(between_steps(before, Vec3::X * 9.0, 0.5), Vec3::X * 9.0);
     }
 }

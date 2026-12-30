@@ -258,9 +258,16 @@ assert {"Glass", "Up to its substance", "1 object made of it"} <= set(with_subst
 # The panels after this one have the list of substances, with all their settings.
 first = with_substance[:with_substance.index("Up to its substance")]
 assert LOOK <= set(first) and "Strength" not in first, first
-assert not any(line.startswith("This one has") for line in with_substance)
-block.active_material = None
-assert "This one has none" in draw(block)
+# A material of its own comes with an arrow, to go back to that of the substance.
+back = "object.sdfify_follow_substance"
+assert back not in with_substance
+own = bpy.data.materials.new("own")
+block.active_material = own
+settings.setting(settings.modifier(block), "Inside Material").value = own
+assert draw(block).count(back) == 2
+bpy.ops.object.sdfify_follow_substance(inside=False)
+bpy.ops.object.sdfify_follow_substance(inside=True)
+assert back not in draw(block) and block.active_material.name == "glass"
 bpy.data.objects.remove(block)
 bpy.ops.scene.sdfify_remove_substance()
 
@@ -330,6 +337,36 @@ plate.update_tag()
 bpy.context.view_layer.update()
 assert plate["cell_size"] == 0.125
 assert len([g for g in bpy.data.node_groups if "sdfify_version" in g]) == 1
+
+# The preview keeps the edges of what lies flat in the sides of the box, as the game does. Here that is the top of
+# a pillar with six sides, unless it is between two layers of the grid.
+def six_sided(height):
+    ring = [(0, -1.8), (1.5, -.9), (1.5, .9), (0, 1.8), (-1.5, .9), (-1.5, -.9)]
+    mesh = bpy.data.meshes.new("six")
+    mesh.from_pydata([(x, y, z) for z in (0, height) for x, y in ring], [], [
+        (5, 4, 3, 2, 1, 0), (6, 7, 8, 9, 10, 11), *((n, (n+1) % 6, (n+1) % 6 + 6, n + 6) for n in range(6))])
+    made = bpy.data.objects.new("six", mesh)
+    bpy.context.scene.collection.objects.link(made)
+    made.location = (0, 300, 0)
+    bpy.context.view_layer.update()
+    select(made)
+    bpy.ops.object.sdfify()
+    settings.setting(settings.modifier(made), "Cell Size").value = .3
+    made.update_tag()
+    bpy.context.view_layer.update()
+    seen = made.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    corners = [tuple(corner.co) for corner in seen.vertices]
+    edges = {}
+    for face in seen.polygons:
+        for edge in face.edge_keys:
+            edges[edge] = edges.get(edge, 0) + 1
+    assert set(edges.values()) == {2}, "the preview should be closed"
+    bpy.data.objects.remove(made)
+    return [min(sum((a - b)**2 for a, b in zip((x, y, height), corner))**.5 for corner in corners) for x, y in ring]
+
+
+assert max(six_sided(6.0)) < .02, "a top on the grid should be sharp"
+assert min(six_sided(6.13)) > .03, "a top between the layers gets rounded off in the game too"
 
 # Holes. A wall with the grid's preview, one without, a window through both, and a round hole.
 for thing in list(bpy.data.objects):
