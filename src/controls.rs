@@ -105,6 +105,50 @@ pub fn take_swap_weapon() -> bool {
     SWAP_WEAPON.swap(false, Ordering::Relaxed)
 }
 
+static LAB: Mutex<(bool, bool, bool, bool)> = Mutex::new((false, false, false, false));
+
+/// Called by the page for the buttons of `lab.rs`: "engine", "walk", "jump" or
+/// "blast".
+#[wasm_bindgen]
+pub fn press_lab(button: &str) {
+    if let Ok(mut lab) = LAB.lock() {
+        match button {
+            "engine" => lab.0 = true,
+            "walk" => lab.1 = true,
+            "jump" => lab.2 = true,
+            _ => lab.3 = true,
+        }
+    }
+}
+
+/// Whether each of these was pressed since this was last asked.
+pub fn take_engine_button() -> bool {
+    LAB.lock().is_ok_and(|mut lab| std::mem::take(&mut lab.0))
+}
+
+pub fn take_walk_button() -> bool {
+    LAB.lock().is_ok_and(|mut lab| std::mem::take(&mut lab.1))
+}
+
+pub fn take_jump_button() -> bool {
+    LAB.lock().is_ok_and(|mut lab| std::mem::take(&mut lab.2))
+}
+
+pub fn take_blast_button() -> bool {
+    LAB.lock().is_ok_and(|mut lab| std::mem::take(&mut lab.3))
+}
+
+/// Shows which engine runs and how fast. The desktop app has this in its title bar.
+#[cfg(target_arch = "wasm32")]
+pub fn show_stats(text: &str) {
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = showStats)]
+        fn show_stats(text: &str);
+    }
+    show_stats(text);
+}
+
 /// Puts the name of the current weapon on its button.
 pub fn show_weapon(name: &str) {
     #[cfg(target_arch = "wasm32")]

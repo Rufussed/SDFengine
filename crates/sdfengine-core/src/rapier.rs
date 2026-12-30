@@ -1,0 +1,531 @@
+//! The physics engine Rapier moves the bodies, instead of our own solver.
+//!
+//! Carving, cracking, welds, castle walls and fading stay as they are and still work on
+//! [`World::bodies`]. In each step the bodies are copied to Rapier, which finds the contacts, works out how
+//! everything moves, and has its results copied back. Bodies that move as one (see `movers.rs`) are one
+//! rigid body with several colliders. Anything that Rapier can do by itself, such as crates and ragdolls,
+//! can be added to [`Engine::rapier`] and collides with the pieces. Doors and ragdolls hang on its joints, see
+//! `rapier/joints.rs`.
+
+pub mod afloat;
+pub mod arms;
+mod dispatch;
+mod joints;
+pub mod lab;
+mod push;
+pub mod shape;
+
+use crate::{
+    collections::HashMap,
+    movers::{self, Mover},
+    physics::{Body, Contact, GRAVITY, World},
+    solid::Solid,
+    trebuchet,
+};
+use dispatch::FieldDispatcher;
+use glam::{Mat3, Quat, Vec3};
+use joints::Joints;
+use rapier3d::{
+    parry::query::{DefaultQueryDispatcher, QueryDispatcher},
+    prelude::*,
+};
+use shape::Field;
+
+pub use rapier3d;
+
+/// Rapier is made for things about a metre across, and measures its tolerances in this. In metres.
+const TYPICAL_SIZE: f32 = 1.0;
+/// Twice what is usual. With less, pieces that are squeezed between much heavier ones are thrown out far too
+/// fast, and heaps take much longer to come to rest.
+const SUBSTEPS: usize = 8;
+/// Speeds and places that differ by less than this are the same.
+const SAME: f32 = 1e-5;
+/// How quickly the limbs of ragdolls stop turning, as a share of their spin per second.
+const LIMB_DAMPING: f32 = 0.5;
+
+/// What a collider stands for, in its `user_data`. Anything that isn't ours has 0.
+const BODY: u128 = 1 << 40;
+const SOLID: u128 = 2 << 40;
+
+/// One collider of a rigid body.
+struct Member {
+    id: u32,
+    version: u32,
+    /// The distance between its grid nodes, which shrinks when it fades.
+    cell: f32,
+    collider: ColliderHandle,
+    /// Its place within the rigid body.
+    place: Pose,
+}
+
+/// A rigid body for a group of bodies that move as one.
+struct Group {
+    handle: RigidBodyHandle,
+    /// Not light, as in `push.rs`.
+    is_heavy: bool,
+    members: Vec<Member>,
+    /// How Rapier left it, to notice when something else changes that.
+    velocity: Vec3,
+    spin: Vec3,
+    friction: f32,
+}
+
+pub struct Engine {
+    /// Everything that Rapier knows. More can be added here, but leave the colliders with `user_data` alone.
+    pub rapier: PhysicsWorld,
+    groups: HashMap<u32, Group>,
+    joints: Joints,
+    solids: usize,
+    /// Where the time of the last step went, in milliseconds: copying, finding contacts, and solving.
+    pub times: [f32; 3],
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        let mut rapier = PhysicsWorld::new();
+        rapier.gravity = GRAVITY;
+        rapier.integration_parameters.length_unit = TYPICAL_SIZE;
+        rapier.integration_parameters.num_solver_iterations = SUBSTEPS;
+        rapier.narrow_phase =
+            NarrowPhase::with_query_dispatcher(FieldDispatcher.chain(DefaultQueryDispatcher));
+        Self {
+            rapier,
+            groups: HashMap::default(),
+            joints: Joints::default(),
+            solids: 0,
+            times: [0.0; 3],
+        }
+    }
+}
+
+/// Milliseconds since some moment. There is no clock in WebAssembly itself.
+fn clock() -> f32 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::{sync::OnceLock, time::Instant};
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f64() as f32 * 1e3
+    }
+    #[cfg(target_arch = "wasm32")]
+    0.0
+}
+
+fn pose_of(body: &Body) -> Pose {
+    Pose::from_parts(body.position, body.rotation)
+}
+
+fn is_close(a: Vec3, b: Vec3) -> bool {
+    (a - b).abs().max_element() < SAME * (1.0 + a.abs().max_element())
+}
+
+impl Engine {
+    /// Makes Rapier's world the same as ours.
+    fn follow(&mut self, bodies: &[Body], solids: &[Solid], ground: bool, dt: f32) {
+        if self.solids == 0 {
+            self.add_solids(solids, ground);
+        }
+        let (movers, _) = movers::gather(bodies);
+        let mut old = std::mem::take(&mut self.groups);
+        for mover in &movers {
+            let cluster = bodies[mover.members[0]].cluster;
+            // Something that broke or woke up starts afresh. Rapier begins each step with the pushes of the
+            // last one, and those of a building that rested on it would send it flying.
+            let held = mover.inv_mass == 0.0;
+            let is_same = |group: &Group| {
+                if !held && !self.rapier.bodies[group.handle].is_dynamic() {
+                    return false;
+                }
+                let same = |(m, &i): (&Member, &usize)| {
+                    (m.id, m.version) == (bodies[i].id, bodies[i].version)
+                };
+                group.members.len() == mover.members.len()
+                    && group.members.iter().zip(&mover.members).all(same)
+            };
+            let group = if old.get(&cluster).is_some_and(is_same) {
+                old.remove(&cluster)
+            } else {
+                None
+            };
+            let group = group.unwrap_or_else(|| self.add_group(mover, bodies));
+            let group = self.update(group, mover, bodies, dt);
+            self.groups.insert(cluster, group);
+        }
+        // Whatever is left has gone, or lost or gained a part and was made anew.
+        for group in old.into_values() {
+            self.rapier.remove_body_with_colliders(group.handle, true);
+        }
+    }
+
+    fn add_solids(&mut self, solids: &[Solid], ground: bool) {
+        for (i, solid) in solids.iter().enumerate() {
+            let shape = SharedShape::new(Field::Solid(solid.clone()));
+            let collider = ColliderBuilder::new(shape).user_data(SOLID | i as u128);
+            self.rapier.colliders.insert(collider.friction(1.0));
+        }
+        if ground {
+            let floor = SharedShape::halfspace(Vec3::Y);
+            let collider = ColliderBuilder::new(floor).user_data(SOLID | 0xFFFF_FFFF);
+            self.rapier.colliders.insert(collider.friction(1.0));
+        }
+        self.solids = solids.len() + usize::from(ground);
+    }
+
+    fn add_group(&mut self, mover: &Mover, bodies: &[Body]) -> Group {
+        let first = &bodies[mover.members[0]];
+        // A group of several starts out unturned.
+        let pose = match mover.members[..] {
+            [_] => pose_of(first),
+            _ => Pose::from_parts(mover.position, Quat::IDENTITY),
+        };
+        let builder = RigidBodyBuilder::dynamic()
+            .pose(pose)
+            .can_sleep(false)
+            .angular_damping(if first.is_limb() { LIMB_DAMPING } else { 0.0 });
+        let handle = self.rapier.bodies.insert(builder);
+        let is_heavy = mover.inv_mass * push::LIGHT <= 1.0;
+        let members = mover.members.iter().map(|&i| {
+            let body = &bodies[i];
+            let place = pose.inv_mul(&pose_of(body));
+            let shape = shape_of(body);
+            let (friction, bounce) = (body.friction(), body.is_stone());
+            let collider = ColliderBuilder::new(shape)
+                .position(place)
+                .density(0.0)
+                .friction(friction)
+                .friction_combine_rule(CoefficientCombineRule::Min)
+                .restitution(if bounce { crate::physics::BOUNCE } else { 0.0 })
+                .restitution_combine_rule(CoefficientCombineRule::Max)
+                .solver_groups(push::groups_of(is_heavy))
+                .user_data(BODY | u128::from(body.id));
+            Member {
+                id: body.id,
+                version: body.version,
+                cell: body.piece.cell,
+                collider: self.rapier.insert_collider(collider, Some(handle)),
+                place,
+            }
+        });
+        let members = members.collect();
+        // Not a number, so that `update` sets everything.
+        Group {
+            handle,
+            is_heavy,
+            members,
+            velocity: Vec3::NAN,
+            spin: Vec3::NAN,
+            friction: f32::NAN,
+        }
+    }
+
+    /// Passes on what changed about a group since the last step.
+    fn update(&mut self, mut group: Group, mover: &Mover, bodies: &[Body], dt: f32) -> Group {
+        let is_new = group.friction.is_nan();
+        let first = &bodies[mover.members[0]];
+        let single = mover.members.len() == 1;
+        let mut changed = is_new;
+        for (member, &i) in group.members.iter_mut().zip(&mover.members) {
+            let body = &bodies[i];
+            if member.cell == body.piece.cell {
+                continue;
+            }
+            // It fades.
+            member.cell = body.piece.cell;
+            changed = true;
+            if let Some(collider) = self.rapier.colliders.get_mut(member.collider) {
+                collider.set_shape(shape_of(body));
+            }
+        }
+        let Some(rigid) = self.rapier.bodies.get_mut(group.handle) else {
+            return group;
+        };
+        let held = mover.inv_mass == 0.0;
+        if held && rigid.is_dynamic() {
+            // One that wakes up is made anew, as dynamic.
+            rigid.set_body_type(RigidBodyType::Fixed, true);
+        }
+        if changed && !held {
+            let turn = Mat3::from_quat(*rigid.rotation());
+            let inertia = turn.transpose() * mover.inv_inertia.inverse() * turn;
+            let centre = rigid.position().inverse_transform_point(mover.position);
+            let centre = if single { Vec3::ZERO } else { centre };
+            let mass = MassProperties::with_inertia_matrix(centre, 1.0 / mover.inv_mass, inertia);
+            rigid.set_additional_mass_properties(mass, true);
+        }
+        // Something may have moved it, such as a wall that lets a block slide out.
+        let should = pose_of(first) * group.members[0].place.inverse();
+        let turned = should.rotation.dot(*rigid.rotation()).abs() < 1.0 - 1e-5;
+        if turned || !is_close(should.translation, rigid.translation()) {
+            rigid.set_position(should, true);
+        }
+        if !held {
+            // Rapier adds the gravity itself.
+            let (velocity, spin) = (mover.velocity - GRAVITY * dt, mover.spin);
+            if !(is_close(velocity, group.velocity) && is_close(spin, group.spin)) {
+                rigid.set_linvel(velocity, true);
+                rigid.set_angvel(spin, true);
+            }
+        }
+        group.friction = first.friction();
+        group
+    }
+
+    /// Everything that touches one of our bodies, as in our own physics, and how hard each contact pushed in
+    /// the last step.
+    fn contacts(&self, bodies: &[Body], solved: bool) -> (Vec<Contact>, Vec<Vec3>) {
+        let index: HashMap<u32, usize> =
+            bodies.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+        let owner = |collider: &Collider| {
+            let number = (collider.user_data & 0xFFFF_FFFF) as u32;
+            match collider.user_data & !0xFFFF_FFFF {
+                BODY => index.get(&number).map(|&i| (Some(i), None)),
+                SOLID => Some((None, Some(number as usize))),
+                _ => None,
+            }
+        };
+        let (mut contacts, mut impulses) = (Vec::new(), Vec::new());
+        for pair in self.rapier.narrow_phase.contact_pairs() {
+            let sides = [pair.collider1, pair.collider2].map(|c| self.rapier.colliders.get(c));
+            let [Some(one), Some(two)] = sides else {
+                continue;
+            };
+            let (Some(first), Some(second)) = (owner(one), owner(two)) else {
+                continue;
+            };
+            let swapped = first.0.is_none();
+            let (a, (b, solid)) = if swapped {
+                (second.0, first)
+            } else {
+                (first.0, second)
+            };
+            let Some(a) = a else { continue };
+            // Before they moved, if they did.
+            let body = &bodies[a];
+            let manifolds = if solved {
+                pair.solver_manifolds()
+            } else {
+                pair.manifolds()
+            };
+            for manifold in manifolds {
+                let normal = if swapped {
+                    manifold.local_n2
+                } else {
+                    manifold.local_n1
+                };
+                // Ours point towards `a`.
+                let normal = body.rotation * -normal;
+                for point in &manifold.points {
+                    if solved && point.data.impulse == 0.0 {
+                        continue;
+                    }
+                    let on_a = if swapped {
+                        point.local_p2
+                    } else {
+                        point.local_p1
+                    };
+                    contacts.push(Contact {
+                        a,
+                        b,
+                        solid,
+                        point: body.to_world(on_a),
+                        normal,
+                        depth: -point.dist,
+                    });
+                    impulses.push(normal * point.data.impulse);
+                }
+            }
+        }
+        (contacts, impulses)
+    }
+
+    /// Whether anything that isn't ours touches a body and moves.
+    fn pushed_by_others(&self, bodies: &[Body]) -> Vec<u32> {
+        let mut pushed = Vec::new();
+        for body in bodies.iter().filter(|b| b.asleep && !b.anchored) {
+            let Some(group) = self.groups.get(&body.cluster) else {
+                continue;
+            };
+            if group.is_heavy {
+                continue;
+            }
+            for member in group.members.iter().filter(|m| m.id == body.id) {
+                let mut pairs = self.rapier.narrow_phase.contact_pairs_with(member.collider);
+                let moves = pairs.any(|pair| {
+                    let other = if pair.collider1 == member.collider {
+                        pair.collider2
+                    } else {
+                        pair.collider1
+                    };
+                    let other = self.rapier.colliders.get(other);
+                    let other = other.filter(|c| c.user_data == 0).and_then(|c| c.parent());
+                    other.is_some_and(|h| self.rapier.bodies[h].linvel().length() > 1.0)
+                        && pair.has_any_active_contact()
+                });
+                if moves {
+                    pushed.push(body.cluster);
+                }
+            }
+        }
+        pushed
+    }
+}
+
+fn shape_of(body: &Body) -> SharedShape {
+    if body.is_stone() {
+        SharedShape::ball(trebuchet::RADIUS)
+    } else {
+        SharedShape::new(Field::Piece(body.piece.clone()))
+    }
+}
+
+impl World {
+    /// Lets Rapier move everything from now on.
+    pub fn use_rapier(&mut self) {
+        self.engine = Some(Box::default());
+    }
+
+    /// Does what `find_contacts` does.
+    pub(crate) fn rapier_contacts(&mut self, dt: f32) -> Vec<Contact> {
+        let Some(mut engine) = self.engine.take() else {
+            return Vec::new();
+        };
+        let start = clock();
+        engine.follow(&self.bodies, &self.solids, self.ground, dt);
+        engine.follow_joints(&self.bodies, &self.hinges, &self.links);
+        let followed = clock();
+        // A step that takes no time only finds the contacts.
+        engine.rapier.integration_parameters.dt = 0.0;
+        engine.rapier.step();
+        let (contacts, _) = engine.contacts(&self.bodies, false);
+        for cluster in engine.pushed_by_others(&self.bodies) {
+            self.wake_cluster(cluster);
+        }
+        engine.times[0] += followed - start;
+        engine.times[1] += clock() - followed;
+        self.engine = Some(engine);
+        contacts
+    }
+
+    /// Does what `solve` does.
+    pub(crate) fn rapier_solve(&mut self, dt: f32) {
+        let Some(mut engine) = self.engine.take() else {
+            return;
+        };
+        let start = clock();
+        engine.follow(&self.bodies, &self.solids, self.ground, dt);
+        engine.follow_joints(&self.bodies, &self.hinges, &self.links);
+        let followed = clock();
+        engine.rapier.integration_parameters.dt = dt;
+        engine.rapier.step();
+        engine.times[0] += followed - start;
+        engine.times[2] += clock() - followed;
+
+        let (contacts, impulses) = engine.contacts(&self.bodies, true);
+        let (mut movers, mover_of) = movers::gather(&self.bodies);
+        let before: Vec<(Vec3, Vec3)> = movers.iter().map(|m| (m.velocity, m.spin)).collect();
+        let mut after = Vec::with_capacity(movers.len());
+        for mover in &mut movers {
+            let cluster = self.bodies[mover.members[0]].cluster;
+            let Some(group) = engine.groups.get_mut(&cluster) else {
+                after.push(None);
+                continue;
+            };
+            let rigid = &engine.rapier.bodies[group.handle];
+            (group.velocity, group.spin) = (rigid.linvel(), rigid.angvel());
+            if mover.inv_mass > 0.0 {
+                (mover.velocity, mover.spin) = (group.velocity, group.spin);
+            }
+            after.push(Some((*rigid.position(), rigid.center_of_mass())));
+        }
+        let pushed = |id: u32| {
+            let i = self.bodies.iter().position(|b| b.id == id)?;
+            let (mover, (velocity, _)) = (&movers[mover_of[i]], before[mover_of[i]]);
+            if mover.inv_mass == 0.0 {
+                return None;
+            }
+            let mut touched = Vec3::ZERO;
+            for (contact, &impulse) in contacts.iter().zip(&impulses) {
+                if contact.a == i {
+                    touched += impulse;
+                } else if contact.b == Some(i) {
+                    touched -= impulse;
+                }
+            }
+            Some(((mover.velocity - velocity) / mover.inv_mass, touched))
+        };
+        let torn = joints::torn_doors(&self.hinges, pushed, dt);
+        let (breaks, stopped) =
+            self.find_breaks(&movers, &mover_of, &before, &contacts, &impulses, dt);
+        for (m, mover) in movers.iter_mut().enumerate() {
+            let Some((pose, centre)) = after[m].filter(|_| !stopped.contains(&m)) else {
+                continue;
+            };
+            if mover.inv_mass > 0.0 {
+                let cluster = self.bodies[mover.members[0]].cluster;
+                let members = &engine.groups[&cluster].members;
+                for (&i, member) in mover.members.iter().zip(members) {
+                    let place = pose * member.place;
+                    self.bodies[i].position = place.translation;
+                    self.bodies[i].rotation = place.rotation;
+                }
+                mover.position = centre;
+            }
+            self.settle_in_place(mover, dt);
+        }
+        for door in torn {
+            self.tear_off(door);
+        }
+        self.engine = Some(engine);
+        self.finish_solve(breaks, &movers, &contacts);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::piece::Piece;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn run(world: &mut World, seconds: f32) {
+        for _ in 0..(seconds / DT) as usize {
+            world.step(DT);
+        }
+    }
+
+    #[test]
+    fn a_tower_that_loses_one_side_topples_and_comes_to_rest() {
+        let mut world = World::default();
+        world.add_tower(0.0, 0.0, Vec3::new(12.0, 60.0, 12.0), 0.3);
+        world.use_rapier();
+        for x in [-6.0, -1.5, 2.5] {
+            let mut shot = world.launch(Vec3::new(x, 15.0, 80.0), Vec3::NEG_Z, 3.0, 1000.0);
+            while !shot.finished() {
+                world.advance_shot(&mut shot, 5.0);
+            }
+        }
+        run(&mut world, 20.0);
+        for body in &world.bodies {
+            assert!(body.bounds().1.y < 35.0, "still {} high", body.bounds().1);
+            let lowest = body.piece.shell.iter().map(|&p| body.to_world(p).y);
+            let lowest = lowest.fold(f32::INFINITY, f32::min);
+            assert!(lowest > -0.1, "sank to {lowest}");
+            assert!(body.asleep, "speed {} spin {}", body.velocity, body.spin);
+        }
+    }
+
+    /// A block falls through a hole in a slab, which it couldn't if the slab were simplified to a box.
+    #[test]
+    fn holes_are_really_there() {
+        let mut world = World::default();
+        let mut slab = Piece::cuboid(Vec3::new(10.0, 2.0, 10.0));
+        slab.carve_cylinder(Vec3::NEG_Y * 5.0, Vec3::Y * 5.0, 2.5);
+        slab.recentre();
+        world.place(slab, Vec3::Y * 1.0, Quat::IDENTITY, true);
+        let block = Piece::cuboid(Vec3::splat(2.0));
+        world.place(block, Vec3::Y * 6.0, Quat::IDENTITY, false);
+        world.use_rapier();
+        run(&mut world, 3.0);
+        let height = world.bodies[1].position.y;
+        assert!((height - 1.0).abs() < 0.05, "the block is at {height}");
+    }
+}

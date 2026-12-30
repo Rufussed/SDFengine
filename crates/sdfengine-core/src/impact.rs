@@ -185,7 +185,7 @@ impl World {
                 _ => continue,
             };
             let speed = self.closing_speed(contact);
-            if speed < LEAST_SPEED || other.is_laid() || other.unbreakable {
+            if speed < LEAST_SPEED || other.is_laid() || other.unbreakable || other.is_prop() {
                 continue;
             }
             let strike = Strike {

@@ -35,7 +35,7 @@ impl Bullet {
     }
 }
 
-/// How hard a round pushes a door, in tonnes times metres per second.
+/// How hard a round pushes a door (for a prop see `props.rs`), in tonnes times metres per second.
 const PUSH: f32 = 0.6;
 
 impl World {
@@ -122,14 +122,19 @@ impl World {
             let Some(index) = self.bodies.iter().position(|b| b.id == id) else {
                 continue;
             };
-            let area = (start.min(end) - HOLE_RADIUS, start.max(end) + HOLE_RADIUS);
+            let (radius, push) = (self.bodies[index].wound())
+                .map_or((HOLE_RADIUS, PUSH), |wound| (wound.hole, wound.push));
+            let area = (start.min(end) - radius, start.max(end) + radius);
             self.carve(index, area, &mut Vec::new(), |body| {
                 let (from, to) = (body.to_local(start), body.to_local(end));
                 // Even if no node goes, the distances change, and those are drawn.
                 body.version += 1;
-                body.piece.carve_cylinder(from, to, HOLE_RADIUS)
+                body.piece.carve_cylinder(from, to, radius)
             });
-            self.nudge(id, end, dir * PUSH, 1.0 / 60.0);
+            // Where it came in, as it may have gone right through.
+            let point = (self.bodies.iter().find(|b| b.id == id))
+                .map_or(end, |b| end - dir * dir.dot(end - b.position));
+            self.nudge(id, point, dir * push, 1.0 / 60.0);
         }
     }
 }

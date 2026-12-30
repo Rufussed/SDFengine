@@ -118,7 +118,7 @@ function timeSubmissions(queue) {
 // One line for each thing that takes time, in milliseconds per frame.
 const panel = document.createElement("div");
 panel.id = "timings";
-panel.style.cssText = "position:fixed;right:14px;top:max(20px,env(safe-area-inset-top));padding:8px 12px;border-radius:10px;background:#1b2a3acc;color:#fff;font:13px/1.5 ui-monospace,monospace;white-space:pre;pointer-events:none";
+panel.style.cssText = "position:fixed;right:14px;top:112px;padding:8px 12px;border-radius:10px;background:#1b2a3acc;color:#fff;font:13px/1.5 ui-monospace,monospace;white-space:pre;pointer-events:none";
 document.body.append(panel);
 
 // The game does its work for a frame right after this script's own, and a message to oneself arrives once

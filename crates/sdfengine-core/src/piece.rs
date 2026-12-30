@@ -29,6 +29,9 @@ const CRACK_WIDTH: f32 = 0.6;
 const SHELL_BLOCK: u32 = 4;
 /// Pieces with more grid nodes than this have them twice as far apart, to keep phones fast.
 const BIG: usize = 60_000;
+/// Nodes that are closer together than this belong to something small and round, like the limbs of a ragdoll.
+/// Those get twice as many points along each side, or they would sink in between them. In metres.
+const FINE: f32 = 0.05;
 
 /// Fraction of a node's cell that lies inside the box, along an axis with `count` nodes.
 fn share(i: u32, count: u32) -> f32 {
@@ -262,13 +265,20 @@ impl Piece {
     }
 
     /// Points all over its surface, about one for each square of `cell` by `cell`, each moved from the
-    /// nearest node. Many more than there are in the shell.
-    pub fn surface_points(&self) -> impl Iterator<Item = Vec3> {
-        let near = |(_, d): &(UVec3, &f32)| d.abs() <= 0.5 * self.cell;
-        let nodes = self.nodes().zip(self.grid.iter()).filter(near);
-        nodes.map(|(n, &d)| {
+    /// nearest node. Many more than there are in the shell. Those outside of these bounds may be left out.
+    pub fn surface_points(&self, (lo, hi): Bounds) -> impl Iterator<Item = Vec3> {
+        // Each is at most half a cell from its node.
+        let last = (self.dims - 1).as_vec3();
+        let lo = ((lo - self.min) / self.cell).floor().max(Vec3::ZERO);
+        let hi = ((hi - self.min) / self.cell).ceil().min(last);
+        let is_near = lo.cmple(hi).all();
+        let (lo, hi) = (lo.as_uvec3(), hi.max(Vec3::ZERO).as_uvec3());
+        let rows = (lo.z..=hi.z).flat_map(move |z| (lo.y..=hi.y).map(move |y| (y, z)));
+        let nodes = rows.flat_map(move |(y, z)| (lo.x..=hi.x).map(move |x| UVec3::new(x, y, z)));
+        nodes.filter(move |_| is_near).filter_map(|n| {
+            let d = self.grid[self.index(n)];
             let p = self.position(n);
-            p - self.grid_gradient(p) * d
+            (d.abs() <= 0.5 * self.cell).then(|| p - self.grid_gradient(p) * d)
         })
     }
 
@@ -282,6 +292,17 @@ impl Piece {
         let mut piece = Self::with_cell(Vec3::splat((radius + margin) * 2.0), cell);
         piece.density = density;
         piece.carve_shape(EVERYWHERE, |p| radius - p.length());
+        piece.recentre();
+        piece
+    }
+
+    /// The same for a capsule along the y axis, whose straight part is twice `half` long.
+    pub fn capsule(radius: f32, half: f32, margin: f32, cell: f32) -> Self {
+        let size = (Vec3::splat(radius + margin) + Vec3::Y * half) * 2.0;
+        let mut piece = Self::with_cell(size, cell);
+        piece.carve_shape(EVERYWHERE, |p| {
+            radius - p.with_y(p.y - p.y.clamp(-half, half)).length()
+        });
         piece.recentre();
         piece
     }
@@ -760,6 +781,35 @@ impl Piece {
         }
     }
 
+    /// Distance to the surface and the way out, as for [`Self::clearance`], but only within `margin` of it.
+    #[cfg(feature = "rapier")]
+    pub fn near_surface(&self, p: Vec3, margin: f32) -> Option<(f32, Vec3)> {
+        let to_box = self.to_faces(p);
+        if to_box >= margin {
+            return None;
+        }
+        let on_box = p.clamp(self.min, self.min + self.size());
+        let to_cut = self.sample_grid(on_box);
+        if to_cut >= margin {
+            return None;
+        }
+        if to_cut > to_box {
+            let normal = self.grid_gradient(on_box);
+            if normal != Vec3::ZERO {
+                return Some((to_cut, normal));
+            }
+        }
+        if to_box > 1e-6 {
+            return Some((to_box, (p - on_box) / to_box));
+        }
+        let out = p - self.box_centre();
+        let to_face = out.abs() - self.size() * 0.5;
+        let axis = to_face.max_position();
+        let mut normal = Vec3::ZERO;
+        normal[axis] = 1f32.copysign(out[axis]);
+        Some((to_box, normal))
+    }
+
     /// The distance alone, negative inside. Much quicker.
     pub fn distance(&self, p: Vec3) -> f32 {
         let on_box = p.clamp(self.min, self.min + self.size());
@@ -836,10 +886,20 @@ impl Piece {
         (inside && self.sample_grid(p).abs() < near).then(|| self.grid_gradient(p))
     }
 
+    /// How many nodes a block of its shell has per side.
+    fn shell_block(&self) -> u32 {
+        if self.grid.len() > BIG {
+            SHELL_BLOCK * 2
+        } else if self.cell < FINE {
+            SHELL_BLOCK / 2
+        } else {
+            SHELL_BLOCK
+        }
+    }
+
     /// About how far apart the points of its shell are.
     pub fn shell_spacing(&self) -> f32 {
-        let blocks = if self.grid.len() > BIG { 2 } else { 1 };
-        (SHELL_BLOCK * blocks) as f32 * self.cell
+        self.shell_block() as f32 * self.cell
     }
 
     /// Whether a point on the surface is on the original outside, and not on a cut.
@@ -1307,11 +1367,7 @@ impl Piece {
     }
 
     fn rebuild_shell(&mut self) {
-        let block = if self.grid.len() > BIG {
-            SHELL_BLOCK * 2
-        } else {
-            SHELL_BLOCK
-        };
+        let block = self.shell_block();
         let blocks = self.dims.map(|d| d.div_ceil(block));
         let mut best: Vec<Option<(f32, UVec3)>> = vec![None; blocks.element_product() as usize];
         // Thin walls standing on end need points in the middle of their ends as well. Those at the

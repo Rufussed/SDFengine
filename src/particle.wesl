@@ -26,6 +26,10 @@ fn noise(p: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    if in.uv.x < -1.5 {
+        // A spark, which shines by itself, brighter than anything lit.
+        return vec4(in.color.rgb * 2.2, in.color.a);
+    }
     if in.uv.x < 0.0 {
         // A glass shard: a little mirror that flashes as it tumbles.
         let look = normalize(in.world_position.xyz - view.world_position);

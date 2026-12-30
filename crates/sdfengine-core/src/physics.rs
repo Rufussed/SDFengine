@@ -12,6 +12,7 @@ use crate::{
     movers::{self, Mover},
     patch_gun::{self, PatchLimits},
     piece::{Piece, Snap, points_in_groups, points_within},
+    props::Link,
     solid::{PLANTED, Solid},
     strain::Break,
     structure::{Part, Weld},
@@ -410,6 +411,14 @@ pub enum Effect {
         /// Whether it went through glass, and not into a cut surface.
         glass: bool,
     },
+    /// The lightsaber goes into something here.
+    Spark {
+        /// `None` if it is indestructible.
+        tower: Option<u32>,
+        point: Vec3,
+        /// Direction the sparks fly.
+        out: Vec3,
+    },
 }
 
 impl Effect {
@@ -419,7 +428,7 @@ impl Effect {
             Self::Glass { tower, .. } | Self::Crack { tower, .. } | Self::Slam { tower, .. } => {
                 Some(tower)
             }
-            Self::Chip { tower, .. } => tower,
+            Self::Chip { tower, .. } | Self::Spark { tower, .. } => tower,
             Self::Thud { .. } | Self::Spray { .. } => None,
         }
     }
@@ -437,7 +446,7 @@ pub struct Contact {
     pub a: usize,
     /// `None` is something that can't move: the ground, or the solid in `solid`.
     pub b: Option<usize>,
-    solid: Option<usize>,
+    pub(crate) solid: Option<usize>,
     pub point: Vec3,
     /// Points from b towards a.
     pub normal: Vec3,
@@ -558,6 +567,8 @@ pub struct World {
     pub(crate) planned: Vec<Break>,
     /// What doors hang on. See `hinges.rs`.
     pub(crate) hinges: Vec<Hinge>,
+    /// What holds ragdolls together. See `props.rs`.
+    pub(crate) links: Vec<Link>,
     /// The walls of blocks.
     pub(crate) masonry: Masonry,
     /// The sleeping cluster that `support.rs` looked at last.
@@ -570,6 +581,9 @@ pub struct World {
     /// How big patches can get. See `patch_gun.rs`.
     pub patch_limits: PatchLimits,
     next_id: u32,
+    /// Moves the bodies, if we don't do that ourselves. See `rapier.rs`.
+    #[cfg(feature = "rapier")]
+    pub engine: Option<Box<crate::rapier::Engine>>,
 }
 
 impl Default for World {
@@ -587,12 +601,15 @@ impl Default for World {
             check_pause: 0.0,
             planned: Vec::new(),
             hinges: Vec::new(),
+            links: Vec::new(),
             masonry: Masonry::default(),
             last_looked_at: 0,
             crack_cost: 0.0,
             fade_rule: FadeRule::default(),
             patch_limits: patch_gun::USUAL_LIMITS,
             next_id: 0,
+            #[cfg(feature = "rapier")]
+            engine: None,
         }
     }
 }
@@ -690,6 +707,18 @@ impl World {
             shot.stopped_by = Some(normal);
         }
         shot
+    }
+
+    /// How far along a line the first thing is, whatever it is, if that is within `range`.
+    pub fn first_hit(&self, origin: Vec3, dir: Vec3, range: f32) -> Option<f32> {
+        let bodies = self.bodies.iter();
+        let bodies = bodies.filter_map(|b| b.first_material(origin, dir, range));
+        let solids = self
+            .first_solid(origin, dir, 0.0, range)
+            .map(|(far, _)| far);
+        let ground = (self.ground && dir.y < 0.0).then(|| -origin.y / dir.y);
+        let hits = bodies.chain(solids).chain(ground);
+        hits.filter(|far| *far < range).min_by(f32::total_cmp)
     }
 
     /// The first indestructible thing in the way of a ball: how far off, and which way it faces.
@@ -905,6 +934,7 @@ impl World {
             }
         }
         self.pass_on_hinges(old.id, &placed);
+        self.pass_on_links(old.id, &placed);
         if old.part.is_some() || self.welds.iter().any(|w| w.ids.contains(&old.id)) {
             let cut_from = (old.part == Some(Part::Cladding) && old.anchored && placed.len() > 1)
                 .then(|| self.away_from_building(&old, Vec3::ZERO))
@@ -1004,6 +1034,7 @@ impl World {
         self.step_masonry(dt);
         self.tend_hinges();
         self.wake_hanging();
+        self.tend_links();
         for body in &mut self.bodies {
             // For those that stand still as well, or they could only be broken once.
             body.crack_pause = (body.crack_pause - dt).max(0.0);
@@ -1012,8 +1043,9 @@ impl World {
             }
         }
 
-        let mut contacts = self.find_contacts();
-        // Scoops of ice cream are meant to build things up, so they don't break anything.
+        let mut contacts = self.contacts_now(dt);
+        // Scoops of ice cream are meant to build things up, so they don't break anything, and props are
+        // too light for that.
         let hard = self.sort_contacts(&mut contacts);
         for c in &contacts[..hard] {
             let speed = self.closing_speed(c);
@@ -1032,11 +1064,11 @@ impl World {
         // Both, whatever the first one finds.
         let broke = self.stones_hit(&contacts);
         if broke {
-            contacts = self.find_contacts();
+            contacts = self.contacts_now(dt);
             hard = self.sort_contacts(&mut contacts);
         }
         if self.batter(&contacts[..hard]) {
-            contacts = self.find_contacts();
+            contacts = self.contacts_now(dt);
             hard = self.sort_contacts(&mut contacts);
         }
         if self.break_scoops(&contacts[hard..])
@@ -1044,7 +1076,7 @@ impl World {
             || self.crush(&contacts[..hard])
         {
             self.regroup();
-            contacts = self.find_contacts();
+            contacts = self.contacts_now(dt);
             hard = self.sort_contacts(&mut contacts);
         }
 
@@ -1091,7 +1123,7 @@ impl World {
             if self.needs_regrouping() {
                 self.regroup();
             }
-            contacts = self.find_contacts();
+            contacts = self.contacts_now(dt);
             self.sort_contacts(&mut contacts);
         }
         for c in &contacts {
@@ -1172,18 +1204,20 @@ impl World {
         }
     }
 
-    /// How many things can move separately, not counting buildings that still stand.
+    /// How many things can move separately, not counting buildings that still stand, nor props.
     pub fn count_loose(&self) -> usize {
-        let loose = self.bodies.iter().filter(|b| !b.anchored);
+        let loose = self.bodies.iter().filter(|b| !b.anchored && !b.is_prop());
         // Each cluster is named after one of its members.
         loose.filter(|b| b.id == b.cluster).count()
     }
 
-    /// Puts the contacts that involve scoops last, and returns how many come before them.
+    /// Puts the contacts that involve scoops or props last, and returns how many come before them.
     fn sort_contacts(&self, contacts: &mut [Contact]) -> usize {
         let soft = |c: &Contact| {
             let sides = [Some(c.a), c.b].into_iter().flatten();
-            sides.into_iter().any(|i| self.bodies[i].is_scoop())
+            sides
+                .into_iter()
+                .any(|i| self.bodies[i].is_scoop() || self.bodies[i].is_prop())
         };
         // This keeps the contacts between the same two things together.
         contacts.sort_by_key(soft);
@@ -1207,6 +1241,16 @@ impl World {
     /// How many more loose things there can be.
     pub fn room_for_rubble(&self) -> usize {
         MAX_LOOSE.saturating_sub(self.count_loose())
+    }
+
+    /// The contacts from whatever moves the bodies.
+    fn contacts_now(&mut self, dt: f32) -> Vec<Contact> {
+        #[cfg(feature = "rapier")]
+        if self.engine.is_some() {
+            return self.rapier_contacts(dt);
+        }
+        let _ = dt;
+        self.find_contacts()
     }
 
     pub fn find_contacts(&self) -> Vec<Contact> {
@@ -1429,6 +1473,11 @@ impl World {
     /// Works out how everything moves this step, and moves it.
     fn solve(&mut self, contacts: &[Contact], dt: f32) {
         self.brake_stones(contacts, dt);
+        #[cfg(feature = "rapier")]
+        if self.engine.is_some() {
+            self.rapier_solve(dt);
+            return;
+        }
         let (mut movers, mover_of) = movers::gather(&self.bodies);
         let mut rows: Vec<Row> = contacts
             .iter()
@@ -1463,6 +1512,16 @@ impl World {
             };
             self.settle(mover, dt * share);
         }
+        self.finish_solve(breaks, &movers, contacts);
+    }
+
+    /// Breaks what was found to be too weak, and pushes over what should be falling but isn't.
+    pub(crate) fn finish_solve(
+        &mut self,
+        breaks: Vec<Break>,
+        movers: &[Mover],
+        contacts: &[Contact],
+    ) {
         let broke = !breaks.is_empty();
         for failure in breaks {
             self.break_apart(failure);
@@ -1487,6 +1546,17 @@ impl World {
 
     /// Moves a mover's bodies, and puts them to sleep once they have been still for long enough.
     fn settle(&mut self, mover: &Mover, dt: f32) {
+        self.settle_after(mover, dt, dt);
+    }
+
+    /// The same for bodies that were moved already.
+    #[cfg(feature = "rapier")]
+    pub(crate) fn settle_in_place(&mut self, mover: &Mover, dt: f32) {
+        self.settle_after(mover, dt, 0.0);
+    }
+
+    /// Moves a mover's bodies for `moving` seconds, `dt` seconds after the last time.
+    fn settle_after(&mut self, mover: &Mover, dt: f32, moving: f32) {
         let first = &self.bodies[mover.members[0]];
         if mover.members.iter().any(|&i| self.bodies[i].asleep) {
             return;
@@ -1513,7 +1583,7 @@ impl World {
             .iter()
             .map(|&i| self.bodies[i].piece.mass)
             .sum();
-        mover.carry(&mut self.bodies, dt);
+        mover.carry(&mut self.bodies, moving);
         let first = &mut self.bodies[first_index];
         first.drifted_for += dt;
         let mut rattles = false;

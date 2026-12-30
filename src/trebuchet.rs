@@ -3,9 +3,10 @@
 //! drawn as ordinary meshes, in the air as well as after they hit something.
 
 use crate::{
-    camera::{self, Pov, Tap},
+    camera::Pov,
+    cast::{self, Fire},
     city::{self, STONE, SceneObject, Simulation},
-    weapons::{self, Weapon},
+    weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_core::trebuchet::{RADIUS, Stone};
@@ -23,10 +24,7 @@ impl Plugin for TrebuchetPlugin {
             .add_systems(FixedUpdate, advance.before(city::step))
             .add_systems(
                 Update,
-                (fire, draw_flying, draw_landed)
-                    .chain()
-                    .after(camera::fly)
-                    .after(weapons::swap),
+                (fire, draw_flying, draw_landed).chain().after(cast::cast),
             );
     }
 }
@@ -59,27 +57,22 @@ fn make_look(
 
 /// Throws a stone from the camera towards the tapped point. It falls short of anything far away.
 fn fire(
-    mut taps: MessageReader<Tap>,
+    mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<StoneLook>,
     weapon: Res<Weapon>,
-    camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
     if *weapon != Weapon::Trebuchet {
-        taps.clear();
+        fires.clear();
         return;
     }
-    let (camera, transform) = *camera;
-    for Tap(tapped) in taps.read() {
-        let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
-            continue;
-        };
+    for Fire { from, dir } in fires.read() {
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
-            Transform::from_translation(transform.translation),
+            Transform::from_translation(*from),
             Visibility::Hidden,
-            Thrown(Stone::lob(transform.translation, *ray.direction)),
+            Thrown(Stone::lob(*from, **dir)),
             SceneObject,
         ));
     }

@@ -15,11 +15,11 @@ use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::PI;
 
 /// How far a door opens, in radians.
-const WIDEST: f32 = 110.0 / 180.0 * PI;
+pub(crate) const WIDEST: f32 = 110.0 / 180.0 * PI;
 /// A pin has to be this close to what it holds on to, in metres.
 const NEAR: f32 = 0.5;
 /// The force that tears off a pin, in the weight of cubic metres of concrete.
-const HOLDS: f32 = 150.0;
+pub(crate) const HOLDS: f32 = 150.0;
 /// How much of its place a pin gets back in each step.
 const PULL_BACK: f32 = 0.2;
 /// The friction of a hinge that doesn't say. See [`Hanging::friction`].
@@ -69,16 +69,16 @@ impl Hanging {
 }
 
 pub struct Hinge {
-    door: u32,
+    pub(crate) door: u32,
     /// What it hangs on. `None` never moves.
-    holder: Option<u32>,
-    pins: Vec<Pin>,
+    pub(crate) holder: Option<u32>,
+    pub(crate) pins: Vec<Pin>,
     /// The axis that it turns around as it opens, as the door sees it.
-    axis: Vec3,
+    pub(crate) axis: Vec3,
     /// How the door is turned when it is closed, as the holder sees it.
-    closed: Quat,
+    pub(crate) closed: Quat,
     /// See [`Hanging::friction`].
-    friction: f32,
+    pub(crate) friction: f32,
 }
 
 impl Hinge {
@@ -91,9 +91,9 @@ impl Hinge {
 /// A point of the door that stays at a point of the holder, both relative to their centres of mass. If the
 /// holder never moves, that is a place in the world.
 #[derive(Clone, Copy)]
-struct Pin {
-    on_door: Vec3,
-    on_holder: Vec3,
+pub(crate) struct Pin {
+    pub(crate) on_door: Vec3,
+    pub(crate) on_holder: Vec3,
 }
 
 /// A pin or a limit of a hinge in the solver, which works with movers and not with bodies.
@@ -177,9 +177,10 @@ impl World {
         self.hinges.iter().any(pair)
     }
 
-    /// Pushes a door at a point. Anything else is too heavy to notice.
+    /// Pushes a door or a prop at a point. Anything else is too heavy to notice.
     pub(crate) fn nudge(&mut self, id: u32, point: Vec3, impulse: Vec3, dt: f32) {
-        if self.hinges.iter().any(|h| h.door == id) {
+        let is_prop = |b: &Body| b.id == id && b.is_prop();
+        if self.is_door(id) || self.bodies.iter().any(is_prop) {
             if let Some(body) = self.bodies.iter_mut().find(|b| b.id == id) {
                 body.wake();
             }
@@ -325,6 +326,13 @@ impl World {
             }
         }
         rows
+    }
+
+    /// Takes a door off its hinges, unless it can't be broken.
+    #[cfg(feature = "rapier")]
+    pub(crate) fn tear_off(&mut self, door: u32) {
+        let lasts = self.bodies.iter().any(|b| b.id == door && b.unbreakable);
+        self.hinges.retain(|h| h.door != door || lasts);
     }
 
     /// Takes out the pins that had to hold more than they can.

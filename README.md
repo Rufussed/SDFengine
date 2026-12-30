@@ -37,6 +37,43 @@ To play a GLB file of your own, drop it on the page, or start the Linux app with
 
 The ball cuts one cylinder, of at least its own radius, out of every tower it passes through. What the tower is made of decides the edges: concrete breaks away in rough lumps, glass in jagged teeth. Undercut a tower and it topples.
 
+## Walking around
+
+In every scene, **P** or the button at the top left drops somebody to walk around as from where the camera is. The
+third scene starts out with them, and has crates and ragdolls to play with.
+
+- P, or V, goes from walking to flying and back. WASD walks. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
+- Shift goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
+  `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
+  L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
+  lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
+  or as wide as a cell where the grid of what it cuts is coarser than that.
+- To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
+  their chest, but at least its own radius above the floor.
+- Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
+  with 600 N, like a strong person: enough for ragdolls and things up to about 100 kg. A crate of solid wood, at
+  480 kg, stays where it is. What hits them hard knocks them over for 4 seconds.
+- Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
+  them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
+
+### The physics engine
+
+[Rapier](https://rapier.rs) moves the pieces. It collides with the carved grids themselves, not with simpler
+shapes. Carving, cracking and what holds what are our own. Our earlier solver is still there, without anybody
+to walk around as:
+
+- O swaps between Rapier and our own solver, and starts the scene again. `?engine=own` in the address starts
+  with ours.
+- In the third scene, B shoots the foot of the building away, the same way each time, to compare them.
+- The title bar of the Linux app tells how long the steps take. On the page, `?timings` in the address shows
+  that and buttons for O and B.
+
+The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, behind the feature `rapier`, and in
+`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs` and `src/saber.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
+engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
+plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
+`--example blade -- assets/scenes/scene9.glb` measures what it costs that the lightsaber cuts all the time.
+
 ## If it is slow
 
 Adding `?timings` to the address, or `&timings` after `?scene=3`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water.

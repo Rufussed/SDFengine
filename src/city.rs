@@ -1,7 +1,7 @@
 //! Everything carvable: running its physics, and showing the result. `scenes.rs` puts it there.
 
 use crate::{
-    camera, controls,
+    camera, controls, figure,
     patches::Growing,
     render::{Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, skin_image},
     sky::{SkyImage, sun_direction},
@@ -9,14 +9,17 @@ use crate::{
 };
 use bevy::{
     light::NotShadowCaster,
-    platform::collections::{HashMap, HashSet},
+    platform::{
+        collections::{HashMap, HashSet},
+        time::Instant,
+    },
     prelude::*,
 };
 use sdfengine_core::{
     patch_gun,
     physics::{Body, World as Physics},
     piece::Skin,
-    scoops,
+    props, scoops,
     structure::Part,
     substance::Substance,
     surface_style::SurfaceStyles,
@@ -29,6 +32,7 @@ impl Plugin for CityPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Simulation>()
             .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .init_resource::<StepTimes>()
             .init_resource::<SceneLook>()
             .init_resource::<OnScreen>()
             .add_systems(Startup, slow_down_when_busy)
@@ -39,6 +43,10 @@ impl Plugin for CityPlugin {
 
 /// The colour of scoops and patches. The alpha tells the shader that this is a plain colour.
 pub const ICE_CREAM: Color = Color::linear_rgba(0.62, 0.62, 0.62, 0.25);
+
+/// Crates are made of planks, and ragdolls look like the ice cream, but orange.
+const CRATE_WOOD: Color = Color::linear_rgba(0.45, 0.24, 0.09, WOOD_ALPHA);
+const DOLL: Color = Color::linear_rgba(0.8, 0.3, 0.05, 0.25);
 
 /// The alpha that tells the shader to draw cut stone.
 pub const STONE_ALPHA: f32 = 0.05;
@@ -56,6 +64,10 @@ pub const STONE: Color = Color::linear_rgb(0.16, 0.15, 0.14);
 /// The physics of every tower and fragment.
 #[derive(Resource, Default)]
 pub struct Simulation(pub Physics);
+
+/// How long the physics took, in milliseconds, for each step since this was last emptied.
+#[derive(Resource, Default)]
+pub struct StepTimes(pub Vec<f32>);
 
 /// Marks everything that goes away when the scene changes.
 #[derive(Component)]
@@ -89,6 +101,12 @@ impl SceneLook {
     pub fn glass_tint(&self, tower: u32) -> Option<Color> {
         if tower == scoops::TOWER || patch_gun::is_patch(tower) {
             return Some(ICE_CREAM);
+        }
+        match tower {
+            props::CRATE => return Some(CRATE_WOOD),
+            props::DOLL => return Some(DOLL),
+            props::FALLEN_PLAYER => return Some(figure::COLOR.with_alpha(ICE_CREAM.alpha())),
+            _ => {}
         }
         self.tints.get(tower as usize).copied().flatten()
     }
@@ -152,11 +170,13 @@ fn slow_down_when_busy(mut time: ResMut<Time<Virtual>>) {
     time.set_max_delta(Duration::from_millis(50));
 }
 
-pub fn step(mut simulation: ResMut<Simulation>, time: Res<Time>) {
+pub fn step(mut simulation: ResMut<Simulation>, mut speed: ResMut<StepTimes>, time: Res<Time>) {
     if let Some(rule) = controls::fade_rule() {
         simulation.0.fade_rule = rule;
     }
+    let start = Instant::now();
     simulation.0.step(time.delta_secs());
+    speed.0.push(start.elapsed().as_secs_f32() * 1e3);
 }
 
 /// Keeps one entity per physics body, re-uploading its grid only when it has been cut.
@@ -230,12 +250,12 @@ pub fn draw_pieces(
             };
             (skin.clone(), skin_image)
         });
-        // Scoops and blocks of a wall that were never cut look alike, and can be drawn together if they
+        // Scoops, props and blocks of a wall that were never cut look alike, and can be drawn together if they
         // have the same colour and material.
         let surfaces = look.surfaces(body.tower);
         let untouched = whole || body.version == 0;
         let inside = look.insides.get(body.tower as usize).copied().flatten();
-        let alike = body.is_scoop() || (untouched && body.friction.is_some());
+        let alike = body.is_scoop() || (untouched && (body.friction.is_some() || body.is_prop()));
         let twin = drawn.values().find(|drawn| {
             alike
                 && Arc::ptr_eq(&drawn.grid, &body.piece.grid)

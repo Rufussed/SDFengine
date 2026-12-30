@@ -23,6 +23,14 @@ const CRUMBS_LIFE: (f32, f32) = (1.2, 2.4);
 const CRUMBS_DENSITY: f32 = 0.9;
 /// Their colour is that of the piece, with this much of the colour of dust in it.
 const CRUMBS_PALE: f32 = 0.35;
+/// Sparks of the lightsaber: at most so many, how many in each burst, how long they last in seconds, how thick
+/// they are in metres, and how long their streaks are, as seconds of flight.
+const MAX_SPARKS: usize = 120;
+const SPARKS_PER_BURST: usize = 4;
+const SPARK_LIFE: (f32, f32) = (0.08, 0.3);
+const SPARK_SIZE: f32 = 0.018;
+const SPARK_STREAK: f32 = 0.03;
+const SPARK_COLOR: Vec3 = Vec3::new(1.0, 0.42, 0.06);
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const DUST_COLOR: Vec3 = Vec3::new(0.50, 0.48, 0.45);
 const SPRAY_COLOR: Vec3 = Vec3::new(0.80, 0.88, 0.92);
@@ -53,6 +61,8 @@ enum Kind {
         seed: f32,
         opacity: f32,
     },
+    /// A bright streak that falls.
+    Spark,
 }
 
 struct Particle {
@@ -207,6 +217,25 @@ impl Particles {
         }
     }
 
+    /// Adds a few sparks that fly off roughly this way.
+    fn add_sparks(&mut self, point: Vec3, out: Vec3) {
+        let is_spark = |p: &&Particle| matches!(p.kind, Kind::Spark);
+        let room = MAX_SPARKS.saturating_sub(self.particles.iter().filter(is_spark).count());
+        for _ in 0..SPARKS_PER_BURST.min(room) {
+            let velocity = (out * 0.6 + self.in_ball()) * self.range(0.5, 4.0);
+            let life = self.range(SPARK_LIFE.0, SPARK_LIFE.1);
+            self.particles.push(Particle {
+                kind: Kind::Spark,
+                position: point,
+                velocity,
+                color: SPARK_COLOR,
+                size: SPARK_SIZE,
+                age: 0.0,
+                life,
+            });
+        }
+    }
+
     /// Lets debris that fades give off a faint trickle of dust. `color` gives that of a tower by its number,
     /// or `None` if it can't be seen. Call it once a frame.
     pub fn trickle(&mut self, dt: f32, world: &World, color: impl Fn(u32) -> Option<Vec3>) {
@@ -323,6 +352,7 @@ impl Particles {
                 (point + normal + spread, (spread + normal * 0.6) * 12.0)
             }),
             Effect::Spray { point, velocity } => self.add_spray(3, point, velocity),
+            Effect::Spark { point, out, .. } => self.add_sparks(point, out),
             Effect::Chip {
                 point,
                 out,
@@ -371,6 +401,10 @@ impl Particles {
                     }
                 }
                 Kind::Shard { .. } => {}
+                Kind::Spark => {
+                    p.velocity += GRAVITY * dt;
+                    p.position += p.velocity * dt;
+                }
                 Kind::Puff {
                     growth,
                     of: Puff::Spray,
@@ -422,6 +456,16 @@ impl Particles {
                         let corner = p.position + *rotation * *corner * scale;
                         // A negative uv tells the shader that this is glass.
                         push(corner, normal, Vec2::NEG_ONE, p.color, 1.0);
+                    }
+                }
+                Kind::Spark => {
+                    // A thin sliver from where it is to where it was, turned to face the camera.
+                    let tail = p.position - p.velocity * SPARK_STREAK;
+                    let side = p.velocity.cross(p.position - eye).normalize_or(Vec3::X) * p.size;
+                    let left = 1.0 - p.age / p.life;
+                    for corner in [p.position + side, p.position - side, tail] {
+                        // A uv this low tells the shader that this shines by itself.
+                        push(corner, facing.z_axis, Vec2::splat(-2.0), p.color, left);
                     }
                 }
                 Kind::Puff { seed, opacity, .. } => {

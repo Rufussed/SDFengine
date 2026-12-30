@@ -1,0 +1,232 @@
+//! Firing. Somebody who walks first reaches out with both arms, like a wizard, and the shot leaves from in front
+//! of them once those are stretched out. Then the arms sink again, unless the next shot comes before that.
+//! Without a walker, shots leave from the camera at once.
+//!
+//! Every weapon but the lightsaber waits for a [`Fire`] and not for a tap.
+
+use crate::{
+    camera::{self, Pov, Tap},
+    city::Simulation,
+    lab::LabState,
+    weapons::{self, Weapon},
+};
+use bevy::prelude::*;
+use std::collections::VecDeque;
+
+/// How long it takes to reach out, how long the arms stay there after a shot, and how long they take to sink, in
+/// seconds.
+const REACH_OUT: f32 = 0.14;
+const LINGER: f32 = 0.25;
+const SINK: f32 = 0.5;
+/// Shots that wait for the arms leave one after the other, this many seconds apart.
+const GAP: f32 = 0.07;
+const MOST_WAITING: usize = 6;
+/// Where shots start: this far ahead of the player's chest, and that above the feet, in metres.
+const AHEAD: f32 = 2.0;
+const CHEST: f32 = 1.4;
+/// If something is closer than that, they start this far in front of it.
+const SPARE: f32 = 0.3;
+/// Shots go to what is under the crosshair, as far as this.
+const SIGHT: f32 = 400.0;
+
+/// A shot leaves now, from here and in this direction. The weapon that is chosen takes it.
+#[derive(Message)]
+pub struct Fire {
+    pub from: Vec3,
+    pub dir: Dir3,
+}
+
+/// The shots that wait for the arms, and how far those are.
+#[derive(Resource, Default)]
+pub struct Cast {
+    /// Where on the screen each was aimed at.
+    waiting: VecDeque<Vec2>,
+    /// From 0, where they hang down, to 1.
+    reach: f32,
+    /// Seconds since the last shot.
+    since: f32,
+}
+
+impl Cast {
+    /// How far the arms are stretched out, from 0 to 1, slower at both ends.
+    pub fn share(&self) -> f32 {
+        self.reach * self.reach * (3.0 - 2.0 * self.reach)
+    }
+
+    /// Moves the arms. Returns where a shot is aimed at that leaves now.
+    fn step(&mut self, dt: f32) -> Option<Vec2> {
+        self.since += dt;
+        if self.waiting.is_empty() {
+            if self.since > LINGER {
+                self.reach = (self.reach - dt / SINK).max(0.0);
+            }
+            return None;
+        }
+        self.reach = (self.reach + dt / REACH_OUT).min(1.0);
+        if self.reach < 1.0 || self.since < GAP {
+            return None;
+        }
+        self.since = 0.0;
+        self.waiting.pop_front()
+    }
+}
+
+pub struct CastPlugin;
+
+impl Plugin for CastPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<Fire>()
+            .init_resource::<Cast>()
+            .add_systems(Update, cast.after(camera::fly).after(weapons::swap));
+    }
+}
+
+/// Turns taps into shots.
+#[allow(clippy::too_many_arguments)]
+pub fn cast(
+    mut taps: MessageReader<Tap>,
+    mut fires: MessageWriter<Fire>,
+    mut cast: ResMut<Cast>,
+    weapon: Res<Weapon>,
+    lab: Res<LabState>,
+    simulation: Res<Simulation>,
+    camera: Single<(&Camera, &Transform, &Pov)>,
+    time: Res<Time>,
+) {
+    let (camera, transform, pov) = *camera;
+    let aim = |tapped: Vec2| {
+        let ray = camera.viewport_to_world(&GlobalTransform::from(*transform), tapped);
+        ray.ok().map(|ray| ray.direction)
+    };
+    if weapon.is_changed() || *weapon == Weapon::Lightsaber {
+        cast.waiting.clear();
+    }
+    let tapped = taps.read().map(|Tap(at)| *at);
+    if *weapon == Weapon::Lightsaber {
+        // It has its own use for them.
+        tapped.for_each(drop);
+        cast.reach = 0.0;
+        return;
+    }
+    let walker = lab.stance().filter(|_| lab.is_walking());
+    let Some(stance) = walker else {
+        *cast = Cast::default();
+        let from = transform.translation;
+        fires.write_batch(tapped.filter_map(aim).map(|dir| Fire { from, dir }));
+        return;
+    };
+    cast.waiting.extend(tapped);
+    cast.waiting.truncate(MOST_WAITING);
+    if !stance.upright {
+        cast.waiting.clear();
+    }
+    let Some(dir) = cast.step(time.delta_secs()).and_then(aim) else {
+        return;
+    };
+    let chest = stance.at + Vec3::Y * (CHEST - 1.0);
+    // The camera is behind the player, so what they aim at is looked for from beside them.
+    let eye = transform.translation + *dir * pov.distance();
+    fires.write(from_chest(&simulation.0, chest, eye, dir, weapon.radius()));
+}
+
+/// A shot from in front of the chest to what is seen from `eye`, of something with this radius.
+fn from_chest(
+    world: &sdfengine_core::physics::World,
+    chest: Vec3,
+    eye: Vec3,
+    dir: Dir3,
+    radius: f32,
+) -> Fire {
+    let target = eye + *dir * world.first_hit(eye, *dir, SIGHT).unwrap_or(SIGHT);
+    // What is right beside the player isn't worth turning for.
+    let dir = if (target - chest).dot(*dir) > AHEAD {
+        Dir3::new(target - chest).unwrap_or(dir)
+    } else {
+        dir
+    };
+    let ahead = match world.first_hit(chest, *dir, AHEAD + SPARE) {
+        Some(far) => (far - SPARE).max(0.0),
+        None => AHEAD,
+    };
+    let mut from = chest + *dir * ahead;
+    // Whatever is fired doesn't start in the floor. From higher up, it still goes to the same place.
+    if let Some(gap) = world.first_hit(from, Vec3::NEG_Y, radius) {
+        from.y += radius - gap;
+    }
+    let dir = Dir3::new(target - from)
+        .ok()
+        .filter(|to| to.dot(*dir) > 0.5)
+        .unwrap_or(dir);
+    Fire { from, dir }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdfengine_core::physics::World;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    /// The number of steps until a shot leaves.
+    fn wait(cast: &mut Cast) -> usize {
+        (1..100)
+            .find(|_| cast.step(DT).is_some())
+            .expect("it leaves")
+    }
+
+    #[test]
+    fn arms_reach_out_before_a_shot_and_stay_there_for_the_next() {
+        let mut cast = Cast::default();
+        cast.waiting.push_back(Vec2::ZERO);
+        let first = wait(&mut cast);
+        assert!((8..=10).contains(&first), "{first}");
+        assert_eq!(cast.share(), 1.0);
+        // Another one soon after leaves at once.
+        (0..6).for_each(|_| assert!(cast.step(DT).is_none()));
+        cast.waiting.push_back(Vec2::ZERO);
+        assert_eq!(wait(&mut cast), 1);
+        // While they sink, it takes a part of the time.
+        (0..30).for_each(|_| assert!(cast.step(DT).is_none()));
+        assert!((0.1..0.9).contains(&cast.share()));
+        cast.waiting.push_back(Vec2::ZERO);
+        assert!((2..first).contains(&wait(&mut cast)));
+        (0..60).for_each(|_| assert!(cast.step(DT).is_none()));
+        assert_eq!(cast.share(), 0.0);
+    }
+
+    #[test]
+    fn shots_start_two_metres_ahead_and_never_behind_a_wall() {
+        let mut world = World::default();
+        // Its front is at -20.
+        world.add_tower(0.0, -26.0, Vec3::new(12.0, 40.0, 12.0), 0.0);
+        let chest = Vec3::new(0.0, 1.4, 0.0);
+        let eye = Vec3::new(0.0, 2.6, 0.0);
+        let fire = from_chest(&world, chest, eye, Dir3::NEG_Z, 0.25);
+        assert!((fire.from.distance(chest) - AHEAD).abs() < 1e-3);
+        // It meets the wall where the crosshair is.
+        let at = fire.from + *fire.dir * ((-20.0 - fire.from.z) / fire.dir.z);
+        assert!(at.distance(Vec3::new(0.0, 2.6, -20.0)) < 0.1, "{at}");
+        let close = Vec3::NEG_Z * 19.0;
+        let fire = from_chest(&world, chest + close, eye + close, Dir3::NEG_Z, 0.25);
+        assert!(fire.from.z > -19.8 && fire.from.z < -19.5, "{}", fire.from);
+    }
+
+    #[test]
+    fn big_things_start_above_the_floor_and_go_to_the_same_place() {
+        let mut world = World::default();
+        let chest = Vec3::new(0.0, 1.4, 0.0);
+        let eye = Vec3::new(0.0, 2.6, 0.0);
+        let down = Dir3::new(Vec3::new(0.0, -0.1, -1.0)).unwrap();
+        for radius in [0.25, 1.0, 3.0] {
+            let fire = from_chest(&world, chest, eye, down, radius);
+            assert!(fire.from.y >= radius - 1e-3, "{radius}: {}", fire.from);
+            let at = fire.from + *fire.dir * (-fire.from.y / fire.dir.y);
+            assert!(at.distance(Vec3::NEG_Z * 26.0) < 0.1, "{radius}: {at}");
+        }
+        // The same on a roof.
+        world.add_tower(0.0, 0.0, Vec3::new(12.0, 40.0, 12.0), 0.0);
+        let up = Vec3::Y * 40.0;
+        let fire = from_chest(&world, chest + up, eye + up, Dir3::NEG_Z, 3.0);
+        assert!(fire.from.y > 42.9, "{}", fire.from);
+    }
+}

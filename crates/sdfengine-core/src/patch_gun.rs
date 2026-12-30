@@ -77,7 +77,7 @@ const MOST_CELLS: f32 = 250.0;
 
 /// The tower numbers of finished cubes, which decide their colour. Each has its own, from here down.
 const FIRST_TOWER: u32 = trebuchet::TOWER - 1;
-const LAST_TOWER: u32 = FIRST_TOWER - 1_000_000;
+pub(crate) const LAST_TOWER: u32 = FIRST_TOWER - 1_000_000;
 
 /// The most that a patch fills: a cylinder that points through the wall, with this radius and this depth, in
 /// metres.

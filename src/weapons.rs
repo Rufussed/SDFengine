@@ -1,11 +1,13 @@
 //! Which weapon a tap fires. The weapons themselves are in `shots.rs`, `rifle.rs`,
-//! `lobber.rs`, `trebuchet.rs` and `patches.rs`.
+//! `lobber.rs`, `trebuchet.rs`, `patches.rs`, `lab.rs` and `saber.rs`.
 
 use crate::{
-    controls,
+    controls, patches, rifle,
     scenes::{ctrl_held, scene_step},
+    shots,
 };
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
+use sdfengine_core::{scoops, trebuchet};
 
 pub struct WeaponsPlugin;
 
@@ -23,6 +25,9 @@ pub enum Weapon {
     IcecreamLobber,
     Trebuchet,
     PatchGun,
+    CrateThrower,
+    RagdollThrower,
+    Lightsaber,
 }
 
 impl Weapon {
@@ -34,6 +39,25 @@ impl Weapon {
             Self::IcecreamLobber => "icecreamLobber",
             Self::Trebuchet => "trebuchet",
             Self::PatchGun => "patchGun",
+            Self::CrateThrower => "crateThrower",
+            Self::RagdollThrower => "ragdollThrower",
+            Self::Lightsaber => "lightsaber",
+        }
+    }
+
+    /// How big what it fires is, from the middle to the outside, in metres. A shot starts at least this far above
+    /// the floor.
+    pub fn radius(self) -> f32 {
+        match self {
+            Self::SingularityLauncher => shots::BALL_RADIUS,
+            Self::AutoRifle => rifle::BULLET_RADIUS,
+            Self::IcecreamLobber => scoops::RADIUS,
+            Self::Trebuchet => trebuchet::RADIUS,
+            Self::PatchGun => patches::WIDTH * 0.5,
+            // Half of a crate, and of a ragdoll, which starts upright.
+            Self::CrateThrower => 0.5,
+            Self::RagdollThrower => 1.0,
+            Self::Lightsaber => 0.0,
         }
     }
 
@@ -43,7 +67,10 @@ impl Weapon {
             Self::AutoRifle => Self::IcecreamLobber,
             Self::IcecreamLobber => Self::Trebuchet,
             Self::Trebuchet => Self::PatchGun,
-            Self::PatchGun => Self::SingularityLauncher,
+            Self::PatchGun => Self::CrateThrower,
+            Self::CrateThrower => Self::RagdollThrower,
+            Self::RagdollThrower => Self::Lightsaber,
+            Self::Lightsaber => Self::SingularityLauncher,
         }
     }
 }
