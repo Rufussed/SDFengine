@@ -265,13 +265,20 @@ impl Piece {
     }
 
     /// Points all over its surface, about one for each square of `cell` by `cell`, each moved from the
-    /// nearest node. Many more than there are in the shell.
-    pub fn surface_points(&self) -> impl Iterator<Item = Vec3> {
-        let near = |(_, d): &(UVec3, &f32)| d.abs() <= 0.5 * self.cell;
-        let nodes = self.nodes().zip(self.grid.iter()).filter(near);
-        nodes.map(|(n, &d)| {
+    /// nearest node. Many more than there are in the shell. Those outside of these bounds may be left out.
+    pub fn surface_points(&self, (lo, hi): Bounds) -> impl Iterator<Item = Vec3> {
+        // Each is at most half a cell from its node.
+        let last = (self.dims - 1).as_vec3();
+        let lo = ((lo - self.min) / self.cell).floor().max(Vec3::ZERO);
+        let hi = ((hi - self.min) / self.cell).ceil().min(last);
+        let is_near = lo.cmple(hi).all();
+        let (lo, hi) = (lo.as_uvec3(), hi.max(Vec3::ZERO).as_uvec3());
+        let rows = (lo.z..=hi.z).flat_map(move |z| (lo.y..=hi.y).map(move |y| (y, z)));
+        let nodes = rows.flat_map(move |(y, z)| (lo.x..=hi.x).map(move |x| UVec3::new(x, y, z)));
+        nodes.filter(move |_| is_near).filter_map(|n| {
+            let d = self.grid[self.index(n)];
             let p = self.position(n);
-            p - self.grid_gradient(p) * d
+            (d.abs() <= 0.5 * self.cell).then(|| p - self.grid_gradient(p) * d)
         })
     }
 

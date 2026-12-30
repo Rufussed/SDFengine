@@ -411,6 +411,14 @@ pub enum Effect {
         /// Whether it went through glass, and not into a cut surface.
         glass: bool,
     },
+    /// The lightsaber goes into something here.
+    Spark {
+        /// `None` if it is indestructible.
+        tower: Option<u32>,
+        point: Vec3,
+        /// Direction the sparks fly.
+        out: Vec3,
+    },
 }
 
 impl Effect {
@@ -420,7 +428,7 @@ impl Effect {
             Self::Glass { tower, .. } | Self::Crack { tower, .. } | Self::Slam { tower, .. } => {
                 Some(tower)
             }
-            Self::Chip { tower, .. } => tower,
+            Self::Chip { tower, .. } | Self::Spark { tower, .. } => tower,
             Self::Thud { .. } | Self::Spray { .. } => None,
         }
     }
@@ -699,6 +707,18 @@ impl World {
             shot.stopped_by = Some(normal);
         }
         shot
+    }
+
+    /// How far along a line the first thing is, whatever it is, if that is within `range`.
+    pub fn first_hit(&self, origin: Vec3, dir: Vec3, range: f32) -> Option<f32> {
+        let bodies = self.bodies.iter();
+        let bodies = bodies.filter_map(|b| b.first_material(origin, dir, range));
+        let solids = self
+            .first_solid(origin, dir, 0.0, range)
+            .map(|(far, _)| far);
+        let ground = (self.ground && dir.y < 0.0).then(|| -origin.y / dir.y);
+        let hits = bodies.chain(solids).chain(ground);
+        hits.filter(|far| *far < range).min_by(f32::total_cmp)
     }
 
     /// The first indestructible thing in the way of a ball: how far off, and which way it faces.

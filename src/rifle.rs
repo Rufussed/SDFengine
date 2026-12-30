@@ -1,9 +1,9 @@
 //! The autoRifle: each tap fires one round. How it bores into things is in `bullets.rs`.
 
 use crate::{
-    camera::{self, Pov, Tap},
+    cast::{self, Fire},
     city::{self, SceneObject, Simulation},
-    weapons::{self, Weapon},
+    weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_core::bullets::Bullet;
@@ -13,7 +13,7 @@ const BULLET_SPEED: f32 = 150.0;
 /// How far a round flies if it hits nothing, in metres.
 const BULLET_RANGE: f32 = 1000.0;
 /// The visible part of a round, which is narrower than the hole it leaves.
-const BULLET_RADIUS: f32 = 0.25;
+pub const BULLET_RADIUS: f32 = 0.25;
 const BULLET_LENGTH: f32 = 1.0;
 
 pub struct RiflePlugin;
@@ -22,13 +22,7 @@ impl Plugin for RiflePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, prepare_look)
             .add_systems(FixedUpdate, advance.before(city::step))
-            .add_systems(
-                Update,
-                (fire, draw_rounds)
-                    .chain()
-                    .after(camera::fly)
-                    .after(weapons::swap),
-            );
+            .add_systems(Update, (fire, draw_rounds).chain().after(cast::cast));
     }
 }
 
@@ -57,25 +51,18 @@ fn prepare_look(
 
 /// Launches one round from the camera straight at whatever is under the tapped point.
 fn fire(
-    mut taps: MessageReader<Tap>,
+    mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<RoundLook>,
     weapon: Res<Weapon>,
     simulation: Res<Simulation>,
-    camera: Single<(&Camera, &Transform, &Pov)>,
 ) {
     if *weapon != Weapon::AutoRifle {
-        taps.clear();
+        fires.clear();
         return;
     }
-    let (camera, transform, pov) = *camera;
-    for Tap(tapped) in taps.read() {
-        let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
-            continue;
-        };
-        // From beside the player, if there is one, and not from the camera behind them.
-        let from = transform.translation + *ray.direction * pov.distance();
-        let bullet = (simulation.0).launch_bullet(from, *ray.direction, BULLET_RANGE);
+    for Fire { from, dir } in fires.read() {
+        let bullet = (simulation.0).launch_bullet(*from, **dir, BULLET_RANGE);
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),

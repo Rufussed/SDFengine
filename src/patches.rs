@@ -3,16 +3,17 @@
 //! says how much of it has grown.
 
 use crate::{
-    camera::{self, Pov, Tap},
+    camera::Pov,
+    cast::{self, Fire},
     city::{self, ICE_CREAM, SceneObject, Simulation},
-    weapons::{self, Weapon},
+    weapons::Weapon,
 };
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 use sdfengine_core::{patch_gun::Cube, physics::Body};
 use std::collections::HashMap;
 
 /// A flying cube is drawn this wide, in metres. Its collider is much smaller.
-const WIDTH: f32 = 0.5;
+pub const WIDTH: f32 = 0.5;
 /// How much of its edges is cut off, in metres.
 const BEVEL: f32 = 0.05;
 /// How long a patch takes to grow, in seconds.
@@ -31,9 +32,8 @@ impl Plugin for PatchesPlugin {
                 Update,
                 (fire, grow, draw_cubes)
                     .chain()
-                    .after(camera::fly)
-                    .before(city::draw_pieces)
-                    .after(weapons::swap),
+                    .after(cast::cast)
+                    .before(city::draw_pieces),
             );
     }
 }
@@ -65,28 +65,23 @@ fn make_look(
 
 /// Fires a cube from the camera straight at whatever is under the tapped point.
 fn fire(
-    mut taps: MessageReader<Tap>,
+    mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<CubeLook>,
     weapon: Res<Weapon>,
-    camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
     if *weapon != Weapon::PatchGun {
-        taps.clear();
+        fires.clear();
         return;
     }
-    let (camera, transform) = *camera;
-    for Tap(tapped) in taps.read() {
-        let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
-            continue;
-        };
+    for Fire { from, dir } in fires.read() {
         // It never turns, so it is always lined up with the axes of the world.
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
-            Transform::from_translation(transform.translation),
+            Transform::from_translation(*from),
             Visibility::Hidden,
-            Fired(Cube::new(transform.translation, *ray.direction)),
+            Fired(Cube::new(*from, **dir)),
             SceneObject,
         ));
     }

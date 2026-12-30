@@ -1,6 +1,8 @@
 //! Glass towers you can shoot holes in, on the web. See the README for how it fits together.
 
+mod arms;
 mod camera;
+mod cast;
 mod city;
 mod controls;
 mod effects;
@@ -59,7 +61,7 @@ fn main() {
             trebuchet::TrebuchetPlugin,
             patches::PatchesPlugin,
             lab::LabPlugin,
-            (figure::FigurePlugin, saber::SaberPlugin),
+            (figure::FigurePlugin, saber::SaberPlugin, cast::CastPlugin),
         ),
         effects::EffectsPlugin,
         water_view::WaterPlugin,

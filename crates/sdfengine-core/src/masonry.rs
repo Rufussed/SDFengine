@@ -57,6 +57,8 @@ const ROUNDS: usize = 160;
 const ROUNDS_PER_STEP: usize = 20;
 /// The same for a trial of all the blocks there are. It has more to do, but nobody is waiting for it.
 const ROUNDS_PER_STEP_OF_ALL: usize = 5;
+/// While a lightsaber cuts all the time, the joints are only worked out again once in so many steps.
+const BLADE_PAUSE: u32 = 20;
 /// What still moves faster than this at the end isn't held, where 1 is free fall.
 const HELD: f32 = 0.12;
 
@@ -72,6 +74,9 @@ pub struct Masonry {
     is_unsure: bool,
     slides: Vec<Slide>,
     trial: Option<Trial>,
+    /// Whether a lightsaber cut any since the joints were last worked out, and for how many steps those wait.
+    is_sliced: bool,
+    pause: u32,
 }
 
 impl Masonry {
@@ -79,6 +84,11 @@ impl Masonry {
     pub fn note_change(&mut self, id: u32, at: Vec3) {
         self.changed.push(id);
         self.shake(at);
+    }
+
+    /// Takes note that the last changes are the work of a lightsaber, so that there are more to come.
+    pub fn note_blade(&mut self) {
+        self.is_sliced = true;
     }
 
     /// Has the blocks around a place checked. That starts once any trial that is running for other places is
@@ -257,7 +267,13 @@ impl World {
 
     /// Moves what is sliding, and checks what was changed.
     pub fn step_masonry(&mut self, dt: f32) {
-        self.renew_joints();
+        self.masonry.pause = self.masonry.pause.saturating_sub(1);
+        if self.masonry.pause == 0 {
+            self.renew_joints();
+            if std::mem::take(&mut self.masonry.is_sliced) {
+                self.masonry.pause = BLADE_PAUSE;
+            }
+        }
         self.advance_slides(dt);
         self.go_on_with_trial();
     }
@@ -670,6 +686,10 @@ impl World {
         if let Some(trial) = self.masonry.trial.take() {
             return Some(trial);
         }
+        if self.masonry.pause > 0 && !self.masonry.changed.is_empty() {
+            // The joints aren't up to date.
+            return None;
+        }
         let shaken = std::mem::take(&mut self.masonry.shaken);
         if shaken.is_empty() && !std::mem::take(&mut self.masonry.is_unsure) {
             return None;
@@ -849,11 +869,13 @@ fn notch_joints(a: &Body, b: &Body) -> Vec<Joint> {
     let is_mesh = a.piece.skin.is_some() || b.piece.skin.is_some();
     if is_mesh {
         let share = |body: &Body| 0.5 * body.piece.cell.powi(2);
-        return sides_that_touch(a, b, share, |piece| piece.surface_points().collect());
+        return sides_that_touch(a, b, share, |piece, near| {
+            piece.surface_points(near).collect()
+        });
     }
     // As in `crack_joint`.
     let share = |_: &Body| 0.5 * a.piece.shell_spacing().powi(2);
-    sides_that_touch(a, b, share, |piece| piece.shell.clone())
+    sides_that_touch(a, b, share, |piece, _| piece.shell.clone())
 }
 
 /// `share` is the part of a joint that each point on the side of a body stands for, in square metres. Both
@@ -862,13 +884,16 @@ fn sides_that_touch(
     a: &Body,
     b: &Body,
     share: impl Fn(&Body) -> f32,
-    points_of: impl Fn(&Piece) -> Vec<Vec3>,
+    points_of: impl Fn(&Piece, Bounds) -> Vec<Vec3>,
 ) -> Vec<Joint> {
     // Sides that face about the same way, by the sum of the ways out of the second body.
     let mut sides: Vec<(Vec3, Vec<Vec3>, f32)> = Vec::new();
     for (one, other, sign) in [(a, b, 1.0), (b, a, -1.0)] {
         let (middle, half) = (other.piece.box_centre(), other.piece.size() * 0.5 + NOTCH);
-        for p in points_of(&one.piece) {
+        // The box of the other one, as this one sees it.
+        let reach = Mat3::from_quat(one.rotation.inverse() * other.rotation).abs() * half;
+        let centre = one.to_local(other.to_world(middle));
+        for p in points_of(&one.piece, (centre - reach, centre + reach)) {
             let p = one.to_world(p);
             let at = other.to_local(p);
             if (at - middle).abs().cmpgt(half).any() {

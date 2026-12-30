@@ -1,17 +1,17 @@
 //! The singularityLauncher and its balls. What they do to towers, and what stops them, is in `physics.rs`.
 
 use crate::{
-    camera::{self, Pov, Tap},
+    cast::{self, Fire},
     city::{self, SceneObject, Simulation},
     lab::LabState,
-    weapons::{self, Weapon},
+    weapons::Weapon,
 };
 use bevy::{
     asset::embedded_asset, prelude::*, render::render_resource::AsBindGroup, shader::ShaderRef,
 };
 use sdfengine_core::physics::Shot;
 
-const BALL_RADIUS: f32 = 3.0;
+pub const BALL_RADIUS: f32 = 3.0;
 const BALL_SPEED: f32 = 250.0;
 /// How far a ball flies before it vanishes, in metres.
 const BALL_RANGE: f32 = 1000.0;
@@ -26,13 +26,7 @@ impl Plugin for ShotsPlugin {
         app.add_plugins(MaterialPlugin::<SingularityMaterial>::default())
             .add_systems(Startup, prepare_look)
             .add_systems(FixedUpdate, advance.before(city::step))
-            .add_systems(
-                Update,
-                (fire, draw_balls)
-                    .chain()
-                    .after(camera::fly)
-                    .after(weapons::swap),
-            );
+            .add_systems(Update, (fire, draw_balls).chain().after(cast::cast));
     }
 }
 
@@ -69,30 +63,24 @@ fn prepare_look(
     ));
 }
 
-/// Launches a ball from the camera towards whatever is under the tapped point.
+/// Launches a ball from the camera towards whatever was aimed at.
 fn fire(
-    mut taps: MessageReader<Tap>,
+    mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<BallLook>,
     weapon: Res<Weapon>,
     simulation: Res<Simulation>,
     mut lab: ResMut<LabState>,
-    camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
     for (from, dir) in lab.blasts() {
         launch(&mut commands, &simulation, &look, from, dir);
     }
     if *weapon != Weapon::SingularityLauncher {
-        taps.clear();
+        fires.clear();
         return;
     }
-    let (camera, transform) = *camera;
-    for Tap(tapped) in taps.read() {
-        let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
-            continue;
-        };
-        let from = transform.translation;
-        launch(&mut commands, &simulation, &look, from, *ray.direction);
+    for Fire { from, dir } in fires.read() {
+        launch(&mut commands, &simulation, &look, *from, **dir);
     }
 }
 

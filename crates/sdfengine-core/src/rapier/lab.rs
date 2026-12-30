@@ -1,7 +1,10 @@
 //! Somebody who walks about among the pieces and gets knocked over by them, and the crates and ragdolls of the
 //! experiment with Rapier. Masses are as elsewhere: 1 is a cubic metre of concrete.
 
-use super::{BODY, Engine, Pose};
+use super::{
+    BODY, Engine, Pose,
+    arms::{self, Arm, Forearms},
+};
 use crate::{
     physics::World,
     props::{CHEST, DOLL, FALLEN_PLAYER},
@@ -39,6 +42,7 @@ const DOWN_FOR: f32 = 4.0;
 pub struct Walker {
     body: RigidBodyHandle,
     collider: ColliderHandle,
+    forearms: Forearms,
     /// Where its middle was last.
     at: Vec3,
     fall: f32,
@@ -101,6 +105,7 @@ impl Lab {
         self.walker = Some(Walker {
             body,
             collider,
+            forearms: Forearms::new(engine),
             at,
             fall: 0.0,
             in_air: 1.0,
@@ -117,6 +122,27 @@ impl Lab {
             grounded: walker.is_grounded(),
             speed: walker.speed,
         })
+    }
+
+    /// Has the walker reach for these places with the left and the right hand, after they moved. `facing` turns
+    /// from the player to the world. Returns how far the arms get, unless the walker lies on the ground.
+    pub fn hold(&mut self, world: &mut World, facing: Quat, hands: [Vec3; 2]) -> Option<[Arm; 2]> {
+        let walker = self.walker.as_ref()?;
+        let feet = walker.at - Vec3::Y * (HALF_HEIGHT + RADIUS);
+        let arms = walker.down.is_none().then(|| {
+            let sides = [(-1.0, hands[0]), (1.0, hands[1])];
+            sides.map(|(side, hand)| {
+                let shoulder = feet + facing * (arms::SHOULDER * Vec3::new(side, 1.0, 1.0));
+                world.reach(shoulder, hand, facing, side)
+            })
+        });
+        for arm in arms.iter().flatten() {
+            world.wake_touched(arm);
+        }
+        if let Some(engine) = &mut world.engine {
+            walker.forearms.follow(engine, arms.as_ref());
+        }
+        arms
     }
 
     /// Moves the walker by one step, before the physics. `go` is the way on the ground, at most 1 long.
@@ -253,7 +279,10 @@ fn step_walker(
     let pose = *rapier.bodies[walker.body].position();
     let wish = Vec3::new(go.x, 0.0, go.y).clamp_length_max(1.0) * WALK_SPEED;
     let wish = (wish + Vec3::Y * walker.fall) * dt;
-    let filter = QueryFilter::new().exclude_rigid_body(walker.body);
+    let not_arms = InteractionGroups::new(Group::ALL, !arms::ARMS, InteractionTestMode::And);
+    let filter = (QueryFilter::new())
+        .exclude_rigid_body(walker.body)
+        .groups(not_arms);
     let mut hits = Vec::new();
     let queries = rapier.query_pipeline_with_filter(filter);
     let moved = controller.move_shape(dt, &queries, &*shape, &pose, wish, |hit| hits.push(hit));
@@ -384,6 +413,43 @@ mod tests {
             assert!(upright);
             assert_eq!(at.z > 3.0, stops, "at {at}");
         }
+    }
+
+    #[test]
+    fn an_outstretched_arm_pushes_a_crate_and_does_not_stop_the_walker() {
+        let mut world = World::default();
+        world.use_rapier();
+        world.add_crate(
+            Vec3::new(0.2, 1.5, -1.0),
+            Quat::IDENTITY,
+            Vec3::new(0.4, 3.0, 0.4),
+            Vec3::ZERO,
+        );
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::ZERO);
+        let mut top = 0.0_f32;
+        for step in 0..60 {
+            lab.walk(&mut world, Vec2::ZERO, false, DT);
+            // Slowly, from beside the hip to straight ahead.
+            let at = Vec3::new(0.24, 1.55, -0.62 * (step as f32 / 30.0).min(1.0));
+            let arms = lab.hold(&mut world, Quat::IDENTITY, [Vec3::new(-0.3, 1.0, 0.0), at]);
+            assert!(arms.unwrap()[1].hand.distance(at) < 0.02);
+            world.step(DT);
+            top = top.max(-world.bodies[0].to_world(Vec3::ZERO).z);
+        }
+        let at = lab.stance().unwrap().at;
+        assert!(at.with_y(0.0).length() < 0.01, "the walker stays: {at}");
+        assert!(top < 1.01, "too far away to be reached: {top}");
+        // Now they walk up to it with the arm stretched out.
+        for _ in 0..30 {
+            lab.walk(&mut world, Vec2::NEG_Y * 0.2, false, DT);
+            let at = lab.stance().unwrap().at + Vec3::new(0.2, 0.55, -0.6);
+            lab.hold(&mut world, Quat::IDENTITY, [at, at]);
+            world.step(DT);
+        }
+        let body = &world.bodies[0];
+        assert!((body.rotation * Vec3::Y).z < -0.05 || body.position.z < -1.1);
+        assert!(lab.stance().unwrap().at.z < -0.5);
     }
 
     #[test]

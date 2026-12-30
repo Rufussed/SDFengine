@@ -3,16 +3,18 @@
 //! `rapier/lab.rs`, and `figure.rs` draws the one who walks.
 
 use crate::{
-    camera::{self, Pov, Tap},
+    camera::{self, Pov},
+    cast::{self, Fire},
     city::{self, Simulation, StepTimes},
     controls,
-    weapons::{self, Weapon},
+    weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_core::{
     physics::World as Physics,
     props::DOLL,
     rapier::{
+        arms::Arm,
         lab::{Lab, Stance},
         rapier3d::prelude::{QueryFilter, Ray},
     },
@@ -45,7 +47,7 @@ impl Plugin for LabPlugin {
                 Update,
                 (
                     (choose_view, follow_walker).chain().before(camera::fly),
-                    throw.after(camera::fly).after(weapons::swap),
+                    throw.after(cast::cast),
                     show_speed,
                 ),
             );
@@ -116,6 +118,16 @@ impl LabState {
         self.lab.stance()
     }
 
+    /// See [`Lab::hold`].
+    pub fn hold(
+        &mut self,
+        physics: &mut Physics,
+        facing: Quat,
+        hands: [Vec3; 2],
+    ) -> Option<[Arm; 2]> {
+        self.lab.hold(physics, facing, hands)
+    }
+
     pub fn is_walking(&self) -> bool {
         self.walks && self.lab.walker.is_some()
     }
@@ -148,7 +160,7 @@ fn choose_view(
 }
 
 /// Moves the walker where the keys or the buttons point, as seen by the camera.
-fn walk(
+pub fn walk(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
@@ -190,34 +202,27 @@ fn follow_walker(
     pov.follow(pivot, distance);
 }
 
-/// Throws a crate or a ragdoll from the camera towards the tapped point.
+/// Throws a crate or a ragdoll towards what was aimed at.
 fn throw(
-    mut taps: MessageReader<Tap>,
+    mut fires: MessageReader<Fire>,
     weapon: Res<Weapon>,
     state: Res<LabState>,
     mut simulation: ResMut<Simulation>,
-    camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
     let throws = matches!(*weapon, Weapon::CrateThrower | Weapon::RagdollThrower);
     let physics = &mut simulation.0;
     if !throws || physics.engine.is_none() {
-        taps.clear();
+        fires.clear();
         return;
     }
-    let ahead = if state.is_walking() { BEHIND } else { 0.0 } + THROW_FROM;
-    let (camera, transform) = *camera;
-    for Tap(tapped) in taps.read() {
-        let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
-            continue;
-        };
-        let (from, velocity) = (
-            transform.translation + *ray.direction * ahead,
-            *ray.direction * THROW_SPEED,
-        );
+    // Not into the camera, if it comes from there.
+    let ahead = if state.is_walking() { 0.0 } else { THROW_FROM };
+    for Fire { from, dir } in fires.read() {
+        let (from, velocity) = (*from + **dir * ahead, **dir * THROW_SPEED);
+        let turn = Quat::from_rotation_y((-dir.x).atan2(-dir.z));
         if *weapon == Weapon::CrateThrower {
-            physics.add_crate(from, transform.rotation, Vec3::ONE, velocity);
+            physics.add_crate(from, turn, Vec3::ONE, velocity);
         } else {
-            let turn = Quat::from_rotation_y(transform.rotation.to_euler(EulerRot::YXZ).0);
             physics.add_doll(from - Vec3::Y, turn, DOLL, velocity);
         }
     }

@@ -1,0 +1,79 @@
+//! What the player does with their arms: they swing along with the legs, hold the lightsaber, or reach out to
+//! fire. This is where the hands want to be. The engine's `rapier/arms.rs` says how far they get.
+
+use crate::{
+    camera::Pov, cast::Cast, city::Simulation, lab::LabState, saber::Saber, weapons::Weapon,
+};
+use bevy::prelude::*;
+use sdfengine_core::rapier::arms::{Arm, BONE, SHOULDER};
+use std::f32::consts::TAU;
+
+/// How far the arms swing at a normal walk, in radians, and how much they are bent while they hang.
+const SWING: f32 = 0.6;
+const BEND: f32 = 0.35;
+/// Where a hand goes to fire: this far to the side of the middle and below the shoulders, in metres.
+const CAST_ASIDE: f32 = 0.12;
+const CAST_BELOW: f32 = 0.1;
+
+/// The arms as they are now. All of it is as seen by the player, from between their feet, with -z ahead.
+#[derive(Resource, Default)]
+pub struct Arms {
+    /// The left and the right one, unless there is nobody on their feet.
+    pub now: Option<[Arm; 2]>,
+    /// How far through their two steps the player is, in turns, and how briskly they walk, from 0 to 1.
+    pub gait: (f32, f32),
+}
+
+/// The turn from the player to the world, and where they stand.
+pub fn stand(lab: &LabState, pov: &Pov) -> Option<(Vec3, Quat)> {
+    let stance = lab.stance().filter(|stance| stance.upright)?;
+    let ahead = pov.ahead();
+    let turn = Quat::from_rotation_y((-ahead.x).atan2(-ahead.z));
+    Some((stance.at - Vec3::Y, turn))
+}
+
+/// Where a hand is that hangs down and swings against the leg on its side.
+fn hanging(side: f32, (phase, share): (f32, f32)) -> Vec3 {
+    let phase = phase + if side > 0.0 { 0.5 } else { 0.0 };
+    let angle = -(phase * TAU).sin() * SWING * share;
+    let down = |angle: f32| Vec3::new(side * 0.06, -angle.cos(), -angle.sin()) * BONE;
+    let shoulder = SHOULDER * Vec3::new(side, 1.0, 1.0);
+    shoulder + down(angle) + down(angle + BEND + 0.5 * share)
+}
+
+/// Where a hand is that is stretched out to where the player looks.
+fn casting(side: f32, pitch: f32) -> Vec3 {
+    let from = Vec3::new(side * CAST_ASIDE, SHOULDER.y - CAST_BELOW, 0.0);
+    from + Quat::from_rotation_x(pitch) * Vec3::NEG_Z * 2.0 * BONE
+}
+
+/// Moves the arms by one step, after the walker.
+pub fn hold(
+    mut arms: ResMut<Arms>,
+    mut lab: ResMut<LabState>,
+    mut simulation: ResMut<Simulation>,
+    weapon: Res<Weapon>,
+    saber: Res<Saber>,
+    cast: Res<Cast>,
+    pov: Single<&Pov>,
+) {
+    let Some((feet, turn)) = stand(&lab, &pov) else {
+        arms.now = None;
+        // Takes the colliders away.
+        lab.hold(&mut simulation.0, Quat::IDENTITY, [Vec3::ZERO; 2]);
+        return;
+    };
+    let pitch = pov.ahead().y.asin();
+    let hands = [-1.0, 1.0].map(|side| {
+        let hangs = hanging(side, arms.gait);
+        let hand = match *weapon {
+            Weapon::Lightsaber if side > 0.0 => saber.grip(pitch).hand,
+            Weapon::Lightsaber => hangs,
+            _ => hangs.lerp(casting(side, pitch), cast.share()),
+        };
+        feet + turn * hand
+    });
+    let held = lab.hold(&mut simulation.0, turn, hands);
+    let back = turn.inverse();
+    arms.now = held.map(|both| both.map(|arm| arm.map(|p| back * (p - feet))));
+}

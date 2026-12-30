@@ -10,6 +10,7 @@
 //! Scoops of ice cream don't stick yet.
 
 pub mod afloat;
+pub mod arms;
 mod dispatch;
 mod joints;
 pub mod lab;

@@ -49,17 +49,23 @@ The game opens in the skyscraper scene with crates, ragdolls and somebody to wal
   camera is. WASD walks. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
 - Shift goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
-  L and back with J, or another way with each tap. Its cut is 10 cm wide, or as wide as a cell where the grid of
-  what it cuts is coarser than that.
+  L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
+  lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
+  or as wide as a cell where the grid of what it cuts is coarser than that.
+- To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
+  their chest, but at least its own radius above the floor.
+- Arms never get into walls: hands slide along them, and elbows bend to where there is room. The forearms push
+  crates, ragdolls and doors about.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - The title bar, or the top left of the page, tells how long the steps take.
 - Doors hang on their hinges. Ice cream doesn't stick yet.
 
 The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, behind the feature `rapier`, and in
-`src/lab.rs`, `src/figure.rs` and `src/saber.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
+`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs` and `src/saber.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
 engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
 plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
+`--example blade -- assets/scenes/scene9.glb` measures what it costs that the lightsaber cuts all the time.
 
 ## How it works
 

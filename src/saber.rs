@@ -1,26 +1,37 @@
 //! The lightsaber: I swings it from below to above, K from above to below, L from the left to the right and J
-//! back, each through half a turn in front of the player. A tap swings it as well, another way each time. What
-//! it cuts is up to the engine's `saber.rs`, and `figure.rs` draws it.
+//! back, each through half a turn in front of the player. A tap swings it as well, another way each time. H holds
+//! it straight ahead at the height of the shoulders, and lowers it again. It cuts whatever it touches, all the
+//! time: see the engine's `saber.rs`. `arms.rs` moves the arm that holds it, and `figure.rs` draws it.
 
 use crate::{
+    arms::{self, Arms},
     camera::{Pov, Tap},
     city::{self, Simulation},
-    lab::LabState,
+    lab::{self, LabState},
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
-use sdfengine_core::saber::Slash;
+use sdfengine_core::saber::{Blade, Slash};
 use std::f32::consts::{FRAC_PI_4, PI};
 
 /// How long it takes to get to where a swing starts, to swing, and to come back, in seconds.
 const RAISE: f32 = 0.12;
 const SWING: f32 = 0.3;
 const LOWER: f32 = 0.3;
-/// A swing is cut in this many parts, because each one takes a while in a big grid.
-const PARTS: u32 = 6;
+/// How long it takes to hold it straight ahead, in seconds.
+const LEVEL: f32 = 0.25;
+/// It cuts once it moved this far, in metres. One that is held still cuts what moves into it, every so many steps.
+const CUTS_EVERY: f32 = 0.04;
+const STILL: u32 = 10;
+/// If it is this far from where it was, somebody was moved there, and nothing is cut on the way.
+const JUMPED: f32 = 3.0;
+/// It gives off sparks once in so many steps.
+const SPARKS_EVERY: u32 = 2;
 /// Where the hand is while nothing happens: in front of the right hip. All of this is as seen by the player,
 /// from between their feet, with -z ahead.
 const REST: Vec3 = Vec3::new(0.32, 1.05, -0.35);
+/// Where it is while the blade is held straight ahead.
+const AHEAD: Vec3 = Vec3::new(0.24, 1.55, -0.55);
 /// The point that the blade turns around in a swing, and how far the hand is from that.
 const PIVOT: Vec3 = Vec3::new(0.12, 1.3, -0.05);
 const REACH: f32 = 0.55;
@@ -30,8 +41,15 @@ pub struct SaberPlugin;
 impl Plugin for SaberPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Saber>()
+            .init_resource::<Arms>()
             .add_systems(Update, start.after(weapons::swap))
-            .add_systems(FixedUpdate, swing.before(city::step));
+            .add_systems(
+                FixedUpdate,
+                (move_on, arms::hold, cut)
+                    .chain()
+                    .after(lab::walk)
+                    .before(city::step),
+            );
     }
 }
 
@@ -64,8 +82,16 @@ impl Way {
 
 #[derive(Resource, Default)]
 pub struct Saber {
-    /// The swing that is going on, the seconds since it started, and how many parts are cut.
-    swing: Option<(Way, f32, u32)>,
+    /// The swing that is going on, and the seconds since it started.
+    swing: Option<(Way, f32)>,
+    /// Whether it is to be held straight ahead, and how far it is on its way there, from 0 to 1.
+    is_level: bool,
+    level: f32,
+    /// Where it cut last, and how many steps ago.
+    last: Option<Blade>,
+    steps: u32,
+    /// Steps since it gave off sparks.
+    dark: u32,
     /// Counts taps.
     taps: usize,
 }
@@ -82,6 +108,13 @@ impl Grip {
         Self {
             hand: REST,
             dir: Quat::from_rotation_x(FRAC_PI_4) * Vec3::NEG_Z,
+        }
+    }
+
+    fn level() -> Self {
+        Self {
+            hand: AHEAD,
+            dir: Vec3::NEG_Z,
         }
     }
 
@@ -106,10 +139,10 @@ impl Grip {
 }
 
 impl Saber {
-    /// How it is held right now, as seen by the player.
+    /// How it is to be held right now, as seen by the player. Something may be in the way of the hand.
     pub fn grip(&self, pitch: f32) -> Grip {
-        let rest = Grip::at_rest();
-        let Some((way, time, _)) = self.swing else {
+        let rest = Grip::at_rest().towards(Grip::level(), self.level);
+        let Some((way, time)) = self.swing else {
             return rest;
         };
         if time < RAISE {
@@ -123,7 +156,7 @@ impl Saber {
     }
 }
 
-/// Starts a swing, unless one is still cutting.
+/// Starts a swing, unless one is still going on, or holds it straight ahead.
 fn start(
     keys: Res<ButtonInput<KeyCode>>,
     mut taps: MessageReader<Tap>,
@@ -135,6 +168,9 @@ fn start(
     if *weapon != Weapon::Lightsaber || lab.stance().is_none_or(|stance| !stance.upright) {
         saber.swing = None;
         return;
+    }
+    if keys.just_pressed(KeyCode::KeyH) {
+        saber.is_level = !saber.is_level;
     }
     let ways = [
         (KeyCode::KeyI, Way::Up),
@@ -148,41 +184,58 @@ fn start(
         way = Some(Way::ALL[saber.taps % Way::ALL.len()]);
         saber.taps += 1;
     }
-    let busy = (saber.swing).is_some_and(|(_, time, _)| time < RAISE + SWING);
+    let busy = (saber.swing).is_some_and(|(_, time)| time < RAISE + SWING);
     if let Some(way) = way.filter(|_| !busy) {
-        saber.swing = Some((way, 0.0, 0));
+        saber.swing = Some((way, 0.0));
     }
 }
 
-/// Moves the blade on, and cuts what it went through.
-fn swing(
+/// Moves the swing on.
+fn move_on(mut saber: ResMut<Saber>, time: Res<Time>) {
+    let dt = time.delta_secs();
+    let towards = if saber.is_level { dt } else { -dt };
+    saber.level = (saber.level + towards / LEVEL).clamp(0.0, 1.0);
+    if let Some((_, since)) = &mut saber.swing {
+        *since += dt;
+        if *since > RAISE + SWING + LOWER {
+            saber.swing = None;
+        }
+    }
+}
+
+/// Cuts what the blade went through since the last time. It starts from where the hand really is.
+fn cut(
     mut saber: ResMut<Saber>,
     mut simulation: ResMut<Simulation>,
+    weapon: Res<Weapon>,
     lab: Res<LabState>,
+    arms: Res<Arms>,
     pov: Single<&Pov>,
-    time: Res<Time>,
 ) {
-    let (Some((way, since, cut)), Some(stance)) = (&mut saber.swing, lab.stance()) else {
+    let holds = *weapon == Weapon::Lightsaber;
+    let (Some((feet, turn)), Some([_, arm]), true) = (arms::stand(&lab, &pov), arms.now, holds)
+    else {
+        saber.last = None;
         return;
     };
-    *since += time.delta_secs();
-    let share = ((*since - RAISE) / SWING).clamp(0.0, 1.0);
-    let ahead = pov.ahead();
-    let turn = Quat::from_rotation_y((-ahead.x).atan2(-ahead.z));
-    // Rounding shouldn't leave out the last one.
-    let due = (share * PARTS as f32 + 1e-3) as u32;
-    while *cut < due {
-        let dir = |n: u32| turn * way.dir(n as f32 / PARTS as f32, ahead.y.asin());
-        simulation.0.slash(&Slash {
-            pivot: stance.at + turn * (PIVOT - Vec3::Y),
-            from: dir(*cut),
-            to: dir(*cut + 1),
-            hilt: REACH,
-        });
-        *cut += 1;
+    let blade = Blade {
+        hilt: feet + turn * arm.hand,
+        dir: turn * saber.grip(pov.ahead().y.asin()).dir,
+    };
+    saber.steps += 1;
+    saber.dark += 1;
+    if saber.dark >= SPARKS_EVERY {
+        saber.dark = 0;
+        simulation.0.spark(&blade);
     }
-    if *since > RAISE + SWING + LOWER {
-        saber.swing = None;
+    let last = saber.last.unwrap_or(blade);
+    let moved = blade.moved(&last);
+    if moved > CUTS_EVERY || saber.steps >= STILL {
+        if moved < JUMPED {
+            let (from, to) = (last, blade);
+            simulation.0.slash(&Slash { from, to });
+        }
+        (saber.last, saber.steps) = (Some(blade), 0);
     }
 }
 
@@ -206,6 +259,11 @@ mod tests {
         }
         let half_up = Vec3::new(0.0, FRAC_PI_4.sin(), -FRAC_PI_4.cos());
         assert!(Saber::default().grip(0.0).dir.distance(half_up) < 1e-5);
+        let level = Saber {
+            level: 1.0,
+            ..default()
+        };
+        assert!(level.grip(0.5).dir.distance(Vec3::NEG_Z) < 1e-5);
         assert!(Way::Right.dir(0.5, FRAC_PI_2).distance(Vec3::Y) < 1e-5);
     }
 }

@@ -1,7 +1,9 @@
-//! What the player looks like: the simple shape of a ragdoll, with a crude walk. The arms point straight ahead
-//! to shoot, or hold the lightsaber. Only for looks, the physics sees a capsule.
+//! What the player looks like: the simple shape of a ragdoll, with a crude walk. What the arms
+//! do is up to `arms.rs`. Only for looks, the physics sees a capsule.
 
-use crate::{camera::Pov, city::SceneObject, lab::LabState, saber::Saber, weapons::Weapon};
+use crate::{
+    arms::Arms, camera::Pov, city::SceneObject, lab::LabState, saber::Saber, weapons::Weapon,
+};
 use bevy::{light::NotShadowCaster, prelude::*};
 use sdfengine_core::{
     props::{LIMBS, LOWER_ARMS, SHINS, THIGHS, UPPER_ARMS},
@@ -16,12 +18,10 @@ const MIDDLE: f32 = 1.0;
 const SWING: f32 = 0.75;
 const STRIDE: f32 = 3.2;
 const BRISK: f32 = 5.0;
-/// The joints, without those of the left side.
+/// The right hip.
 const HIP: Vec3 = Vec3::new(0.12, 1.02, 0.0);
-const SHOULDER: Vec3 = Vec3::new(0.24, 1.55, 0.0);
-/// From one joint of a leg or an arm to the next.
+/// From one joint of a leg to the next.
 const LEG: f32 = 0.5;
-const ARM: f32 = 0.32;
 
 pub struct FigurePlugin;
 
@@ -73,6 +73,7 @@ fn draw(
     lab: Res<LabState>,
     weapon: Res<Weapon>,
     blade: Res<Saber>,
+    mut arms: ResMut<Arms>,
     pov: Single<&Pov>,
     time: Res<Time>,
 ) {
@@ -111,6 +112,7 @@ fn draw(
         // One leg ahead of the other in the air.
         (0.1, 0.8)
     };
+    arms.gait = (phase, share);
     let mut set = |limb: usize, at: Transform| {
         commands.entity(on_screen.limbs[limb]).insert(at);
     };
@@ -121,33 +123,18 @@ fn draw(
     }
     let holds = *weapon == Weapon::Lightsaber;
     let grip = blade.grip(ahead.y.asin());
-    for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
-        let shoulder = SHOULDER * Vec3::new(side, 1.0, 1.0);
-        let hand = match (holds, n) {
-            (true, 1) => grip.hand,
-            // The other arm hangs down.
-            (true, _) => shoulder + Vec3::new(-0.1, -1.0, -0.15) * 2.0 * ARM,
-            _ => shoulder + Quat::from_rotation_x(ahead.y.asin()) * Vec3::NEG_Z * 2.0 * ARM,
-        };
-        let elbow = elbow(shoulder, hand, side);
-        set(UPPER_ARMS[n], between(shoulder, elbow));
-        set(LOWER_ARMS[n], between(elbow, hand));
+    let Some(now) = &arms.now else { return };
+    for (n, arm) in now.iter().enumerate() {
+        set(UPPER_ARMS[n], between(arm.shoulder, arm.elbow));
+        set(LOWER_ARMS[n], between(arm.elbow, arm.hand));
     }
-    let middle = grip.hand + grip.dir * saber::LENGTH * 0.5;
+    // From where the hand got to, as something may be in its way.
+    let middle = now[1].hand + grip.dir * saber::LENGTH * 0.5;
     let along = Quat::from_rotation_arc(Vec3::Y, grip.dir);
     for &part in &on_screen.blade {
         let at = Transform::from_translation(middle).with_rotation(along);
         commands.entity(part).insert((at, shown(holds)));
     }
-}
-
-/// Where the elbow is, for arms of the usual length. It points down and outwards.
-fn elbow(shoulder: Vec3, hand: Vec3, side: f32) -> Vec3 {
-    let way = hand - shoulder;
-    let half = way.length() * 0.5;
-    let out = (ARM * ARM - half * half).max(0.0).sqrt();
-    let aside = Vec3::new(side * 0.5, -1.0, 0.0).reject_from(way.normalize_or(Vec3::NEG_Z));
-    shoulder + way * 0.5 + aside.normalize_or(Vec3::NEG_Y) * out
 }
 
 fn spawn(

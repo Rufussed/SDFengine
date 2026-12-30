@@ -2,12 +2,13 @@
 //! `scoops.rs`.
 
 use crate::{
-    camera::{self, Pov, Tap},
+    camera::Pov,
+    cast::{self, Fire},
     city::{self, ICE_CREAM, SceneObject, Simulation},
     render::{Look, PieceMaterial, grid_image},
     sky::{SkyImage, sun_direction},
     surfaces::{Pictures, Stack},
-    weapons::{self, Weapon},
+    weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_core::scoops::{self, RADIUS, Scoop};
@@ -20,13 +21,7 @@ pub struct LobberPlugin;
 impl Plugin for LobberPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(FixedUpdate, advance.before(city::step))
-            .add_systems(
-                Update,
-                (fire, draw_scoops)
-                    .chain()
-                    .after(camera::fly)
-                    .after(weapons::swap),
-            );
+            .add_systems(Update, (fire, draw_scoops).chain().after(cast::cast));
     }
 }
 
@@ -40,17 +35,16 @@ struct ScoopLook(Handle<Mesh>, Handle<PieceMaterial>);
 /// Lobs a scoop from the camera towards the tapped point. It falls short of anything far away.
 fn fire(
     mut look: Local<Option<ScoopLook>>,
-    mut taps: MessageReader<Tap>,
+    mut fires: MessageReader<Fire>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<PieceMaterial>>,
     sky: Res<SkyImage>,
     weapon: Res<Weapon>,
-    camera: Single<(&Camera, &Transform), With<Pov>>,
 ) {
     if *weapon != Weapon::IcecreamLobber {
-        taps.clear();
+        fires.clear();
         return;
     }
     let look = look.get_or_insert_with(|| {
@@ -68,17 +62,13 @@ fn fire(
             )),
         )
     });
-    let (camera, transform) = *camera;
-    for Tap(tapped) in taps.read() {
-        let Ok(ray) = camera.viewport_to_world(&GlobalTransform::from(*transform), *tapped) else {
-            continue;
-        };
+    for Fire { from, dir } in fires.read() {
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
-            Transform::from_translation(transform.translation),
+            Transform::from_translation(*from),
             Visibility::Hidden,
-            Flying(Scoop::lob(transform.translation, *ray.direction)),
+            Flying(Scoop::lob(*from, **dir)),
             SceneObject,
         ));
     }
