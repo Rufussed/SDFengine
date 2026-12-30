@@ -1,5 +1,6 @@
 //! What it costs to have the lightsaber cut in every step: somebody runs along the front of a building with the
-//! blade in it, and swings it all the time.
+//! blade in it, and swings it all the time. Then the same for the beam: it sweeps over the building from 30 m away,
+//! as fast as somebody looks around.
 //!
 //! `cargo run --release -p sdfengine-core --features rapier --example blade -- <level.glb>`
 
@@ -28,10 +29,11 @@ fn summary(mut times: Vec<f32>) -> String {
 fn main() {
     let path = std::env::args().nth(1).expect("the path of a level");
     let bytes = std::fs::read(path).expect("the level can be read");
-    for (name, cuts, swings) in [
-        ("nothing", false, false),
-        ("held", true, false),
-        ("swung", true, true),
+    for (name, cuts, swings, is_beam) in [
+        ("nothing", false, false, false),
+        ("held", true, false, false),
+        ("swung", true, true, false),
+        ("beam", true, true, true),
     ] {
         let mut world = World::from_level(&mut Level::from_glb(&bytes).expect("a level"));
         world.use_rapier();
@@ -42,6 +44,15 @@ fn main() {
         let front = 100.0 - ahead.fold(f32::INFINITY, f32::min);
         let blade = |step: usize| {
             let time = step as f32 * DT;
+            if is_beam {
+                let (yaw, pitch) = ((time * 1.5).sin() * 0.7, (time * 0.4).sin() * 0.25);
+                return Blade {
+                    hilt: Vec3::new(0.0, height, front + 30.0),
+                    dir: Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch) * Vec3::NEG_Z,
+                    length: 100.0,
+                    thickness: 0.1,
+                };
+            }
             // There and back again, 10 m to either side.
             let along = ((time * 7.0 + 10.0) % 40.0 - 20.0).abs() - 10.0;
             let angle = if swings {
@@ -53,6 +64,8 @@ fn main() {
             Blade {
                 hilt: Vec3::new(along, height, front + 0.7),
                 dir,
+                length: 2.0,
+                thickness: 0.1,
             }
         };
         let (mut cut_times, mut step_times, mut cut) = (Vec::new(), Vec::new(), 0);

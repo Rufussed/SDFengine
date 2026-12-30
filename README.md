@@ -48,6 +48,9 @@ third scene starts out with them, and has crates and ragdolls to play with.
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
   lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
   or as wide as a cell where the grid of what it cuts is coarser than that.
+- After that comes the `laserBeam`: the same in bright green and 100 m long. It is only there, and only cuts, while
+  the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
+  too. Its length and thickness are in `BeamSize`, in `src/beam.rs`.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
   their chest, but at least its own radius above the floor.
 - Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
@@ -69,7 +72,7 @@ to walk around as:
   that and buttons for O and B.
 
 The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, behind the feature `rapier`, and in
-`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs` and `src/saber.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
+`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs`, `src/saber.rs`, `src/beam.rs` and `src/glow.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
 engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
 plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
 `--example blade -- assets/scenes/scene9.glb` measures what it costs that the lightsaber cuts all the time.

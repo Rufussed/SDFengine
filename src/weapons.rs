@@ -1,5 +1,5 @@
 //! Which weapon a tap fires. The weapons themselves are in `shots.rs`, `rifle.rs`,
-//! `lobber.rs`, `trebuchet.rs`, `patches.rs`, `lab.rs` and `saber.rs`.
+//! `lobber.rs`, `trebuchet.rs`, `patches.rs`, `lab.rs`, `saber.rs` and `beam.rs`.
 
 use crate::{
     controls, patches, rifle,
@@ -28,6 +28,7 @@ pub enum Weapon {
     CrateThrower,
     RagdollThrower,
     Lightsaber,
+    LaserBeam,
 }
 
 impl Weapon {
@@ -42,6 +43,7 @@ impl Weapon {
             Self::CrateThrower => "crateThrower",
             Self::RagdollThrower => "ragdollThrower",
             Self::Lightsaber => "lightsaber",
+            Self::LaserBeam => "laserBeam",
         }
     }
 
@@ -57,8 +59,13 @@ impl Weapon {
             // Half of a crate, and of a ragdoll, which starts upright.
             Self::CrateThrower => 0.5,
             Self::RagdollThrower => 1.0,
-            Self::Lightsaber => 0.0,
+            Self::Lightsaber | Self::LaserBeam => 0.0,
         }
+    }
+
+    /// Whether it is a blade that cuts what it touches, and fires nothing.
+    pub fn is_blade(self) -> bool {
+        matches!(self, Self::Lightsaber | Self::LaserBeam)
     }
 
     fn next(self) -> Self {
@@ -70,7 +77,8 @@ impl Weapon {
             Self::PatchGun => Self::CrateThrower,
             Self::CrateThrower => Self::RagdollThrower,
             Self::RagdollThrower => Self::Lightsaber,
-            Self::Lightsaber => Self::SingularityLauncher,
+            Self::Lightsaber => Self::LaserBeam,
+            Self::LaserBeam => Self::SingularityLauncher,
         }
     }
 }

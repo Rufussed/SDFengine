@@ -12,7 +12,7 @@
     html, body { margin: 0; height: 100%; overflow: hidden; background: #9ec2e6; overscroll-behavior: none; }
     /* With less sharpness, this gets smaller and is then stretched to fill the page again. */
     #view { --sharpness: 1; position: fixed; left: 0; top: 0; width: calc(100% * var(--sharpness)); height: calc(100% * var(--sharpness)); transform-origin: 0 0; transform: scale(calc(1 / var(--sharpness))); }
-    #game { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+    #game { display: block; width: 100%; height: 100%; touch-action: none; outline: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     #pad { position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom)); display: grid; grid-template: repeat(3, 68px) / repeat(3, 68px); gap: 4px; pointer-events: none; }
     #pad[hidden] { display: none; }
     #pad button { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; padding: 0; border: 2px solid #fffc; border-radius: 18px; background: #1b2a3a66; display: grid; place-items: center; }
@@ -167,6 +167,8 @@
 
     // Clicking captures the mouse, so that it can turn the camera without leaving the window.
     const game = document.getElementById("game");
+    // A long press is for the game, see `Held` in camera.rs.
+    game.addEventListener("contextmenu", (e) => e.preventDefault());
     game.addEventListener("click", (e) => {
       // Browsers refuse for a second after Esc. Clicking again works.
       const wanted = rust && hasMouse && e.pointerType !== "touch" && !document.pointerLockElement;
