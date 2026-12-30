@@ -9,6 +9,7 @@
 use crate::collections::HashMap;
 use crate::{
     balls::{Ball, lob_speed},
+    chunks,
     impact::{LEAST_ANGLE, random},
     masonry::Strike,
     physics::{BOUNCE, Body, CRACK_PAUSE, CRACK_SPEED, Contact, Effect, World},
@@ -352,6 +353,7 @@ impl World {
             point,
             normal: normals[0],
             reach: old.radius * 0.5,
+            chunks: chunks::count_for(4.0 * old.radius.powi(2)),
         });
         // A grazing hit would only chip off dust, so the line runs closer to the middle.
         let back = old.rotation.inverse();
@@ -453,6 +455,7 @@ impl World {
                     point,
                     normal,
                     reach: self.bodies[i].radius * 0.5,
+                    chunks: chunks::count_for(4.0 * self.bodies[i].radius.powi(2)),
                 });
                 self.remove(id);
             } else {

@@ -27,6 +27,7 @@ fn main() {
                 dir: Vec3::NEG_Z,
                 length: 2.0,
                 thickness: 0.1,
+                in_limbs: 0.05,
             };
             for step in 0..10 {
                 let (from, to) = (blade(step), blade(step + 1));

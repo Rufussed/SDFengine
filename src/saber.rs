@@ -59,6 +59,8 @@ impl Plugin for SaberPlugin {
 pub struct SaberSize {
     pub length: f32,
     pub thickness: f32,
+    /// How wide it cuts enemies, in metres. The rest is cut as wide as it is thick.
+    pub in_limbs: f32,
 }
 
 impl Default for SaberSize {
@@ -66,6 +68,7 @@ impl Default for SaberSize {
         Self {
             length: 2.0,
             thickness: 0.1,
+            in_limbs: 0.05,
         }
     }
 }
@@ -242,6 +245,7 @@ fn cut(
         dir: turn * saber.grip(pov.ahead().y.asin()).dir,
         length: size.length,
         thickness: size.thickness,
+        in_limbs: size.in_limbs,
     };
     saber.steps += 1;
     saber.dark += 1;

@@ -5,6 +5,7 @@
 //! left, or it is all on one side, the building gives way there.
 
 use crate::{
+    chunks,
     physics::{Body, Effect, World},
     piece::Burden,
     structure::Part,
@@ -141,6 +142,7 @@ impl World {
             point,
             normal: Vec3::Y,
             reach: past * 2.0,
+            chunks: chunks::MOST,
         });
         for id in ids {
             let Some(i) = self.bodies.iter().position(|b| b.id == id) else {

@@ -51,6 +51,7 @@ fn main() {
                     dir: Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch) * Vec3::NEG_Z,
                     length: 100.0,
                     thickness: 0.1,
+                    in_limbs: 0.05,
                 };
             }
             // There and back again, 10 m to either side.
@@ -66,6 +67,7 @@ fn main() {
                 dir,
                 length: 2.0,
                 thickness: 0.1,
+                in_limbs: 0.05,
             }
         };
         let (mut cut_times, mut step_times, mut cut) = (Vec::new(), Vec::new(), 0);

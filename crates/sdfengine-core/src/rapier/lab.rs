@@ -4,6 +4,7 @@
 use super::{
     BODY, Engine, Pose,
     arms::{self, Arm, Forearms},
+    enemies::Enemies,
     push::{self, Strength},
 };
 use crate::{
@@ -16,7 +17,7 @@ use rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
 /// The walker, in metres and metres a second.
 const RADIUS: f32 = 0.35;
 const HALF_HEIGHT: f32 = 0.65;
-const WALK_SPEED: f32 = 7.0;
+pub(super) const WALK_SPEED: f32 = 7.0;
 /// How many times faster running is than walking.
 pub const RUNNING: f32 = 2.0;
 /// How high a jump from the ground goes, and how much further each one in the air, in metres. There can be
@@ -26,8 +27,8 @@ const AIR_JUMP: f32 = 3.0;
 const FALLS: f32 = 9.81;
 /// The space that is left between the walker and everything else, and how far down they follow the ground
 /// without falling, in metres.
-const GAP: f32 = 0.03;
-const STEP_DOWN: f32 = 0.4;
+pub(super) const GAP: f32 = 0.03;
+pub(super) const STEP_DOWN: f32 = 0.4;
 /// Only something as level as this can be stood on, as the height of its normal.
 const LEVEL: f32 = 0.5;
 /// Seconds after leaving the ground in which a jump still counts as one from there.
@@ -96,6 +97,7 @@ pub struct Stance {
 #[derive(Default)]
 pub struct Lab {
     pub walker: Option<Walker>,
+    pub enemies: Enemies,
     pub abilities: Abilities,
 }
 
@@ -277,11 +279,32 @@ fn blow(engine: &Engine, walker: &Walker) -> Option<Vec3> {
 }
 
 /// How far below the walker there is something to stand on, if that is within `reach`.
-fn ground_below(queries: &QueryPipeline, shape: &dyn Shape, at: Vec3, reach: f32) -> Option<f32> {
+pub(super) fn ground_below(
+    queries: &QueryPipeline,
+    shape: &dyn Shape,
+    at: Vec3,
+    reach: f32,
+) -> Option<f32> {
     let options = ShapeCastOptions::with_max_time_of_impact(reach);
     let pose = Pose::from_translation(at);
     let (_, hit) = queries.cast_shape(&pose, Vec3::NEG_Y, shape, options)?;
     (hit.normal1.y > LEVEL).then_some(hit.time_of_impact)
+}
+
+/// How somebody on foot gets over and along things.
+pub(super) fn controller() -> KinematicCharacterController {
+    KinematicCharacterController {
+        offset: CharacterLength::Absolute(GAP),
+        autostep: Some(CharacterAutostep {
+            max_height: CharacterLength::Absolute(0.6),
+            min_width: CharacterLength::Absolute(0.25),
+            include_dynamic_bodies: false,
+        }),
+        max_slope_climb_angle: 0.9,
+        min_slope_slide_angle: 1.0,
+        snap_to_ground: None,
+        ..Default::default()
+    }
 }
 
 /// Returns the ids of the bodies that the walker bumps into.
@@ -308,18 +331,7 @@ fn step_walker(
     } else {
         walker.fall = (walker.fall - FALLS * dt).max(-50.0);
     }
-    let controller = KinematicCharacterController {
-        offset: CharacterLength::Absolute(GAP),
-        autostep: Some(CharacterAutostep {
-            max_height: CharacterLength::Absolute(0.6),
-            min_width: CharacterLength::Absolute(0.25),
-            include_dynamic_bodies: false,
-        }),
-        max_slope_climb_angle: 0.9,
-        min_slope_slide_angle: 1.0,
-        snap_to_ground: None,
-        ..Default::default()
-    };
+    let controller = controller();
     let shape = rapier.colliders[walker.collider].shared_shape().clone();
     let pose = *rapier.bodies[walker.body].position();
     let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(able.running);
@@ -533,6 +545,7 @@ mod tests {
                 dir: side * Vec3::NEG_Z,
                 length: 2.0,
                 thickness: 0.1,
+                in_limbs: 0.05,
             };
             if let Some(from) = last.filter(|last| last.moved(&blade) < 3.0) {
                 world.slash(&Slash { from, to: blade });

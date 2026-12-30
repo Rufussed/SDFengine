@@ -88,10 +88,10 @@ pub const LIMBS: [Limb; 11] = [
 ];
 
 /// Where two limbs meet, and how far they bend about x, y and z, in radians.
-struct Joint {
-    limbs: [usize; 2],
-    at: [f32; 3],
-    limits: [[f32; 2]; 3],
+pub(crate) struct Joint {
+    pub limbs: [usize; 2],
+    pub at: [f32; 3],
+    pub limits: [[f32; 2]; 3],
 }
 
 const fn joint(limbs: [usize; 2], at: [f32; 3], limits: [[f32; 2]; 3]) -> Joint {
@@ -101,7 +101,7 @@ const fn joint(limbs: [usize; 2], at: [f32; 3], limits: [[f32; 2]; 3]) -> Joint 
 const SHOULDER: [[f32; 2]; 3] = [[-1.4, 1.4], [-1.2, 1.2], [-1.4, 1.4]];
 const KNEE: [[f32; 2]; 3] = [[0.0, 2.2], [-0.05, 0.05], [-0.05, 0.05]];
 
-const JOINTS: [Joint; 10] = [
+pub(crate) const JOINTS: [Joint; 10] = [
     joint(
         [CHEST, BELLY],
         [0.0, 1.245, 0.0],
@@ -145,6 +145,17 @@ pub(crate) struct Link {
     /// That point as each body sees it, and how the axes of `limits` are turned there.
     pub places: [(Vec3, Quat); 2],
     pub limits: [[f32; 2]; 3],
+}
+
+/// Which part of which ragdoll a body is. All that is left of a limb that was cut has the same one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LimbPart {
+    /// The number of the ragdoll, which is the id that its chest had at first.
+    pub doll: u32,
+    /// Its place in [`LIMBS`].
+    pub limb: usize,
+    /// From the middle that the whole limb had to that of this part, as the body sees it.
+    pub shift: Vec3,
 }
 
 /// What a bullet does to a prop.
@@ -309,6 +320,12 @@ impl World {
                 self.add_prop(piece, at, turn, tower, velocity)
             })
             .collect();
+        if tower == DOLL {
+            for (limb, &id) in ids.iter().enumerate() {
+                let (doll, shift) = (ids[CHEST], Vec3::ZERO);
+                self.limbs.insert(id, LimbPart { doll, limb, shift });
+            }
+        }
         for joint in &JOINTS {
             // Both ends are upright where the doll stands, whichever way the limbs lie.
             let place = |n: usize| {
@@ -341,6 +358,12 @@ impl World {
     /// Gives the links of a body that broke to the chunks that they are in. Each chunk comes with its
     /// position relative to the old centre of mass.
     pub(crate) fn pass_on_links(&mut self, old: u32, chunks: &[(u32, Vec3)]) {
+        if let Some(part) = self.limbs.remove(&old) {
+            for &(id, shift) in chunks {
+                let shift = part.shift + shift;
+                self.limbs.insert(id, LimbPart { shift, ..part });
+            }
+        }
         let bodies = &self.bodies;
         self.links.retain_mut(|link| {
             let Some(side) = link.ids.iter().position(|&id| id == old) else {
@@ -363,11 +386,12 @@ impl World {
 
     /// Forgets the links of what is gone, and lets those who hang together only sleep together.
     pub(crate) fn tend_links(&mut self) {
-        if self.links.is_empty() {
+        if self.links.is_empty() && self.limbs.is_empty() {
             return;
         }
         let index: crate::collections::HashMap<u32, usize> =
             (self.bodies.iter().enumerate().map(|(i, b)| (b.id, i))).collect();
+        self.limbs.retain(|id, _| index.contains_key(id));
         self.links
             .retain(|link| link.ids.iter().all(|id| index.contains_key(id)));
         loop {

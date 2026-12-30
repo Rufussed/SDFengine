@@ -135,6 +135,21 @@ pub fn take_swap_weapon() -> bool {
     SWAP_WEAPON.swap(false, Ordering::Relaxed)
 }
 
+static CHOSEN_WEAPON: Mutex<Option<String>> = Mutex::new(None);
+
+/// Called by the page when somebody picks a weapon in the panel, by the name that is shown.
+#[wasm_bindgen]
+pub fn choose_weapon(name: String) {
+    if let Ok(mut chosen) = CHOSEN_WEAPON.lock() {
+        *chosen = Some(name);
+    }
+}
+
+/// The weapon that was picked since this was last asked.
+pub fn take_chosen_weapon() -> Option<String> {
+    CHOSEN_WEAPON.lock().ok()?.take()
+}
+
 static LAB: Mutex<(bool, bool, bool, bool)> = Mutex::new((false, false, false, false));
 
 /// Called by the page for the buttons of `lab.rs`: "engine", "walk", "jump" or

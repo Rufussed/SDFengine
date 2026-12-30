@@ -18,7 +18,7 @@ use sdfengine_core::{
     level::Level,
     physics::World as Physics,
     props::{self, Cube},
-    rapier::lab::Abilities,
+    rapier::{enemies::EnemyRules, lab::Abilities},
     scoops, trebuchet,
 };
 
@@ -96,6 +96,8 @@ pub struct Settings {
     /// What the scene says itself.
     pub scene_default: SceneSettings,
     pub player: Abilities,
+    /// Their walking speed is that of the player, see `lab.rs`.
+    pub enemies: EnemyRules,
     pub singularity: Singularity,
     pub hole: Hole,
     pub bullet_speed: f32,
@@ -117,6 +119,7 @@ impl Default for Settings {
             scene: SceneSettings::default(),
             scene_default: SceneSettings::default(),
             player: Abilities::default(),
+            enemies: EnemyRules::default(),
             singularity: Singularity {
                 radius: 3.0,
                 speed: 250.0,
@@ -170,6 +173,7 @@ impl Settings {
 pub enum About {
     Scene,
     Player,
+    Enemies,
     Weapon(Weapon),
 }
 
@@ -183,6 +187,7 @@ impl Group {
         match self.about {
             About::Scene => "Scene",
             About::Player => "Player",
+            About::Enemies => "Enemies",
             About::Weapon(weapon) => weapon.name(),
         }
     }
@@ -368,6 +373,37 @@ pub const GROUPS: &[Group] = &[
                 |s| s.player.air_jump,
                 |s, to| s.player.air_jump = to,
             ),
+        ],
+    },
+    Group {
+        about: About::Enemies,
+        settings: &[
+            setting(
+                "flee_distance",
+                "Run away until",
+                METRES,
+                (0.0, 200.0, 1.0),
+                |s| s.enemies.flee_distance,
+                |s, to| s.enemies.flee_distance = to,
+            )
+            .note("How far away from the player they stop"),
+            setting(
+                "enemy_speed",
+                "Running, times your walking speed",
+                "x",
+                (0.1, 5.0, 0.1),
+                |s| s.enemies.run_factor,
+                |s, to| s.enemies.run_factor = to,
+            ),
+            setting(
+                "lie_for",
+                "Get up after",
+                "s",
+                (0.0, 60.0, 0.5),
+                |s| s.enemies.lie_for,
+                |s, to| s.enemies.lie_for = to,
+            )
+            .wide(),
         ],
     },
     Group {
@@ -605,6 +641,15 @@ pub const GROUPS: &[Group] = &[
             )
             .wide()
             .note(CUT),
+            setting(
+                "saber_in_limbs",
+                "Width of cuts in enemies",
+                METRES,
+                (0.03, 1.0, 0.01),
+                |s| s.saber.in_limbs,
+                |s, to| s.saber.in_limbs = to,
+            )
+            .wide(),
         ],
     },
     Group {
@@ -702,8 +747,13 @@ fn to_json(settings: &Settings, weapon: Weapon) -> String {
         )
     });
     let groups: Vec<_> = groups.collect();
-    let keys = shortcuts::to_json();
-    format!(r#"{{"groups":[{}],"keys":{keys}}}"#, groups.join(","))
+    let weapons = Weapon::ALL.map(|weapon| json_text(weapon.name()));
+    let (keys, weapon) = (shortcuts::to_json(), json_text(weapon.name()));
+    format!(
+        r#"{{"groups":[{}],"keys":{keys},"weapons":[{}],"weapon":{weapon}}}"#,
+        groups.join(","),
+        weapons.join(",")
+    )
 }
 
 #[cfg(test)]

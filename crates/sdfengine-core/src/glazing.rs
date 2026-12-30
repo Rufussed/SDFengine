@@ -8,6 +8,7 @@
 //! loose panes. They land beside the building instead of vanishing under it.
 
 use crate::{
+    chunks,
     physics::{Body, CRACK_PAUSE, Effect, World},
     piece::Piece,
     structure::Part,
@@ -50,6 +51,8 @@ pub fn dust(tower: u32, point: Vec3, out: Vec3, volume: f32) -> Effect {
         out,
         radius: volume.sqrt() * 0.5,
         speed: PEEL_SPEED,
+        // Glass is about 1 m thick at most, so this many square metres of it are gone.
+        chunks: chunks::count_for(volume),
     }
 }
 

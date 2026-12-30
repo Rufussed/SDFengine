@@ -10,8 +10,10 @@
 pub mod afloat;
 pub mod arms;
 mod dispatch;
+pub mod enemies;
 mod joints;
 pub mod lab;
+mod pose;
 mod push;
 pub mod shape;
 

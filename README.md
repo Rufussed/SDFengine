@@ -11,6 +11,7 @@ On a phone:
 - **Drag** to look around.
 - **Tap** to fire towards the point you tapped.
 - **Hold the arrow buttons** to fly. Forward goes wherever you look, up to 400 m high. Towers and the ground block you, but you fit through the holes.
+- **Jump**, between the arrows, is for when you walk. The button at the top of the **Controls** panel starts that.
 
 On a laptop or desktop, click the game to take control:
 
@@ -26,7 +27,7 @@ The Linux app has the same mouse and keyboard controls. Start it with `cargo run
 
 ### Changing things while you play
 
-The **Controls** button at the top right, or **C**, opens a panel with all keys and with sliders for the scene, the
+The **Controls** button at the top left, or **C**, opens a panel with all keys, a grid of weapons to pick from, and sliders for the scene, the
 player and each weapon, those of the weapon in hand first. Numbers can be typed too. Whatever you change counts at
 once, for what is fired from then on, and stays until the page or the app is closed. Those of the scene go back to
 the scene's own when another one opens.
@@ -53,7 +54,7 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 
 ## Walking around
 
-In every scene, **P** or the button at the top left drops somebody to walk around as from where the camera is. The
+In every scene, **P** or the button at the top of the panel drops somebody to walk around as from where the camera is. The
 third scene starts out with them, and has crates and ragdolls to play with.
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
@@ -61,8 +62,8 @@ third scene starts out with them, and has crates and ragdolls to play with.
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
   lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
-  or as wide as a cell where the grid of what it cuts is coarser than that.
-- After that comes the `laserBeam`: the same in bright green and 100 m long. It is only there, and only cuts, while
+  or as wide as a cell where the grid of what it cuts is coarser than that, and only 5 cm in ragdolls.
+- After that comes the `laserBeam`: the same in bright green and 20 m long. It is only there, and only cuts, while
   the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
   too. The panel changes the length and thickness of both.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
@@ -72,6 +73,11 @@ third scene starts out with them, and has crates and ragdolls to play with.
   ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is. What hits them hard knocks them over for 4 seconds.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
+- Ragdolls are the enemies. Three seconds after one hits the ground it gets up and runs straight away from the
+  player, or from the camera while that flies, until it is 30 m away. It runs 1.5 times as fast as the player walks,
+  so running catches it, and walls and corners stop it. A heavy blow or a long fall knocks it over, and it
+  gets up again. It runs on without an arm, but not without its head, a leg or half of its torso. The panel
+  (C) can change the distance, the speed and the time. The code is in the engine's `rapier/enemies.rs`.
 
 - Ragdolls are red and white inside, and every surface that a cut lays open gives off 1 litre of blood over 15
   seconds. It drips, runs down whatever it lands on and makes puddles about 4 mm deep. How much and how fast can be
@@ -144,6 +150,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/particles.rs` | How dust, spray and sparks move. |
+| `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable. |
 
 The game, at the top of the repository:
@@ -243,7 +250,9 @@ The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/klo
 
 Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `crates/sdfengine-core/src/physics.rs`.
 
-The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a puff of dust, moved on the CPU. Dust stays out of the same grids as everything else. Broken glass only shows as the pieces that the physics moves: there are no glass splinters as particles.
+The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a puff of dust, moved on the CPU. Dust stays out of the same grids as everything else. Bursts of loose chunks fly off as well.
+
+**Loose chunks** are small solids with six uneven sides that tumble, bounce, come to rest and shrink away after 4 to 7 seconds. They look like the inside of what broke: its colour or material, images included. Its substance decides their shape, so glass gives flat shards, wood gives splinters, and concrete and stone give lumps. Its inside surface decides the edges: smooth ones are rounded, jagged ones are pointed, and all others are sharp. A hit makes one for each square metre of surface that it lays open, but at least 5 and at most 20 for each object. The lightsaber and the laser beam make none. The physics doesn't feel them. The numbers are at the top of `crates/sdfengine-core/src/chunks.rs`.
 
 What the panel changes starts out as in `Settings::default` in `src/settings.rs`. Other things worth tuning are constants at the top of each file, such as `MAX_DUST` in `crates/sdfengine-core/src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 

@@ -50,6 +50,36 @@
     return part;
   };
 
+  // The way to and from walking. It goes on at once, so the panel gets out of the way.
+  const drawPlayer = () => {
+    const player = make("button", "player", hasMouse ? "Player on / off (P)" : "Player on / off");
+    player.type = "button";
+    player.addEventListener("click", () => {
+      window.wasmBindings?.press_lab("walk");
+      close();
+    });
+    return player;
+  };
+
+  // The button of each weapon, by its name.
+  const weaponButtons = new Map();
+  const drawWeapons = (names) => {
+    const part = make("section", "weapons");
+    const grid = make("div", "weapon-grid");
+    for (const name of names) {
+      const button = make("button", "", name);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        window.wasmBindings?.choose_weapon(name);
+        canvas.focus();
+      });
+      weaponButtons.set(name, button);
+      grid.append(button);
+    }
+    part.append(make("h2", "", "Weapons"), grid);
+    return part;
+  };
+
   // Sliders for numbers that can be very different go in ever bigger steps. From 0 to 1, and back.
   const SLIDER_STEPS = 1000;
   const toShare = (s, value) => {
@@ -134,12 +164,15 @@
 
   // Called from Rust whenever any of it changes. The list itself stays the same, so it is only made once.
   window.showSettings = (json) => {
-    const { groups, keys } = JSON.parse(json);
+    const { groups, keys, weapons, weapon } = JSON.parse(json);
     if (!lines.size) {
       const columns = make("div", "columns");
-      columns.append(drawKeys(keys), drawSettings(groups));
-      panel.append(columns);
+      const right = make("div", "right");
+      right.append(drawWeapons(weapons), drawSettings(groups));
+      columns.append(drawKeys(keys), right);
+      panel.append(drawPlayer(), columns);
     }
+    for (const [name, button] of weaponButtons) button.setAttribute("aria-pressed", name === weapon);
     for (const group of groups) {
       lines.get("title " + group.title)(group);
       for (const setting of group.settings) lines.get(setting.id)(setting);

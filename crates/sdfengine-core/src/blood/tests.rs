@@ -20,6 +20,7 @@ fn cut(world: &mut World, blood: &mut Blood, height: f32, from: f32, to: f32) {
         dir: Vec3::NEG_Z,
         length: 2.0,
         thickness: 0.1,
+        in_limbs: 0.05,
     };
     let steps = ((to - from) / 0.1).ceil() as usize;
     let at = |n: usize| blade(from + (to - from) * n as f32 / steps as f32);

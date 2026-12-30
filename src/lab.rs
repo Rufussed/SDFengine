@@ -16,6 +16,7 @@ use sdfengine_core::{
     props::DOLL,
     rapier::{
         arms::Arm,
+        enemies::EnemyRules,
         lab::{Lab, Stance},
         rapier3d::prelude::{QueryFilter, Ray},
     },
@@ -42,7 +43,7 @@ pub struct LabPlugin;
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LabState>()
-            .add_systems(FixedUpdate, walk.before(city::step))
+            .add_systems(FixedUpdate, (walk, flee).chain().before(city::step))
             .add_systems(
                 Update,
                 (
@@ -213,6 +214,24 @@ pub fn walk(
     }
     state.lab.abilities = settings.player;
     (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
+}
+
+/// Ragdolls get up and run away from the player, or from the camera while that flies.
+fn flee(
+    settings: Res<Settings>,
+    mut state: ResMut<LabState>,
+    mut simulation: ResMut<Simulation>,
+    pov: Single<&Pov>,
+    time: Res<Time>,
+) {
+    let walker = state.stance().filter(|_| state.is_walking());
+    let player = walker.map_or(pov.transform().translation, |stance| stance.at);
+    let rules = EnemyRules {
+        walk_speed: settings.player.walk_speed,
+        ..settings.enemies
+    };
+    let enemies = &mut state.lab.enemies;
+    enemies.step(&mut simulation.0, Some(player), &rules, time.delta_secs());
 }
 
 /// Keeps the camera behind the walker, and out of walls.

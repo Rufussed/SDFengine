@@ -14,6 +14,7 @@
 
 use crate::{
     blocks::Patch,
+    chunks,
     collections::HashMap,
     movers::Mover,
     physics::{Body, CRACK_PAUSE, Contact, Effect, GRAVITY, World},
@@ -615,6 +616,7 @@ impl World {
             point: failure.point,
             normal: failure.towards_part,
             reach: failure.width * 0.5,
+            chunks: chunks::count_for(2.0 * failure.width * failure.width),
         });
         for weld in &mut self.welds {
             let gone = |p: Vec3| {
