@@ -624,7 +624,7 @@ pub const GROUPS: &[Group] = &[
                 "saber_in_limbs",
                 "Width of cuts in enemies",
                 METRES,
-                (0.05, 1.0, 0.05),
+                (0.03, 1.0, 0.01),
                 |s| s.saber.in_limbs,
                 |s, to| s.saber.in_limbs = to,
             )
