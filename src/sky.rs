@@ -93,11 +93,16 @@ fn spawn_sun(mut commands: Commands) {
             shadow_maps_enabled: true,
             ..default()
         },
+        // Four shadow maps, each for a stretch of about four times the distance of the one before. Close to
+        // the camera, one of their pixels is under 2 cm wide, so that even thin arms have a shadow. A single
+        // map for everything has pixels of 70 cm.
         CascadeShadowConfigBuilder {
-            num_cascades: 1,
-            minimum_distance: 1.0,
+            num_cascades: 4,
+            minimum_distance: 0.1,
+            first_cascade_far_bound: 15.0,
             maximum_distance: 600.0,
-            ..default()
+            // Where two of them overlap, both are read, which takes time.
+            overlap_proportion: 0.1,
         }
         .build(),
         Transform::from_translation(SUN_POSITION).looking_at(Vec3::ZERO, Vec3::Y),

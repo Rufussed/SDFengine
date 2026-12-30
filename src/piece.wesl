@@ -390,14 +390,18 @@ fn to_local_dir(m: mat4x4<f32>, v: vec3<f32>) -> vec3<f32> {
     return vec3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v));
 }
 
-@if(PREPASS_PIPELINE && !PLAIN && !MODEL)
+// Where the sun's light stops, as seen by the sun.
+//
+// A tower often starts far in front of what a shadow map covers. Graphics chips that can't draw such things
+// set UNCLIPPED_DEPTH_ORTHO_EMULATION: the mesh is flattened there, and its real depth has to be written here.
+@if(PREPASS_PIPELINE && (UNCLIPPED_DEPTH_ORTHO_EMULATION || (!PLAIN && !MODEL)))
 struct ShadowOutput {
     @builtin(frag_depth) depth: f32,
 }
 
 @if(PREPASS_PIPELINE && PLAIN)
-@fragment
-fn fragment(in: VertexOutput) {
+// Lets the light through where there is nothing on the side of the box that faces the sun.
+fn skip_openings(in: VertexOutput) {
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     let scale = scale_of(world_from_local);
     let m = unscaled(world_from_local);
@@ -407,12 +411,31 @@ fn fragment(in: VertexOutput) {
     }
 }
 
-// Casts shadows with the holes in them.
-@if(PREPASS_PIPELINE && MODEL)
+@if(PREPASS_PIPELINE && PLAIN && !UNCLIPPED_DEPTH_ORTHO_EMULATION)
+@fragment
+fn fragment(in: VertexOutput) {
+    skip_openings(in);
+}
+
+@if(PREPASS_PIPELINE && PLAIN && UNCLIPPED_DEPTH_ORTHO_EMULATION)
+@fragment
+fn fragment(in: VertexOutput) -> ShadowOutput {
+    skip_openings(in);
+    return ShadowOutput(in.unclipped_depth);
+}
+
+@if(PREPASS_PIPELINE && MODEL && !UNCLIPPED_DEPTH_ORTHO_EMULATION)
 @fragment
 fn fragment(in: VertexOutput) {
 }
 
+@if(PREPASS_PIPELINE && MODEL && UNCLIPPED_DEPTH_ORTHO_EMULATION)
+@fragment
+fn fragment(in: VertexOutput) -> ShadowOutput {
+    return ShadowOutput(in.unclipped_depth);
+}
+
+// Casts shadows with the holes in them.
 @if(PREPASS_PIPELINE && !PLAIN && !MODEL)
 @fragment
 fn fragment(in: VertexOutput) -> ShadowOutput {
