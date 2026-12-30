@@ -27,6 +27,19 @@ pub enum Weapon {
 }
 
 impl Weapon {
+    /// All of them, in the order in which they are swapped.
+    pub const ALL: [Self; 9] = [
+        Self::SingularityLauncher,
+        Self::AutoRifle,
+        Self::IcecreamLobber,
+        Self::Trebuchet,
+        Self::PatchGun,
+        Self::CrateThrower,
+        Self::RagdollThrower,
+        Self::Lightsaber,
+        Self::LaserBeam,
+    ];
+
     /// What its button says.
     pub fn name(self) -> &'static str {
         match self {
@@ -64,27 +77,23 @@ impl Weapon {
     }
 
     fn next(self) -> Self {
-        match self {
-            Self::SingularityLauncher => Self::AutoRifle,
-            Self::AutoRifle => Self::IcecreamLobber,
-            Self::IcecreamLobber => Self::Trebuchet,
-            Self::Trebuchet => Self::PatchGun,
-            Self::PatchGun => Self::CrateThrower,
-            Self::CrateThrower => Self::RagdollThrower,
-            Self::RagdollThrower => Self::Lightsaber,
-            Self::Lightsaber => Self::LaserBeam,
-            Self::LaserBeam => Self::SingularityLauncher,
-        }
+        let all = Self::ALL;
+        let now = all.iter().position(|&weapon| weapon == self);
+        all[now.map_or(0, |now| (now + 1) % all.len())]
     }
 }
 
-/// Goes to the next weapon when its button or Tab is pressed, and keeps the button's label right.
+/// Goes to the next weapon when its button or Tab is pressed, or to the one picked on the page, and keeps the button's label right.
 pub fn swap(mut weapon: ResMut<Weapon>, keys: Res<ButtonInput<KeyCode>>) {
     // With Alt, Ctrl or Cmd, Tab is on its way to another window or browser tab.
     let elsewhere = ctrl_held(&keys) || keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let tab = keys.just_pressed(KeyCode::Tab) && !elsewhere;
     if controls::take_swap_weapon() || tab {
         *weapon = weapon.next();
+    }
+    if let Some(name) = controls::take_chosen_weapon() {
+        let named = Weapon::ALL.into_iter().find(|weapon| weapon.name() == name);
+        *weapon = named.unwrap_or(*weapon);
     }
     // Also true the first time, which gives the button its first label.
     if weapon.is_changed() {
@@ -95,6 +104,16 @@ pub fn swap(mut weapon: ResMut<Weapon>, keys: Res<ButtonInput<KeyCode>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swapping_goes_through_all_of_them() {
+        let mut weapon = Weapon::default();
+        for expected in Weapon::ALL {
+            assert_eq!(weapon, expected);
+            weapon = weapon.next();
+        }
+        assert_eq!(weapon, Weapon::default());
+    }
 
     #[test]
     fn tab_swaps_and_shift_or_alt_tab_does_not() {

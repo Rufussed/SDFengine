@@ -232,6 +232,8 @@ impl World {
                     point: point.clamp(area.0, area.1),
                     out: way,
                     glass: false,
+                    // Rufus wants none from blades and beams.
+                    chunks: 0,
                 };
                 dust.push((start, effect));
             }

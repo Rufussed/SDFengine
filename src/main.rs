@@ -7,6 +7,7 @@ mod camera;
 mod cast;
 mod city;
 mod controls;
+mod debris;
 mod effects;
 mod facades;
 mod figure;
@@ -93,7 +94,7 @@ fn main() {
             ),
             settings::SettingsPlugin,
         ),
-        effects::EffectsPlugin,
+        (effects::EffectsPlugin, debris::DebrisPlugin),
         water_view::WaterPlugin,
         blood::BloodPlugin,
     ))

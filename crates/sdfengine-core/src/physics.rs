@@ -6,6 +6,7 @@
 use crate::collections::HashMap;
 use crate::{
     blocks::Blocks,
+    chunks,
     fade::FadeRule,
     hinges::{Hinge, HingeRow},
     masonry::Masonry,
@@ -20,7 +21,7 @@ use crate::{
     touch::Touch,
 };
 use glam::{Mat3, Quat, Vec3};
-use std::sync::OnceLock;
+use std::{f32::consts::TAU, sync::OnceLock};
 
 pub const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 /// Friction of everything that has none of its own.
@@ -296,22 +297,29 @@ impl Body {
         let Some((near, far)) = self.path_overlap(start, shot.dir, 0.0) else {
             return Vec::new();
         };
+        let far = far.min(remaining);
+        // The wall of the hole.
+        let chunks = chunks::count_for(TAU * shot.radius * (far - near));
         // Less glass sprays back at the shooter than out of the far side.
-        [(near, 1.0, 14.0), (far.min(remaining), -1.0, 30.0)]
-            .into_iter()
-            .filter_map(|(at, inwards, speed)| {
-                let point = start + shot.dir * at;
-                let inside = self.to_local(point + shot.dir * inwards * 0.5);
-                self.piece.penetration(inside)?;
-                Some(Effect::Glass {
-                    tower: self.tower,
-                    point,
-                    out: -shot.dir * inwards,
-                    radius: shot.radius,
-                    speed,
-                })
+        [
+            (near, 1.0, 14.0, chunks / 3),
+            (far, -1.0, 30.0, chunks - chunks / 3),
+        ]
+        .into_iter()
+        .filter_map(|(at, inwards, speed, chunks)| {
+            let point = start + shot.dir * at;
+            let inside = self.to_local(point + shot.dir * inwards * 0.5);
+            self.piece.penetration(inside)?;
+            Some(Effect::Glass {
+                tower: self.tower,
+                point,
+                out: -shot.dir * inwards,
+                radius: shot.radius,
+                speed,
+                chunks,
             })
-            .collect()
+        })
+        .collect()
     }
 
     /// Where a ball of the given radius, flying from `origin` along `dir`, touches this body's box:
@@ -381,6 +389,8 @@ pub enum Effect {
         out: Vec3,
         radius: f32,
         speed: f32,
+        /// How many loose chunks fly off. See `chunks.rs`, also for the others.
+        chunks: usize,
     },
     /// A piece broke in two.
     Crack {
@@ -390,13 +400,16 @@ pub enum Effect {
         normal: Vec3,
         /// Distance from the middle of the crack to the outside of the piece.
         reach: f32,
+        chunks: usize,
     },
-    /// Two things hit each other hard.
+    /// Two things hit each other hard, or something was crushed.
     Slam {
         tower: u32,
         point: Vec3,
         normal: Vec3,
         speed: f32,
+        /// None if nothing broke.
+        chunks: usize,
     },
     /// The ball shattered against something indestructible.
     Thud { point: Vec3, normal: Vec3 },
@@ -411,6 +424,7 @@ pub enum Effect {
         out: Vec3,
         /// Whether it went through glass, and not into a cut surface.
         glass: bool,
+        chunks: usize,
     },
     /// The lightsaber goes into something here.
     Spark {
@@ -859,6 +873,7 @@ impl World {
                 point: old.to_world(point),
                 normal: old.rotation * Vec3::Y,
                 reach: old.piece.size().x.min(old.piece.size().z) * 0.5,
+                chunks: chunks::count_for(2.0 * old.piece.size().x * old.piece.size().z),
             });
         }
         let chunks = self.split_up(&old);
@@ -1068,6 +1083,7 @@ impl World {
                     point: c.point,
                     normal: c.normal,
                     speed,
+                    chunks: 0,
                 });
             }
         }
@@ -1126,6 +1142,7 @@ impl World {
                 point: middle,
                 normal: crack.normal,
                 reach: middle_side * 0.5,
+                chunks: chunks::count_for(2.0 * middle_side * size.min_element()),
             });
             let (crumble, mut pieces) = (old.crumble(), vec![old.id]);
             self.replace(old, chunks, &mut pieces);

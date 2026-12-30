@@ -1,7 +1,10 @@
 //! Dust, spray and sparks, and the faint dust of debris that fades. A small simulation on the CPU, drawn as a single mesh that
 //! is rebuilt every frame.
 
-use crate::physics::{Effect, World};
+use crate::{
+    physics::{Effect, World},
+    random::Random,
+};
 use glam::{Mat3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -78,34 +81,25 @@ pub struct Vertices {
 
 pub struct Particles {
     particles: Vec<Particle>,
-    random: u32,
+    random: Random,
 }
 
 impl Default for Particles {
     fn default() -> Self {
         Self {
             particles: Vec::new(),
-            random: 0x9E37_79B9,
+            random: Random::default(),
         }
     }
 }
 
 impl Particles {
-    /// A random number between `lo` and `hi`.
     fn range(&mut self, lo: f32, hi: f32) -> f32 {
-        self.random ^= self.random << 13;
-        self.random ^= self.random >> 17;
-        self.random ^= self.random << 5;
-        lo + (hi - lo) * (self.random >> 8) as f32 / (1 << 24) as f32
+        self.random.range(lo, hi)
     }
 
-    /// A random point in a ball of radius 1.
     fn in_ball(&mut self) -> Vec3 {
-        let angle = self.range(0.0, TAU);
-        let y = self.range(-1.0, 1.0);
-        let flat = (1.0 - y * y).sqrt();
-        let radius = self.range(0.0, 1.0).cbrt();
-        Vec3::new(flat * angle.cos(), y, flat * angle.sin()) * radius
+        self.random.in_ball()
     }
 
     fn count(&self, puff: Puff) -> usize {
@@ -390,6 +384,7 @@ mod tests {
             out,
             radius: 3.0,
             speed: 25.0,
+            chunks: 0,
         }
     }
 

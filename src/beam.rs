@@ -1,4 +1,4 @@
-//! The laserBeam: like the lightsaber, only 100 m long and green. It is there while the mouse button or a finger
+//! The laserBeam: like the lightsaber, only longer and green. It is there while the mouse button or a finger
 //! is held down, and points at the crosshair. Somebody who walks holds it in the right hand, stretched out ahead.
 //! Without a walker it comes from beside the camera. What it cuts is up to the engine's `saber.rs`.
 
@@ -55,7 +55,7 @@ pub struct BeamSize {
 impl Default for BeamSize {
     fn default() -> Self {
         Self {
-            length: 100.0,
+            length: 20.0,
             thickness: 0.1,
         }
     }
@@ -240,7 +240,7 @@ mod tests {
         let ahead = Vec3::new(0.3, -0.2, -1.0).normalize();
         let pov = Pov::looking(Vec3::Y * 30.0, ahead);
         let blade = aimed(beside_camera(&pov), &pov, &BeamSize::default());
-        let end = Vec3::Y * 30.0 + ahead * 100.0;
+        let end = Vec3::Y * 30.0 + ahead * BeamSize::default().length;
         assert!(blade.tip().distance(end) < 2.0, "{}", blade.tip());
         let to_end = (blade.tip() - Vec3::Y * 30.0).normalize();
         assert!(to_end.dot(ahead) > 0.99999);

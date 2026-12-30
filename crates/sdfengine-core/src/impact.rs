@@ -7,6 +7,7 @@
 //! leaves a crater. Scoops of the icecreamLobber always break; that is in `scoops.rs`.
 
 use crate::{
+    chunks,
     masonry::Strike,
     physics::{CRACK_PAUSE, Contact, Effect, World},
     piece::Piece,
@@ -102,6 +103,7 @@ impl World {
                 point: strike.point,
                 normal: axis,
                 reach: RING * 0.5,
+                chunks: chunks::count_for(PI * RING * RING),
             }
         } else {
             Effect::Glass {
@@ -110,6 +112,7 @@ impl World {
                 out: -inwards,
                 radius: RING * 0.5,
                 speed: 8.0,
+                chunks: chunks::count_for(PI * RING * RING),
             }
         });
 
