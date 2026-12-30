@@ -12,7 +12,7 @@ use crate::{
     movers::{self, Mover},
     patch_gun::{self, PatchLimits},
     piece::{Piece, Snap, points_in_groups, points_within},
-    props::Link,
+    props::{LimbPart, Link},
     solid::{PLANTED, Solid},
     strain::Break,
     structure::{Part, Weld},
@@ -569,6 +569,8 @@ pub struct World {
     pub(crate) hinges: Vec<Hinge>,
     /// What holds ragdolls together. See `props.rs`.
     pub(crate) links: Vec<Link>,
+    /// Which limb of which ragdoll a body is or was part of, by its id.
+    pub(crate) limbs: HashMap<u32, LimbPart>,
     /// The walls of blocks.
     pub(crate) masonry: Masonry,
     /// The sleeping cluster that `support.rs` looked at last.
@@ -602,6 +604,7 @@ impl Default for World {
             planned: Vec::new(),
             hinges: Vec::new(),
             links: Vec::new(),
+            limbs: HashMap::default(),
             masonry: Masonry::default(),
             last_looked_at: 0,
             crack_cost: 0.0,

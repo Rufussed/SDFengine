@@ -15,6 +15,7 @@ use sdfengine_core::{
     props::DOLL,
     rapier::{
         arms::Arm,
+        enemies::EnemyRules,
         lab::{Lab, Stance},
         rapier3d::prelude::{QueryFilter, Ray},
     },
@@ -42,7 +43,8 @@ pub struct LabPlugin;
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LabState>()
-            .add_systems(FixedUpdate, walk.before(city::step))
+            .init_resource::<Enemies>()
+            .add_systems(FixedUpdate, (walk, flee).chain().before(city::step))
             .add_systems(
                 Update,
                 (
@@ -53,6 +55,10 @@ impl Plugin for LabPlugin {
             );
     }
 }
+
+/// How ragdolls behave that came to life. It is read in every step, so it can be changed during play.
+#[derive(Resource, Default)]
+pub struct Enemies(pub EnemyRules);
 
 /// The crates and dolls of the scene that is showing, and whether the player walks or flies.
 #[derive(Resource, Default)]
@@ -200,6 +206,20 @@ pub fn walk(
         state.was_at = stance.at;
     }
     (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
+}
+
+/// Ragdolls get up and run away from the player, or from the camera while that flies.
+fn flee(
+    rules: Res<Enemies>,
+    mut state: ResMut<LabState>,
+    mut simulation: ResMut<Simulation>,
+    pov: Single<&Pov>,
+    time: Res<Time>,
+) {
+    let walker = state.stance().filter(|_| state.is_walking());
+    let player = walker.map_or(pov.transform().translation, |stance| stance.at);
+    let enemies = &mut state.lab.enemies;
+    enemies.step(&mut simulation.0, Some(player), &rules.0, time.delta_secs());
 }
 
 /// Keeps the camera behind the walker, and out of walls.
