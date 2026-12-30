@@ -701,6 +701,16 @@ impl Water {
         }
     }
 
+    /// Whether a point in the world is under water.
+    pub fn covers(&self, p: Vec3) -> bool {
+        let p = p - self.origin;
+        let cell = p.floor().as_ivec3();
+        match self.look(cell) {
+            Look::Wet { level, .. } => p.y.fract() < level || self.look(cell + IVec3::Y).is_wet(),
+            _ => false,
+        }
+    }
+
     #[cfg(test)]
     pub fn volume(&self) -> f32 {
         let flying = self.drops.iter().map(|d| &d.volume);
@@ -780,6 +790,9 @@ pub mod tests {
     #[test]
     fn full_tanks_are_still() {
         let (mut world, mut water) = scene();
+        assert!(water.covers(TANK));
+        assert!(!water.covers(TANK + Vec3::Y * 20.0));
+        assert!(!water.covers(Vec3::splat(-1e4)));
         let volume = water.volume();
         // Two tanks 26 m wide inside and one of 14 m, with 5.5 m of water.
         let expected = std::f32::consts::PI * (2.0 * 13.0 * 13.0 + 7.0 * 7.0) * 5.5;

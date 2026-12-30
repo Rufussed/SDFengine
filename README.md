@@ -178,6 +178,7 @@ The game, at the top of the repository:
 | `src/trebuchet.rs` | The trebuchet: firing and drawing its stones. |
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
+| `src/haze.wesl` | The haze while the camera is under water. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
 | `src/ground.rs`, `src/ground.wesl` | A quick way to draw the ground and other matte things of one colour. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |

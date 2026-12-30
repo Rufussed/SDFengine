@@ -2,6 +2,7 @@
 //! kinds, and how they flow is in `water_simple.rs` and in `flip.rs`.
 
 use crate::{
+    camera::haze_in_air,
     city::{self, SceneObject, Simulation},
     controls,
     sky::{SkyImage, sun_direction},
@@ -37,7 +38,8 @@ impl Plugin for WaterPlugin {
             .init_resource::<Flood>()
             .add_systems(Startup, (prepare_look, prepare_chip))
             .add_systems(FixedUpdate, (flow_simple, flow_complex).after(city::step))
-            .add_systems(Update, (draw_simple, draw_complex).after(city::draw_pieces));
+            .add_systems(Update, (draw_simple, draw_complex).after(city::draw_pieces))
+            .add_systems(PostUpdate, show_haze);
     }
 }
 
@@ -84,6 +86,7 @@ const MAX_REBUILDS: usize = 14;
 const MAX_LOOSE: usize = 1500;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[bind_group_data(WaterKey)]
 struct WaterMaterial {
     #[texture(0)]
     #[sampler(1)]
@@ -91,6 +94,23 @@ struct WaterMaterial {
     /// Direction towards the sun.
     #[uniform(2)]
     sun: Vec4,
+    /// Whether it can be seen from below. Drops are closed all around, so nobody sees their back.
+    from_below: bool,
+}
+
+/// What makes a difference to how water is drawn, and not just to its colours.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct WaterKey {
+    from_below: bool,
+}
+
+impl From<&WaterMaterial> for WaterKey {
+    fn from(material: &WaterMaterial) -> Self {
+        Self {
+            from_below: material.from_below,
+        }
+    }
 }
 
 impl Material for WaterMaterial {
@@ -114,28 +134,74 @@ impl Material for WaterMaterial {
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         // Water hides the water behind it. Without this, every layer of a waterfall would show.
         if let Some(depth) = &mut descriptor.depth_stencil {
             depth.depth_write_enabled = Some(true);
+        }
+        if key.bind_group_data.from_below {
+            descriptor.primitive.cull_mode = None;
         }
         Ok(())
     }
 }
 
 #[derive(Resource)]
-struct WaterLook(Handle<WaterMaterial>);
+struct WaterLook {
+    surface: Handle<WaterMaterial>,
+    drops: Handle<WaterMaterial>,
+}
 
 fn prepare_look(
     mut commands: Commands,
     mut materials: ResMut<Assets<WaterMaterial>>,
     sky: Res<SkyImage>,
 ) {
-    commands.insert_resource(WaterLook(materials.add(WaterMaterial {
-        sky: sky.0.clone(),
-        sun: sun_direction().extend(0.0),
-    })));
+    let mut add = |from_below| {
+        materials.add(WaterMaterial {
+            sky: sky.0.clone(),
+            sun: sun_direction().extend(0.0),
+            from_below,
+        })
+    };
+    commands.insert_resource(WaterLook {
+        surface: add(true),
+        drops: add(false),
+    });
+}
+
+/// Colour of the haze under water, and how much of what is far away it hides, from 0 to 1.
+const MURK: Color = Color::srgba(0.24, 0.55, 0.60, 0.65);
+/// In how many metres it gets there, by about two thirds.
+const CLEAR_FOR: f32 = 14.0;
+
+/// Fills the view with haze while the camera is under water. `haze.wesl` tells it from the haze in the air
+/// by its kind.
+fn show_haze(
+    flood: Res<Flood>,
+    camera: Single<(&Transform, &mut DistanceFog)>,
+    mut was: Local<bool>,
+) {
+    let (transform, mut fog) = camera.into_inner();
+    let at = transform.translation;
+    let is_under = flood.simple.as_ref().is_some_and(|water| water.covers(at))
+        || flood.complex.as_ref().is_some_and(|water| water.covers(at));
+    if is_under == *was {
+        return;
+    }
+    *was = is_under;
+    *fog = if is_under {
+        DistanceFog {
+            color: MURK,
+            falloff: FogFalloff::Exponential {
+                density: 1.0 / CLEAR_FOR,
+            },
+            ..default()
+        }
+    } else {
+        haze_in_air()
+    };
 }
 
 /// The graphics chip that draws the game, which also moves complex water.
@@ -164,10 +230,10 @@ fn prepare_chip(
 }
 
 /// Adds something that looks like water. It still needs a mesh.
-fn show(commands: &mut Commands, look: &WaterLook) -> Entity {
+fn show(commands: &mut Commands, look: &Handle<WaterMaterial>) -> Entity {
     commands
         .spawn((
-            MeshMaterial3d(look.0.clone()),
+            MeshMaterial3d(look.clone()),
             Transform::default(),
             NotShadowCaster,
             SceneObject,
@@ -232,13 +298,15 @@ fn draw_simple(
             continue;
         }
         let entity = flood.drawn.entry(chunk);
-        let entity = *entity.or_insert_with(|| show(&mut commands, &look));
+        let entity = *entity.or_insert_with(|| show(&mut commands, &look.surface));
         set(&mut commands, entity, surface);
     }
 
     // Drops move every frame. The physics runs more often than the water, so this is smooth.
     if !water.drops.is_empty() {
-        let entity = *flood.jets.get_or_insert_with(|| show(&mut commands, &look));
+        let entity = *flood
+            .jets
+            .get_or_insert_with(|| show(&mut commands, &look.drops));
         let surface = water_jets::build(&water.drops, flood.waited);
         set(&mut commands, entity, surface);
     } else if let Some(entity) = flood.jets.take() {
@@ -345,7 +413,7 @@ fn draw_complex(
             let n = n as usize;
             if let Some(surface) = surface {
                 let entity = flood.drawn.entry(n);
-                let entity = *entity.or_insert_with(|| show(&mut commands, &look));
+                let entity = *entity.or_insert_with(|| show(&mut commands, &look.surface));
                 set(&mut commands, entity, surface);
             } else if let Some(entity) = flood.drawn.remove(&n) {
                 commands.entity(entity).despawn();
@@ -367,7 +435,9 @@ fn draw_complex(
             })
             .collect();
         let ahead = if water.is_asleep() { 0.0 } else { flood.waited };
-        let entity = *flood.jets.get_or_insert_with(|| show(&mut commands, &look));
+        let entity = *flood
+            .jets
+            .get_or_insert_with(|| show(&mut commands, &look.drops));
         set(&mut commands, entity, water_jets::build(&drops, ahead));
     } else if let Some(entity) = flood.jets.take() {
         commands.entity(entity).despawn();

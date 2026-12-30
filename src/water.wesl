@@ -4,6 +4,7 @@
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
+import sdfengine::haze::under_water;
 import sdfengine::noise::noise;
 import sdfengine::sky::{sky_uv, unpack_sky, to_screen};
 
@@ -19,6 +20,8 @@ const FOAM: vec3<f32> = vec3<f32>(0.80, 0.90, 0.93);
 const THINNEST: f32 = 0.10;
 const THICKEST: f32 = 0.62;
 const CLEAR_FOR: f32 = 4.5;
+// What the surface mirrors when seen from under water.
+const MIRRORED: vec3<f32> = vec3<f32>(0.07, 0.30, 0.36);
 // Ripples per metre, times two pi.
 const FINE: f32 = 4.2;
 // How much of the sky shows in water seen from straight above.
@@ -65,8 +68,26 @@ fn foam(p: vec3<f32>, foaminess: f32, upward: f32, pixel: f32) -> f32 {
     return smoothstep(-0.35, 0.45, shape + 0.7 * foaminess - 0.65) * smoothstep(0.02, 0.2, foaminess);
 }
 
+// The surface seen from under water. Straight above, the sky shows through. Farther off, all light comes
+// back down, so there it mirrors the water below. Ripples move the edge between the two.
+fn from_below(in: VertexOutput, look: vec3<f32>, near: f32, pattern: vec3<f32>, normal: vec3<f32>) -> vec4<f32> {
+    // Falling water is thin, and has its other side for that.
+    if normal.y < 0.3 { discard; }
+    let bent = normalize(normal - vec3(pattern.x, 0.0, pattern.y) * near * 0.14);
+    let facing = clamp(dot(look, bent), 0.0, 1.0);
+    // Light bends by 1.33 on its way out. Past 1, it can't get out.
+    let slant = 1.33 * sqrt(1.0 - facing * facing);
+    let mirror = smoothstep(0.75, 1.02, slant);
+    let lines = pattern.z * near;
+    let below = MIRRORED * (0.75 + 0.5 * lines);
+    let through = vec3(0.75, 0.95, 1.0) * (0.6 + 0.8 * lines);
+    let alpha = mix(0.22 + 0.35 * lines, 0.90, mirror);
+    let far = distance(view.world_position, in.world_position.xyz);
+    return vec4(under_water(to_screen(mix(through, below, mirror)), far), alpha);
+}
+
 @fragment
-fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     let p = in.world_position.xyz;
     let to_eye = view.world_position - p;
     let look = -normalize(to_eye);
@@ -80,6 +101,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let across = max(length(dpdx(p.xz)), length(dpdy(p.xz))) * FINE;
     let near = upward * (1.0 - smoothstep(0.3, 1.2, across));
     let pattern = ripples(p.xz);
+    // Before any branch, as WebGPU wants it.
+    let pixel = length(fwidth(p));
+    if !is_front { return from_below(in, look, near, pattern, normal); }
     normal = normalize(normal - vec3(pattern.x, 0.0, pattern.y) * near * (0.05 + 0.12 * foaminess));
 
     let facing = max(-dot(look, normal), 0.0);
@@ -96,7 +120,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let tinted = THINNEST + (THICKEST - THINNEST) * (1.0 - exp(-passed / CLEAR_FOR));
     let lines = 0.22 * pattern.z * near;
 
-    let white = WHITE * foam(p, foaminess, upward, length(fwidth(p)));
+    let white = WHITE * foam(p, foaminess, upward, pixel);
 
     // Each layer hides a part of those below it, and the last is the ground.
     var alpha = tinted;
@@ -109,5 +133,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     light = mix(light, FOAM * (0.45 + 0.6 * lit), white);
     alpha = mix(alpha, 1.0, white);
     // `light` already has its share, and blending would take that off again.
-    return vec4(to_screen(light / max(alpha, 1e-3) * 1.4), alpha);
+    let color = to_screen(light / max(alpha, 1e-3) * 1.4);
+    return vec4(under_water(color, length(to_eye)), alpha);
 }

@@ -36,6 +36,7 @@ pub struct SkyPlugin;
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "sky.wesl");
+        load_shader_library!(app, "haze.wesl");
         embedded_asset!(app, "background.wesl");
         // Loaded right away, so that it's there for everything that reflects it.
         let photo = sky_image();

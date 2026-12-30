@@ -137,6 +137,18 @@ fn dont_sort_lamps(mut settings: ResMut<GlobalClusterSettings>) {
     settings.gpu_clustering = None;
 }
 
+/// What the ground fades into far away.
+pub fn haze_in_air() -> DistanceFog {
+    DistanceFog {
+        color: HAZE,
+        falloff: FogFalloff::Linear {
+            start: 200.0,
+            end: 900.0,
+        },
+        ..default()
+    }
+}
+
 fn spawn_camera(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -157,14 +169,7 @@ fn spawn_camera(
         Msaa::Off,
         // There are no lamps to sort, see `dont_sort_lamps`.
         ClusterConfig::Single,
-        DistanceFog {
-            color: HAZE,
-            falloff: FogFalloff::Linear {
-                start: 200.0,
-                end: 900.0,
-            },
-            ..default()
-        },
+        haze_in_air(),
         pov.transform(),
         pov,
         // Moves with the camera, so it always surrounds it.

@@ -21,6 +21,7 @@
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
+import sdfengine::haze::under_water;
 import sdfengine::noise::{hash, noise};
 import sdfengine::surface::{Surface, sample_surface, reflected, highlight};
 
@@ -990,7 +991,8 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     }
 
     var out: ColorOutput;
-    out.color = vec4(min(color, vec3(1.0)) * opacity, opacity);
+    color = under_water(min(color, vec3(1.0)), distance(world_p, eye));
+    out.color = vec4(color * opacity, opacity);
     @if(!PLAIN && !MODEL) {
         let clip = view.clip_from_world * vec4(world_p, 1.0);
         out.depth = clip.z / clip.w;

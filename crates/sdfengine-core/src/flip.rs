@@ -485,6 +485,16 @@ impl Flip {
             .all(|(i, _)| self.density[i] < 0.5)
     }
 
+    /// Whether a point in the world is under water.
+    pub fn covers(&self, p: Vec3) -> bool {
+        let p = (p - self.origin) / self.cell;
+        if p.min_element() < 0.0 || p.cmpge(self.dims.as_vec3()).any() {
+            return false;
+        }
+        let cell = self.index(p.as_uvec3());
+        !self.walls.fills(cell) && self.density[cell] >= 0.5
+    }
+
     /// The particles that fly on their own: where they are in the world, and how fast.
     pub fn loose(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
         let picked = self.gpu.iter().flat_map(|gpu| gpu.loose.iter().copied());
@@ -683,6 +693,11 @@ pub mod tests {
         assert_eq!(flip.positions.len(), count);
         assert!((16.0..18.0).contains(&top), "{top}");
         assert!(flip.is_asleep());
+        // The chamber is wet up to there, and the next one is dry.
+        assert!(flip.covers(Vec3::new(-14.0, 8.0, 0.0)));
+        assert!(!flip.covers(Vec3::new(-14.0, top + 2.0, 0.0)));
+        assert!(!flip.covers(Vec3::new(2.0, 8.0, 0.0)));
+        assert!(!flip.covers(Vec3::splat(-1e4)));
     }
 
     #[test]
