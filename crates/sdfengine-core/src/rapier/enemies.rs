@@ -409,8 +409,10 @@ impl Runner {
         });
         let lag = lag.with_y(0.0);
         let distance = threat.map_or(f32::INFINITY, |threat| threat.distance(self.at));
-        let calm = if self.flees { 0.0 } else { CALM };
-        self.flees = distance < rules.flee_distance - calm;
+        // It slows down in time.
+        let brakes = self.velocity.length_squared() / (2.0 * HURRY);
+        let early = if self.flees { brakes } else { CALM };
+        self.flees = distance < rules.flee_distance - early;
 
         let sleeps = held.iter().all(|&(i, _)| world.bodies[i].asleep);
         if sleeps && !self.flees && self.still_for >= STANDS_STILL {
@@ -616,7 +618,7 @@ mod tests {
             scene.run(PLAYER, 2.0);
             let at = scene.limb(CHEST).position;
             let distance = at.distance(PLAYER.unwrap());
-            assert!((29.5..32.0).contains(&distance), "{distance} m away");
+            assert!((29.0..31.0).contains(&distance), "{distance} m away");
             // Straight away from the player.
             let way = (from - PLAYER.unwrap()).with_y(0.0).normalize();
             assert!(way.dot((at - from).with_y(0.0).normalize()) > 0.99);
