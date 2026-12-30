@@ -30,9 +30,10 @@ pub const RULES: EnemyRules = EnemyRules {
     walk_speed: 0.0,
     jump: 0.0,
 
-    // While they run, they look back over their shoulder once in 6 seconds, for a little more than one.
-    look_every: 6.0,
-    look_for: 1.2,
+    // While they run, or are stuck, they look back over their shoulder once in 3 seconds, and stay fully
+    // turned for one. Turning there and back takes 0.7 seconds more.
+    look_every: 3.0,
+    look_for: 1.0,
 
     // When something has kept them from running away for 4 seconds, they either jump and keep trying to get away,
     // or run in a random direction for 2 seconds. `jump_chance` is how often they jump: 0 is never, 1 is always.

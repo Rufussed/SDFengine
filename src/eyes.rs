@@ -1,0 +1,89 @@
+//! The black eyes of ragdolls and of the player's figure. Where they are is up to the engine's `props.rs`.
+
+use crate::{
+    city::{self, SceneObject, Simulation},
+    lab::LabState,
+};
+use bevy::{light::NotShadowCaster, prelude::*};
+use sdfengine_core::props::{EYE_RADIUS, EYES};
+use std::collections::HashMap;
+
+pub struct EyesPlugin;
+
+impl Plugin for EyesPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<EyeLook>()
+            .add_systems(Update, draw.after(city::draw_pieces));
+    }
+}
+
+/// What all eyes share: a ball with a radius of 1 m, and its material.
+#[derive(Resource)]
+pub struct EyeLook {
+    ball: Handle<Mesh>,
+    black: Handle<StandardMaterial>,
+}
+
+impl FromWorld for EyeLook {
+    fn from_world(world: &mut World) -> Self {
+        let ball = Sphere::new(1.0)
+            .mesh()
+            .ico(3)
+            .expect("not too many triangles");
+        let black = StandardMaterial {
+            base_color: Color::BLACK,
+            perceptual_roughness: 0.25,
+            ..default()
+        };
+        Self {
+            ball: world.resource_mut::<Assets<Mesh>>().add(ball),
+            black: world.resource_mut::<Assets<StandardMaterial>>().add(black),
+        }
+    }
+}
+
+impl EyeLook {
+    fn ball(&self, at: Vec3, radius: f32) -> impl Bundle {
+        (
+            Mesh3d(self.ball.clone()),
+            MeshMaterial3d(self.black.clone()),
+            Transform::from_translation(at).with_scale(Vec3::splat(radius)),
+            NotShadowCaster,
+        )
+    }
+
+    /// The eyes of the player's figure, which faces -z, as seen from the middle of its head.
+    pub fn of_player(&self) -> [impl Bundle; 2] {
+        EYES.map(|eye| self.ball(eye.with_z(-eye.z), EYE_RADIUS))
+    }
+}
+
+/// An eye of a ragdoll: the body that it is in, and which of the two it is.
+#[derive(Component)]
+struct Eye(u32, usize);
+
+/// Keeps the eyes in the heads of the ragdolls, and removes those whose head is gone.
+fn draw(
+    mut commands: Commands,
+    look: Res<EyeLook>,
+    simulation: Res<Simulation>,
+    state: Res<LabState>,
+    mut known: Query<(Entity, &Eye, &mut Transform)>,
+) {
+    let eyes = simulation.0.eyes(state.fallen_head());
+    let mut eyes: HashMap<(u32, usize), (Vec3, f32)> = eyes
+        .into_iter()
+        .map(|(body, n, at, radius)| ((body, n), (at, radius)))
+        .collect();
+    for (entity, eye, mut transform) in &mut known {
+        if let Some((at, radius)) = eyes.remove(&(eye.0, eye.1)) {
+            let place = Transform::from_translation(at).with_scale(Vec3::splat(radius));
+            transform.set_if_neq(place);
+        } else {
+            commands.entity(entity).try_despawn();
+        }
+    }
+    for ((body, n), (at, radius)) in eyes {
+        commands.spawn((look.ball(at, radius), Eye(body, n), SceneObject));
+    }
+}

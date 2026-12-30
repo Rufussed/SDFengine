@@ -13,8 +13,9 @@ const CROUCH: f32 = 0.98;
 /// How far the arms hang down from being stretched out, in radians. Close to what the shoulders allow.
 const HANG: f32 = 1.3;
 
-/// How far somebody turns who looks back, in radians: the belly, the chest from there, and the head from there.
-const LOOKS: [f32; 3] = [0.25, 0.6, 1.1];
+/// How far somebody turns who looks back, in radians: the chest from the hips, and the head from there. That is 85
+/// degrees each, so they look almost straight behind them.
+const LOOKS: [f32; 2] = [1.4835, 1.4835];
 
 /// How somebody runs.
 #[derive(Clone, Copy, Debug, Default)]
@@ -63,9 +64,9 @@ impl Pose {
         let tilt = Quat::from_rotation_x;
         let mut turns = [faces; COUNT];
         let look = LOOKS.map(|angle| Quat::from_rotation_y(angle * looks));
-        turns[HIPS] = faces * tilt(0.1 * share) * look[0];
-        turns[SPINE2] = turns[HIPS] * look[1] * tilt(0.18 * share);
-        turns[HEAD] = turns[SPINE2] * look[2] * tilt(-0.18 * share * (1.0 - looks.abs()));
+        turns[HIPS] = faces * tilt(0.1 * share);
+        turns[SPINE2] = turns[HIPS] * look[0] * tilt(0.18 * share);
+        turns[HEAD] = turns[SPINE2] * look[1] * tilt(-0.18 * share * (1.0 - looks.abs()));
         for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
             let angle = (phase + 0.5 * n as f32) * TAU;
             let forward = share * (0.4 + 0.7 * angle.sin());
@@ -219,7 +220,7 @@ mod tests {
             };
             let head = Pose::running(Vec3::ZERO, 1.0, 0.0, gait).turns[HEAD];
             let sees = head * Vec3::Z;
-            assert!(sees.z < -0.2 && sees.x * looks > 0.7, "{sees}");
+            assert!(sees.z < -0.9 && sees.x * looks > 0.0, "{sees}");
         }
         for size in [1.0, 2.5] {
             let places = Pose::kneeling(Vec3::Y, size, 0.0, [0.0; 2]).places();

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     physics::World,
-    props::{DOLL, FALLEN_PLAYER, SPINE2},
+    props::{DOLL, FALLEN_PLAYER, HEAD, SPINE2},
 };
 use glam::{Quat, Vec2, Vec3};
 use rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
@@ -150,6 +150,12 @@ impl Lab {
             speed: 0.0,
             down: None,
         });
+    }
+
+    /// The head of the ragdoll that lies in place of the walker, if they were knocked over.
+    pub fn fallen_head(&self) -> Option<u32> {
+        let (limbs, _) = self.walker.as_ref()?.down.as_ref()?;
+        limbs.get(HEAD).copied()
     }
 
     pub fn stance(&self) -> Option<Stance> {

@@ -76,7 +76,7 @@ third scene starts out with them, and has crates and ragdolls to play with.
 - Ragdolls are the enemies. The ragdollThrower fires them in random sizes from 2 to 5 m, and the big ones run faster
   and jump higher in proportion. Three seconds after one hits the ground it gets up and runs straight away from the
   player, or from the camera while that flies, until it is 30 m away. One of 2 m runs 1.5 times as fast as the player
-  walks. Every 6 seconds it looks back over its shoulder. Walls and corners stop it: after 4 seconds it jumps as
+  walks. Every 3 seconds it looks back over its shoulder, also when it is stuck. Walls and corners stop it: after 4 seconds it jumps as
   high as the player does, or dashes off in a random direction for 2 seconds. A heavy blow or a long fall knocks it
   over, and it gets up again.
 - Any cut in an enemy's head or chest brings it to its knees, where it sways for 5 seconds before it drops dead. It

@@ -96,6 +96,11 @@ pub const LIMBS: [Limb; 11] = [
     limb("LeftLeg", [0.12, 0.265, 0.0], 0.07, 0.195, 0.0),
 ];
 
+/// The eyes, as seen from the middle of the head of somebody who faces +z, and their radius. In metres for the
+/// usual size.
+pub const EYES: [Vec3; 2] = [Vec3::new(-0.05, 0.04, 0.112), Vec3::new(0.05, 0.04, 0.112)];
+pub const EYE_RADIUS: f32 = 0.028;
+
 /// Where two limbs meet, and how far they bend about x, y and z, in radians.
 pub(crate) struct Joint {
     pub limbs: [usize; 2],
@@ -114,12 +119,12 @@ pub(crate) const JOINTS: [Joint; 10] = [
     joint(
         [SPINE2, HIPS],
         [0.0, 1.245, 0.0],
-        [[-0.4, 0.8], [-0.7, 0.7], [-0.3, 0.3]],
+        [[-0.4, 0.8], [-1.5, 1.5], [-0.3, 0.3]],
     ),
     joint(
         [SPINE2, HEAD],
         [0.0, 1.69, 0.0],
-        [[-0.6, 0.6], [-1.2, 1.2], [-0.4, 0.4]],
+        [[-0.6, 0.6], [-1.5, 1.5], [-0.4, 0.4]],
     ),
     joint([SPINE2, ARMS[0]], [-0.2, 1.575, 0.0], SHOULDER),
     joint([SPINE2, ARMS[1]], [0.2, 1.575, 0.0], SHOULDER),
@@ -404,6 +409,31 @@ impl World {
             });
         }
         ids
+    }
+
+    /// The eyes that ragdolls have, as far as there is still some head behind them: the body and which of
+    /// [`EYES`] it is, its middle and its radius. `player` is the head of the fallen player, who faces -z.
+    pub fn eyes(&self, player: Option<u32>) -> Vec<(u32, usize, Vec3, f32)> {
+        let mut eyes = Vec::new();
+        for body in self.bodies.iter().filter(|b| b.is_limb()) {
+            let (size, shift, front) = match self.limbs.get(&body.id) {
+                Some(part) if part.limb == HEAD => (part.size, part.shift, 1.0),
+                None if player == Some(body.id) => (1.0, Vec3::ZERO, -1.0),
+                _ => continue,
+            };
+            for (n, eye) in EYES.into_iter().enumerate() {
+                let place = |eye: Vec3| {
+                    let eye = Vec3::new(eye.x, eye.y, eye.z * front) * size;
+                    (eye - shift) * body.scale
+                };
+                let behind = place(eye.with_z(eye.z - EYE_RADIUS));
+                if body.piece.distance(behind) < 0.0 {
+                    let radius = EYE_RADIUS * size * body.scale;
+                    eyes.push((body.id, n, body.to_world(place(eye)), radius));
+                }
+            }
+        }
+        eyes
     }
 
     /// Lets everything that is left of a ragdoll fade, also what was cut off it, and its blood.

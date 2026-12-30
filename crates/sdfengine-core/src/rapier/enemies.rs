@@ -41,7 +41,8 @@ pub struct EnemyRules {
     pub walk_speed: f32,
     /// How long they lie on the ground before they get up, in seconds.
     pub lie_for: f32,
-    /// While running, they look back once in this many seconds, for that long.
+    /// While running away, or trying to, they look back once in this many seconds, and are fully turned for that
+    /// long. Turning there and back comes on top of that.
     pub look_every: f32,
     pub look_for: f32,
     /// After this many seconds in which something kept them from running away, they try something else.
@@ -71,7 +72,7 @@ const MIDDLE: f32 = RADIUS + HALF_HEIGHT;
 const RISES_FOR: f32 = 0.8;
 /// The same for falling to one's knees, and how long it takes to turn the head.
 const KNEELS_IN: f32 = 0.5;
-const TURNS_HEAD_IN: f32 = 0.25;
+const TURNS_HEAD_IN: f32 = 0.35;
 /// How quickly somebody on their knees sways to the side, and to the front, in radians per second.
 const SWAYS: [f32; 2] = [2.3, 1.45];
 /// Whoever runs slower than this share of their full speed is stuck.
@@ -627,6 +628,7 @@ impl Runner {
         self.hold_pose(rules, dt);
         let still = speed < 0.05
             && self.gait.share < 0.01
+            && self.gait.looks == 0.0
             && self.grounded
             && self.changes.is_none()
             && self.kneels.is_none();
@@ -664,7 +666,7 @@ impl Runner {
         }
     }
 
-    /// Turns its head and chest towards the pursuer now and then while it runs.
+    /// Turns its head and chest towards the pursuer now and then while it runs or is stuck.
     fn look_back(
         &mut self,
         threat: Option<Vec3>,
@@ -672,8 +674,10 @@ impl Runner {
         random: &mut Random,
         dt: f32,
     ) {
-        let runs = self.flees && self.grounded && self.gait.share > 0.5;
-        let starts = (rules.look_every - rules.look_for).max(0.0);
+        // Also while something is in its way.
+        let runs = self.flees && self.grounded;
+        let lasts = rules.look_for + 2.0 * TURNS_HEAD_IN;
+        let starts = (rules.look_every - lasts).max(0.0);
         let looks = self.ran_for >= starts;
         if runs || looks {
             self.ran_for += dt;
@@ -688,7 +692,7 @@ impl Runner {
             self.shoulder = side.signum();
         }
         let time = self.ran_for - starts;
-        let left = rules.look_for - time;
+        let left = lasts - time;
         self.gait.looks = self.shoulder * ease(time.min(left) / TURNS_HEAD_IN);
         if left <= 0.0 {
             self.ran_for = 0.0;
