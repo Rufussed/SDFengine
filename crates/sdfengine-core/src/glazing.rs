@@ -17,8 +17,8 @@ use glam::{Quat, Vec3};
 /// Smallest piece of glass that falls as a body of its own. This and the other sizes of panes are in
 /// square metres: see [`per_area`]. The usual limit would lose pieces that are nearly 3 m wide.
 const MIN_GLASS: f32 = 1.0;
-/// A smaller bit than that bursts into shards, unless it is less than this. Then it is only dust.
-const MIN_SHARDS: f32 = 0.2;
+/// A smaller bit than that turns to dust, unless it is less than this. Then it just vanishes.
+const MIN_DUST: f32 = 0.2;
 /// Glass bigger than this keeps its hold on the floors when it is cut off. That is
 /// a sheet about 40 m square. Cutting a wall in half should not bring down either half.
 const MAX_CUT_OUT: f32 = 1500.0;
@@ -42,8 +42,8 @@ pub fn per_area(piece: &Piece) -> f32 {
     piece.size().min_element().min(1.0)
 }
 
-/// What it looks like when this many cubic metres of glass turn to shards.
-pub fn shards(tower: u32, point: Vec3, out: Vec3, volume: f32) -> Effect {
+/// What it looks like when this many cubic metres of glass turn to dust.
+pub fn dust(tower: u32, point: Vec3, out: Vec3, volume: f32) -> Effect {
     Effect::Glass {
         tower,
         point,
@@ -60,7 +60,7 @@ pub fn withstands(heaviest: f32) -> bool {
 
 impl World {
     /// Breaks a body that was just carved into its connected chunks. Bits of glass that are too
-    /// small to be bodies burst into shards.
+    /// small to be bodies turn to dust.
     pub fn split_up(&mut self, body: &Body) -> Vec<(Piece, Vec3)> {
         if body.part != Some(Part::Cladding) {
             return body.piece.clone().split(body.piece.least_volume()).chunks;
@@ -71,10 +71,10 @@ impl World {
             .clone()
             .split((MIN_GLASS * thick).min(body.piece.least_volume()));
         for (centre, volume) in split.crumbs {
-            if volume >= MIN_SHARDS * thick {
+            if volume >= MIN_DUST * thick {
                 let out = self.away_from_building(body, centre).unwrap_or(Vec3::Y);
                 let point = body.to_world(centre);
-                self.effects.push(shards(body.tower, point, out, volume));
+                self.effects.push(dust(body.tower, point, out, volume));
             }
         }
         split.chunks
@@ -126,7 +126,7 @@ impl World {
                 body.spin += Vec3::Y.cross(out) * (PEEL_SPIN * 4.0 * (vary - 0.3));
             }
             let (point, volume) = (body.to_world(pane.1), pane.0.mass);
-            self.effects.push(shards(body.tower, point, out, volume));
+            self.effects.push(dust(body.tower, point, out, volume));
             self.replace(body, vec![pane], &mut Vec::new());
         }
         true
