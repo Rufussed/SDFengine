@@ -136,6 +136,11 @@ impl LabState {
         Some(Stance { at, ..stance })
     }
 
+    /// The head of the ragdoll that the player is while they are knocked over.
+    pub fn fallen_head(&self) -> Option<u32> {
+        self.lab.fallen_head()
+    }
+
     /// See [`Lab::hold`].
     pub fn hold(
         &mut self,

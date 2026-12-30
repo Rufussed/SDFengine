@@ -5,13 +5,14 @@ use crate::{
     arms::Arms,
     camera::Pov,
     city::SceneObject,
+    eyes::EyeLook,
     glow::{self, Layer},
     lab::LabState,
     saber::SaberSize,
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::props::{ARMS, FORE_ARMS, LEGS, LIMBS, UP_LEGS};
+use sdfengine_core::props::{ARMS, FORE_ARMS, HEAD, LEGS, LIMBS, UP_LEGS};
 use std::f32::consts::PI;
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
@@ -75,6 +76,7 @@ fn draw(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    eyes: Res<EyeLook>,
     lab: Res<LabState>,
     weapon: Res<Weapon>,
     size: Res<SaberSize>,
@@ -96,7 +98,13 @@ fn draw(
     };
     let is_new = on_screen.root.is_none();
     if is_new {
-        spawn(&mut on_screen, &mut commands, &mut meshes, &mut materials);
+        spawn(
+            &mut on_screen,
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            &eyes,
+        );
     }
     if is_new || on_screen.size != *size {
         on_screen.size = *size;
@@ -156,6 +164,7 @@ fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    eyes: &EyeLook,
 ) {
     let skin = materials.add(StandardMaterial {
         base_color: COLOR,
@@ -176,6 +185,9 @@ fn spawn(
     let (middle, glow) = (Color::srgb(1.0, 0.55, 0.5), Color::srgb(1.0, 0.02, 0.02));
     let blade = glow::spawn(commands, materials, middle, glow);
     let parts: Vec<Entity> = blade.iter().map(|(part, _)| *part).collect();
+    for eye in eyes.of_player() {
+        commands.entity(limbs[HEAD]).with_child(eye);
+    }
     commands.entity(root).add_children(&limbs);
     commands.entity(root).add_children(&parts);
     (on_screen.root, on_screen.limbs, on_screen.blade) = (Some(root), limbs, blade);
