@@ -108,7 +108,7 @@ plays a collapse without drawing it and measures it; `own` instead of `rapier` d
 
 ## If it is slow
 
-Adding `?timings` to the address, or `&timings` after `?scene=3`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water.
+Adding `?timings` to the address, or `&timings` after `?scene=3`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water. The last line counts what the game asks of the browser per frame. New buffers and bind groups should stay low however much breaks, as they can take the browser longer than the drawing itself, and no other line shows that.
 
 On the web, the game draws fewer pixels when the graphics chip can't keep up, and more again when it can. On very sharp screens it goes down to 60% along each side, and on others to 75%. `?sharpness=1` always draws all of them, and `?sharpness=0.7` always 70%. The limits are in `src/sharpness.rs`.
 
