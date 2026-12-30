@@ -108,7 +108,7 @@ pub fn ctrl_held(keys: &ButtonInput<KeyCode>) -> bool {
 
 /// How many scenes a key press goes forward: 1 for +, -1 for -, and 0 for any other key. This goes by
 /// what the key types, since + and - are in different places on different keyboards.
-pub fn scene_step(press: &KeyboardInput, keys: &ButtonInput<KeyCode>) -> isize {
+fn scene_step(press: &KeyboardInput, keys: &ButtonInput<KeyCode>) -> isize {
     if ctrl_held(keys) || press.repeat || !press.state.is_pressed() {
         return 0;
     }

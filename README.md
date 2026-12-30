@@ -18,7 +18,7 @@ On a laptop or desktop, click the game to take control:
 - **WASD** or the **arrow keys** fly. **R** goes straight up and **F** straight down, wherever you look.
 - **1** to **9** go straight to that scene, and **0** to the tenth. The number of the scene you are in starts it afresh, and so does **Enter**.
 - **+** and **-** go to the next scene and the one before. They also reach the scenes after the tenth, and go round at both ends.
-- **Shift** swaps weapons.
+- **Tab** swaps weapons.
 - **Esc** lets go of the mouse.
 
 The Linux app has the same mouse and keyboard controls. Start it with `cargo run --release`. It has no on-screen buttons or messages: those are part of the web page.
@@ -42,8 +42,8 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 In every scene, **P** or the button at the top left drops somebody to walk around as from where the camera is. The
 third scene starts out with them, and has crates and ragdolls to play with.
 
-- P, or V, goes from walking to flying and back. WASD walks. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
-- Shift goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
+- P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
+- Tab goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
   lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
@@ -51,8 +51,8 @@ third scene starts out with them, and has crates and ragdolls to play with.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
   their chest, but at least its own radius above the floor.
 - Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
-  with 600 N, like a strong person: enough for ragdolls and things up to about 100 kg. A crate of solid wood, at
-  480 kg, stays where it is. What hits them hard knocks them over for 4 seconds.
+  with 2000 N, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
+  ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is. What hits them hard knocks them over for 4 seconds.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 

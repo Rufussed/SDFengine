@@ -77,7 +77,7 @@
 
     const note = document.getElementById("note");
     const hasMouse = matchMedia("(hover: hover) and (pointer: fine)").matches;
-    const help = hasMouse ? "Click to take control. WASD to fly, R and F for up and down, mouse to look, click to fire, P to walk around, Space to jump, Shift to swap weapons, Esc to let go." : "Drag to look, tap to fire";
+    const help = hasMouse ? "Click to take control. WASD to fly, R and F for up and down, mouse to look, click to fire, P to walk around, Shift to run, Space to jump, Tab to swap weapons, Esc to let go." : "Drag to look, tap to fire";
     // The functions exported from Rust. Trunk makes them available early, but calling one before
     // the game has loaded is an error, so the buttons stay hidden until then too.
     let rust;
