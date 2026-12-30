@@ -1,8 +1,12 @@
 //! Rounds from the autoRifle. Unlike the singularityLauncher's balls they stop inside what they hit, and only
 //! then is their hole cut. Drawing and firing them is up to `rifle.rs`.
 
-use crate::physics::{Body, Effect, World};
+use crate::{
+    chunks,
+    physics::{Body, Effect, World},
+};
 use glam::Vec3;
+use std::f32::consts::TAU;
 
 /// The hole is a cylinder of this radius, in metres. It is only a little wider than a cell of a
 /// piece's grid, so holes come out uneven. Much narrower ones could miss every node of it.
@@ -84,6 +88,7 @@ impl World {
                 point: bullet.nose(),
                 out: normal,
                 glass: false,
+                chunks: 0,
             });
         }
     }
@@ -102,6 +107,7 @@ impl World {
             point,
             out: -dir,
             glass: body.piece.on_outside(body.to_local(point)),
+            chunks: chunks::count_for(TAU * HOLE_RADIUS * DEPTH),
         };
         Some((contact, effect))
     }

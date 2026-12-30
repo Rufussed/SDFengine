@@ -7,6 +7,10 @@
 // MODEL is for undamaged pieces too. It draws the mesh that the grid was made from, and needs no ray to find the
 // surface. It is lit as the grid is, so that little changes when the first cut swaps one for the other.
 //
+// LOOSE is for the chunks that fly off when something breaks, and always comes with MODEL. One mesh holds many, in
+// world space. All of it looks like the inside of the piece. Each corner has a rotation in place of a colour, and
+// the point of the pattern that it shows in place of texture coordinates.
+//
 // OWN_LOOK is for pieces with a material that comes from a file.
 //
 // OUTSIDE_FLAT lights each cell of the grid as if its surface were flat. OUTSIDE_FACETED draws flat triangles
@@ -729,10 +733,13 @@ fn coarse_noise(color: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>, pattern: vec3<f3
     let sun = to_local_dir(m, piece.sun);
     let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
     // Narrow spaces are darker, and the rest of the piece can block the sun.
-    let open = clamp(0.35 + 0.25 * distance_at(p + normal * 2.0), 0.35, 1.0);
+    var open = 1.0;
     var direct = max(dot(normal, sun), 0.0);
-    if direct > 0.0 && trace(p + normal * piece.cell * 0.5, sun, 0.0).found {
-        direct = 0.0;
+    @if(!LOOSE) {
+        open = clamp(0.35 + 0.25 * distance_at(p + normal * 2.0), 0.35, 1.0);
+        if direct > 0.0 && trace(p + normal * piece.cell * 0.5, sun, 0.0).found {
+            direct = 0.0;
+        }
     }
     let grain = 0.6 * noise(pattern) + 0.4 * noise(pattern * 3.0 + 17.0);
     let spots = color * mix(0.2, 1.8, smoothstep(0.2, 0.8, grain));
@@ -758,7 +765,7 @@ fn glass_edge(color: vec3<f32>, ray: vec3<f32>, normal: vec3<f32>) -> vec3<f32> 
 }
 
 // The point of the mesh that is being drawn, `t` away from the eye.
-@if(!PREPASS_PIPELINE && MODEL)
+@if(!PREPASS_PIPELINE && MODEL && !LOOSE)
 fn on_model(in: VertexOutput, m: mat4x4<f32>, t: f32) -> Hit {
     var hit: Hit;
     hit.found = true;
@@ -777,17 +784,38 @@ fn on_model(in: VertexOutput, m: mat4x4<f32>, t: f32) -> Hit {
     return hit;
 }
 
+// A chunk that broke off, as the matrix that turns it.
+@if(!PREPASS_PIPELINE && LOOSE)
+fn chunk_turn(rotation: vec4<f32>) -> mat4x4<f32> {
+    let q = normalize(rotation);
+    return mat4x4(
+        vec4(rotate(q, vec3(1.0, 0.0, 0.0)), 0.0),
+        vec4(rotate(q, vec3(0.0, 1.0, 0.0)), 0.0),
+        vec4(rotate(q, vec3(0.0, 0.0, 1.0)), 0.0),
+        vec4(0.0, 0.0, 0.0, 1.0),
+    );
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
+    @if(LOOSE)
+    let scale = 1.0;
+    @if(LOOSE)
+    let m = chunk_turn(in.color);
+    @if(!LOOSE)
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+    @if(!LOOSE)
     let scale = scale_of(world_from_local);
+    @if(!LOOSE)
     let m = unscaled(world_from_local);
     let eye = view.world_position;
     let ray = normalize(in.world_position.xyz - eye);
     let origin = to_local_dir(m, eye - m[3].xyz) / scale;
     let dir = to_local_dir(m, ray);
-    @if(MODEL)
+    @if(LOOSE)
+    let hit = Hit(true, distance(in.world_position.xyz, eye), false, normalize(to_local_dir(m, in.world_normal)));
+    @if(MODEL && !LOOSE)
     let hit = on_model(in, m, distance(in.world_position.xyz, eye) / scale);
     @if(!MODEL)
     let hit = trace(origin, dir, 0.0);
@@ -800,6 +828,9 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     let p = origin + dir * hit.t;
     let world_p = eye + ray * hit.t * scale;
     // Patterns are fixed to the original tower, so broken pieces keep theirs.
+    @if(LOOSE)
+    let pattern = vec3(in.uv, in.uv_b.x);
+    @if(!LOOSE)
     let pattern = p + piece.half_size + piece.tower_corner;
     // Size of one pixel at a distance of 1 m.
     let pixel = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
@@ -810,6 +841,9 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     var fresh = hit.carved && !on_skin(pattern);
     if fresh && piece.color.a >= 0.5 && barely_scraped(p) {
         fresh = false;
+    }
+    @if(LOOSE) {
+        fresh = true;
     }
     var look = piece.color;
     if fresh && piece.inside.a >= 0.0 {
@@ -840,7 +874,8 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         color = coarse_noise(look.rgb, m, p, pattern, normal);
     } else if look.a >= 0.5 && fresh {
-        color = to_screen(glass_edge(look.rgb, ray, (m * vec4(carved_normal(p), 0.0)).xyz));
+        let normal = select(hit.face_normal, carved_normal(p), hit.carved);
+        color = to_screen(glass_edge(look.rgb, ray, (m * vec4(normal, 0.0)).xyz));
     } else if look.a < 0.5 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let world_normal = (m * vec4(normal, 0.0)).xyz;
@@ -852,7 +887,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             surface = stone(look.rgb, pattern, normal, fresh, blur);
             // Cracks show as dark lines, also where they haven't opened yet.
             let to_crack = -distance_at(p);
-            if !hit.carved && (piece.tube.x > 0.0 || in_skin(pattern) > to_crack + 0.02) {
+            if !fresh && !hit.carved && (piece.tube.x > 0.0 || in_skin(pattern) > to_crack + 0.02) {
                 surface *= mix(0.2, 1.0, smoothstep(0.015, 0.06 + blur * 0.5, to_crack));
             }
         } else if look.a > 0.1 && look.a < 0.175 {

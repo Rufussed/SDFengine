@@ -627,6 +627,7 @@ impl World {
                 point: search.from,
                 out: -dir,
                 glass: false,
+                chunks: 0,
             });
             return None;
         };

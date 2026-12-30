@@ -5,6 +5,7 @@ mod camera;
 mod cast;
 mod city;
 mod controls;
+mod debris;
 mod effects;
 mod facades;
 mod figure;
@@ -80,7 +81,7 @@ fn main() {
             lab::LabPlugin,
             (figure::FigurePlugin, saber::SaberPlugin, cast::CastPlugin),
         ),
-        effects::EffectsPlugin,
+        (effects::EffectsPlugin, debris::DebrisPlugin),
         water_view::WaterPlugin,
     ))
     .insert_resource(RenderErrorHandler(stop_drawing));

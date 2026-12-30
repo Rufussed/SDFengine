@@ -158,6 +158,8 @@ impl World {
                     point: slash.to.hilt + slash.to.dir * LENGTH * 0.5,
                     out: way,
                     glass: false,
+                    // Rufus wants none from blades and beams.
+                    chunks: 0,
                 });
             }
             let Some(wound) = wound else { continue };

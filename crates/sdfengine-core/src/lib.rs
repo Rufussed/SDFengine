@@ -62,9 +62,11 @@ pub mod scoops;
 mod touch;
 pub mod trebuchet;
 
-// Dust, spray and sparks.
+// Dust, spray, sparks and loose chunks.
+pub mod chunks;
 pub mod own_substances;
 pub mod particles;
+mod random;
 
 // The two kinds of water, and the meshes to draw them with.
 pub mod flip;

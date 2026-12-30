@@ -1,8 +1,9 @@
-//! Shows dust, spray and sparks. How they move is in `particles.rs`.
+//! Shows dust, spray and sparks. How they move is in `particles.rs`. The loose chunks are in `debris.rs`.
 
 use crate::{
     camera::Pov,
     city::{self, SceneLook, Simulation},
+    debris::Debris,
     sky::sun_direction,
 };
 use bevy::{
@@ -33,7 +34,7 @@ impl Plugin for EffectsPlugin {
 
 /// The single mesh that shows all particles.
 #[derive(Component)]
-struct ParticleCloud;
+pub struct ParticleCloud;
 
 /// Draws both dust and sparks, told apart by their uv.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -86,8 +87,9 @@ fn spawn_cloud(mut commands: Commands, mut materials: ResMut<Assets<ParticleMate
 }
 
 /// Turns what happened in the simulation into particles, then moves and draws them.
-fn update_cloud(
+pub fn update_cloud(
     mut particles: Local<Particles>,
+    mut debris: ResMut<Debris>,
     mut simulation: ResMut<Simulation>,
     look: Res<SceneLook>,
     mut commands: Commands,
@@ -101,6 +103,9 @@ fn update_cloud(
         let hidden = (effect.tower()).is_some_and(|tower| look.glass_tint(tower).is_none());
         if !hidden {
             particles.burst(&effect);
+            if let Some(makeup) = effect.tower().and_then(|tower| look.makeup(tower)) {
+                debris.0.burst(&effect, makeup);
+            }
         }
     }
     // Capped so that particles don't jump after a slow frame.

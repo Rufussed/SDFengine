@@ -18,13 +18,14 @@ use bevy::{
     prelude::*,
 };
 use sdfengine_core::{
+    chunks::Makeup,
     patch_gun,
     physics::{Body, World as Physics},
     piece::Skin,
     props, scoops,
     structure::Part,
     substance::Substance,
-    surface_style::SurfaceStyles,
+    surface_style::{SurfaceStyle, SurfaceStyles},
 };
 use std::{sync::Arc, time::Duration};
 
@@ -94,6 +95,8 @@ pub struct SceneLook {
     pub surfaces: Vec<[SurfaceUniform; 2]>,
     /// The images of those materials.
     pub images: Handle<Image>,
+    /// What the chunks that fly off each tower are like. See `debris.rs`.
+    pub makeups: Vec<Option<Makeup>>,
     /// Indestructible boxes that show up in reflections.
     pub mirrored: Vec<MirroredBox>,
 }
@@ -118,6 +121,30 @@ impl SceneLook {
         let outside = self.glass_tint(tower)?;
         let inside = self.insides.get(tower as usize).copied().flatten();
         Some(inside.unwrap_or(outside).to_linear().to_vec3())
+    }
+
+    /// What the chunks that fly off a tower are like, or `None` if it gives off none.
+    pub fn makeup(&self, tower: u32) -> Option<Makeup> {
+        let of = |substance| Makeup {
+            substance,
+            style: SurfaceStyle::Smooth,
+        };
+        match tower {
+            props::CRATE => Some(of(Substance::Wood)),
+            props::DOLL | props::FALLEN_PLAYER => None,
+            _ if tower == scoops::TOWER || patch_gun::is_patch(tower) => {
+                Some(of(Substance::Concrete))
+            }
+            _ => self.makeups.get(tower as usize).copied().flatten(),
+        }
+    }
+
+    /// What it looks like inside a tower, if that shows.
+    pub fn look_of_chunks(&self, tower: u32) -> Option<Look> {
+        let mut look = Look::of(self.glass_tint(tower)?, self.images.clone());
+        look.inside = self.insides.get(tower as usize).copied().flatten();
+        [look.outside, look.within] = self.surfaces(tower);
+        Some(look)
     }
 
     /// The materials of a tower from the scene's file, outside and inside.
