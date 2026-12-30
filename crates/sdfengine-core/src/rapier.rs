@@ -14,6 +14,7 @@ pub mod arms;
 mod dispatch;
 mod joints;
 pub mod lab;
+mod push;
 pub mod shape;
 
 use crate::{
@@ -62,6 +63,8 @@ struct Member {
 /// A rigid body for a group of bodies that move as one.
 struct Group {
     handle: RigidBodyHandle,
+    /// Not light, as in `push.rs`.
+    is_heavy: bool,
     members: Vec<Member>,
     /// How Rapier left it, to notice when something else changes that.
     velocity: Vec3,
@@ -181,6 +184,7 @@ impl Engine {
             .can_sleep(false)
             .angular_damping(if first.is_limb() { LIMB_DAMPING } else { 0.0 });
         let handle = self.rapier.bodies.insert(builder);
+        let is_heavy = mover.inv_mass * push::LIGHT <= 1.0;
         let members = mover.members.iter().map(|&i| {
             let body = &bodies[i];
             let place = pose.inv_mul(&pose_of(body));
@@ -193,6 +197,7 @@ impl Engine {
                 .friction_combine_rule(CoefficientCombineRule::Min)
                 .restitution(if bounce { crate::physics::BOUNCE } else { 0.0 })
                 .restitution_combine_rule(CoefficientCombineRule::Max)
+                .solver_groups(push::groups_of(is_heavy))
                 .user_data(BODY | u128::from(body.id));
             Member {
                 id: body.id,
@@ -206,6 +211,7 @@ impl Engine {
         // Not a number, so that `update` sets everything.
         Group {
             handle,
+            is_heavy,
             members,
             velocity: Vec3::NAN,
             spin: Vec3::NAN,
@@ -340,6 +346,9 @@ impl Engine {
             let Some(group) = self.groups.get(&body.cluster) else {
                 continue;
             };
+            if group.is_heavy {
+                continue;
+            }
             for member in group.members.iter().filter(|m| m.id == body.id) {
                 let mut pairs = self.rapier.narrow_phase.contact_pairs_with(member.collider);
                 let moves = pairs.any(|pair| {

@@ -54,8 +54,9 @@ The game opens in the skyscraper scene with crates, ragdolls and somebody to wal
   or as wide as a cell where the grid of what it cuts is coarser than that.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
   their chest, but at least its own radius above the floor.
-- Arms never get into walls: hands slide along them, and elbows bend to where there is room. The forearms push
-  crates, ragdolls and doors about.
+- Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
+  with 600 N, like a strong person: enough for ragdolls and things up to about 100 kg. A crate of solid wood, at
+  480 kg, stays where it is. What hits them hard knocks them over for 4 seconds.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - The title bar, or the top left of the page, tells how long the steps take.

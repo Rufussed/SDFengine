@@ -2,9 +2,13 @@
 //! hand slides along whatever is in its way, and the elbow bends to where there is room. That way an arm never
 //! gets into a wall, however it is animated.
 //!
-//! Each forearm has a collider too, which pushes light things about, such as crates, ragdolls and doors.
+//! Each forearm has a collider too, which pushes light things about, such as ragdolls. Heavier ones hold the arm
+//! back, and are pushed with the strength of a person: see `push.rs`.
 
-use super::{Engine, Pose};
+use super::{
+    Engine, Pose,
+    push::{self, Strength},
+};
 use crate::{
     physics::{Body, World},
     piece::Bounds,
@@ -30,8 +34,11 @@ const ELBOWS: [Vec3; 5] = [
     Vec3::new(1.0, 0.0, 0.5),
     Vec3::new(-0.3, -1.0, 0.5),
 ];
-/// Things that are lighter than this are pushed, and don't hold an arm back. 1 is a cubic metre of concrete.
-const PUSHABLE: f32 = 5.0;
+/// A hand touches what is this much further away than an arm is thick, in metres.
+const TOUCHES: f32 = 0.03;
+/// How fast a hand moves on that is held back, for each metre that is left, but at most this fast, in metres a second.
+const EAGER: f32 = 10.0;
+const HASTE: f32 = 3.0;
 /// The colliders of the arms are in this group, so that the walker isn't stopped by them.
 pub(super) const ARMS: Group = Group::GROUP_2;
 
@@ -54,9 +61,9 @@ impl Arm {
     }
 }
 
-/// Whether an arm just pushes it aside.
+/// Whether an arm just pushes it aside, and isn't held back.
 fn gives_way(body: &Body) -> bool {
-    !body.anchored && !body.unbreakable && body.piece.mass < PUSHABLE
+    !body.anchored && !body.unbreakable && body.piece.mass < push::LIGHT
 }
 
 fn overlap((lo, hi): Bounds, (other_lo, other_hi): Bounds) -> bool {
@@ -142,8 +149,7 @@ impl World {
     /// is -1 for the left arm.
     pub fn reach(&self, shoulder: Vec3, wanted: Vec3, facing: Quat, side: f32) -> Arm {
         let obstacles = Obstacles::near(self, shoulder);
-        let longest = (wanted - shoulder).clamp_length_max(2.0 * BONE - 0.01);
-        let hand = obstacles.slide(shoulder, shoulder + longest);
+        let hand = obstacles.slide(shoulder, shoulder + longest(wanted - shoulder));
         let mut best = (f32::NEG_INFINITY, shoulder);
         for way in ELBOWS {
             let elbow = elbow(shoulder, hand, facing * (way * Vec3::new(side, 1.0, 1.0)));
@@ -165,16 +171,17 @@ impl World {
         }
     }
 
-    /// Wakes light things that an arm is about to push.
+    /// Wakes things that an arm is about to push.
     pub(super) fn wake_touched(&mut self, arm: &Arm) {
         let (from, to) = (arm.elbow.min(arm.hand), arm.elbow.max(arm.hand));
-        let area = (from - RADIUS, to + RADIUS);
-        let sleeps = |b: &&Body| b.asleep && gives_way(b) && overlap(area, b.bounds());
+        let area = (from - RADIUS - TOUCHES, to + RADIUS + TOUCHES);
+        let stirs = |b: &Body| !b.anchored && !b.unbreakable && b.piece.mass < push::STIRS;
+        let sleeps = |b: &&Body| b.asleep && stirs(b) && overlap(area, b.bounds());
         let touched: Vec<u32> = (self.bodies.iter().filter(sleeps))
             .filter(|b| {
                 [0.0, 0.25, 0.5, 0.75, 1.0].into_iter().any(|share| {
                     let p = arm.elbow.lerp(arm.hand, share);
-                    b.piece.distance(b.to_local(p)) < RADIUS
+                    b.piece.distance(b.to_local(p)) < RADIUS + TOUCHES
                 })
             })
             .map(|b| b.cluster)
@@ -183,6 +190,40 @@ impl World {
             self.wake_cluster(cluster);
         }
     }
+}
+
+/// Pushes whatever heavy thing keeps a hand from where it wants to be.
+pub(super) fn press(
+    engine: &mut Engine,
+    bodies: &[Body],
+    arm: &Arm,
+    wanted: Vec3,
+    strength: &mut Strength,
+) {
+    let wanted = arm.shoulder + longest(wanted - arm.shoulder);
+    let left = wanted - arm.hand;
+    let Some(dir) = left.try_normalize().filter(|_| left.length() > TOUCHES) else {
+        return;
+    };
+    let reach = RADIUS + TOUCHES;
+    let area = (arm.hand - reach, arm.hand + reach);
+    for body in bodies
+        .iter()
+        .filter(|b| !b.asleep && !b.anchored && overlap(area, b.bounds()))
+    {
+        if body.piece.distance(body.to_local(arm.hand)) > reach {
+            continue;
+        }
+        let group = engine.groups.get(&body.cluster).map(|group| group.handle);
+        if let Some(body) = group.and_then(|handle| engine.rapier.bodies.get_mut(handle)) {
+            strength.push(body, arm.hand, dir, (left.length() * EAGER).min(HASTE));
+        }
+    }
+}
+
+/// As far as an arm gets.
+fn longest(reach: Vec3) -> Vec3 {
+    reach.clamp_length_max(2.0 * BONE - 0.01)
 }
 
 /// The colliders of the forearms.
@@ -195,9 +236,10 @@ impl Forearms {
             let body = engine.rapier.insert_body(body);
             let shape = ColliderBuilder::capsule_y(BONE * 0.5 - RADIUS, RADIUS);
             let groups = InteractionGroups::new(ARMS, Group::ALL, InteractionTestMode::And);
-            engine
-                .rapier
-                .insert_collider(shape.collision_groups(groups), Some(body));
+            engine.rapier.insert_collider(
+                shape.collision_groups(groups).solver_groups(push::gentle()),
+                Some(body),
+            );
             body
         }))
     }

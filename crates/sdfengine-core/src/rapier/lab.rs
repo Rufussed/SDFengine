@@ -4,6 +4,7 @@
 use super::{
     BODY, Engine, Pose,
     arms::{self, Arm, Forearms},
+    push::{self, Strength},
 };
 use crate::{
     physics::World,
@@ -29,10 +30,8 @@ const STEP_DOWN: f32 = 0.4;
 const LEVEL: f32 = 0.5;
 /// Seconds after leaving the ground in which a jump still counts as one from there.
 const GROUNDED_FOR: f32 = 0.1;
-/// As heavy as this when pushing crates. Sleeping things that are heavier than the other number stay asleep
-/// when the walker bumps into them.
-const WALKER_MASS: f32 = 0.05;
-const PUSHABLE: f32 = 5.0;
+/// The walker pushes with their shoulders, this far above their middle, in metres.
+const SHOULDERS: f32 = 0.4;
 /// Something this fast and heavy knocks the walker over, for this many seconds.
 const KNOCK_SPEED: f32 = 4.0;
 const KNOCK_MASS: f32 = 0.05;
@@ -46,6 +45,8 @@ pub struct Walker {
     /// Where its middle was last.
     at: Vec3,
     fall: f32,
+    /// What is left for the arms once the body has pushed.
+    strength: Strength,
     /// Seconds since there was ground under the feet. See [`Walker::is_grounded`].
     in_air: f32,
     /// How fast it walks, in metres a second.
@@ -100,7 +101,7 @@ impl Lab {
         let at = feet + Vec3::Y * (RADIUS + HALF_HEIGHT + 0.05);
         let body = RigidBodyBuilder::kinematic_position_based().translation(at);
         let body = engine.rapier.insert_body(body);
-        let shape = ColliderBuilder::capsule_y(HALF_HEIGHT, RADIUS);
+        let shape = ColliderBuilder::capsule_y(HALF_HEIGHT, RADIUS).solver_groups(push::gentle());
         let collider = engine.rapier.insert_collider(shape, Some(body));
         self.walker = Some(Walker {
             body,
@@ -108,6 +109,7 @@ impl Lab {
             forearms: Forearms::new(engine),
             at,
             fall: 0.0,
+            strength: Strength::default(),
             in_air: 1.0,
             speed: 0.0,
             down: None,
@@ -127,7 +129,7 @@ impl Lab {
     /// Has the walker reach for these places with the left and the right hand, after they moved. `facing` turns
     /// from the player to the world. Returns how far the arms get, unless the walker lies on the ground.
     pub fn hold(&mut self, world: &mut World, facing: Quat, hands: [Vec3; 2]) -> Option<[Arm; 2]> {
-        let walker = self.walker.as_ref()?;
+        let walker = self.walker.as_mut()?;
         let feet = walker.at - Vec3::Y * (HALF_HEIGHT + RADIUS);
         let arms = walker.down.is_none().then(|| {
             let sides = [(-1.0, hands[0]), (1.0, hands[1])];
@@ -141,6 +143,9 @@ impl Lab {
         }
         if let Some(engine) = &mut world.engine {
             walker.forearms.follow(engine, arms.as_ref());
+            for (arm, wanted) in arms.iter().flatten().zip(hands) {
+                arms::press(engine, &world.bodies, arm, wanted, &mut walker.strength);
+            }
         }
         arms
     }
@@ -178,7 +183,7 @@ impl Lab {
         for id in bumped {
             // It can be pushed from the next step on.
             let light =
-                |b: &&crate::physics::Body| b.id == id && b.asleep && b.piece.mass < PUSHABLE;
+                |b: &&crate::physics::Body| b.id == id && b.asleep && b.piece.mass < push::STIRS;
             if let Some(cluster) = world.bodies.iter().find(light).map(|b| b.cluster) {
                 world.wake_cluster(cluster);
             }
@@ -304,13 +309,21 @@ fn step_walker(
         // Bumped their head.
         walker.fall = 0.0;
     }
-    let mut queries = rapier.broad_phase.as_query_pipeline_mut(
-        rapier.narrow_phase.query_dispatcher(),
-        &mut rapier.bodies,
-        &mut rapier.colliders,
-        filter,
-    );
-    controller.solve_character_collision_impulses(dt, &mut queries, &*shape, WALKER_MASS, &hits);
+    walker.strength = Strength::fresh(dt);
+    let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(1.0);
+    if let Some(dir) = ahead.try_normalize() {
+        let shoulders = pose.translation + Vec3::Y * SHOULDERS + dir * RADIUS;
+        let speed = ahead.length() * WALK_SPEED;
+        // Not what they stand on.
+        for hit in hits.iter().filter(|hit| hit.hit.normal1.y.abs() < LEVEL) {
+            let parent = rapier.colliders.get(hit.handle).and_then(|c| c.parent());
+            if let Some(body) = parent.and_then(|handle| rapier.bodies.get_mut(handle)) {
+                // Something low is pushed at its middle.
+                let at = shoulders.with_y(shoulders.y.min(body.center_of_mass().y));
+                walker.strength.push(body, at, dir, speed);
+            }
+        }
+    }
     rapier.bodies[walker.body].set_next_kinematic_translation(to);
     (walker.at, walker.speed) = (to, moved.translation.with_y(0.0).length() / dt);
     let owners = (hits.iter())
@@ -322,7 +335,11 @@ fn step_walker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level::Level;
+    use crate::{
+        level::Level,
+        saber::{Blade, Slash},
+    };
+    use std::f32::consts::FRAC_PI_2;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -441,7 +458,7 @@ mod tests {
         assert!(at.with_y(0.0).length() < 0.01, "the walker stays: {at}");
         assert!(top < 1.01, "too far away to be reached: {top}");
         // Now they walk up to it with the arm stretched out.
-        for _ in 0..30 {
+        for _ in 0..75 {
             lab.walk(&mut world, Vec2::NEG_Y * 0.2, false, DT);
             let at = lab.stance().unwrap().at + Vec3::new(0.2, 0.55, -0.6);
             lab.hold(&mut world, Quat::IDENTITY, [at, at]);
@@ -450,6 +467,76 @@ mod tests {
         let body = &world.bodies[0];
         assert!((body.rotation * Vec3::Y).z < -0.05 || body.position.z < -1.1);
         assert!(lab.stance().unwrap().at.z < -0.5);
+    }
+
+    /// Somebody walks around a tower, close to it, with a lightsaber straight ahead.
+    #[test]
+    fn cutting_around_the_foot_of_a_tower_does_not_push_it_about() {
+        let mut world = World::default();
+        world.add_tower(0.0, 0.0, Vec3::new(14.0, 70.0, 14.0), 0.0);
+        world.use_rapier();
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::new(-7.5, 0.0, 7.6));
+        let mut last: Option<Blade> = None;
+        for step in 0..600 {
+            // Turns at each corner, and leans against the wall all the time.
+            let side = Quat::from_rotation_y((step / 150) as f32 * FRAC_PI_2);
+            let at = lab.stance().unwrap().at;
+            let along = (side.inverse() * at).x;
+            let go = side * Vec3::new(if along < 7.5 { 1.0 } else { 0.0 }, 0.0, -0.6);
+            lab.walk(&mut world, Vec2::new(go.x, go.z), false, DT);
+            let feet = lab.stance().unwrap().at - Vec3::Y;
+            let hands = [Vec3::new(-0.3, 1.0, 0.1), Vec3::new(0.24, 1.55, -0.55)];
+            let hands = hands.map(|hand| feet + side * hand);
+            let hilt = lab.hold(&mut world, side, hands).unwrap()[1].hand;
+            let blade = Blade {
+                hilt,
+                dir: side * Vec3::NEG_Z,
+            };
+            if let Some(from) = last.filter(|last| last.moved(&blade) < 3.0) {
+                world.slash(&Slash { from, to: blade });
+            }
+            last = Some(blade);
+            world.step(DT);
+            let tower = &world.bodies[0];
+            let tilt = (tower.rotation * Vec3::Y).y.min(1.0).acos().to_degrees();
+            assert!(
+                tilt < 0.1 && tower.velocity.length() < 0.1,
+                "step {step}: {tilt} degrees, {}, player at {feet}",
+                tower.velocity
+            );
+        }
+        assert!(world.bodies[0].piece.mass < 13_690.0, "it is cut");
+    }
+
+    /// How far somebody who walks against a box of this size gets it in three seconds.
+    fn pushed(size: Vec3) -> f32 {
+        let mut world = World::default();
+        world.use_rapier();
+        world.add_crate(
+            Vec3::new(0.0, size.y * 0.5, -1.2),
+            Quat::IDENTITY,
+            size,
+            Vec3::ZERO,
+        );
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::ZERO);
+        for _ in 0..180 {
+            lab.walk(&mut world, Vec2::NEG_Y, false, DT);
+            let at = lab.stance().unwrap().at;
+            let hands = [-0.2, 0.2].map(|x| at + Vec3::new(x, 0.3, -0.6));
+            lab.hold(&mut world, Quat::IDENTITY, hands);
+            world.step(DT);
+        }
+        -1.2 - world.bodies[0].position.z
+    }
+
+    #[test]
+    fn the_walker_is_as_strong_as_a_person() {
+        // 1 m of solid wood weighs 480 kg, and a box half as wide 80 kg.
+        let (heavy, light) = (pushed(Vec3::ONE), pushed(Vec3::new(0.5, 0.67, 0.5)));
+        assert!(heavy.abs() < 0.05, "a big crate moved by {heavy}");
+        assert!(light > 1.0, "a small one only by {light}");
     }
 
     #[test]

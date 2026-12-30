@@ -1,0 +1,53 @@
+//! How hard the one who walks can push. The colliders of their body and arms go wherever they are told to, so
+//! Rapier would let them move anything, even a tower that was just cut. So only light things feel those. Whatever
+//! is heavier stops them, and gets a push that is no stronger than that of a person.
+
+use rapier3d::{geometry::Group, prelude::*};
+
+/// What a strong person manages with both feet on the ground, in newtons.
+const NEWTONS: f32 = 600.0;
+/// Masses are in cubic metres of concrete, which weigh this much, in kilograms.
+const CONCRETE: f32 = 2400.0;
+/// Things under 120 kg are light: a person can slide those along the ground.
+pub(super) const LIGHT: f32 = 120.0 / CONCRETE;
+/// A push wakes whatever sleeps and has less than this mass. Heavier things wouldn't move noticeably.
+pub(super) const STIRS: f32 = 1.0;
+
+/// Colliders of everything that isn't light are in this group.
+const HEAVY_GROUP: Group = Group::GROUP_3;
+const LIGHT_GROUP: Group = Group::GROUP_4;
+
+/// The group for the colliders of something with this mass.
+pub(super) fn groups_of(is_heavy: bool) -> InteractionGroups {
+    let group = if is_heavy { HEAVY_GROUP } else { LIGHT_GROUP };
+    InteractionGroups::new(group, Group::ALL, InteractionTestMode::And)
+}
+
+/// For the colliders of the one who walks: they touch everything, but heavy things don't feel it.
+pub(super) fn gentle() -> InteractionGroups {
+    InteractionGroups::new(Group::ALL, !HEAVY_GROUP, InteractionTestMode::And)
+}
+
+/// The strength that is left in a step, for the body and both arms together. As an impulse.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Strength(f32);
+
+impl Strength {
+    /// All of it, for a step of this length.
+    pub fn fresh(dt: f32) -> Self {
+        Self(NEWTONS / CONCRETE * dt)
+    }
+
+    /// Pushes something at a point, until that goes this fast in the direction, which is 1 long.
+    pub fn push(&mut self, body: &mut RigidBody, at: Vector, dir: Vector, speed: f32) {
+        if !body.is_dynamic() {
+            return;
+        }
+        let missing = speed - body.velocity_at_point(at).dot(dir);
+        // Its whole mass is more than what resists at one point, so this is a bit too much for a tall thing, but
+        // never more than there is strength for.
+        let impulse = (missing * body.mass()).clamp(0.0, self.0);
+        self.0 -= impulse;
+        body.apply_impulse_at_point(dir * impulse, at, true);
+    }
+}
