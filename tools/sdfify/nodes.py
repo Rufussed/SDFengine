@@ -1,6 +1,7 @@
 """The SDFify modifier: a group of geometry nodes that shows an object as the game will see it.
 
-It turns the mesh into a grid of distances with the same cells as in the game, and back into a mesh.
+It turns the mesh into a grid of distances with the same cells as in the game, and back into a mesh. As in the
+game, the box of whole cells around the object is exact: faces that lie in its sides keep their sharp edges.
 The settings that don't change the shape are in the modifier too, so that everything is in one place.
 """
 
@@ -8,7 +9,7 @@ import bpy
 
 GROUP = "SDFify"
 # Goes up when the group changes, so that files with an older one get the new one.
-VERSION = 7
+VERSION = 8
 
 BONDS = ("left", "right", "front", "back", "top", "bottom")
 
@@ -199,6 +200,31 @@ def only_near(b, holes, original):
     return b.add("GeometryNodeDeleteGeometry", {"Geometry": holes, "Selection": away}, domain="POINT").outputs[0]
 
 
+def beyond(b, position, low, high):
+    """For each of the six sides of a box, whether a position is on it or past it. With the way out."""
+    here, *ends = [b.add("ShaderNodeSeparateXYZ", {0: corner}).outputs for corner in (position, low, high)]
+    for axis in range(3):
+        for end, sign, operation in ((ends[0], -1.0, "LESS_EQUAL"), (ends[1], 1.0, "GREATER_EQUAL")):
+            out = tuple(sign * (axis == n) for n in range(3))
+            yield b.add("FunctionNodeCompare", {"A": here[axis], "B": end[axis]}, data_type="FLOAT",
+                        operation=operation).outputs[0], out
+
+
+def reach_out(b, shape, low, high, cell, cells):
+    """Pulls the faces in the sides of a box outwards by a few cells. The grid rounds edges off, but then it does so
+    out there, and what is left after cutting off at the box is sharp. The game leaves those faces out of
+    its grid, which comes to the same."""
+    position = b.add("GeometryNodeInputPosition").outputs[0]
+    far = b.add("ShaderNodeMath", {0: cell, 1: cells}, operation="MULTIPLY").outputs[0]
+    for past, out in beyond(b, position, low, high):
+        # Looked at for each corner, so that it takes all those of a face.
+        corners = b.add("GeometryNodeFieldOnDomain", {"Value": past}, data_type="BOOLEAN", domain="POINT").outputs[0]
+        shape = b.add("GeometryNodeExtrudeMesh", {
+            "Mesh": shape, "Selection": corners, "Offset": out, "Offset Scale": far, "Individual": False},
+            mode="FACES").outputs[0]
+    return shape
+
+
 def choices(b, surface, styles):
     """Whether the chosen style is smooth. The node for this also gives the menu its choices."""
     node = b.tree.nodes.new("GeometryNodeMenuSwitch")
@@ -244,15 +270,38 @@ def build(tree):
     drilled = b.add("GeometryNodeSetMaterialIndex", {"Geometry": drilled, "Material Index": nearest}).outputs[0]
     drilled = b.switch(near, original, drilled)
 
+    # The box of whole cells around it.
+    bounds = b.add("GeometryNodeBoundBox", {"Geometry": scaled}).outputs
+    # Points that were snapped to the grid shouldn't add a cell because of rounding.
+    low = b.vector("FLOOR", b.vector("ADD", b.vector("DIVIDE", bounds["Min"], cell), (0.002,) * 3))
+    high = b.vector("CEIL", b.vector("SUBTRACT", b.vector("DIVIDE", bounds["Max"], cell), (0.002,) * 3))
+    count = b.vector("SUBTRACT", high, low)
+    size = b.vector("MULTIPLY", count, cell)
+    middle = b.vector("MULTIPLY", b.vector("MULTIPLY", b.vector("ADD", high, low), (0.5,) * 3), cell)
+    # The game's box is at least two cells thick. This one is a little smaller, to find what is in its sides.
+    high = b.vector("MAXIMUM", high, b.vector("ADD", low, (2.0,) * 3))
+    ends = [b.vector("MULTIPLY", end, cell) for end in (low, high)]
+    sides = [b.vector("MULTIPLY", b.vector("ADD", end, (off,) * 3), cell) for end, off in ((low, 0.002), (high, -0.002))]
+
     # Into the grid and out again.
+    scaled = reach_out(b, scaled, *sides, cell, 3.0)
     grid = b.add("GeometryNodeMeshToSDFGrid", {"Mesh": scaled, "Voxel Size": cell}).outputs[0]
     scaled_holes = b.add("GeometryNodeTransform", {"Geometry": holes, "Scale": scale}).outputs[0]
+    # Further than the shape, or a film would be left over the hole.
+    scaled_holes = reach_out(b, scaled_holes, *sides, cell, 6.0)
     hole_grid = b.add("GeometryNodeMeshToSDFGrid", {"Mesh": scaled_holes, "Voxel Size": cell}).outputs[0]
     cut = b.add("GeometryNodeSDFGridBoolean", {"Grid 1": grid, "Grid 2": hole_grid},
                 operation="DIFFERENCE").outputs[0]
     grid = b.add("GeometryNodeSwitch", {"Switch": near, "False": grid, "True": cut},
                  input_type="FLOAT").outputs[0]
-    seen = b.add("GeometryNodeGridToMesh", {"Grid": grid, "Threshold": 0.0}).outputs[0]
+    # Points of the grid right on the surface are solid, whatever rounding makes of them. So it is a hair bigger.
+    hair = b.add("ShaderNodeMath", {0: cell, 1: 0.001}, operation="MULTIPLY").outputs[0]
+    seen = b.add("GeometryNodeGridToMesh", {"Grid": grid, "Threshold": hair}).outputs[0]
+    # Cut off at the box, by pushing in what is past it. That leaves faces without any area, which go.
+    inwards = b.vector("MINIMUM", b.vector("MAXIMUM", b.add("GeometryNodeInputPosition").outputs[0], ends[0]), ends[1])
+    seen = b.add("GeometryNodeSetPosition", {"Geometry": seen, "Position": inwards}).outputs[0]
+    near_enough = b.add("ShaderNodeMath", {0: cell, 1: 0.01}, operation="MULTIPLY").outputs[0]
+    seen = b.add("GeometryNodeMergeByDistance", {"Geometry": seen, "Distance": near_enough}).outputs[0]
     seen = b.add("GeometryNodeTransform", {"Geometry": seen, "Scale": back}).outputs[0]
 
     # The new mesh has no materials. Joining it with the original brings those back, after which the
@@ -269,19 +318,18 @@ def build(tree):
                  domain="POINT").outputs[0]
     seen = b.add("GeometryNodeRemoveAttribute", {"Geometry": seen, "Name": "sdfify_old"}).outputs[0]
     seen = b.add("GeometryNodeSetMaterialIndex", {"Geometry": seen, "Material Index": nearest}).outputs[0]
-    lit = b.add("GeometryNodeSetShadeSmooth", {0: seen, "Shade Smooth": choices(b, given[OUTSIDE], OUTSIDE_STYLES)},
+    # The game always draws the sides of the box flat.
+    flat = None
+    for past, _ in beyond(b, b.vector("MULTIPLY", b.add("GeometryNodeInputPosition").outputs[0], scale), *sides):
+        flat = b.add("FunctionNodeBooleanMath", {0: flat, 1: past}, operation="OR").outputs[0] if flat else past
+    smooth = b.add("FunctionNodeBooleanMath", {0: choices(b, given[OUTSIDE], OUTSIDE_STYLES), 1: flat},
+                   operation="NIMPLY").outputs[0]
+    lit = b.add("GeometryNodeSetShadeSmooth", {0: seen, "Shade Smooth": smooth},
                 domain="FACE").outputs[0]
     choices(b, given[INSIDE], INSIDE_STYLES)  # Nothing is broken here yet, so it only gives the choices.
     shown = b.switch(given["Preview"], drilled, lit)
 
-    # The box of whole cells around it, as wires.
-    bounds = b.add("GeometryNodeBoundBox", {"Geometry": scaled}).outputs
-    # Points that were snapped to the grid shouldn't add a cell because of rounding.
-    low = b.vector("FLOOR", b.vector("ADD", b.vector("DIVIDE", bounds["Min"], cell), (0.002,) * 3))
-    high = b.vector("CEIL", b.vector("SUBTRACT", b.vector("DIVIDE", bounds["Max"], cell), (0.002,) * 3))
-    count = b.vector("SUBTRACT", high, low)
-    size = b.vector("MULTIPLY", count, cell)
-    middle = b.vector("MULTIPLY", b.vector("MULTIPLY", b.vector("ADD", high, low), (0.5,) * 3), cell)
+    # The box as wires.
     each = b.add("ShaderNodeSeparateXYZ", {0: count}).outputs
     corners = [b.add("ShaderNodeMath", {0: n, 1: 1.0}, operation="ADD").outputs[0] for n in each]
     box = b.add("GeometryNodeMeshCube", {"Size": size, "Vertices X": corners[0],

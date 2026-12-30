@@ -126,7 +126,9 @@ def _substance(thing):
         return
     if not substances.of(thing, bpy.context.scene) and str(name).lower() not in substances.KINDS:
         yield True, f"The scene has no substance {name}. Pick another"
-    own = [key for key in settings.BEHAVIOUR + settings.ONLY_IN_FILES if key in thing]
+    # A material of its own is nothing special. The panel shows it.
+    own = [key for key in settings.BEHAVIOUR + settings.ONLY_IN_FILES
+           if key in thing and key not in settings.INSIDE_KEYS]
     if own:
         yield False, (f"Its own {', '.join(own)} counts for more than its substance. Give it the substance "
                       "again to change that")

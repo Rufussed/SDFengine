@@ -1,7 +1,7 @@
 """The part of the sidebar where substances are defined and given to objects. See substances.py."""
 
 import bpy
-from bpy.props import EnumProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, StringProperty
 
 from . import components, settings, substances
 from .panel import NeedsMesh, SDFIFY_OT_add, active, meshes
@@ -42,7 +42,7 @@ class SDFIFY_OT_new_substance(bpy.types.Operator):
         if not settings.modifier(thing):
             SDFIFY_OT_add.add(thing, context)
         old = substances.of(thing, context.scene)
-        one = substances.copy(context.scene, old) if old else substances.add_like(context.scene, thing)
+        one = substances.copy(context.scene, old, thing) if old else substances.add_like(context.scene, thing)
         substances.give(thing, one)
         return {"FINISHED"}
 
@@ -76,7 +76,7 @@ class SDFIFY_OT_remove_substance(NeedsSubstance, bpy.types.Operator):
 
 
 class SDFIFY_OT_give_substance(NeedsMesh, bpy.types.Operator):
-    """Make the selected objects of this substance. They get its materials, and lose settings of their own that it has too"""
+    """Make the selected objects of this substance. They keep materials that you picked for them, and get its materials for the rest. Other settings that it has too are replaced"""
     bl_idname = "object.sdfify_give_substance"
     bl_label = "Give to Selected"
 
@@ -92,14 +92,28 @@ class SDFIFY_OT_give_substance(NeedsMesh, bpy.types.Operator):
             if not one:
                 substances.take(thing)
                 continue
-            if one.outside:
-                # Before SDFify looks at it, which goes by the material.
-                substances.dress(thing, one.outside)
+            # Before SDFify looks at it, which goes by the material.
+            substances.show_outside(thing, one)
             if not settings.modifier(thing) and not substances.is_door(thing):
                 SDFIFY_OT_add.add(thing, context)
             substances.give(thing, one)
         if one:
             choose(scene, one)
+        return {"FINISHED"}
+
+
+class SDFIFY_OT_follow_substance(NeedsMesh, bpy.types.Operator):
+    """Use the material of the substance again, on all selected objects"""
+    bl_idname = "object.sdfify_follow_substance"
+    bl_label = "Use Material of Substance"
+
+    inside: BoolProperty(name="Inside", description="The Inside Material, and not the Outside Material")
+
+    def execute(self, context):
+        for thing in meshes(context):
+            one = substances.of(thing, context.scene)
+            if one:
+                substances.drop_own(thing, one, self.inside)
         return {"FINISHED"}
 
 
@@ -170,7 +184,7 @@ class SDFIFY_PT_substances(bpy.types.Panel):
 
 
 CLASSES = (SDFIFY_OT_new_substance, SDFIFY_OT_copy_substance, SDFIFY_OT_remove_substance, SDFIFY_OT_give_substance,
-           SDFIFY_OT_show_substance, SDFIFY_MT_substance, SDFIFY_PT_substances)
+           SDFIFY_OT_follow_substance, SDFIFY_OT_show_substance, SDFIFY_MT_substance, SDFIFY_PT_substances)
 
 
 def register():

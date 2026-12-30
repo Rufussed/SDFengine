@@ -19,7 +19,7 @@ import bpy
 
 from . import components
 from .nodes import Builder
-from .scene_settings import FOLLOWS, SUBSTANCES
+from .scene_settings import FOLLOWS, GIVEN_INSIDE, GIVEN_OUTSIDE, SUBSTANCES
 
 PREFIX = "SDFengine "
 # Where the material of the inside hangs on its object in a GLB file, so that it gets into the file.
@@ -358,6 +358,17 @@ def is_plain(material, color):
         abs(a - b) < 1e-4 for a, b in zip(base_color(material), color))
 
 
+def _images(material):
+    """The places where a material of the exporter uses an image."""
+    if not material:
+        return
+    extensions = [one.extension for one in (material.extensions or {}).values() if hasattr(one, "extension")]
+    values = [value for one in extensions if isinstance(one, dict) for value in one.values()]
+    for part in (material, material.pbr_metallic_roughness):
+        values += vars(part).values() if part else ()
+    yield from (value for value in values if hasattr(value, "tex_coord"))
+
+
 class glTF2ExportUserExtension:
     """Blender's glTF exporter calls this for every material and object. It can't store patterns, so the
     file would have white instead. And it leaves out materials that no face has, such as those of the
@@ -369,6 +380,14 @@ class glTF2ExportUserExtension:
             surface.base_color_factor = [*base_color(material), 1.0]
             surface.metallic_factor = 0.0
             made.alpha_mode = None
+
+    def gather_mesh_hook(self, made, *_):
+        """On a mesh without a texture mapping, Blender numbers that of an image -1. The whole file is unreadable
+        then. The game lays the images of carvable objects on by position, so any other number will do."""
+        for part in made.primitives or []:
+            for image in _images(part.material):
+                if image.tex_coord == -1:
+                    image.tex_coord = None
 
     def gather_scene_hook(self, made, scene, _export_settings):
         """The game starts at the first camera in the file, so that should be the active one."""
@@ -385,7 +404,8 @@ class glTF2ExportUserExtension:
 
     def gather_node_hook(self, made, thing, export_settings):
         if made.extras:
-            made.extras.pop(FOLLOWS, None)  # Only Blender needs it.
+            for name in (FOLLOWS, GIVEN_OUTSIDE, GIVEN_INSIDE):
+                made.extras.pop(name, None)  # Only Blender needs them.
             made.extras = made.extras or None
         name = inside_name(thing) if isinstance(thing, bpy.types.Object) else None
         material = bpy.data.materials.get(name) if isinstance(name, str) else None

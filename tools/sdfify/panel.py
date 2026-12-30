@@ -470,30 +470,39 @@ class SDFIFY_PT_main(bpy.types.Panel):
 
     @classmethod
     def draw_look(cls, layout, context, thing, one):
-        """The substance, and the materials and surfaces outside and inside. With a substance they are those of that,
-        so a change here changes everything that is made of it. `one` is the modifier, which doors don't have."""
+        """The substance, and the materials and surfaces outside and inside. The materials are those of the object. The
+        surfaces are those of the substance, if there is one. `one` is the modifier, which doors don't have."""
         cls.draw_substance(layout, context, thing)
         made_of = substances.of(thing, context.scene)
         if made_of:
             layout.operator("object.sdfify_show_substance", icon="TRIA_DOWN")
-        if made_of and made_of.outside:
-            layout.prop(made_of, "outside", text="Outside Material")
-            if thing.active_material != made_of.outside:
-                # Somebody gave it another in Blender's Material tab, which is what the game shows.
-                name = thing.active_material.name if thing.active_material else "none"
-                layout.label(text=f"This one has {name}", icon="ERROR")
-        else:
-            # Blender's own material slot, so that it is the same as in the Material tab.
-            layout.prop(thing, "active_material", text="Outside Material")
+        # Blender's own material slot, so that it is the same as in the Material tab.
+        row = cls.draw_material(layout, made_of and made_of.outside, made_of and substances.has_own_outside(thing, made_of),
+                                inside=False)
+        row.prop(thing, "active_material", text="Outside Material")
+        if one:
+            row = cls.draw_material(layout, made_of, made_of and substances.has_own_inside(thing, made_of), inside=True)
+            cls.draw_setting(row, one, "Inside Material")
         if made_of:
-            layout.prop(made_of, "inside", text="Inside Material")
+            layout.label(text=f"For everything made of {made_of.name}:")
+            if not one:  # A door has no place for one of its own.
+                layout.prop(made_of, "inside", text="Inside Material")
             layout.prop(made_of, "outside_surface")
             layout.prop(made_of, "inside_surface")
-        elif one:
-            cls.draw_setting(layout, one, "Inside Material")
-            if not nodes.is_outdated():
-                cls.draw_setting(layout, one, nodes.OUTSIDE)
-                cls.draw_setting(layout, one, nodes.INSIDE)
+        elif one and not nodes.is_outdated():
+            cls.draw_setting(layout, one, nodes.OUTSIDE)
+            cls.draw_setting(layout, one, nodes.INSIDE)
+
+    @staticmethod
+    def draw_material(layout, from_substance, is_own, inside):
+        """The row for a material. Grey while it is that of the substance, like the cell size of the scene. Picking
+        another makes it the object's own, and then there is an arrow to go back."""
+        row = layout.row(align=True)
+        value = row.row(align=True)
+        value.active = bool(is_own or not from_substance)
+        if from_substance and is_own:
+            row.operator("object.sdfify_follow_substance", text="", icon="LOOP_BACK").inside = inside
+        return value
 
     @staticmethod
     def draw_substance(layout, context, thing):

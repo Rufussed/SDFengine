@@ -26,7 +26,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 14, 0),
+    "version": (1, 16, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -48,11 +48,12 @@ _hidden = []
 
 
 @persistent
-def keep_up(_scene, depsgraph):
+def keep_up(scene, depsgraph):
     """Runs whenever something changes, and copies the settings of objects that did."""
     for update in depsgraph.updates:
         thing = update.id.original
         if isinstance(thing, bpy.types.Object):
+            substances.keep_up(thing, scene)
             settings.write(thing)
         elif isinstance(thing, bpy.types.Scene):
             # Its custom properties can be edited without the panel.

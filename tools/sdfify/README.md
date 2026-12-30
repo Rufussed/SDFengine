@@ -93,10 +93,10 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 | Setting | What it does |
 | --- | --- |
 | Cell Size | Size of the grid's cells. Half the size takes 8 times the memory. Grey means that it follows the Cell Size in the [scene settings](#scene-settings). Change it to give the object its own, and use the arrow beside it to follow the scene again. The arrow works on all selected objects. |
-| Preview | Switch it off to see the original. |
+| Preview | The shape as the game will see it. Edges get rounded off by up to a cell, unless they run along the grid or around a side that lies flat on it, such as a top at a whole number of cells: see **Snap Corners to Cells**. Switch it off to see the original. |
 | Show Cells | Shows the box that the grid fills, and its cells, unless there are more than 150 along a side. |
-| Outside Material | Blender's own material slot, the same as in the Material tab. |
-| Inside Material | What shows where the object is cut or broken. It can have images too. SDFify puts it in the GLB, although no face uses it. |
+| Outside Material | Blender's own material slot, the same as in the Material tab. Grey means that it comes from the [substance](#substances). Pick another to give the object its own, and use the arrow beside it to go back. |
+| Inside Material | What shows where the object is cut or broken. It can have images too. SDFify puts it in the GLB, although no face uses it. Grey means the same as above. |
 | Outside Surface | Smooth, Flat Shaded or Faceted: [how smooth or faceted](../../docs/blender-naming.md#smooth-or-faceted) it looks. The preview shows it. |
 | Inside Surface | The same where it is cut or broken, and also Chiselled or Jagged. It only shows in the game. |
 | Substance | What it is made of: a named set of the settings below and of materials. See [Substances](#substances). |
@@ -122,13 +122,15 @@ A material is what something looks like. A substance is how it behaves, and it c
 | Loose Blocks, Friction | Objects made of it lie on each other without being joined. |
 | Outside Surface | Smooth, Flat Shaded or Faceted. |
 | Inside Surface | These, Chiselled or Jagged, where it is cut or broken. |
-| Outside, Inside | Its materials. If Outside is empty, objects keep their own. |
+| Outside, Inside | Its materials, for objects that have none of their own. |
 
-- **An object with a substance** has no Strength, Surfaces or Inside Material of its own. Its materials and surfaces in the SDFify panel are those of the substance, so changing them there changes everything made of it. To make one that differs, copy the substance with the button beside the list. Cell Size and Bonds still belong to the object.
+- **Materials that you pick for an object** count for more than those of its substance, whether you pick them before or after you give it one. Outside and inside are apart: an object with only an outside of its own gets the inside of the substance. The arrow beside a material in the SDFify panel goes back to that of the substance, on all selected objects.
+- **The material called `Material`** that Blender's first cube comes with counts as picked too. Use the arrow to get rid of it.
+- **Strength and surfaces** are always those of the substance, so changing the surfaces in the SDFify panel changes everything made of it. To make one that differs, copy the substance with the button beside the list. Cell Size and Bonds still belong to the object.
 - **Numbers that are as usual** for what it breaks like aren't exported, because the game knows them.
 - **None** makes an object behave as the name of its material says, as before.
 - **Opening a level** brings its substances. If the scene already has another one of the same name, the new one gets a number.
-- **One that no object has** is exported too, but without its materials.
+- **A material that no object shows**, because none has the substance or all have their own, isn't in the GLB. Opening that again leaves its place in the substance empty.
 
 ## Scene settings
 

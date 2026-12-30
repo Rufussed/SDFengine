@@ -8,10 +8,10 @@ one, it follows. Any other number was put there by somebody, and is the object's
 """
 
 import bpy
-from bpy.props import FloatProperty
+from bpy.props import FloatProperty, PointerProperty
 
 from . import materials, names, nodes, scene_settings
-from .scene_settings import FOLLOWS
+from .scene_settings import FOLLOWS, GIVEN_INSIDE, GIVEN_OUTSIDE
 
 NUMBERS = {"strength": ("Own Strength", "Strength"), "crumble": ("Own Crumble", "Crumble"),
            "friction": ("Loose Block", "Friction")}
@@ -19,9 +19,10 @@ KEYS = ("cell_size", *NUMBERS, "surface", "inside_surface", "inside_material", "
         *(f"bond_{side}" for side in nodes.BONDS))
 # The custom property with the name of the substance that an object is made of. See substances.py.
 SUBSTANCE = "substance"
+INSIDE_KEYS = ("inside_material", "inside_color")
 # Those that are up to the substance, if the object has one. What is there already then is left alone, because it
-# came with a level, and counts for more than the substance.
-BEHAVIOUR = (*NUMBERS, "surface", "inside_surface", "inside_material", "inside_color")
+# came with a level, and counts for more than the substance. Those of the inside are the exception: see GIVEN_INSIDE.
+BEHAVIOUR = (*NUMBERS, "surface", "inside_surface", *INSIDE_KEYS)
 # These have no place in the modifier, only in substances and in files.
 ONLY_IN_FILES = ("breaks_like", "density")
 
@@ -140,6 +141,13 @@ def inside_keys(material):
             "inside_color": [round(min(max(c, 0.0), 1.0), 5) for c in materials.base_color(material)]}
 
 
+def own_inside(thing, one):
+    """The Inside Material that somebody picked for an object with a substance, or None if it has that of the
+    substance."""
+    inside = setting(one, "Inside Material").value
+    return None if inside == getattr(thing, GIVEN_INSIDE) else inside
+
+
 def wanted(thing, one):
     """The custom properties that fit the settings of a modifier."""
     def value(name):
@@ -166,8 +174,10 @@ def write(thing):
     if getattr(thing, FOLLOWS) and not follows(thing, one):
         setattr(thing, FOLLOWS, 0)  # Somebody gave it a cell size of its own.
     made = wanted(thing, one)
+    if SUBSTANCE in thing and not own_inside(thing, one):
+        made = {key: value for key, value in made.items() if key not in INSIDE_KEYS}
     for key in KEYS:
-        if SUBSTANCE in thing and key in BEHAVIOUR:
+        if SUBSTANCE in thing and key in BEHAVIOUR and key not in INSIDE_KEYS:
             continue
         now = thing.get(key)
         if hasattr(now, "to_list"):
@@ -199,9 +209,12 @@ def is_carvable(thing):
 
 def register():
     setattr(bpy.types.Object, FOLLOWS, FloatProperty(options={"HIDDEN"}))
+    for name in (GIVEN_OUTSIDE, GIVEN_INSIDE):
+        setattr(bpy.types.Object, name, PointerProperty(type=bpy.types.Material, options={"HIDDEN"}))
     scene_settings.listeners.append(follow_all)
 
 
 def unregister():
     scene_settings.listeners.remove(follow_all)
-    delattr(bpy.types.Object, FOLLOWS)
+    for name in (GIVEN_INSIDE, GIVEN_OUTSIDE, FOLLOWS):
+        delattr(bpy.types.Object, name)
