@@ -59,6 +59,9 @@ pub const WOOD_ALPHA: f32 = 0.15;
 pub const IRON_ALPHA: f32 = 0.2;
 /// The alpha that tells the shader to draw coarse noise.
 pub const NOISE_ALPHA: f32 = 0.3;
+/// The alpha that tells the shader to draw flesh, which has colours of its own. The colour is that of its dust.
+pub const FLESH_ALPHA: f32 = 0.35;
+const FLESH: Color = Color::linear_rgba(0.3, 0.01, 0.01, FLESH_ALPHA);
 /// The alpha that tells the shader to draw nothing but the colour.
 pub const PLAIN_ALPHA: f32 = 0.25;
 /// The colour of trebuchet stones.
@@ -119,7 +122,7 @@ impl SceneLook {
     /// The colour of the dust that a broken tower gives off: that of its inside, as far as it has one.
     pub fn dust_color(&self, tower: u32) -> Option<Vec3> {
         let outside = self.glass_tint(tower)?;
-        let inside = self.insides.get(tower as usize).copied().flatten();
+        let inside = self.inside(tower);
         Some(inside.unwrap_or(outside).to_linear().to_vec3())
     }
 
@@ -142,9 +145,17 @@ impl SceneLook {
     /// What it looks like inside a tower, if that shows.
     pub fn look_of_chunks(&self, tower: u32) -> Option<Look> {
         let mut look = Look::of(self.glass_tint(tower)?, self.images.clone());
-        look.inside = self.insides.get(tower as usize).copied().flatten();
+        look.inside = self.inside(tower);
         [look.outside, look.within] = self.surfaces(tower);
         Some(look)
+    }
+
+    /// What a tower looks like where it is cut or broken, if that isn't up to its tint.
+    fn inside(&self, tower: u32) -> Option<Color> {
+        if matches!(tower, props::DOLL | props::FALLEN_PLAYER) {
+            return Some(FLESH);
+        }
+        self.insides.get(tower as usize).copied().flatten()
     }
 
     /// The materials of a tower from the scene's file, outside and inside.
@@ -290,7 +301,7 @@ pub fn draw_pieces(
         // Copies that were never cut look alike, and the graphics card can draw them all at once if they
         // also share their mesh and material.
         let surfaces = look.surfaces(body.tower);
-        let inside = look.insides.get(body.tower as usize).copied().flatten();
+        let inside = look.inside(body.tower);
         let outward = look.outward.get(body.tower as usize).copied();
         let outward = outward.unwrap_or(Vec3::ZERO);
         let corner = body.piece.tower_corner;
