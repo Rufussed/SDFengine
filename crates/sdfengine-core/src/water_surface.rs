@@ -58,9 +58,14 @@ struct Block {
     size: f32,
 }
 
+/// Where a cell is in the list of them.
+fn place(n: UVec3) -> usize {
+    n.x as usize + SIDE * (n.z as usize + SIDE * n.y as usize)
+}
+
 impl Block {
     fn at(&self, n: UVec3) -> &Sample {
-        &self.samples[n.x as usize + SIDE * (n.z as usize + SIDE * n.y as usize)]
+        &self.samples[place(n)]
     }
 
     /// The vertex between the 8 cells from `n` up. The surface has to pass between them.
@@ -127,6 +132,9 @@ impl Block {
         let block = self;
         let mut surface = Surface::default();
         let axes = [UVec3::X, UVec3::Y, UVec3::Z];
+        // Up to six squares share a vertex.
+        let mut known: Vec<Option<Vertex>> = vec![None; SIDE.pow(3)];
+        let mut vertex = |n: UVec3| *known[place(n)].get_or_insert_with(|| block.vertex(n));
         let cells = 1..=CHUNK;
         for y in cells.clone() {
             for z in cells.clone() {
@@ -146,7 +154,7 @@ impl Block {
                         // The four vertices around the line between the two cells, anticlockwise as seen
                         // from the far end of the axis.
                         let (u, v) = (axes[(axis + 1) % 3], axes[(axis + 2) % 3]);
-                        let around = [n - u - v, n - v, n, n - u].map(|n| block.vertex(n));
+                        let around = [n - u - v, n - v, n, n - u].map(&mut vertex);
                         let order = if inside {
                             [0, 1, 2, 0, 2, 3]
                         } else {

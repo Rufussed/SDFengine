@@ -740,6 +740,22 @@ fn coarse_noise(color: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>, pattern: vec3<f3
     return spots * (direct * 0.9 + ambient);
 }
 
+// What ragdolls are made of inside: blood red, with white fat and gristle in blotches and thin streaks. An alpha of
+// 0.35 stands for it.
+@if(!PREPASS_PIPELINE)
+fn flesh(pattern: vec3<f32>, blur: f32) -> vec3<f32> {
+    let near = clamp(1.3 - blur * 60.0, 0.0, 1.0);
+    let bend = vec3(noise(pattern * 23.0), noise(pattern * 23.0 + 9.1), noise(pattern * 23.0 + 21.7)) - 0.5;
+    let p = pattern + bend * 0.035;
+    let blotches = 0.65 * noise(p * 38.0) + 0.35 * noise(p * 95.0 + 5.0);
+    // Where noise passes its middle there are lines, and this makes those white as well.
+    let streaks = 1.0 - smoothstep(0.0, 0.09, abs(noise(p * vec3(60.0, 26.0, 60.0) + 40.0) - 0.5));
+    let grain = mix(0.5, noise(pattern * 240.0), near);
+    let white = clamp(smoothstep(0.55, 0.66, blotches) + 0.55 * streaks * near, 0.0, 1.0);
+    let red = mix(vec3(0.16, 0.003, 0.004), vec3(0.50, 0.012, 0.012), noise(p * 55.0 + 13.0));
+    return mix(red, vec3(0.80, 0.60, 0.52), white) * (0.75 + 0.5 * grain);
+}
+
 // The edge of glass where it was cut or broken: dark, with the sheen of dull metal. `ray` and `normal` are in world
 // space. Such edges are narrow, so nothing shows through them, and of all there is to mirror they only have
 // the sky. That is a lot less work than the panes.
@@ -836,7 +852,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     }
     if own {
         // Drawn already.
-    } else if look.a > 0.275 && look.a < 0.5 {
+    } else if look.a > 0.275 && look.a < 0.325 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         color = coarse_noise(look.rgb, m, p, pattern, normal);
     } else if look.a >= 0.5 && fresh {
@@ -859,13 +875,22 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             surface = wood(look.rgb, pattern, normal, fresh, blur);
         } else if look.a > 0.1 && look.a < 0.225 {
             surface = iron(look.rgb, pattern, normal, fresh, blur);
+        } else if look.a > 0.325 {
+            surface = flesh(pattern, blur);
         } else if look.a < 0.1 {
             surface = concrete(look.rgb, pattern, normal, fresh, blur);
         } else if fresh && piece.skin_dims.x + piece.inside.a > 0.0 {
             // A plain colour, but rough where it broke.
             surface *= 0.7 + 0.5 * noise(pattern / piece.cell * 0.9);
         }
-        color = to_screen(surface * light * 1.6);
+        var lit = surface * light * 1.6;
+        if look.a > 0.325 {
+            // It is wet.
+            let gleam = pow(max(dot(reflect(ray, world_normal), piece.sun), 0.0), 40.0);
+            let glancing = 0.04 + 0.4 * pow(1.0 - max(-dot(ray, world_normal), 0.0), 5.0);
+            lit += gleam * 0.8 * step(0.01, direct) + glancing * ambient_light(world_normal);
+        }
+        color = to_screen(lit);
     } else {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let facing = max(-dot(dir, normal), 0.02);

@@ -1,6 +1,7 @@
 //! The scenes, and going from one to the next.
 
 use crate::{
+    blood::Spilt,
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
     controls, facades, files,
@@ -267,7 +268,7 @@ fn change_scene(
     mut simulation: ResMut<Simulation>,
     mut look: ResMut<SceneLook>,
     mut on_screen: ResMut<OnScreen>,
-    mut flood: ResMut<Flood>,
+    (mut flood, mut spilt): (ResMut<Flood>, ResMut<Spilt>),
     camera: Single<(Entity, &mut Pov)>,
     mut lab: ResMut<lab::LabState>,
     shine: Res<SkyShine>,
@@ -306,6 +307,7 @@ fn change_scene(
 
     let mut problems = Vec::new();
     *flood = Flood::default();
+    *spilt = Spilt::default();
     let mut level = level.unwrap_or_else(|problem| {
         let mut empty = Level::default();
         empty.problems.push(problem);

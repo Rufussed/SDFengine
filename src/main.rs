@@ -1,6 +1,7 @@
 //! Glass towers you can shoot holes in, on the web. See the README for how it fits together.
 
 mod arms;
+mod blood;
 mod camera;
 mod cast;
 mod city;
@@ -82,6 +83,7 @@ fn main() {
         ),
         effects::EffectsPlugin,
         water_view::WaterPlugin,
+        blood::BloodPlugin,
     ))
     .insert_resource(RenderErrorHandler(stop_drawing));
     #[cfg(target_arch = "wasm32")]
