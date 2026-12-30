@@ -2,8 +2,8 @@
 //! laptop with a very sharp screen has many more pixels than most, and every one of them costs time.
 //!
 //! [`Governor`] decides, from how long frames take. The page then makes the canvas smaller and stretches
-//! it to the same size on screen, see `setSharpness` in `index.html`. Browsers only: the Linux app always
-//! draws every pixel.
+//! it to the same size on screen, see `setSharpness` in `index.html`. The shadow maps get half as many pixels along
+//! each side meanwhile. Browsers only: the Linux app always draws every pixel.
 
 #[cfg(target_arch = "wasm32")]
 pub use browser::SharpnessPlugin;
@@ -161,8 +161,9 @@ impl Governor {
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::Governor;
-    use crate::controls;
+    use crate::{controls, sky};
     use bevy::{
+        light::DirectionalLightShadowMap,
         platform::time::Instant,
         prelude::*,
         render::{Render, RenderApp, RenderSystems, renderer::RenderQueue},
@@ -194,6 +195,7 @@ mod browser {
         mut governor: Local<Option<Governor>>,
         time: Res<Time<Real>>,
         window: Single<&Window, With<PrimaryWindow>>,
+        mut shadows: ResMut<DirectionalLightShadowMap>,
     ) {
         let governor = governor.get_or_insert_with(|| {
             Governor::new(if window.scale_factor() >= 1.5 {
@@ -205,6 +207,11 @@ mod browser {
         let drawing = DRAWING.load(Ordering::Relaxed) as f32 * 1e-6;
         if let Some(sharpness) = governor.frame(time.delta_secs(), drawing) {
             controls::set_sharpness(sharpness);
+            shadows.size = if sharpness < 1.0 {
+                sky::SHADOW_PIXELS / 2
+            } else {
+                sky::SHADOW_PIXELS
+            };
         }
     }
 
