@@ -8,6 +8,7 @@
 //! so limbs can be shot off.
 
 use crate::{
+    collections::HashMap,
     patch_gun,
     physics::{Body, World},
     piece::Piece,
@@ -31,6 +32,9 @@ const DOLL_DENSITY: f32 = 0.45;
 /// How far apart the grid nodes are, in metres. That of a crate fits its usual size of 1 m.
 const CRATE_CELL: f32 = 1.0 / 12.0;
 const DOLL_CELL: f32 = 0.025;
+/// How tall [`LIMBS`] are together, in metres, and the steps in which other ragdolls differ from that.
+pub const DOLL_HEIGHT: f32 = 2.0;
+const HEIGHT_STEP: f32 = 0.25;
 /// The radius of a bullet hole, in metres. In anything else it is much bigger, see `bullets.rs`.
 const CRATE_HOLE: f32 = 0.15;
 const DOLL_HOLE: f32 = 0.06;
@@ -40,11 +44,14 @@ const PUSH_SPEED: f32 = 8.0;
 /// What is smaller than this fades, unless it is linked to something. In cubic metres.
 const CRATE_SCRAP: f32 = 0.2;
 const DOLL_SCRAP: f32 = 0.0012;
-/// A link belongs to a bit of a limb that is this close to it, in metres.
-const NEAR: f32 = 0.08;
+/// A link belongs to a bit of a limb that is as close to it as the whole limb was, give or take this much, in metres
+/// for a ragdoll of the usual size. Whatever cuts more than that away around a joint takes the limb off.
+const NEAR: f32 = 0.012;
 
 /// A limb of a ragdoll that stands with its arms stretched out to the sides: a capsule.
 pub struct Limb {
+    /// The bone that it is in a humanoid rig, as Mixamo and many other tools call it.
+    pub name: &'static str,
     /// Its middle, as seen from between the feet.
     pub at: Vec3,
     pub radius: f32,
@@ -54,8 +61,9 @@ pub struct Limb {
     pub lies: f32,
 }
 
-const fn limb(at: [f32; 3], radius: f32, half: f32, lies: f32) -> Limb {
+const fn limb(name: &'static str, at: [f32; 3], radius: f32, half: f32, lies: f32) -> Limb {
     Limb {
+        name,
         at: Vec3::from_array(at),
         radius,
         half,
@@ -63,28 +71,29 @@ const fn limb(at: [f32; 3], radius: f32, half: f32, lies: f32) -> Limb {
     }
 }
 
-/// Which limb of [`LIMBS`] is which. Of a pair, the left one has the lower x.
-pub const CHEST: usize = 0;
-pub const BELLY: usize = 1;
+/// Which limb of [`LIMBS`] is which, named like the bones of a humanoid rig: `SPINE2` is the chest, `UP_LEGS` are
+/// the thighs and `LEGS` the shins. Of a pair, the right one comes first and has the lower x, as a ragdoll faces +z.
+pub const SPINE2: usize = 0;
+pub const HIPS: usize = 1;
 pub const HEAD: usize = 2;
-pub const UPPER_ARMS: [usize; 2] = [3, 4];
-pub const LOWER_ARMS: [usize; 2] = [5, 6];
-pub const THIGHS: [usize; 2] = [7, 8];
-pub const SHINS: [usize; 2] = [9, 10];
+pub const ARMS: [usize; 2] = [3, 4];
+pub const FORE_ARMS: [usize; 2] = [5, 6];
+pub const UP_LEGS: [usize; 2] = [7, 8];
+pub const LEGS: [usize; 2] = [9, 10];
 
-/// A figure that is 2 m tall.
+/// A figure that is [`DOLL_HEIGHT`] tall.
 pub const LIMBS: [Limb; 11] = [
-    limb([0.0, 1.42, 0.0], 0.165, 0.11, 0.0),
-    limb([0.0, 1.11, 0.0], 0.155, 0.055, 0.5),
-    limb([0.0, 1.835, 0.0], 0.13, 0.035, 0.0),
-    limb([-0.365, 1.575, 0.0], 0.06, 0.13, 0.5),
-    limb([0.365, 1.575, 0.0], 0.06, 0.13, 0.5),
-    limb([-0.685, 1.575, 0.0], 0.055, 0.13, 0.5),
-    limb([0.685, 1.575, 0.0], 0.055, 0.13, 0.5),
-    limb([-0.12, 0.765, 0.0], 0.085, 0.175, 0.0),
-    limb([0.12, 0.765, 0.0], 0.085, 0.175, 0.0),
-    limb([-0.12, 0.265, 0.0], 0.07, 0.195, 0.0),
-    limb([0.12, 0.265, 0.0], 0.07, 0.195, 0.0),
+    limb("Spine2", [0.0, 1.42, 0.0], 0.165, 0.11, 0.0),
+    limb("Hips", [0.0, 1.11, 0.0], 0.155, 0.055, 0.5),
+    limb("Head", [0.0, 1.835, 0.0], 0.13, 0.035, 0.0),
+    limb("RightArm", [-0.365, 1.575, 0.0], 0.06, 0.13, 0.5),
+    limb("LeftArm", [0.365, 1.575, 0.0], 0.06, 0.13, 0.5),
+    limb("RightForeArm", [-0.685, 1.575, 0.0], 0.055, 0.13, 0.5),
+    limb("LeftForeArm", [0.685, 1.575, 0.0], 0.055, 0.13, 0.5),
+    limb("RightUpLeg", [-0.12, 0.765, 0.0], 0.085, 0.175, 0.0),
+    limb("LeftUpLeg", [0.12, 0.765, 0.0], 0.085, 0.175, 0.0),
+    limb("RightLeg", [-0.12, 0.265, 0.0], 0.07, 0.195, 0.0),
+    limb("LeftLeg", [0.12, 0.265, 0.0], 0.07, 0.195, 0.0),
 ];
 
 /// Where two limbs meet, and how far they bend about x, y and z, in radians.
@@ -103,39 +112,39 @@ const KNEE: [[f32; 2]; 3] = [[0.0, 2.2], [-0.05, 0.05], [-0.05, 0.05]];
 
 pub(crate) const JOINTS: [Joint; 10] = [
     joint(
-        [CHEST, BELLY],
+        [SPINE2, HIPS],
         [0.0, 1.245, 0.0],
-        [[-0.4, 0.8], [-0.4, 0.4], [-0.3, 0.3]],
+        [[-0.4, 0.8], [-0.7, 0.7], [-0.3, 0.3]],
     ),
     joint(
-        [CHEST, HEAD],
+        [SPINE2, HEAD],
         [0.0, 1.69, 0.0],
-        [[-0.6, 0.6], [-0.9, 0.9], [-0.4, 0.4]],
+        [[-0.6, 0.6], [-1.2, 1.2], [-0.4, 0.4]],
     ),
-    joint([CHEST, UPPER_ARMS[0]], [-0.2, 1.575, 0.0], SHOULDER),
-    joint([CHEST, UPPER_ARMS[1]], [0.2, 1.575, 0.0], SHOULDER),
+    joint([SPINE2, ARMS[0]], [-0.2, 1.575, 0.0], SHOULDER),
+    joint([SPINE2, ARMS[1]], [0.2, 1.575, 0.0], SHOULDER),
     joint(
-        [UPPER_ARMS[0], LOWER_ARMS[0]],
+        [ARMS[0], FORE_ARMS[0]],
         [-0.53, 1.575, 0.0],
         [[-0.1, 0.1], [0.0, 2.3], [-0.1, 0.1]],
     ),
     joint(
-        [UPPER_ARMS[1], LOWER_ARMS[1]],
+        [ARMS[1], FORE_ARMS[1]],
         [0.53, 1.575, 0.0],
         [[-0.1, 0.1], [-2.3, 0.0], [-0.1, 0.1]],
     ),
     joint(
-        [BELLY, THIGHS[0]],
+        [HIPS, UP_LEGS[0]],
         [-0.12, 1.02, 0.0],
         [[-1.8, 0.4], [-0.4, 0.4], [-0.5, 0.2]],
     ),
     joint(
-        [BELLY, THIGHS[1]],
+        [HIPS, UP_LEGS[1]],
         [0.12, 1.02, 0.0],
         [[-1.8, 0.4], [-0.4, 0.4], [-0.2, 0.5]],
     ),
-    joint([THIGHS[0], SHINS[0]], [-0.12, 0.52, 0.0], KNEE),
-    joint([THIGHS[1], SHINS[1]], [0.12, 0.52, 0.0], KNEE),
+    joint([UP_LEGS[0], LEGS[0]], [-0.12, 0.52, 0.0], KNEE),
+    joint([UP_LEGS[1], LEGS[1]], [0.12, 0.52, 0.0], KNEE),
 ];
 
 /// Holds a point of one body at a point of another one, and lets them turn only so far.
@@ -144,6 +153,8 @@ pub(crate) struct Link {
     pub ids: [u32; 2],
     /// That point as each body sees it, and how the axes of `limits` are turned there.
     pub places: [(Vec3, Quat); 2],
+    /// How far that is from the material of each, in metres.
+    pub gaps: [f32; 2],
     pub limits: [[f32; 2]; 3],
 }
 
@@ -156,6 +167,10 @@ pub(crate) struct LimbPart {
     pub limb: usize,
     /// From the middle that the whole limb had to that of this part, as the body sees it.
     pub shift: Vec3,
+    /// How many times bigger than [`LIMBS`] the ragdoll is.
+    pub size: f32,
+    /// Whether it has been dead for long enough to fade, see [`World::bury`].
+    pub fades: bool,
 }
 
 /// What a bullet does to a prop.
@@ -215,6 +230,32 @@ impl Default for Cube {
     }
 }
 
+/// How tall and heavy a ragdoll is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Build {
+    /// In metres. It is rounded to steps of 25 cm, so that ragdolls can share their grids.
+    pub height: f32,
+    /// Where 1 is concrete.
+    pub density: f32,
+}
+
+impl Build {
+    /// How many times bigger than [`LIMBS`] it is.
+    fn size(&self) -> f32 {
+        let steps = (self.height / HEIGHT_STEP).round().max(1.0);
+        steps * HEIGHT_STEP / DOLL_HEIGHT
+    }
+}
+
+impl Default for Build {
+    fn default() -> Self {
+        Self {
+            height: DOLL_HEIGHT,
+            density: DOLL_DENSITY,
+        }
+    }
+}
+
 /// How heavy ragdolls are, where 1 is concrete.
 pub const USUAL_DOLL_DENSITY: f32 = DOLL_DENSITY;
 
@@ -262,12 +303,19 @@ fn wooden(size: Vec3, cell: f32) -> Piece {
     piece
 }
 
-/// The limbs, each with its middle as its origin. All ragdolls share their grids.
-fn limb_pieces() -> &'static [Piece] {
-    static LIMB_PIECES: OnceLock<Vec<Piece>> = OnceLock::new();
-    LIMB_PIECES.get_or_init(|| {
+/// The limbs, each with its middle as its origin. All ragdolls of the same size share their grids.
+fn limb_pieces(size: f32) -> Vec<Piece> {
+    static KNOWN: Mutex<Vec<(f32, Vec<Piece>)>> = Mutex::new(Vec::new());
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, pieces)) = known.iter().find(|(s, _)| *s == size) {
+        return pieces.clone();
+    }
+    let pieces: Vec<Piece> = {
+        // Bigger ones have more cells, but not as many as if those stayed the same.
+        let cell = DOLL_CELL * size.sqrt();
         let make = |limb: &Limb| {
-            let mut piece = Piece::capsule(limb.radius, limb.half, 2.0 * DOLL_CELL, DOLL_CELL);
+            let (radius, half) = (limb.radius * size, limb.half * size);
+            let mut piece = Piece::capsule(radius, half, 2.0 * cell, cell);
             (piece.density, piece.substance) = (DOLL_DENSITY, Substance::Wood);
             piece.recentre();
             // Cuts look different from the outside, and bleed. See `blood.rs`.
@@ -275,7 +323,9 @@ fn limb_pieces() -> &'static [Piece] {
             piece
         };
         LIMBS.iter().map(make).collect()
-    })
+    };
+    known.push((size, pieces.clone()));
+    pieces
 }
 
 impl World {
@@ -299,46 +349,73 @@ impl World {
     /// Somebody without any strength, 2 m tall, who stands at `feet`. Returns the ids of their
     /// [limbs](LIMBS). `tower` is [`DOLL`] or [`FALLEN_PLAYER`].
     pub fn add_doll(&mut self, feet: Vec3, turn: Quat, tower: u32, velocity: Vec3) -> Vec<u32> {
-        self.add_doll_of(DOLL_DENSITY, feet, turn, tower, velocity)
+        self.add_doll_of(Build::default(), feet, turn, tower, velocity)
     }
 
-    /// The same with another density, where 1 is concrete.
+    /// The same for somebody of another height and weight.
     pub fn add_doll_of(
         &mut self,
-        density: f32,
+        build: Build,
         feet: Vec3,
         turn: Quat,
         tower: u32,
         velocity: Vec3,
     ) -> Vec<u32> {
         let upright = |limb: &Limb| Quat::from_rotation_z(limb.lies);
-        let ids: Vec<u32> = (LIMBS.iter().zip(limb_pieces()))
+        let size = build.size();
+        let pieces = limb_pieces(size);
+        let ids: Vec<u32> = (LIMBS.iter().zip(&pieces))
             .map(|(limb, piece)| {
-                let (at, turn) = (feet + turn * limb.at, turn * upright(limb));
                 let mut piece = piece.clone();
-                piece.set_density(density);
+                let (at, turn) = (feet + turn * limb.at * size, turn * upright(limb));
+                piece.set_density(build.density);
                 self.add_prop(piece, at, turn, tower, velocity)
             })
             .collect();
         if tower == DOLL {
             for (limb, &id) in ids.iter().enumerate() {
-                let (doll, shift) = (ids[CHEST], Vec3::ZERO);
-                self.limbs.insert(id, LimbPart { doll, limb, shift });
+                let part = LimbPart {
+                    doll: ids[SPINE2],
+                    limb,
+                    shift: Vec3::ZERO,
+                    size,
+                    fades: false,
+                };
+                self.limbs.insert(id, part);
             }
         }
         for joint in &JOINTS {
             // Both ends are upright where the doll stands, whichever way the limbs lie.
             let place = |n: usize| {
                 let back = upright(&LIMBS[n]).inverse();
-                (back * (Vec3::from_array(joint.at) - LIMBS[n].at), back)
+                let from_middle = Vec3::from_array(joint.at) - LIMBS[n].at;
+                (back * from_middle * size, back)
+            };
+            let places = joint.limbs.map(place);
+            let gap = |side: usize| {
+                let piece = &pieces[joint.limbs[side]];
+                piece.distance(places[side].0).max(0.0)
             };
             self.links.push(Link {
                 ids: joint.limbs.map(|n| ids[n]),
-                places: joint.limbs.map(place),
+                places,
+                gaps: [gap(0), gap(1)],
                 limits: joint.limits,
             });
         }
         ids
+    }
+
+    /// Lets everything that is left of a ragdoll fade, also what was cut off it, and its blood.
+    pub(crate) fn bury(&mut self, doll: u32) {
+        for part in self.limbs.values_mut().filter(|part| part.doll == doll) {
+            part.fades = true;
+        }
+        let limbs = &self.limbs;
+        let is_of_it = |id: &u32| limbs.get(id).is_some_and(|part| part.doll == doll);
+        // What shrinks doesn't hold together.
+        self.links.retain(|link| !link.ids.iter().any(is_of_it));
+        self.buried.push(doll);
     }
 
     /// Whether a body is linked to another one.
@@ -358,7 +435,9 @@ impl World {
     /// Gives the links of a body that broke to the chunks that they are in. Each chunk comes with its
     /// position relative to the old centre of mass.
     pub(crate) fn pass_on_links(&mut self, old: u32, chunks: &[(u32, Vec3)]) {
+        let mut near = NEAR;
         if let Some(part) = self.limbs.remove(&old) {
+            near *= part.size;
             for &(id, shift) in chunks {
                 let shift = part.shift + shift;
                 self.limbs.insert(id, LimbPart { shift, ..part });
@@ -375,7 +454,8 @@ impl World {
                 Some((chunk.piece.distance(at - shift), id, shift))
             });
             let nearest = gaps.min_by(|a, b| a.0.total_cmp(&b.0));
-            let Some((_, id, shift)) = nearest.filter(|(gap, ..)| *gap < NEAR) else {
+            let Some((_, id, shift)) = nearest.filter(|(gap, ..)| *gap < link.gaps[side] + near)
+            else {
                 return false;
             };
             link.ids[side] = id;
@@ -389,7 +469,7 @@ impl World {
         if self.links.is_empty() && self.limbs.is_empty() {
             return;
         }
-        let index: crate::collections::HashMap<u32, usize> =
+        let index: HashMap<u32, usize> =
             (self.bodies.iter().enumerate().map(|(i, b)| (b.id, i))).collect();
         self.limbs.retain(|id, _| index.contains_key(id));
         self.links

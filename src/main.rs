@@ -9,6 +9,7 @@ mod city;
 mod controls;
 mod debris;
 mod effects;
+mod enemies;
 mod facades;
 mod figure;
 mod files;
@@ -86,7 +87,7 @@ fn main() {
             lobber::LobberPlugin,
             trebuchet::TrebuchetPlugin,
             patches::PatchesPlugin,
-            lab::LabPlugin,
+            (lab::LabPlugin, enemies::EnemiesPlugin),
             (
                 figure::FigurePlugin,
                 saber::SaberPlugin,

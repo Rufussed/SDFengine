@@ -67,7 +67,7 @@ pub mod trebuchet;
 pub mod chunks;
 pub mod own_substances;
 pub mod particles;
-mod random;
+pub mod random;
 
 // What comes out of ragdolls that are cut.
 pub mod blood;

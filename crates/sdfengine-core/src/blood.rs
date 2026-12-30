@@ -9,7 +9,7 @@ mod film;
 mod wounds;
 
 use crate::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     physics::{GRAVITY, World},
     solid::Solid,
     substance,
@@ -85,6 +85,8 @@ struct Footing {
 
 #[derive(Clone)]
 struct Drop {
+    /// The ragdoll that it is from. The player's own has no number.
+    doll: Option<u32>,
     at: Vec3,
     velocity: Vec3,
     volume: f32,
@@ -112,6 +114,8 @@ pub struct Blood {
     /// From the oldest to the newest.
     drops: Vec<Drop>,
     wounds: Wounds,
+    /// Ragdolls that fade, whose blood dries up.
+    buried: HashSet<u32>,
     film: Film,
     poses: HashMap<u32, Pose>,
     random: Random,
@@ -178,6 +182,7 @@ impl Blood {
 
     /// Lets wounds bleed, and moves the blood. Doesn't change anything in the world that shows.
     pub fn step(&mut self, world: &mut World, dt: f32) {
+        self.buried.extend(world.buried.drain(..));
         self.wounds.look_at(world);
         self.wounds
             .bleed(world, &self.rule, dt, &mut self.random, &mut self.drops);
@@ -185,7 +190,7 @@ impl Blood {
             return;
         }
         self.ride_along(world);
-        self.dry_up(dt);
+        self.dry_up(dt, world.fade_rule.seconds);
         if self.drops.iter().any(|drop| !drop.asleep) {
             // It hardly changes from one step to the next.
             self.skipped = !self.skipped;
@@ -257,13 +262,23 @@ impl Blood {
         self.poses = held;
     }
 
-    /// Makes the oldest drops smaller if there are too many.
-    fn dry_up(&mut self, dt: f32) {
+    /// Makes the oldest drops smaller if there are too many, and those of a buried ragdoll, which takes as long
+    /// as its limbs fade.
+    fn dry_up(&mut self, dt: f32, seconds: f32) {
         // Some room, so that they are gone before there are more than that.
         let most = MAX_DROPS * 9 / 10;
         let spare = self.drops.len().saturating_sub(most);
         for drop in &mut self.drops[..spare] {
             drop.volume -= DROP * dt / DRYING;
+            self.film.note(drop);
+        }
+        if self.buried.is_empty() {
+            return;
+        }
+        let buried = &self.buried;
+        let is_buried = |drop: &&mut Drop| drop.doll.is_some_and(|doll| buried.contains(&doll));
+        for drop in self.drops.iter_mut().filter(is_buried) {
+            drop.volume -= DROP * dt / seconds;
             self.film.note(drop);
         }
     }

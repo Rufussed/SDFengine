@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     physics::World,
-    props::{CHEST, DOLL, FALLEN_PLAYER},
+    props::{DOLL, FALLEN_PLAYER, SPINE2},
 };
 use glam::{Quat, Vec2, Vec3};
 use rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
@@ -199,7 +199,7 @@ impl Lab {
         let mut bumped = Vec::new();
         if let Some((limbs, left)) = &mut walker.down {
             *left -= dt;
-            if let Some(chest) = world.bodies.iter().find(|b| b.id == limbs[CHEST]) {
+            if let Some(chest) = world.bodies.iter().find(|b| b.id == limbs[SPINE2]) {
                 walker.at = chest.position;
             }
             if *left <= 0.0 {
@@ -291,12 +291,12 @@ pub(super) fn ground_below(
     (hit.normal1.y > LEVEL).then_some(hit.time_of_impact)
 }
 
-/// How somebody on foot gets over and along things.
-pub(super) fn controller() -> KinematicCharacterController {
+/// How somebody on foot gets over and along things, who is this many times bigger than the player.
+pub(super) fn controller(size: f32) -> KinematicCharacterController {
     KinematicCharacterController {
         offset: CharacterLength::Absolute(GAP),
         autostep: Some(CharacterAutostep {
-            max_height: CharacterLength::Absolute(0.6),
+            max_height: CharacterLength::Absolute(0.6 * size),
             min_width: CharacterLength::Absolute(0.25),
             include_dynamic_bodies: false,
         }),
@@ -331,7 +331,7 @@ fn step_walker(
     } else {
         walker.fall = (walker.fall - FALLS * dt).max(-50.0);
     }
-    let controller = controller();
+    let controller = controller(1.0);
     let shape = rapier.colliders[walker.collider].shared_shape().clone();
     let pose = *rapier.bodies[walker.body].position();
     let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(able.running);

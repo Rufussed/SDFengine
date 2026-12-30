@@ -5,7 +5,7 @@
 use crate::{
     beam::BeamSize,
     city::Simulation,
-    controls,
+    controls, enemies,
     saber::SaberSize,
     shortcuts::{self, json_text},
     weapons::{self, Weapon},
@@ -98,7 +98,7 @@ pub struct Settings {
     pub player: Abilities,
     /// How far the camera is behind the player, in metres, where no wall is in the way.
     pub camera_distance: f32,
-    /// Their walking speed is that of the player, see `lab.rs`.
+    /// All of their numbers are in `enemies.rs`.
     pub enemies: EnemyRules,
     pub singularity: Singularity,
     pub hole: Hole,
@@ -122,7 +122,7 @@ impl Default for Settings {
             scene_default: SceneSettings::default(),
             player: Abilities::default(),
             camera_distance: 5.0,
-            enemies: EnemyRules::default(),
+            enemies: enemies::RULES,
             singularity: Singularity {
                 radius: 3.0,
                 speed: 250.0,

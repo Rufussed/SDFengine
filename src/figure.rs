@@ -11,7 +11,7 @@ use crate::{
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::props::{LIMBS, LOWER_ARMS, SHINS, THIGHS, UPPER_ARMS};
+use sdfengine_core::props::{ARMS, FORE_ARMS, LEGS, LIMBS, UP_LEGS};
 use std::f32::consts::PI;
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
@@ -133,16 +133,16 @@ fn draw(
     };
     for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
         let [thigh, shin] = leg(side, phase + 0.5 * n as f32, share);
-        set(THIGHS[n], thigh);
-        set(SHINS[n], shin);
+        set(UP_LEGS[n], thigh);
+        set(LEGS[n], shin);
     }
     let holds = *weapon == Weapon::Lightsaber;
     let Some((now, dir)) = arms.seen(share_of_step) else {
         return;
     };
     for (n, arm) in now.iter().enumerate() {
-        set(UPPER_ARMS[n], between(arm.shoulder, arm.elbow));
-        set(LOWER_ARMS[n], between(arm.elbow, arm.hand));
+        set(ARMS[n], between(arm.shoulder, arm.elbow));
+        set(FORE_ARMS[n], between(arm.elbow, arm.hand));
     }
     // From where the hand got to, as something may be in its way.
     let at = glow::place(now[1].hand, dir, size.length);

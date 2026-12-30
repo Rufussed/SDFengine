@@ -214,7 +214,7 @@ mod tests {
         let limbs = world.add_doll(Vec3::Y * 0.02, Quat::IDENTITY, DOLL, Vec3::ZERO);
         assert_eq!(world.links.len(), 10);
         // Three rounds next to each other through the middle of the right upper arm.
-        let arm = props::LIMBS[props::UPPER_ARMS[1]].at;
+        let arm = props::LIMBS[props::ARMS[1]].at;
         for up in [-0.05, 0.0, 0.05] {
             let from = Vec3::new(arm.x, arm.y + up, 5.0);
             let mut bullet = world.launch_bullet(from, Vec3::NEG_Z, 50.0, Hole::default());
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(world.links.len(), 10);
         run(&mut world, 12.0);
         // Everything that the chest is still joined to.
-        let mut seen = vec![limbs[props::CHEST]];
+        let mut seen = vec![limbs[props::SPINE2]];
         let mut next = 0;
         while let Some(&id) = seen.get(next) {
             let more: Vec<u32> = world.linked_to(id).filter(|n| !seen.contains(n)).collect();
@@ -235,7 +235,7 @@ mod tests {
             next += 1;
         }
         assert!(seen.contains(&limbs[props::HEAD]));
-        assert!(!seen.contains(&limbs[props::LOWER_ARMS[1]]));
+        assert!(!seen.contains(&limbs[props::FORE_ARMS[1]]));
         for body in &world.bodies {
             let at = body.position;
             assert!(at.y > 0.0 && at.y < 0.6, "at {at}");

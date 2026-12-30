@@ -124,7 +124,8 @@ impl World {
         let small: Vec<usize> = (0..self.bodies.len())
             .filter(|&i| {
                 let body = &self.bodies[i];
-                body.is_debris() && rule.covers(&body.piece)
+                let buried = self.limbs.get(&body.id).is_some_and(|part| part.fades);
+                buried && !body.anchored || body.is_debris() && rule.covers(&body.piece)
             })
             .collect();
         let mut gone = Vec::new();

@@ -6,17 +6,17 @@ use crate::{
     camera::{self, Pov},
     cast::{self, Fire},
     city::{self, Simulation, StepTimes},
-    controls,
+    controls, enemies,
     settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_core::{
     physics::World as Physics,
-    props::DOLL,
+    random::Random,
     rapier::{
         arms::Arm,
-        enemies::EnemyRules,
+        enemies::Enemies,
         lab::{Lab, Stance},
         rapier3d::prelude::{QueryFilter, Ray},
     },
@@ -42,7 +42,7 @@ pub struct LabPlugin;
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LabState>()
-            .add_systems(FixedUpdate, (walk, flee).chain().before(city::step))
+            .add_systems(FixedUpdate, walk.before(city::step))
             .add_systems(
                 Update,
                 (
@@ -146,6 +146,10 @@ impl LabState {
         self.lab.hold(physics, facing, hands)
     }
 
+    pub fn enemies(&mut self) -> &mut Enemies {
+        &mut self.lab.enemies
+    }
+
     pub fn is_walking(&self) -> bool {
         self.walks && self.lab.walker.is_some()
     }
@@ -215,24 +219,6 @@ pub fn walk(
     (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
 }
 
-/// Ragdolls get up and run away from the player, or from the camera while that flies.
-fn flee(
-    settings: Res<Settings>,
-    mut state: ResMut<LabState>,
-    mut simulation: ResMut<Simulation>,
-    pov: Single<&Pov>,
-    time: Res<Time>,
-) {
-    let walker = state.stance().filter(|_| state.is_walking());
-    let player = walker.map_or(pov.transform().translation, |stance| stance.at);
-    let rules = EnemyRules {
-        walk_speed: settings.player.walk_speed,
-        ..settings.enemies
-    };
-    let enemies = &mut state.lab.enemies;
-    enemies.step(&mut simulation.0, Some(player), &rules, time.delta_secs());
-}
-
 /// Keeps the camera behind the walker, and out of walls.
 fn follow_walker(
     mut state: ResMut<LabState>,
@@ -266,6 +252,7 @@ fn throw(
     state: Res<LabState>,
     settings: Res<Settings>,
     mut simulation: ResMut<Simulation>,
+    mut random: Local<Random>,
 ) {
     let throws = matches!(*weapon, Weapon::CrateThrower | Weapon::RagdollThrower);
     let physics = &mut simulation.0;
@@ -283,8 +270,8 @@ fn throw(
             physics.add_cube(from, turn, settings.cube, velocity);
         } else {
             let velocity = **dir * settings.doll_speed;
-            let feet = from - Vec3::Y;
-            physics.add_doll_of(settings.doll_density, feet, turn, DOLL, velocity);
+            let density = settings.doll_density;
+            enemies::fire(physics, &mut random, density, from, velocity);
         }
     }
 }

@@ -95,6 +95,7 @@ fn a_litre_makes_a_flat_puddle_on_whatever_is_below() {
         blood.drops.push(Drop {
             at,
             velocity: Vec3::ZERO,
+            doll: None,
             volume: DROP,
             footing: None,
             depth: 0.0,
@@ -143,6 +144,7 @@ fn it_runs_down_walls_and_follows_what_moves_away() {
     blood.drops.push(Drop {
         at: Vec3::new(0.0, 2.0, 0.503),
         velocity: Vec3::NEG_Z,
+        doll: None,
         volume: DROP,
         footing: None,
         depth: 0.0,
@@ -173,6 +175,7 @@ fn there_is_never_too_much_of_it() {
         blood.drops.push(Drop {
             at,
             velocity: Vec3::ZERO,
+            doll: None,
             volume: DROP,
             footing: None,
             depth: 0.0,
@@ -182,4 +185,31 @@ fn there_is_never_too_much_of_it() {
     }
     wait(&mut world, &mut blood, 3.0);
     assert!(blood.count().0 <= MAX_DROPS);
+}
+
+#[test]
+fn the_blood_of_a_buried_ragdoll_dries_up() {
+    let mut world = World::default();
+    let limbs = doll(&mut world);
+    let mut blood = Blood::default();
+    cut(&mut world, &mut blood, 0.3, -0.5, 0.0);
+    wait(&mut world, &mut blood, 2.0);
+    // Somebody else's stays.
+    let mut other = blood.drops[0].clone();
+    other.doll = Some(limbs[0] + 1000);
+    blood.drops.push(other);
+    let before = blood.litres();
+    world.bury(limbs[0]);
+    let mut fade = |blood: &mut Blood| {
+        for _ in 0..(world.fade_rule.seconds * 0.55 / DT) as usize {
+            world.step(DT);
+            blood.step(&mut world, DT);
+        }
+    };
+    fade(&mut blood);
+    let share = blood.litres() / before;
+    assert!((0.3..0.7).contains(&share), "{share}");
+    fade(&mut blood);
+    assert_eq!(blood.drops.len(), 1);
+    assert!(world.bodies.iter().all(|b| !b.is_limb()), "it is gone too");
 }

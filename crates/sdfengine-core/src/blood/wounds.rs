@@ -122,6 +122,7 @@ impl Wounds {
                 let speed = SPEED * random.next();
                 let velocity = out * speed + random.in_box() * SPEED_VARIES * speed;
                 drops.push(Drop {
+                    doll: world.limbs.get(&wound.body).map(|part| part.doll),
                     at,
                     velocity: velocity + body.velocity_at(at),
                     volume: DROP,

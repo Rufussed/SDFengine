@@ -73,12 +73,17 @@ third scene starts out with them, and has crates and ragdolls to play with.
   ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is. What hits them hard knocks them over for 4 seconds.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
-- Ragdolls are the enemies. Three seconds after one hits the ground it gets up and runs straight away from the
-  player, or from the camera while that flies, until it is 30 m away. It runs 1.5 times as fast as the player walks,
-  so running catches it, and walls and corners stop it. A heavy blow or a long fall knocks it over, and it
-  gets up again. It runs on without an arm, but not without its head, a leg or half of its torso. The panel
-  (C) can change the distance, the speed and the time. The code is in the engine's `rapier/enemies.rs`.
-
+- Ragdolls are the enemies. The ragdollThrower fires them in random sizes from 2 to 5 m, and the big ones run faster
+  and jump higher in proportion. Three seconds after one hits the ground it gets up and runs straight away from the
+  player, or from the camera while that flies, until it is 30 m away. One of 2 m runs 1.5 times as fast as the player
+  walks. Every 6 seconds it looks back over its shoulder. Walls and corners stop it: after 4 seconds it jumps as
+  high as the player does, or dashes off in a random direction for 2 seconds. A heavy blow or a long fall knocks it
+  over, and it gets up again.
+- Any cut in an enemy's head or chest brings it to its knees, where it sways for 5 seconds before it drops dead. It
+  runs on without an arm, but without a leg it lies there and dies after 10 seconds. The dead fade after 30 seconds,
+  with everything that was cut off them and their blood.
+- All of these numbers are in `src/enemies.rs`, and three of them also in the panel (C). How enemies move is in the
+  engine's `rapier/enemies.rs` and `rapier/pose.rs`.
 - Ragdolls are red and white inside, and every surface that a cut lays open gives off 1 litre of blood over 15
   seconds. It drips, runs down whatever it lands on and makes puddles about 4 mm deep. How much and how fast can be
   changed in the panel, under ragdollThrower. There are never more than 12 litres; the oldest dries up first.

@@ -1,49 +1,84 @@
 //! Ragdolls that come to life. A moment after one hit the ground it gets up, runs away from the player until it
-//! is far enough off, and stands there. Whatever is in its way stops it, so it can be cornered.
+//! is far enough off, and stands there. Whatever is in its way stops it, so it can be cornered, and then it jumps
+//! or dashes off to somewhere else. While it runs it looks back over its shoulder now and then.
 //!
 //! Its limbs stay ordinary bodies all the time, so it can be cut, shot and pushed like before. While it is up, an
 //! invisible capsule moves about like the one of the player, `pose.rs` says how the limbs are held around that,
 //! and each limb is pulled to its place with a limited strength. A blow that is too much for that knocks it over,
-//! and then it starts again from the ground. One that lost its head, a leg or its lower half stays down.
+//! and then it starts again from the ground.
+//!
+//! It carries on without its arms. Without a leg it lies there and dies a little later. A cut in the head or the
+//! chest brings it to its knees, where it sways for a while before it drops dead. The dead fade in the end.
+//!
+//! The numbers that a game may want to change are in [`EnemyRules`], and those of our game are in its own
+//! `enemies.rs`. All lengths here are for a ragdoll of the usual size, and grow with it.
 
-use super::{BODY, Engine, Pose as Place, arms, lab, pose::Pose, push};
+#[cfg(test)]
+mod tests;
+
+use super::{
+    BODY, Engine, Pose as Place, arms, lab,
+    pose::{Gait, Pose},
+    push,
+};
 use crate::{
     collections::{HashMap, HashSet},
     physics::{Body, GRAVITY, World},
-    props::{BELLY, CHEST, HEAD, LIMBS, LimbPart, SHINS, THIGHS},
+    props::{HEAD, HIPS, LEGS, LIMBS, LimbPart, SPINE2, UP_LEGS},
+    random::Random,
 };
 use glam::{Quat, Vec3};
-use rapier3d::prelude::*;
+use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
 
-/// What can be changed about them during play.
+/// What a game can decide about them. Lengths and speeds are for a ragdoll that is 2 m tall. Bigger ones run faster
+/// and jump higher in proportion.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EnemyRules {
-    /// They run until they are this far from the player, in metres.
+    /// They run until they are this far from the player, in metres. It is the same for all sizes.
     pub flee_distance: f32,
     /// How fast, as a multiple of the player's walking speed, and what that is, in metres a second.
     pub run_factor: f32,
     pub walk_speed: f32,
-    /// How long they lie on the ground, in seconds.
+    /// How long they lie on the ground before they get up, in seconds.
     pub lie_for: f32,
+    /// While running, they look back once in this many seconds, for that long.
+    pub look_every: f32,
+    pub look_for: f32,
+    /// After this many seconds in which something kept them from running away, they try something else.
+    pub cornered_for: f32,
+    /// How often that is a jump, from 0 for never to 1 for always. Otherwise they dash off in a random direction.
+    pub jump_chance: f32,
+    /// How high they jump, in metres.
+    pub jump: f32,
+    /// How long they dash, in seconds.
+    pub dash_for: f32,
+    /// How long somebody who was cut in the head or chest stays on their knees, in seconds, and how far they sway
+    /// there, in radians. That is at most 0.25.
+    pub kneel_for: f32,
+    pub sway: f32,
+    /// How long somebody lives who lost a leg, in seconds.
+    pub lame_for: f32,
+    /// So many seconds after a death, all that is left of the body and its blood starts to fade.
+    pub dead_for: f32,
 }
 
-impl Default for EnemyRules {
-    fn default() -> Self {
-        Self {
-            flee_distance: 30.0,
-            run_factor: 1.5,
-            walk_speed: lab::WALK_SPEED,
-            lie_for: 3.0,
-        }
-    }
-}
-
-/// The capsule that moves about, in metres. Its height is that of the ragdoll.
+/// The capsule that moves about, in metres. Its height is that of the ragdoll. Like every length, speed and
+/// acceleration below, this is for the usual size.
 const RADIUS: f32 = 0.3;
 const HALF_HEIGHT: f32 = 0.7;
 const MIDDLE: f32 = RADIUS + HALF_HEIGHT;
 /// How long it takes to get up, in seconds.
 const RISES_FOR: f32 = 0.8;
+/// The same for falling to one's knees, and how long it takes to turn the head.
+const KNEELS_IN: f32 = 0.5;
+const TURNS_HEAD_IN: f32 = 0.25;
+/// How quickly somebody on their knees sways to the side, and to the front, in radians per second.
+const SWAYS: [f32; 2] = [2.3, 1.45];
+/// Whoever runs slower than this share of their full speed is stuck.
+const SLOW: f32 = 0.2;
+/// A dash starts where there is this much room, in metres, if one of so many tries finds that.
+const DASH_ROOM: f32 = 2.0;
+const DASH_TRIES: usize = 8;
 /// How long it waits if there was no room for that.
 const TRIES_AGAIN: f32 = 0.5;
 /// One that is in the air for this long hits the ground anew after that. In seconds.
@@ -58,6 +93,8 @@ const STRIDE: f32 = 4.4;
 const BRISK: f32 = 8.0;
 /// One that falls faster than this loses its footing, in metres a second. That is after about 2 m.
 const TUMBLES: f32 = 6.5;
+/// But a jump on level ground never makes it fall. It can come down this many times faster than it went up.
+const LANDS: f32 = 1.15;
 /// They keep this far from each other, in metres, and move apart this fast, in metres a second.
 const ELBOW_ROOM: f32 = 0.9;
 const MAKES_ROOM: f32 = 3.0;
@@ -74,8 +111,8 @@ const TORSO: (f32, f32) = (90.0, 300.0);
 const REST: (f32, f32) = (300.0, 2000.0);
 /// It takes this long to stand still, in seconds. Its limbs sleep after that, until something happens.
 const STANDS_STILL: f32 = 1.0;
-/// It needs its head, torso and legs, and at least this share of each.
-const NEEDS: [usize; 7] = [CHEST, BELLY, HEAD, THIGHS[0], THIGHS[1], SHINS[0], SHINS[1]];
+/// It needs its lower half to stand, and at least this share of each part.
+const NEEDS: [usize; 5] = [HIPS, UP_LEGS[0], UP_LEGS[1], LEGS[0], LEGS[1]];
 const LEAST: f32 = 0.5;
 /// Only something as level as this is ground, as the height of its normal.
 const LEVEL: f32 = 0.5;
@@ -85,6 +122,7 @@ const LEVEL: f32 = 0.5;
 pub struct Enemies {
     /// In the order of their numbers, see [`LimbPart`].
     known: Vec<Enemy>,
+    random: Random,
 }
 
 struct Enemy {
@@ -99,7 +137,13 @@ enum State {
         in_air: f32,
     },
     Up(Box<Runner>),
-    Dead,
+    /// Lost a leg, this many seconds ago.
+    Lame(f32),
+    /// For so many seconds, and whether it was told to fade.
+    Dead {
+        since: f32,
+        buried: bool,
+    },
 }
 
 impl State {
@@ -107,10 +151,16 @@ impl State {
         lay_for: None,
         in_air: 0.0,
     };
+    const DEAD: Self = Self::Dead {
+        since: 0.0,
+        buried: false,
+    };
 }
 
-/// One that is on its feet, or gets there.
+/// One that is on its feet or its knees, or gets there.
 struct Runner {
+    /// How many times bigger than usual it is.
+    size: f32,
     /// The middle of its capsule.
     at: Vec3,
     velocity: Vec3,
@@ -118,23 +168,53 @@ struct Runner {
     grounded: bool,
     flees: bool,
     yaw: f32,
-    phase: f32,
-    share: f32,
-    /// How it lay, and for how many seconds it has been getting up.
-    rises: Option<(Pose, f32)>,
+    gait: Gait,
+    /// How it holds itself, and what it changes from, for how many seconds it has done so, and how many it takes.
+    pose: Pose,
+    changes: Option<(Pose, f32, f32)>,
     /// Where its limbs should be by now.
     places: [(Vec3, Quat); LIMBS.len()],
     still_for: f32,
+    /// For how many seconds it has been running since it last looked back, and over which shoulder it does that.
+    ran_for: f32,
+    shoulder: f32,
+    /// For how many seconds it has been trying to run away and couldn't.
+    stuck_for: f32,
+    /// Where it dashes instead, and for how many more seconds.
+    dash: Option<(Vec3, f32)>,
+    /// Since when it has been on its knees, in seconds.
+    kneels: Option<f32>,
+}
+
+/// What a runner has to know about the world around it.
+struct Around<'a> {
+    engine: &'a Engine,
+    threat: Option<Vec3>,
+    /// Where all who are up are, which ragdolls those are, and their sizes.
+    others: &'a [(u32, Vec3, f32)],
+    rules: &'a EnemyRules,
 }
 
 /// A bit of a limb that is still joined to the belly: its place in the list of bodies, and what it is.
 type Held = (usize, LimbPart);
+
+/// What the state of its limbs means for a ragdoll.
+struct Health {
+    /// All that still hangs together with its belly.
+    held: Vec<Held>,
+    /// Whether its head or chest was cut, or is gone.
+    is_dying: bool,
+    /// Whether it lost a leg, or most of its belly.
+    is_lame: bool,
+}
 
 /// How many there are of each kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Count {
     pub lying: usize,
     pub up: usize,
+    pub kneeling: usize,
+    pub lame: usize,
     pub dead: usize,
 }
 
@@ -142,10 +222,12 @@ impl Enemies {
     pub fn count(&self) -> Count {
         let mut count = Count::default();
         for enemy in &self.known {
-            *match enemy.state {
+            *match &enemy.state {
                 State::Limp { .. } => &mut count.lying,
+                State::Up(runner) if runner.kneels.is_some() => &mut count.kneeling,
                 State::Up(_) => &mut count.up,
-                State::Dead => &mut count.dead,
+                State::Lame(_) => &mut count.lame,
+                State::Dead { .. } => &mut count.dead,
             } += 1;
         }
         count
@@ -170,21 +252,44 @@ impl Enemies {
         let index: HashMap<u32, usize> =
             (world.bodies.iter().enumerate().map(|(i, b)| (b.id, i))).collect();
         let bellies = bellies(world, &index);
-        let others: Vec<(u32, Vec3)> = (self.known.iter())
+        let others: Vec<(u32, Vec3, f32)> = (self.known.iter())
             .filter_map(|enemy| match &enemy.state {
-                State::Up(runner) => Some((enemy.doll, runner.at)),
+                State::Up(runner) => Some((enemy.doll, runner.at, runner.size)),
                 _ => None,
             })
             .collect();
+        let around = Around {
+            engine: &engine,
+            threat,
+            others: &others,
+            rules,
+        };
         for enemy in &mut self.known {
-            if matches!(enemy.state, State::Dead) {
+            if let State::Dead { since, buried } = &mut enemy.state {
+                *since += dt;
+                if *since >= rules.dead_for && !*buried {
+                    *buried = true;
+                    world.bury(enemy.doll);
+                }
                 continue;
             }
             let belly = bellies.get(&enemy.doll).copied();
-            let Some(held) = belly.and_then(|belly| whole(world, &index, belly)) else {
-                enemy.state = State::Dead;
+            let Some(health) = belly.map(|belly| look_over(world, &index, belly)) else {
+                enemy.state = State::DEAD;
                 continue;
             };
+            let held = health.held;
+            if health.is_dying {
+                match &mut enemy.state {
+                    State::Up(runner) if !health.is_lame => runner.kneel(),
+                    state => {
+                        *state = State::DEAD;
+                        continue;
+                    }
+                }
+            } else if health.is_lame && !matches!(enemy.state, State::Lame(_)) {
+                enemy.state = State::Lame(0.0);
+            }
             let next = match &mut enemy.state {
                 State::Limp { lay_for, in_air } => {
                     let sleeps = held.iter().all(|&(i, _)| world.bodies[i].asleep);
@@ -213,12 +318,18 @@ impl Enemies {
                     runner.map(|runner| State::Up(Box::new(runner)))
                 }
                 State::Up(runner) => {
-                    let near = others.iter().filter(|(doll, _)| *doll != enemy.doll);
-                    let near = near.map(|&(_, at)| at);
-                    let stays = runner.step(&engine, world, &held, threat, near, rules, dt);
-                    (!stays).then_some(State::LIMP)
+                    let stays =
+                        runner.step(&around, world, enemy.doll, &held, &mut self.random, dt);
+                    match runner.kneels {
+                        Some(time) => (!stays || time >= rules.kneel_for).then_some(State::DEAD),
+                        None => (!stays).then_some(State::LIMP),
+                    }
                 }
-                State::Dead => None,
+                State::Lame(time) => {
+                    *time += dt;
+                    (*time >= rules.lame_for).then_some(State::DEAD)
+                }
+                State::Dead { .. } => None,
             };
             if let Some(next) = next {
                 enemy.state = next;
@@ -231,7 +342,7 @@ impl Enemies {
 /// The biggest part of the belly of each ragdoll.
 fn bellies(world: &World, index: &HashMap<u32, usize>) -> HashMap<u32, u32> {
     let mut bellies: HashMap<u32, (f32, u32)> = HashMap::default();
-    for (&id, part) in world.limbs.iter().filter(|(_, part)| part.limb == BELLY) {
+    for (&id, part) in world.limbs.iter().filter(|(_, part)| part.limb == HIPS) {
         let Some(&i) = index.get(&id) else { continue };
         let mass = world.bodies[i].piece.mass;
         let known = bellies.entry(part.doll).or_insert((mass, id));
@@ -243,8 +354,8 @@ fn bellies(world: &World, index: &HashMap<u32, usize>) -> HashMap<u32, u32> {
     ids.collect()
 }
 
-/// Everything that is still joined to a belly, unless too much is missing to get up.
-fn whole(world: &World, index: &HashMap<u32, usize>, belly: u32) -> Option<Vec<Held>> {
+/// Finds everything that is still joined to a belly, and what that means.
+fn look_over(world: &World, index: &HashMap<u32, usize>, belly: u32) -> Health {
     let mut ids = vec![belly];
     let mut next = 0;
     while let Some(&id) = ids.get(next) {
@@ -262,10 +373,16 @@ fn whole(world: &World, index: &HashMap<u32, usize>, belly: u32) -> Option<Vec<H
     for &(i, part) in &held {
         let limb = &LIMBS[part.limb];
         let area = std::f32::consts::PI * limb.radius * limb.radius;
-        let volume = area * (2.0 * limb.half + limb.radius * 4.0 / 3.0);
+        let volume = area * (2.0 * limb.half + limb.radius * 4.0 / 3.0) * part.size.powi(3);
         left[part.limb] += world.bodies[i].piece.mass / (volume * world.bodies[i].piece.density);
     }
-    NEEDS.iter().all(|&n| left[n] > LEAST).then_some(held)
+    let is_cut =
+        |&(i, part): &Held| matches!(part.limb, HEAD | SPINE2) && world.bodies[i].version > 0;
+    Health {
+        is_dying: [HEAD, SPINE2].iter().any(|&n| left[n] == 0.0) || held.iter().any(is_cut),
+        is_lame: NEEDS.iter().any(|&n| left[n] <= LEAST),
+        held,
+    }
 }
 
 /// Whether it lies on something.
@@ -324,17 +441,32 @@ fn with_obstacles<T>(engine: &Engine, bodies: &[Body], ask: impl FnOnce(&QueryPi
     ask(&engine.rapier.query_pipeline_with_filter(filter))
 }
 
+fn capsule(size: f32) -> Capsule {
+    Capsule::new_y(HALF_HEIGHT * size, RADIUS * size)
+}
+
+/// How fast somebody leaves the ground who jumps this high.
+fn jump_speed(height: f32) -> f32 {
+    (-2.0 * GRAVITY.y * height).max(0.0).sqrt()
+}
+
+/// Slower at both ends.
+fn ease(share: f32) -> f32 {
+    let share = share.clamp(0.0, 1.0);
+    share * share * (3.0 - 2.0 * share)
+}
+
 /// Where the middle of somebody can be who gets up from `belly`: above it, or a little to the side if a wall is
 /// too close.
-fn find_room(queries: &QueryPipeline, belly: Vec3) -> Option<Vec3> {
+fn find_room(queries: &QueryPipeline, belly: Vec3, size: f32) -> Option<Vec3> {
     const LIFTS: [f32; 2] = [MIDDLE, MIDDLE + 0.4];
     const ASIDE: [f32; 3] = [0.0, 0.25, 0.5];
     const WAYS: usize = 8;
-    let shape = Capsule::new_y(HALF_HEIGHT, RADIUS);
+    let shape = capsule(size);
     for (aside, lift) in ASIDE.iter().flat_map(|a| LIFTS.map(|lift| (*a, lift))) {
         for way in 0..if aside == 0.0 { 1 } else { WAYS } {
             let angle = way as f32 / WAYS as f32 * std::f32::consts::TAU;
-            let step = Vec3::new(angle.sin() * aside, lift, angle.cos() * aside);
+            let step = Vec3::new(angle.sin() * aside, lift, angle.cos() * aside) * size;
             let at = belly + step;
             // Not on the other side of something.
             let free = queries
@@ -342,7 +474,7 @@ fn find_room(queries: &QueryPipeline, belly: Vec3) -> Option<Vec3> {
                 .is_none();
             let place = Place::from_translation(at);
             if free && queries.intersect_shape(place, &shape).next().is_none() {
-                let down = lab::ground_below(queries, &shape, at, 1.0)?;
+                let down = lab::ground_below(queries, &shape, at, size)?;
                 return Some(at - Vec3::Y * (down - lab::GAP).max(0.0));
             }
         }
@@ -355,130 +487,151 @@ impl Runner {
     fn from(engine: &Engine, world: &World, held: &[Held]) -> Option<Self> {
         let mut rotations = [None; LIMBS.len()];
         let mut belly = Vec3::ZERO;
+        let size = held.first()?.1.size;
         for &(i, part) in held {
             let body = &world.bodies[i];
             rotations[part.limb] = Some(body.rotation);
-            if part.limb == BELLY {
+            if part.limb == HIPS {
                 belly = body.position - body.rotation * part.shift;
             }
         }
-        let at = with_obstacles(engine, &world.bodies, |q| find_room(q, belly))?;
+        let at = with_obstacles(engine, &world.bodies, |q| find_room(q, belly, size))?;
         // Limbs that are gone don't matter, but need some direction.
-        let chest = rotations[CHEST]?;
-        let lay = Pose::of(belly, rotations.map(|r| r.unwrap_or(chest)));
+        let chest = rotations[SPINE2]?;
+        let lay = Pose::of(belly, size, rotations.map(|r| r.unwrap_or(chest)));
         // It gets up facing where its head or its feet point, depending on which side it lies on.
         let front = chest * Vec3::Z;
         let up = chest * Vec3::Y;
         let faces = if front.y > 0.5 { -up } else { front + up };
         Some(Self {
+            size,
             at,
             velocity: Vec3::ZERO,
             fall: 0.0,
             grounded: true,
             flees: false,
             yaw: faces.x.atan2(faces.z),
-            phase: 0.0,
-            share: 0.0,
+            gait: Gait::default(),
+            pose: lay,
+            changes: Some((lay, 0.0, RISES_FOR)),
             places: lay.places(),
-            rises: Some((lay, 0.0)),
             still_for: 0.0,
+            ran_for: 0.0,
+            shoulder: 1.0,
+            stuck_for: 0.0,
+            dash: None,
+            kneels: None,
         })
     }
 
-    /// Returns whether it is still on its feet after that.
-    #[allow(clippy::too_many_arguments)]
+    /// Whether it is still getting up from the ground.
+    fn rises(&self) -> bool {
+        self.changes.is_some() && self.kneels.is_none()
+    }
+
+    /// Falls to its knees, unless it did already.
+    fn kneel(&mut self) {
+        if self.kneels.is_none() {
+            self.kneels = Some(0.0);
+            self.changes = Some((self.pose, 0.0, KNEELS_IN));
+        }
+    }
+
+    /// Returns whether it still holds itself up after that.
     fn step(
         &mut self,
-        engine: &Engine,
+        around: &Around,
         world: &mut World,
+        doll: u32,
         held: &[Held],
-        threat: Option<Vec3>,
-        others: impl Iterator<Item = Vec3>,
-        rules: &EnemyRules,
+        random: &mut Random,
         dt: f32,
     ) -> bool {
-        let allowed = if self.rises.is_some() {
+        let Around { threat, rules, .. } = *around;
+        let size = self.size;
+        let allowed = if self.changes.is_some() {
             STUCK
         } else {
             OFF_BALANCE
-        };
+        } * size;
         let is_off = |&(i, part): &Held| {
             let body = &world.bodies[i];
             let middle = body.position - body.rotation * part.shift;
-            matches!(part.limb, CHEST | BELLY)
+            matches!(part.limb, SPINE2 | HIPS)
                 && middle.distance(self.places[part.limb].0) > allowed
         };
-        if held.iter().any(is_off) || self.fall < -TUMBLES {
+        let tumbles = (TUMBLES * size.sqrt()).max(jump_speed(rules.jump * size) * LANDS);
+        if held.iter().any(is_off) || self.fall < -tumbles {
             return false;
         }
         // Something may hold back its body, and the capsule can't go on without that.
-        let lags = held.iter().find(|(_, part)| part.limb == BELLY);
+        let lags = held.iter().find(|(_, part)| part.limb == HIPS);
         let lag = lags.map_or(Vec3::ZERO, |&(i, part)| {
             let body = &world.bodies[i];
-            body.position - body.rotation * part.shift - self.places[BELLY].0
+            body.position - body.rotation * part.shift - self.places[HIPS].0
         });
         let lag = lag.with_y(0.0);
         let distance = threat.map_or(f32::INFINITY, |threat| threat.distance(self.at));
         // It slows down in time.
-        let brakes = self.velocity.length_squared() / (2.0 * HURRY);
+        let brakes = self.velocity.length_squared() / (2.0 * HURRY * size);
         let early = if self.flees { brakes } else { CALM };
-        self.flees = distance < rules.flee_distance - early;
+        self.flees = self.kneels.is_none() && distance < rules.flee_distance - early;
 
         let sleeps = held.iter().all(|&(i, _)| world.bodies[i].asleep);
-        if sleeps && !self.flees && self.still_for >= STANDS_STILL {
+        if sleeps && !self.flees && self.kneels.is_none() && self.still_for >= STANDS_STILL {
             return true;
         }
-        if let Some((_, time)) = &mut self.rises {
-            *time += dt;
-        } else {
-            let away = threat.map_or(Vec3::ZERO, |threat| (self.at - threat).with_y(0.0));
+        if !self.rises() {
             let ahead = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos());
-            let wish = if self.flees {
-                away.normalize_or(ahead) * rules.run_factor * rules.walk_speed
-            } else {
-                Vec3::ZERO
+            let away = threat.map_or(Vec3::ZERO, |threat| (self.at - threat).with_y(0.0));
+            let fastest = rules.run_factor * rules.walk_speed * size;
+            self.try_something_else(around, &world.bodies, fastest, random, dt);
+            let wish = match self.dash {
+                Some((way, _)) => way * fastest,
+                None if self.flees => away.normalize_or(ahead) * fastest,
+                None => Vec3::ZERO,
             };
-            self.velocity += (wish - self.velocity).clamp_length_max(HURRY * dt);
+            self.velocity += (wish - self.velocity).clamp_length_max(HURRY * size * dt);
             let mut aside = lag * WAITS;
-            for other in others {
+            for &(_, other, its) in around.others.iter().filter(|(other, ..)| *other != doll) {
                 let gap = (self.at - other).with_y(0.0);
                 let (out, gap) = (gap.normalize_or(ahead), gap.length());
-                if gap < ELBOW_ROOM && (self.at - other).y.abs() < 2.0 * MIDDLE {
-                    aside += out * (1.0 - gap / ELBOW_ROOM) * MAKES_ROOM;
+                let both = 0.5 * (size + its);
+                let room = ELBOW_ROOM * both;
+                if gap < room && (self.at - other).y.abs() < 2.0 * MIDDLE * both {
+                    aside += out * (1.0 - gap / room) * MAKES_ROOM * both;
                     // It doesn't run into them either.
                     self.velocity -= out * self.velocity.dot(out).min(0.0);
                 }
             }
-            with_obstacles(engine, &world.bodies, |queries| {
+            with_obstacles(around.engine, &world.bodies, |queries| {
                 self.glide(queries, aside, dt);
             });
         }
-        let speed = self.velocity.length();
+        // What follows sees them as if they had the usual size.
+        let speed = self.velocity.length() / size;
         if speed > 0.5 {
             let to = self.velocity.x.atan2(self.velocity.z) - self.yaw;
             let to = to.sin().atan2(to.cos());
             self.yaw += to.clamp(-TURNS * dt, TURNS * dt);
         }
-        self.phase = (self.phase + speed * dt / STRIDE).fract();
+        self.gait.phase = (self.gait.phase + speed * dt / STRIDE).fract();
         let share = if self.grounded {
             (speed / BRISK).min(1.0)
         } else {
             0.6
         };
-        self.share += (share - self.share).clamp(-5.0 * dt, 5.0 * dt);
+        self.gait.share += (share - self.gait.share).clamp(-5.0 * dt, 5.0 * dt);
+        self.look_back(threat, rules, random, dt);
 
-        let feet = self.at - Vec3::Y * (MIDDLE + lab::GAP);
-        let mut pose = Pose::running(feet, self.yaw, self.phase, self.share);
-        if let Some((lay, time)) = &self.rises {
-            let share = (time / RISES_FOR).min(1.0);
-            pose = lay.towards(&pose, share * share * (3.0 - 2.0 * share));
-            if share == 1.0 {
-                self.rises = None;
-            }
-        }
-        let still = speed < 0.05 && self.share < 0.01 && self.grounded && self.rises.is_none();
+        self.hold_pose(rules, dt);
+        let still = speed < 0.05
+            && self.gait.share < 0.01
+            && self.grounded
+            && self.changes.is_none()
+            && self.kneels.is_none();
         self.still_for = if still { self.still_for + dt } else { 0.0 };
-        let places = pose.places();
+        let places = self.pose.places();
         for &(i, part) in held {
             let (from, to) = (self.places[part.limb], places[part.limb]);
             let body = &mut world.bodies[i];
@@ -492,6 +645,105 @@ impl Runner {
         true
     }
 
+    /// Works out how it holds itself now.
+    fn hold_pose(&mut self, rules: &EnemyRules, dt: f32) {
+        let feet = self.at - Vec3::Y * (MIDDLE * self.size + lab::GAP);
+        self.pose = if let Some(time) = &mut self.kneels {
+            *time += dt;
+            let sway = SWAYS.map(|speed| rules.sway.min(0.25) * (speed * *time).sin());
+            Pose::kneeling(feet, self.size, self.yaw, sway)
+        } else {
+            Pose::running(feet, self.size, self.yaw, self.gait)
+        };
+        if let Some((from, time, lasts)) = &mut self.changes {
+            *time += dt;
+            self.pose = from.towards(&self.pose, ease(*time / *lasts));
+            if *time >= *lasts {
+                self.changes = None;
+            }
+        }
+    }
+
+    /// Turns its head and chest towards the pursuer now and then while it runs.
+    fn look_back(
+        &mut self,
+        threat: Option<Vec3>,
+        rules: &EnemyRules,
+        random: &mut Random,
+        dt: f32,
+    ) {
+        let runs = self.flees && self.grounded && self.gait.share > 0.5;
+        let starts = (rules.look_every - rules.look_for).max(0.0);
+        let looks = self.ran_for >= starts;
+        if runs || looks {
+            self.ran_for += dt;
+        }
+        if self.ran_for >= starts && !looks {
+            let left = Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
+            let side = threat.map_or(0.0, |threat| {
+                (threat - self.at).with_y(0.0).normalize_or_zero().dot(left)
+            });
+            // If the pursuer is right behind it, either shoulder will do.
+            let side = side + random.range(-0.1, 0.1);
+            self.shoulder = side.signum();
+        }
+        let time = self.ran_for - starts;
+        let left = rules.look_for - time;
+        self.gait.looks = self.shoulder * ease(time.min(left) / TURNS_HEAD_IN);
+        if left <= 0.0 {
+            self.ran_for = 0.0;
+        }
+    }
+
+    /// Jumps or dashes off if it hasn't got away from the pursuer for a while.
+    fn try_something_else(
+        &mut self,
+        around: &Around,
+        bodies: &[Body],
+        fastest: f32,
+        random: &mut Random,
+        dt: f32,
+    ) {
+        if let Some((_, left)) = &mut self.dash {
+            *left -= dt;
+            if *left <= 0.0 || self.kneels.is_some() {
+                self.dash = None;
+            }
+            return;
+        }
+        let is_stuck = self.flees && self.grounded && self.velocity.length() < SLOW * fastest;
+        self.stuck_for = if is_stuck {
+            self.stuck_for + dt
+        } else {
+            // It doesn't get far when others push it about.
+            (self.stuck_for - 2.0 * dt).max(0.0)
+        };
+        if self.stuck_for < around.rules.cornered_for {
+            return;
+        }
+        self.stuck_for = 0.0;
+        if random.range(0.0, 1.0) < around.rules.jump_chance {
+            self.fall = jump_speed(around.rules.jump * self.size);
+            self.grounded = false;
+            return;
+        }
+        let shape = capsule(self.size);
+        let place = Place::from_translation(self.at + Vec3::Y * lab::GAP);
+        let way = with_obstacles(around.engine, bodies, |queries| {
+            let mut way = Vec3::ZERO;
+            for _ in 0..DASH_TRIES {
+                let angle = random.range(0.0, std::f32::consts::TAU);
+                way = Vec3::new(angle.sin(), 0.0, angle.cos());
+                let options = ShapeCastOptions::with_max_time_of_impact(DASH_ROOM * self.size);
+                if queries.cast_shape(&place, way, &shape, options).is_none() {
+                    break;
+                }
+            }
+            way
+        });
+        self.dash = Some((way, around.rules.dash_for));
+    }
+
     /// Moves the capsule by one step, along whatever is in its way.
     fn glide(&mut self, queries: &QueryPipeline, aside: Vec3, dt: f32) {
         self.fall = if self.grounded {
@@ -499,17 +751,22 @@ impl Runner {
         } else {
             self.fall + GRAVITY.y * dt
         };
-        let shape = Capsule::new_y(HALF_HEIGHT, RADIUS);
+        let shape = capsule(self.size);
         let place = Place::from_translation(self.at);
         let wish = (self.velocity + aside + Vec3::Y * self.fall) * dt;
-        let moved = lab::controller().move_shape(dt, queries, &shape, &place, wish, |_| {});
+        let moved =
+            lab::controller(self.size).move_shape(dt, queries, &shape, &place, wish, |_| {});
         let mut to = self.at + moved.translation;
+        if self.fall > 0.0 && moved.translation.y < 0.5 * self.fall * dt {
+            // There is a ceiling.
+            self.fall = 0.0;
+        }
         let reach = if self.grounded {
-            lab::STEP_DOWN
+            lab::STEP_DOWN * self.size
         } else {
             2.0 * lab::GAP
         };
-        let below = lab::ground_below(queries, &shape, to, reach);
+        let below = lab::ground_below(queries, &shape, to, reach).filter(|_| self.fall <= 0.0);
         if let Some(gap) = below {
             to.y -= (gap - lab::GAP).max(0.0);
         }
@@ -531,237 +788,12 @@ fn pull(body: &mut Body, part: LimbPart, from: (Vec3, Quat), to: (Vec3, Quat), d
     };
     let velocity = (middle(to) - middle(from)) / dt + (middle(from) - body.position) * EAGER;
     let spin = turn(from.1, to.1) / dt + turn(body.rotation, from.1) * EAGER;
-    let is_torso = matches!(part.limb, CHEST | BELLY | HEAD);
+    let hurry = part.size * dt;
+    let is_torso = matches!(part.limb, SPINE2 | HIPS | HEAD);
     let (hard, twist) = if is_torso { TORSO } else { REST };
     body.wake();
-    body.velocity += (velocity - body.velocity).clamp_length_max(hard * dt);
+    body.velocity += (velocity - body.velocity).clamp_length_max(hard * hurry);
     body.spin += (spin - body.spin).clamp_length_max(twist * dt);
     // It carries its own weight. The step adds this right away.
     body.velocity -= GRAVITY * dt;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        piece::Piece,
-        props::DOLL,
-        saber::{Blade, Slash},
-    };
-
-    const DT: f32 = 1.0 / 60.0;
-    const PLAYER: Option<Vec3> = Some(Vec3::new(0.0, 1.0, 10.0));
-
-    struct Scene {
-        world: World,
-        enemies: Enemies,
-        rules: EnemyRules,
-    }
-
-    impl Scene {
-        /// A ragdoll that is thrown into the middle, 10 m in front of the player.
-        fn new(turn: Quat) -> Self {
-            let mut world = World::default();
-            world.use_rapier();
-            world.add_doll(Vec3::Y * 1.5, turn, DOLL, Vec3::new(1.0, 0.0, -2.0));
-            let (enemies, rules) = (Enemies::default(), EnemyRules::default());
-            Self {
-                world,
-                enemies,
-                rules,
-            }
-        }
-
-        fn wall(&mut self, at: Vec3, size: Vec3) {
-            (self.world).place(Piece::cuboid(size), at, Quat::IDENTITY, true);
-        }
-
-        fn run(&mut self, threat: Option<Vec3>, seconds: f32) {
-            for _ in 0..(seconds / DT).round() as usize {
-                (self.enemies).step(&mut self.world, threat, &self.rules, DT);
-                self.world.step(DT);
-            }
-        }
-
-        fn up(&self) -> usize {
-            self.enemies.count().up
-        }
-
-        fn limb(&self, limb: usize) -> &Body {
-            let is_it = |b: &&Body| self.world.limbs.get(&b.id).is_some_and(|p| p.limb == limb);
-            self.world.bodies.iter().find(is_it).unwrap()
-        }
-
-        /// Whether the head is above the belly and that above the ground, as in somebody who stands.
-        fn stands(&self) -> bool {
-            let (head, belly) = (self.limb(HEAD).position, self.limb(BELLY).position);
-            head.y - belly.y > 0.6 && (0.85..1.3).contains(&belly.y)
-        }
-    }
-
-    #[test]
-    fn it_gets_up_and_runs_until_it_is_far_enough_away() {
-        for turn in [
-            Quat::IDENTITY,
-            Quat::from_rotation_x(1.4),
-            Quat::from_rotation_x(-1.4),
-            Quat::from_rotation_z(1.5),
-        ] {
-            let mut scene = Scene::new(turn);
-            // It needs about half a second to fall.
-            scene.run(PLAYER, 3.0);
-            assert_eq!(scene.up(), 0);
-            scene.run(PLAYER, 1.8);
-            assert_eq!(scene.up(), 1, "gets up");
-            assert!(scene.stands(), "{:?}", scene.limb(HEAD).position);
-            let from = scene.limb(CHEST).position;
-            let mut fastest = 0.0_f32;
-            for _ in 0..180 {
-                scene.run(PLAYER, DT);
-                assert_eq!(scene.up(), 1, "stays up");
-                let (head, belly) = (scene.limb(HEAD).position, scene.limb(BELLY).position);
-                assert!(scene.stands(), "{head} {belly}");
-                fastest = fastest.max(scene.limb(BELLY).velocity.with_y(0.0).length());
-            }
-            let wanted = 1.5 * lab::WALK_SPEED;
-            assert!((fastest - wanted).abs() < 1.0, "{fastest} m/s");
-            scene.run(PLAYER, 2.0);
-            let at = scene.limb(CHEST).position;
-            let distance = at.distance(PLAYER.unwrap());
-            assert!((29.0..31.0).contains(&distance), "{distance} m away");
-            // Straight away from the player.
-            let way = (from - PLAYER.unwrap()).with_y(0.0).normalize();
-            assert!(way.dot((at - from).with_y(0.0).normalize()) > 0.99);
-            assert!(scene.stands());
-            assert!(scene.world.bodies.iter().all(|b| b.asleep), "stands still");
-            // Until the player follows.
-            scene.run(Some(at + Vec3::Z * 15.0), 3.0);
-            assert!(scene.limb(CHEST).position.distance(at) > 10.0);
-        }
-    }
-
-    #[test]
-    fn it_can_be_cornered() {
-        let mut scene = Scene::new(Quat::IDENTITY);
-        // A room that is open towards the player.
-        scene.wall(Vec3::new(0.0, 2.0, -8.0), Vec3::new(16.0, 4.0, 2.0));
-        scene.wall(Vec3::new(-7.0, 2.0, 0.0), Vec3::new(2.0, 4.0, 14.0));
-        scene.wall(Vec3::new(7.0, 2.0, 0.0), Vec3::new(2.0, 4.0, 14.0));
-        for _ in 0..600 {
-            scene.run(PLAYER, DT);
-            for body in scene.world.bodies.iter().filter(|b| b.is_limb()) {
-                let at = body.position;
-                assert!(at.x.abs() < 6.0 && at.z > -7.0, "in a wall at {at}");
-            }
-        }
-        assert_eq!(scene.up(), 1);
-        assert!(scene.stands());
-        assert!(scene.limb(BELLY).position.z < -6.0);
-    }
-
-    #[test]
-    fn it_runs_without_an_arm_but_not_without_a_leg_or_its_head() {
-        for (limb, dies) in [
-            (crate::props::LOWER_ARMS[0], false),
-            (SHINS[0], true),
-            (HEAD, true),
-            (BELLY, true),
-        ] {
-            let mut scene = Scene::new(Quat::IDENTITY);
-            scene.run(None, 5.5);
-            assert!(scene.up() == 1 && scene.stands());
-            // Through the middle of that limb, at a right angle to it.
-            let body = scene.limb(limb);
-            let (at, along) = (body.position, body.rotation * Vec3::Y);
-            // Away from the middle, so that nothing else is cut with an arm.
-            let out = at - scene.limb(CHEST).position;
-            let out = out.with_y(0.0).reject_from(along);
-            let is_arm = limb == crate::props::LOWER_ARMS[0];
-            let (side, from) = if is_arm {
-                (out.normalize(), 0.1)
-            } else {
-                (along.any_orthonormal_vector(), 1.0)
-            };
-            let way = along.cross(side);
-            let blade = |n: f32| Blade {
-                hilt: at + way * n * 0.02 - side * from,
-                dir: side,
-                length: 2.0,
-                thickness: 0.1,
-                in_limbs: 0.05,
-            };
-            for n in -20..20 {
-                let (from, to) = (blade(n as f32), blade(n as f32 + 1.0));
-                scene.world.slash(&Slash { from, to });
-            }
-            scene.run(PLAYER, 6.0);
-            assert_eq!(scene.enemies.count().dead, usize::from(dies), "limb {limb}");
-            if !dies {
-                assert!(scene.stands());
-                assert!(scene.limb(CHEST).position.distance(PLAYER.unwrap()) > 25.0);
-            }
-        }
-    }
-
-    #[test]
-    fn a_heavy_blow_knocks_it_over_and_it_gets_up_again() {
-        let mut scene = Scene::new(Quat::IDENTITY);
-        scene.run(None, 5.5);
-        assert!(scene.up() == 1 && scene.stands());
-        let at = scene.limb(CHEST).position;
-        let from = at + Vec3::new(0.0, 0.3, 4.0);
-        (scene.world).add_crate(from, Quat::IDENTITY, Vec3::ONE, Vec3::NEG_Z * 30.0);
-        scene.run(None, 1.0);
-        assert_eq!(scene.up(), 0);
-        scene.run(None, 9.0);
-        assert!(scene.up() == 1 && scene.stands());
-    }
-
-    #[test]
-    fn it_stays_down_under_something_heavy_and_falls_off_an_edge() {
-        let mut scene = Scene::new(Quat::IDENTITY);
-        scene.run(None, 2.0);
-        let at = scene.limb(BELLY).position.with_y(0.0);
-        // A low roof on two walls.
-        scene.wall(at + Vec3::new(-3.0, 0.5, 0.0), Vec3::new(1.0, 1.0, 8.0));
-        scene.wall(at + Vec3::new(3.0, 0.5, 0.0), Vec3::new(1.0, 1.0, 8.0));
-        scene.wall(at + Vec3::new(0.0, 1.5, 0.0), Vec3::new(8.0, 1.0, 8.0));
-        scene.run(PLAYER, 5.0);
-        assert_eq!(scene.up(), 0);
-
-        let mut scene = Scene::new(Quat::IDENTITY);
-        scene.wall(Vec3::new(0.0, 5.0, 0.0), Vec3::new(8.0, 10.0, 8.0));
-        for body in scene.world.bodies.iter_mut().filter(|b| b.is_limb()) {
-            body.position.y += 10.0;
-        }
-        scene.run(PLAYER.map(|at| at + Vec3::Y * 10.0), 5.5);
-        let fell = |scene: &Scene| scene.limb(BELLY).position.y < 9.0 && scene.up() == 0;
-        let mut waited = 0;
-        while !fell(&scene) {
-            scene.run(PLAYER.map(|at| at + Vec3::Y * 10.0), DT);
-            waited += 1;
-            assert!(waited < 180, "falls off and tumbles");
-        }
-        scene.run(PLAYER, 7.0);
-        assert!(scene.up() == 1 && scene.stands());
-    }
-
-    #[test]
-    fn a_crowd_in_a_corner_stays_on_its_feet() {
-        let mut scene = Scene::new(Quat::IDENTITY);
-        for n in 1..6 {
-            let at = Vec3::new(n as f32 * 1.8 - 5.0, 0.5, 0.5 * n as f32);
-            (scene.world).add_doll(at, Quat::from_rotation_y(n as f32), DOLL, Vec3::ZERO);
-        }
-        scene.wall(Vec3::new(0.0, 2.0, -8.0), Vec3::new(16.0, 4.0, 2.0));
-        scene.wall(Vec3::new(-7.0, 2.0, 0.0), Vec3::new(2.0, 4.0, 14.0));
-        let player = Some(Vec3::new(8.0, 1.0, 8.0));
-        scene.run(player, 9.0);
-        let mut fallen = 0;
-        for _ in 0..300 {
-            scene.run(player, DT);
-            fallen += 6 - scene.up();
-        }
-        assert!(fallen < 300, "{fallen} of 1800");
-    }
 }
