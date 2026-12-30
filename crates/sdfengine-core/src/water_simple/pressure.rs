@@ -6,7 +6,7 @@
 //! from wherever it is moving to all the cells it is connected to, finds the surfaces on top, and
 //! takes water off the high ones to put it on the low ones.
 
-use super::{GRAVITY, RATE, Surroundings, Water};
+use super::{GRAVITY, RATE, Surroundings, Water, share_of};
 use crate::collections::{HashMap, HashSet};
 
 /// Moves of the water between one look at the pressure and the next.
@@ -98,7 +98,7 @@ impl Water {
             return false;
         }
         i.checked_sub(self.layer()).is_some_and(|below| {
-            self.capacity(below, around) == 0.0 || self.fullness(below, around) >= FULL
+            !self.is_joined(i, below, around) || self.fullness(below, around) >= FULL
         })
     }
 
@@ -109,8 +109,7 @@ impl Water {
         while next < cells.len() && cells.len() < limit {
             let i = cells[next];
             next += 1;
-            let ends = [i.checked_sub(self.layer()), self.above(i)];
-            for near in self.sides(i).into_iter().chain(ends).flatten() {
+            for near in self.ways_out(i, around) {
                 if self.visited.marks[near] != self.visited.current && self.presses(near, around) {
                     self.visited.enter(near);
                     cells.push(near);
@@ -126,8 +125,10 @@ impl Water {
         // The height of the surface in each cell that has some, or `None` once it is in a pool.
         let mut heights: HashMap<usize, Option<f32>> = HashMap::default();
         for &i in cells {
-            let Some(above) = self.above(i) else { continue };
-            if self.capacity(above, around) == 0.0 || self.presses(above, around) {
+            let Some(above) = self.way_up(i, around) else {
+                continue;
+            };
+            if self.presses(above, around) {
                 continue;
             }
             let top = if self.amount[above] > 0.0 { above } else { i };
@@ -158,7 +159,14 @@ impl Water {
                 next += 1;
                 for side in self.sides(i).into_iter().flatten() {
                     // The surface can be a cell higher or lower there.
-                    for near in [Some(side), side.checked_sub(layer), self.above(side)] {
+                    let is_level = self.is_joined(i, side, around);
+                    let is_higher = match (self.above(i), self.above(side)) {
+                        (Some(a), Some(b)) => is_level || self.is_joined(a, b, around),
+                        _ => false,
+                    };
+                    let below = side.checked_sub(layer).filter(|_| is_level);
+                    let above = self.above(side).filter(|_| is_higher);
+                    for near in [Some(side).filter(|_| is_level), below, above] {
                         let Some(near) = near else { continue };
                         let close = |h: &mut f32| (*h - found[next - 1]).abs() < SLOPE;
                         let height = heights.get_mut(&near);
@@ -233,8 +241,7 @@ impl Water {
                     return narrowest;
                 }
                 area += self.capacity(i, around);
-                let ends = [i.checked_sub(self.layer()), self.above(i)];
-                for near in self.sides(i).into_iter().chain(ends).flatten() {
+                for near in self.ways_out(i, around) {
                     let goes_on = goals.contains(&near) || self.presses(near, around);
                     if goes_on && seen.insert(near) {
                         next.push(near);
@@ -253,7 +260,7 @@ impl Water {
         let layer = self.layer();
         let mut taken = 0.0;
         for &top in &pool.cells {
-            let mut wanted = volume * f32::from(self.open[top]) / 8.0 / pool.area;
+            let mut wanted = volume * share_of(self.open[top]) / pool.area;
             // The top cell might hold less than that. The rest comes out of the one below.
             for i in [Some(top), top.checked_sub(layer)].into_iter().flatten() {
                 let some = wanted.min(self.amount[i]);
@@ -275,7 +282,7 @@ impl Water {
         let mut left = 0.0;
         for &top in &pool.cells {
             let mut amount = volume * self.capacity(top, around) / pool.area;
-            for i in [Some(top), self.above(top)].into_iter().flatten() {
+            for i in [Some(top), self.way_up(top, around)].into_iter().flatten() {
                 let room = (self.capacity(i, around) - self.amount[i]).max(0.0);
                 let some = amount.min(room);
                 if some > 0.0 {

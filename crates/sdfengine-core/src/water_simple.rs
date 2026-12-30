@@ -25,7 +25,7 @@ pub const RATE: f32 = 30.0;
 const GRAVITY: f32 = 9.81;
 /// How far the water can spread past the buildings before it is gone, in metres.
 const MARGIN: f32 = 45.0;
-/// Every cell takes 9 bytes, wet or dry.
+/// Every cell takes 10 bytes, wet or dry.
 const MAX_CELLS: u32 = 12_000_000;
 /// Cells that are worked on at a time. When there are more, they take turns, so that a flood slows
 /// down instead of the game.
@@ -54,9 +54,13 @@ const MAX_SPRAY: usize = 6;
 /// The surface in a chunk depends on cells this far outside it.
 const LOOKS: u32 = 3;
 /// Stands in for how open a cell is until somebody needs to know.
-const UNKNOWN: u8 = u8::MAX;
-/// A cell is tested for solid material at this many points.
+const UNKNOWN: u16 = u16::MAX;
+/// A cell is tested for solid material at this many points: two along each axis, a quarter of a metre from
+/// its sides. The lowest three bits of a point's number say if it is on the high side of x, y and z.
 const SAMPLES: u8 = 8;
+/// The points on the high side of each axis, as bits. The ones on the low side have numbers that are lower
+/// by 1, 2 and 4.
+const HIGH: [u16; 3] = [0b1010_1010, 0b1100_1100, 0b1111_0000];
 
 mod jets;
 mod pressure;
@@ -67,8 +71,8 @@ pub struct Water {
     pub origin: Vec3,
     /// Cells along each axis. x varies fastest, then z, then y, so lower cells come first.
     pub dims: UVec3,
-    /// How many of a cell's `SAMPLES` are in the open, or `UNKNOWN`.
-    open: Vec<u8>,
+    /// Which of a cell's `SAMPLES` are in the open, one bit for each, or `UNKNOWN`.
+    open: Vec<u16>,
     /// Water in each cell, in cubic metres.
     amount: Vec<f32>,
     /// How much a cell's water is moving, for drawing foam.
@@ -106,6 +110,17 @@ fn is_still(body: &Body) -> bool {
     body.anchored || body.asleep || body.velocity.length() < STILL
 }
 
+/// Where a sample is, relative to the lowest corner of its cell.
+fn sample_point(i: u8) -> Vec3 {
+    let side = |bit: u8| if i >> bit & 1 == 0 { 0.25 } else { 0.75 };
+    Vec3::new(side(0), side(1), side(2))
+}
+
+/// How much of a cell is in the open, from 0 to 1.
+fn share_of(open: u16) -> f32 {
+    open.count_ones() as f32 / f32::from(SAMPLES)
+}
+
 impl<'a> Surroundings<'a> {
     fn new(world: &'a World, vessels: &HashMap<u32, Option<Vec2>>) -> Self {
         let holds = |b: &&Body| is_still(b) || matches!(vessels.get(&b.id), Some(Some(_)));
@@ -116,35 +131,28 @@ impl<'a> Surroundings<'a> {
         }
     }
 
-    /// How many of the samples in the cell with this lowest corner are in the open.
-    fn openness(&self, corner: Vec3) -> u8 {
-        self.open_samples(corner).len() as u8
-    }
-
-    /// The samples in the cell with this lowest corner that are in the open.
-    fn open_samples(&self, corner: Vec3) -> Vec<Vec3> {
+    /// The samples in the cell with this lowest corner that are in the open, one bit for each.
+    fn open_samples(&self, corner: Vec3) -> u16 {
         let near = |lo: Vec3, hi: Vec3| lo.cmplt(corner + 1.0).all() && hi.cmpgt(corner).all();
         let walls = self.walls.iter().filter(|(_, (lo, hi))| near(*lo, *hi));
         let walls: Vec<&Body> = walls.map(|(body, _)| *body).collect();
         let solids = self.world.solids.iter().filter(|s| near(s.min, s.max));
         let solids: Vec<&Solid> = solids.collect();
+        let is_open = |p: Vec3| {
+            !(self.world.ground && p.y < 0.0
+                || solids.iter().any(|solid| solid.surface(p).0 < 0.0)
+                || walls.iter().any(|b| b.piece.holds_water(b.to_local(p))))
+        };
         (0..SAMPLES)
-            .map(|i| {
-                let side = |bit: u8| if i >> bit & 1 == 0 { 0.25 } else { 0.75 };
-                corner + Vec3::new(side(0), side(1), side(2))
-            })
-            .filter(|&p| {
-                !(self.world.ground && p.y < 0.0
-                    || solids.iter().any(|solid| solid.surface(p).0 < 0.0)
-                    || walls.iter().any(|b| b.piece.holds_water(b.to_local(p))))
-            })
-            .collect()
+            .filter(|&i| is_open(corner + sample_point(i)))
+            .fold(0, |open, i| open | 1 << i)
     }
 
     /// The middle of the open part of a cell, relative to its lowest corner.
     fn middle_of_opening(&self, corner: Vec3) -> Vec3 {
-        let open: Vec<Vec3> = self.open_samples(corner);
-        open.iter().sum::<Vec3>() / f32::max(open.len() as f32, 1.0) - corner
+        let open = self.open_samples(corner);
+        let points = (0..SAMPLES).filter(|i| open >> i & 1 == 1);
+        points.map(sample_point).sum::<Vec3>() / f32::max(open.count_ones() as f32, 1.0)
     }
 }
 
@@ -256,9 +264,45 @@ impl Water {
     /// The most water that fits in a cell.
     fn capacity(&mut self, i: usize, around: &Surroundings) -> f32 {
         if self.open[i] == UNKNOWN {
-            self.open[i] = around.openness(self.corner(i));
+            self.open[i] = around.open_samples(self.corner(i));
         }
-        f32::from(self.open[i]) / f32::from(SAMPLES)
+        share_of(self.open[i])
+    }
+
+    /// Whether water gets from a cell to one next to it. A wall can be thinner than a cell, which then is
+    /// partly open, but only on one side of the wall. So this looks for two samples in the open that
+    /// face each other.
+    fn is_joined(&mut self, i: usize, next: usize, around: &Surroundings) -> bool {
+        self.capacity(i, around);
+        self.capacity(next, around);
+        let (low, high) = (i.min(next), i.max(next));
+        let axis = match high - low {
+            1 => 0,
+            step if step == self.layer() => 1,
+            _ => 2,
+        };
+        let facing = (self.open[low] & HIGH[axis]) >> (1 << axis);
+        facing & self.open[high] != 0
+    }
+
+    /// The cell above, if water can get there.
+    fn way_up(&mut self, i: usize, around: &Surroundings) -> Option<usize> {
+        self.above(i).filter(|&up| self.is_joined(i, up, around))
+    }
+
+    /// The cell below, if water can get there.
+    fn way_down(&mut self, i: usize, around: &Surroundings) -> Option<usize> {
+        let below = i.checked_sub(self.layer());
+        below.filter(|&down| self.is_joined(i, down, around))
+    }
+
+    /// All the cells next to one that water can get to.
+    fn ways_out(&mut self, i: usize, around: &Surroundings) -> impl Iterator<Item = usize> + use<> {
+        let ends = [i.checked_sub(self.layer()), self.above(i)];
+        let [a, b, c, d] = self.sides(i);
+        let all = [a, b, c, d, ends[0], ends[1]];
+        let ways = all.map(|near| near.filter(|&near| self.is_joined(i, near, around)));
+        ways.into_iter().flatten()
     }
 
     /// Makes sure that it is known how open the cells around this one are, for drawing it.
@@ -457,19 +501,25 @@ impl Water {
                 self.put(i, some);
                 amount -= some;
             }
-            match self.above(i) {
-                Some(above) if amount > 1e-4 && capacity > 0.0 => i = above,
+            match self.way_up(i, around) {
+                Some(above) if amount > 1e-4 => i = above,
                 _ => return amount,
             }
         }
     }
 
     /// Depth of the water from the top of this cell up, as far as it matters.
-    fn head(&self, i: usize) -> f32 {
-        let layer = self.layer();
-        let above = (1..=MAX_HEAD).map(|n| i + n * layer);
-        let filled = |&i: &usize| i < self.amount.len() && self.amount[i] > 0.5;
-        above.take_while(filled).count() as f32
+    fn head(&mut self, i: usize, around: &Surroundings) -> f32 {
+        let mut top = i;
+        for n in 0..MAX_HEAD {
+            match self.above(top) {
+                Some(above) if self.amount[above] > 0.5 && self.is_joined(top, above, around) => {
+                    top = above;
+                }
+                _ => return n as f32,
+            }
+        }
+        MAX_HEAD as f32
     }
 
     /// Lets the water in one cell go where it can.
@@ -484,8 +534,11 @@ impl Water {
             // Something came down on it, or into it, or the wall of a tilting tank pushes it aside.
             // What finds no room above or beside it stays, unless all of the space was taken.
             let mut extra = left - capacity;
-            for near in self.sides(i).into_iter().chain([self.above(i)]).flatten() {
-                extra = self.fill_up(near, extra, around);
+            let below = i.checked_sub(self.layer());
+            for near in self.ways_out(i, around) {
+                if Some(near) != below {
+                    extra = self.fill_up(near, extra, around);
+                }
             }
             left = capacity + if capacity > 0.0 { extra } else { 0.0 };
         }
@@ -496,7 +549,12 @@ impl Water {
         // What left to the sides, even if it was replaced from above.
         let mut flowed = 0.0;
         if let Some(below) = i.checked_sub(self.layer()) {
-            let room = self.capacity(below, around) - self.amount[below];
+            let is_joined = self.is_joined(i, below, around);
+            let room = if is_joined {
+                self.capacity(below, around) - self.amount[below]
+            } else {
+                0.0
+            };
             if room > 1e-3 {
                 let falls = left.min(room);
                 left -= falls;
@@ -511,7 +569,7 @@ impl Water {
                         velocity: Vec3::Y * 5.0,
                     });
                 }
-            } else if left < FILM && self.open[below] == 0 {
+            } else if left < FILM && !is_joined {
                 left -= DRYING;
                 falling = true;
             }
@@ -523,7 +581,7 @@ impl Water {
             let before = left;
             left = self.spread(i, left, capacity, middle, around, spray);
             flowed = before - left;
-            left += self.draw_from_above(i, flowed);
+            left += self.draw_from_above(i, flowed, around);
         }
 
         self.relax(i);
@@ -546,13 +604,13 @@ impl Water {
 
     /// Refills a cell under water from the surface right above it. Letting the gap rise cell by cell
     /// would come to the same, but far slower. Returns how much came down.
-    fn draw_from_above(&mut self, i: usize, wanted: f32) -> f32 {
+    fn draw_from_above(&mut self, i: usize, wanted: f32, around: &Surroundings) -> f32 {
         if wanted <= 0.0 {
             return 0.0;
         }
         let layer = self.layer();
         let mut found = 0.0;
-        let depth = self.head(i) as usize;
+        let depth = self.head(i, around) as usize;
         for n in (1..=depth).rev() {
             let above = i + n * layer;
             let taken = self.amount[above].min(wanted - found);
@@ -579,7 +637,11 @@ impl Water {
         let mut at = near;
         for _ in 1..stride {
             match self.sides(at)[k] {
-                Some(next) if self.is_over_water(next) && self.capacity(next, around) > 0.9 => {
+                Some(next)
+                    if self.is_over_water(next)
+                        && self.capacity(next, around) > 0.9
+                        && self.is_joined(at, next, around) =>
+                {
                     at = next;
                 }
                 _ => break,
@@ -599,8 +661,9 @@ impl Water {
         spray: &mut Vec<Effect>,
     ) -> f32 {
         let level = left / capacity;
-        let head = self.pressure(i);
+        let head = self.pressure(i, around);
         let mut sides = self.sides(i);
+        let is_shut = sides.map(|side| side.is_some_and(|side| !self.is_joined(i, side, around)));
         if head == 0.0 && self.is_over_water(i) {
             let stride = STRIDES[self.ticks as usize % STRIDES.len()];
             for (k, side) in sides.iter_mut().enumerate() {
@@ -608,7 +671,8 @@ impl Water {
             }
         }
         // How much lower the water to each side stands, and how much of a cell is open there.
-        let lower = sides.map(|side| match side {
+        let lower: [(f32, f32); 4] = std::array::from_fn(|k| match sides[k] {
+            _ if is_shut[k] => (0.0, 0.0),
             None => (level * DRAIN, 1.0),
             Some(side) => {
                 let open = self.capacity(side, around);
@@ -629,6 +693,7 @@ impl Water {
             let share = drop / (count as f32 + keeps);
             let out = [Vec3::NEG_X, Vec3::X, Vec3::NEG_Z, Vec3::Z][k];
             if let Some(side) = side
+                && !is_shut[k]
                 && head > jets::LEAST_HEAD
                 && self.amount[side] < jets::EXPOSED * open
                 && self.has_room_in_the_air()
@@ -650,9 +715,8 @@ impl Water {
             let Some(side) = side else { continue };
             self.put(side, flows);
             self.pass_on(side, head, around);
-            let over_edge = side
-                .checked_sub(self.layer())
-                .is_some_and(|b| self.capacity(b, around) > 0.0 && self.amount[b] < 0.3);
+            let below = self.way_down(side, around);
+            let over_edge = below.is_some_and(|below| self.amount[below] < 0.3);
             if over_edge && flows > 0.03 && spray.len() < MAX_SPRAY && self.chance(8) {
                 spray.push(Effect::Spray {
                     point: middle + out * 0.8,
@@ -695,7 +759,7 @@ impl Water {
             _ if self.amount[i] <= 0.0 => Look::Dry,
             UNKNOWN => Look::Wall,
             open => Look::Wet {
-                level: (self.amount[i] * f32::from(SAMPLES) / f32::from(open)).min(1.0),
+                level: (self.amount[i] / share_of(open)).min(1.0),
                 stir: f32::from(self.stir[i]) / 255.0,
             },
         }
@@ -744,6 +808,7 @@ impl Look {
 pub mod tests {
     use super::*;
     use crate::bullets::Hole;
+    use crate::solid::tests::box_triangles;
     use crate::structure::tests::{from_glb, run, shoot};
 
     /// The middle of the tank on the glass tower.
@@ -803,6 +868,48 @@ pub mod tests {
         flow(&mut world, &mut water, 1.0);
         assert_eq!(water.volume(), volume);
         assert!(water.awake.is_empty());
+    }
+
+    /// Half a metre of glass is half a cell, which leaves the other half of that cell open.
+    #[test]
+    fn walls_and_floors_thinner_than_a_cell_hold_water() {
+        for shift in [0.0, 0.3, 0.5, 0.8] {
+            let cuboid = |min: [f32; 3], max: [f32; 3]| {
+                let shift = Vec3::splat(shift);
+                let (min, max) = (Vec3::from(min) + shift, Vec3::from(max) + shift);
+                Solid::from_triangles(&box_triangles(min, max)).unwrap()
+            };
+            let mut world = World::default();
+            world.solids = vec![
+                cuboid([-6.5, 5.0, -6.5], [6.5, 5.5, 6.5]),
+                cuboid([-6.5, 5.0, -6.5], [-6.0, 12.0, 6.5]),
+                cuboid([6.0, 5.0, -6.5], [6.5, 12.0, 6.5]),
+                cuboid([-6.5, 5.0, -6.5], [6.5, 12.0, -6.0]),
+                cuboid([-6.5, 5.0, 6.0], [6.5, 12.0, 6.5]),
+            ];
+            // It starts out in the middle, and spreads to all sides from there.
+            let space = cuboid([-4.0, 5.5, -4.0], [4.0, 10.5, 4.0]);
+            let mut water = Water::new(&[space], &world).unwrap();
+            let volume = water.volume();
+            // It rests until something changes nearby.
+            water.step(&world, &[(Vec3::splat(-9.0), Vec3::splat(15.0))]);
+            for _ in 0..300 {
+                water.step(&world, &[]);
+            }
+            let inside = wet_in(&mut water, Vec3::splat(-7.0), Vec3::new(8.0, 14.0, 8.0));
+            println!(
+                "{shift}: {inside} of {volume} inside, {} in all",
+                water.volume()
+            );
+            assert!(inside > 0.99 * volume, "{shift}: {inside} of {volume}");
+            // And it does get to the walls.
+            let beside = wet_in(
+                &mut water,
+                Vec3::new(4.0, 6.0, -4.0),
+                Vec3::new(6.0, 8.0, 4.0),
+            );
+            assert!(beside > 20.0, "{shift}: {beside}");
+        }
     }
 
     #[test]

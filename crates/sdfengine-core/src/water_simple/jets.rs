@@ -37,18 +37,16 @@ const FRICTION: f32 = 0.25;
 impl Water {
     /// Depth that presses on a cell. Under a ceiling, such as in a hole through a wall, there is no
     /// water above to tell, so there it is what was passed on from where the water came from.
-    pub(super) fn pressure(&self, i: usize) -> f32 {
-        let head = self.head(i);
+    pub(super) fn pressure(&mut self, i: usize, around: &Surroundings) -> f32 {
+        let head = self.head(i, around);
         let top = i + head as usize * self.layer();
         head + f32::from(self.push[top]) * STEP
     }
 
     /// Passes pressure on into a cell under a ceiling.
     pub(super) fn pass_on(&mut self, to: usize, head: f32, around: &Surroundings) {
-        let ceiling = self
-            .above(to)
-            .is_some_and(|above| self.capacity(above, around) == 0.0);
-        if ceiling {
+        let above = self.above(to);
+        if above.is_some_and(|above| !self.is_joined(to, above, around)) {
             let push = ((head - FRICTION).max(0.0) / STEP) as u8;
             self.push[to] = self.push[to].max(push);
         }
@@ -117,7 +115,7 @@ impl Water {
                     flying = false;
                     break;
                 };
-                if self.capacity(to, around) == 0.0 {
+                if self.capacity(to, around) == 0.0 || !self.can_fly(drop.position, to, around) {
                     flying = self.land(&mut drop, next, spray);
                     break;
                 }
@@ -133,6 +131,26 @@ impl Water {
                 self.drops.push(drop);
             }
         }
+    }
+
+    /// Whether nothing solid is between a drop and a cell close to it. It goes there along one axis after
+    /// the other.
+    fn can_fly(&mut self, from: Vec3, to: usize, around: &Surroundings) -> bool {
+        let Some(mut at) = self.cell_at(from) else {
+            return true;
+        };
+        let (mut cell, to) = (self.cell(at), self.cell(to));
+        for axis in [0, 2, 1] {
+            if cell[axis] != to[axis] {
+                cell[axis] = to[axis];
+                let next = self.index(cell);
+                if !self.is_joined(at, next, around) {
+                    return false;
+                }
+                at = next;
+            }
+        }
+        true
     }
 
     /// The cell at a point in the world, if it is in the grid.
