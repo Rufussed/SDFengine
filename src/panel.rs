@@ -1,5 +1,5 @@
 //! The panel of the desktop app, with all keys and everything that can be changed. The C key or the button at the
-//! top right opens it. The web page draws its own, with the same contents: see `web/panel.js`. What is in it comes
+//! top left opens it. The web page draws its own, with the same contents: see `web/panel.js`. What is in it comes
 //! from `shortcuts.rs` and `settings.rs`.
 
 use crate::{
@@ -14,7 +14,8 @@ use bevy_egui::{
     EguiPrimaryContextPass,
     egui::{
         Align, Align2, Area, Button, Color32, Context, Event, FontId, Frame, Grid, Id, Key, Layout,
-        Margin, RichText, ScrollArea, Sense, Slider, Stroke, Ui, Vec2, style::ScrollStyle,
+        Margin, RichText, ScrollArea, Sense, Slider, Stroke, TextWrapMode, Ui, Vec2,
+        style::ScrollStyle,
     },
 };
 
@@ -31,6 +32,7 @@ const BACK: Color32 = Color32::from_rgba_premultiplied(17, 26, 35, 246);
 const KEY_BACK: Color32 = Color32::from_rgb(52, 68, 86);
 const TEXT: Color32 = Color32::from_rgb(232, 238, 244);
 const FAINT: Color32 = Color32::from_rgb(158, 174, 190);
+const GREEN: Color32 = Color32::from_rgb(75, 227, 107);
 const ACCENT: Color32 = Color32::from_rgb(255, 178, 84);
 
 pub struct PanelPlugin;
@@ -80,7 +82,7 @@ fn draw(
     mut contexts: EguiContexts,
     mut panel: ResMut<Panel>,
     mut settings: ResMut<Settings>,
-    weapon: Res<Weapon>,
+    mut weapon: ResMut<Weapon>,
 ) -> Result {
     let context = contexts.ctx_mut()?;
     if draw_button(context) {
@@ -92,9 +94,11 @@ fn draw(
     }
     // Only what really changes counts as a change, because a new cell size loads the scene again.
     let mut changed = settings.clone();
+    let mut chosen = *weapon;
+    let mut goes_on = false;
     let height = context.content_rect().height() - BELOW_BUTTON - EDGE;
     Area::new(Id::new("panel"))
-        .anchor(Align2::RIGHT_TOP, Vec2::new(-EDGE, BELOW_BUTTON))
+        .anchor(Align2::LEFT_TOP, Vec2::new(EDGE, BELOW_BUTTON))
         .show(context, |ui| {
             let frame = Frame::new()
                 .fill(BACK)
@@ -105,17 +109,30 @@ fn draw(
                 let most = height - 36.0;
                 let scroll = ScrollArea::vertical().max_height(most);
                 scroll.min_scrolled_height(most).show(ui, |ui| {
+                    let player = RichText::new("Player on / off (P)").strong();
+                    let player = Button::new(player.size(14.0)).min_size(Vec2::new(150.0, 30.0));
+                    if ui.add(player).clicked() {
+                        controls::press_lab("walk");
+                        goes_on = true;
+                    }
+                    ui.add_space(8.0);
                     ui.horizontal_top(|ui| {
                         column(ui, KEYS_WIDTH, draw_keys);
                         ui.add_space(24.0);
                         column(ui, SETTINGS_WIDTH, |ui| {
-                            draw_settings(ui, &mut changed, *weapon);
+                            draw_weapons(ui, &mut chosen);
+                            draw_settings(ui, &mut changed, chosen);
                         });
                     });
                 });
             });
         });
     settings.set_if_neq(changed);
+    weapon.set_if_neq(chosen);
+    if goes_on {
+        // The one who walks can go on at once.
+        panel.toggle(false);
+    }
     Ok(())
 }
 
@@ -160,7 +177,7 @@ fn draw_button(context: &mut Context) -> bool {
     // Clicks fire while the mouse is captured, wherever the pointer was before.
     let is_free = !controls::mouse_captured();
     let area = Area::new(Id::new("controls button"))
-        .anchor(Align2::RIGHT_TOP, Vec2::new(-EDGE, EDGE))
+        .anchor(Align2::LEFT_TOP, Vec2::new(EDGE, EDGE))
         .interactable(is_free);
     let shown = area.show(context, |ui| {
         let text = RichText::new("Controls (C key)").color(Color32::WHITE);
@@ -169,6 +186,7 @@ fn draw_button(context: &mut Context) -> bool {
             .stroke(Stroke::new(1.5, Color32::from_white_alpha(200)))
             .corner_radius(10)
             .sense(Sense::CLICK)
+            .wrap_mode(TextWrapMode::Extend)
             .min_size(Vec2::new(0.0, 32.0));
         ui.add(button).clicked()
     });
@@ -185,6 +203,32 @@ fn draw_keys(ui: &mut Ui) {
     for topic in TOPICS.iter().filter(|topic| !topic.is_touch) {
         draw_topic(ui, topic);
     }
+}
+
+/// All weapons, with a green border around the one in hand.
+fn draw_weapons(ui: &mut Ui, chosen: &mut Weapon) {
+    const COLUMNS: usize = 3;
+    const GAP: f32 = 8.0;
+    heading(ui, "Weapons");
+    let size = Vec2::new((SETTINGS_WIDTH + GAP) / COLUMNS as f32 - GAP, 30.0);
+    let grid = Grid::new("weapons").spacing([GAP, GAP]);
+    grid.show(ui, |ui| {
+        for row in Weapon::ALL.chunks(COLUMNS) {
+            for &weapon in row {
+                let border = if weapon == *chosen {
+                    Stroke::new(2.0, GREEN)
+                } else {
+                    Stroke::NONE
+                };
+                let button = Button::new(weapon.name()).stroke(border).min_size(size);
+                if ui.add(button).clicked() {
+                    *chosen = weapon;
+                }
+            }
+            ui.end_row();
+        }
+    });
+    ui.add_space(14.0);
 }
 
 fn draw_topic(ui: &mut Ui, topic: &Topic) {

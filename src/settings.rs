@@ -702,8 +702,13 @@ fn to_json(settings: &Settings, weapon: Weapon) -> String {
         )
     });
     let groups: Vec<_> = groups.collect();
-    let keys = shortcuts::to_json();
-    format!(r#"{{"groups":[{}],"keys":{keys}}}"#, groups.join(","))
+    let weapons = Weapon::ALL.map(|weapon| json_text(weapon.name()));
+    let (keys, weapon) = (shortcuts::to_json(), json_text(weapon.name()));
+    format!(
+        r#"{{"groups":[{}],"keys":{keys},"weapons":[{}],"weapon":{weapon}}}"#,
+        groups.join(","),
+        weapons.join(",")
+    )
 }
 
 #[cfg(test)]

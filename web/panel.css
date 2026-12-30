@@ -1,7 +1,7 @@
 /* The Controls button and the panel that it opens. See panel.js. */
-#controls { position: fixed; z-index: 2; right: max(14px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); height: 40px; padding: 0 14px; border: 2px solid #fffc; border-radius: 14px; background: #1b2a3a88; color: #fff; font: 600 14px system-ui, sans-serif; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+#controls { position: fixed; z-index: 2; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); height: 40px; padding: 0 14px; border: 2px solid #fffc; border-radius: 14px; background: #1b2a3a88; color: #fff; font: 600 14px system-ui, sans-serif; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
 #controls[hidden], #panel[hidden] { display: none; }
-#panel { --accent: #ffb254; --faint: #9eaebe; --key: #344456; position: fixed; z-index: 2; box-sizing: border-box; right: max(14px, env(safe-area-inset-right)); top: max(62px, calc(env(safe-area-inset-top) + 50px)); width: min(840px, calc(100vw - 28px)); max-height: calc(100dvh - 62px - 14px); overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; border-radius: 14px; background: #121b25f2; color: #e8eef4; font: 14px/1.35 system-ui, sans-serif; color-scheme: dark; touch-action: pan-y; }
+#panel { --accent: #ffb254; --faint: #9eaebe; --key: #344456; position: fixed; z-index: 2; box-sizing: border-box; left: max(14px, env(safe-area-inset-left)); top: max(62px, calc(env(safe-area-inset-top) + 50px)); width: min(840px, calc(100vw - 28px)); max-height: calc(100dvh - 62px - 14px); overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; border-radius: 14px; background: #121b25f2; color: #e8eef4; font: 14px/1.35 system-ui, sans-serif; color-scheme: dark; touch-action: pan-y; }
 #panel .columns { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 32px; }
 #panel h2 { margin: 0; font-size: 19px; }
 #panel h3 { margin: 16px 0 6px; font-size: 14px; color: var(--accent); }
@@ -16,6 +16,13 @@
 #panel dd { margin: 0; }
 #panel kbd { padding: 2px 7px; border-radius: 5px; background: var(--key); font: 12.5px ui-monospace, monospace; }
 #panel button { padding: 4px 10px; border: 0; border-radius: 7px; background: var(--key); color: inherit; font: inherit; }
+/* The player's button, above everything else. */
+#panel .player { margin-bottom: 16px; padding: 8px 14px; font-weight: 600; }
+/* All weapons, with a green border around the one in hand. */
+#panel .weapons { margin-bottom: 20px; }
+#panel .weapon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 8px; margin-top: 10px; }
+#panel .weapon-grid button { min-height: 40px; padding: 4px 2px; font-size: 13px; border: 2px solid transparent; overflow-wrap: anywhere; touch-action: manipulation; }
+#panel .weapon-grid button[aria-pressed=true] { border-color: #4be36b; }
 /* One line for each setting: its name, a slider, the number and its unit, and a way back. */
 #panel .setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 1fr) 82px 26px 30px; gap: 8px; align-items: center; min-height: 32px; }
 #panel .setting input { box-sizing: border-box; width: 100%; margin: 0; accent-color: var(--accent); }
@@ -26,9 +33,9 @@
 #panel .setting .back[hidden] { display: block; visibility: hidden; }
 #panel .note { margin: 0 0 4px; font-size: 12px; color: var(--faint); }
 @media (max-width: 720px) {
-  /* On a phone the settings come first, since there are hardly any keys to know. */
+  /* On a phone the weapons and settings come first, since there are hardly any keys to know. */
   #panel .columns { grid-template-columns: minmax(0, 1fr); gap: 22px 0; }
-  .touch #panel .settings { order: -1; }
+  .touch #panel .right { order: -1; }
   #panel { padding: 14px; }
   /* Numbers this big keep iPhones from zooming in when one is typed. */
   #panel .setting input[type=number] { font-size: 16px; }

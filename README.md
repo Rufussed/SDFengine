@@ -11,6 +11,7 @@ On a phone:
 - **Drag** to look around.
 - **Tap** to fire towards the point you tapped.
 - **Hold the arrow buttons** to fly. Forward goes wherever you look, up to 400 m high. Towers and the ground block you, but you fit through the holes.
+- **Jump**, between the arrows, is for when you walk. The button at the top of the **Controls** panel starts that.
 
 On a laptop or desktop, click the game to take control:
 
@@ -26,7 +27,7 @@ The Linux app has the same mouse and keyboard controls. Start it with `cargo run
 
 ### Changing things while you play
 
-The **Controls** button at the top right, or **C**, opens a panel with all keys and with sliders for the scene, the
+The **Controls** button at the top left, or **C**, opens a panel with all keys, a grid of weapons to pick from, and sliders for the scene, the
 player and each weapon, those of the weapon in hand first. Numbers can be typed too. Whatever you change counts at
 once, for what is fired from then on, and stays until the page or the app is closed. Those of the scene go back to
 the scene's own when another one opens.
@@ -53,7 +54,7 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 
 ## Walking around
 
-In every scene, **P** or the button at the top left drops somebody to walk around as from where the camera is. The
+In every scene, **P** or the button at the top of the panel drops somebody to walk around as from where the camera is. The
 third scene starts out with them, and has crates and ragdolls to play with.
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
@@ -62,7 +63,7 @@ third scene starts out with them, and has crates and ragdolls to play with.
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
   lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
   or as wide as a cell where the grid of what it cuts is coarser than that.
-- After that comes the `laserBeam`: the same in bright green and 100 m long. It is only there, and only cuts, while
+- After that comes the `laserBeam`: the same in bright green and 20 m long. It is only there, and only cuts, while
   the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
   too. The panel changes the length and thickness of both.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
