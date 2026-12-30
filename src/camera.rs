@@ -35,6 +35,7 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Tap>()
+            .init_resource::<Held>()
             .add_systems(Startup, spawn_camera)
             .add_systems(Update, (follow_touch, follow_mouse, fly).chain());
     }
@@ -43,6 +44,19 @@ impl Plugin for CameraPlugin {
 /// A tap or click, at this position on the screen.
 #[derive(Message)]
 pub struct Tap(pub Vec2);
+
+/// Whether the mouse button is held down, or a finger after a long press. For what lasts as long as that.
+#[derive(Resource, Default)]
+pub struct Held {
+    mouse: bool,
+    finger: bool,
+}
+
+impl Held {
+    pub fn is_down(&self) -> bool {
+        self.mouse || self.finger
+    }
+}
 
 /// The camera's rig: where it pivots, and which way it faces.
 #[derive(Component, Clone)]
@@ -111,6 +125,8 @@ struct Press {
     last: Vec2,
     moved: f32,
     seconds: f32,
+    /// Whether it stayed in one place for longer than a tap. It can move after that.
+    is_long: bool,
 }
 
 fn spawn_camera(
@@ -157,13 +173,16 @@ fn follow_touch(
     window: Single<&Window, With<PrimaryWindow>>,
     mut pov: Single<&mut Pov>,
     mut taps: MessageWriter<Tap>,
+    mut held: ResMut<Held>,
 ) {
+    held.finger = false;
     if followed.is_none() {
         *followed = touches.iter_just_pressed().next().map(|touch| Press {
             finger: touch.id(),
             last: touch.position(),
             moved: 0.0,
             seconds: 0.0,
+            is_long: false,
         });
     }
     let Some(press) = followed.as_mut() else {
@@ -176,6 +195,9 @@ fn follow_touch(
     press.last = position;
     press.moved += delta.length();
     press.seconds += time.delta_secs();
+
+    press.is_long |= press.seconds > TAP_TIME && press.moved <= TAP_SLOP;
+    held.finger = press.is_long && touch.is_some();
 
     if press.moved > TAP_SLOP {
         // The scene follows the finger.
@@ -198,6 +220,7 @@ fn follow_mouse(
     window: Single<&Window, With<PrimaryWindow>>,
     mut pov: Single<&mut Pov>,
     mut taps: MessageWriter<Tap>,
+    mut held: ResMut<Held>,
 ) {
     let captured = controls::mouse_captured();
     // The click that captures the mouse shouldn't fire as well.
@@ -213,8 +236,10 @@ fn follow_mouse(
         pov.turn(-motion.delta / per_pixel * TURN_PER_MOUSE_PIXEL);
         if buttons.just_pressed(MouseButton::Left) {
             taps.write(Tap(window.size() * 0.5));
+            held.mouse = true;
         }
     }
+    held.mouse &= captured && buttons.pressed(MouseButton::Left);
     *was_captured = captured;
 }
 
