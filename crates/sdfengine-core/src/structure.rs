@@ -8,6 +8,7 @@
 use crate::collections::{HashMap, HashSet};
 use crate::{
     bonds::{Bonds, are_bonded},
+    chunks,
     fade::FadeRule,
     glazing,
     hinges::Hanging,
@@ -818,6 +819,7 @@ impl World {
                 point: body.to_world(point),
                 normal: -(body.rotation * along),
                 speed: 20.0,
+                chunks: chunks::MOST,
             });
             let cluster = body.cluster;
             self.crack_cost += body.piece.grid.len() as f32;
@@ -1009,6 +1011,7 @@ impl World {
                 point: middle + towards * BUCKLE_PAST,
                 normal: Vec3::Y,
                 speed: 25.0,
+                chunks: chunks::MOST,
             });
         }
         broke
@@ -1060,6 +1063,7 @@ impl World {
             point: old.to_world(old.piece.box_centre()),
             normal: old.rotation * Vec3::Y,
             reach: size[long] * 0.25,
+            chunks: chunks::count_for(4.0 * size[long] * size[thin]),
         });
         self.replace(old, chunks, &mut Vec::new());
         true
@@ -1081,6 +1085,7 @@ impl World {
                 point,
                 normal: Vec3::Y,
                 speed: 25.0,
+                chunks: chunks::count_for(body.piece.mass / body.piece.density),
             }
         } else {
             glazing::dust(tower, point, Vec3::Y, body.piece.mass)
@@ -1144,6 +1149,7 @@ impl World {
                 point: old.to_world(point),
                 normal: old.rotation * Vec3::Y,
                 reach: old.piece.size().x.min(old.piece.size().z) * 0.5,
+                chunks: chunks::count_for(2.0 * old.piece.size().x * old.piece.size().z),
             });
             let least = piece.least_volume();
             self.replace(old, piece.split(least).chunks, &mut Vec::new());

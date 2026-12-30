@@ -14,6 +14,7 @@
 //! are checked together, because those nearby may have leaned on some further away.
 
 use crate::{
+    chunks,
     physics::{Body, Contact, Effect, World, friction_between},
     piece::{Bounds, Piece},
 };
@@ -456,6 +457,8 @@ impl World {
             point,
             normal: u * roll.cos() + v * roll.sin(),
             reach: old.piece.size().min_element() * 0.5,
+            // Two planes with two sides each.
+            chunks: chunks::count_for(4.0 * old.piece.size().min_element().powi(2)),
         });
         let mut chunks = vec![(old.piece.clone(), Vec3::ZERO)];
         for angle in [roll, roll + between] {

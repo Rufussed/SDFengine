@@ -145,6 +145,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/particles.rs` | How dust, spray and sparks move. |
+| `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable. |
 
 The game, at the top of the repository:
@@ -244,7 +245,9 @@ The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/klo
 
 Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `crates/sdfengine-core/src/physics.rs`.
 
-The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a puff of dust, moved on the CPU. Dust stays out of the same grids as everything else. Broken glass only shows as the pieces that the physics moves: there are no glass splinters as particles.
+The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a puff of dust, moved on the CPU. Dust stays out of the same grids as everything else. Bursts of loose chunks fly off as well.
+
+**Loose chunks** are small solids with six uneven sides that tumble, bounce, come to rest and shrink away after 4 to 7 seconds. They look like the inside of what broke: its colour or material, images included. Its substance decides their shape, so glass gives flat shards, wood gives splinters, and concrete and stone give lumps. Its inside surface decides the edges: smooth ones are rounded, jagged ones are pointed, and all others are sharp. A hit makes one for each square metre of surface that it lays open, but at least 5 and at most 20 for each object. The lightsaber and the laser beam make none. The physics doesn't feel them. The numbers are at the top of `crates/sdfengine-core/src/chunks.rs`.
 
 What the panel changes starts out as in `Settings::default` in `src/settings.rs`. Other things worth tuning are constants at the top of each file, such as `MAX_DUST` in `crates/sdfengine-core/src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 

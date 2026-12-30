@@ -13,7 +13,7 @@ use bevy::{
     shader::{ShaderRef, load_shader_library},
 };
 use sdfengine_core::{
-    piece::{Piece, Skin},
+    piece::{CELL, Piece, Skin},
     surface_style::{SurfaceStyle, SurfaceStyles},
 };
 
@@ -86,6 +86,8 @@ pub enum DrawnAs {
     /// The mesh that the grid was made from, which is a lot faster too. For what is undamaged. See
     /// [`Piece::model`].
     Model,
+    /// Chunks that flew off it, all in one mesh. See `debris.rs`.
+    Loose,
 }
 
 /// Picks the variant of the shader.
@@ -151,6 +153,12 @@ pub struct Look {
 }
 
 impl Look {
+    /// Whether the insides look the same.
+    pub fn is_same(&self, other: &Self) -> bool {
+        (self.color, self.inside, self.outside, self.within)
+            == (other.color, other.inside, other.outside, other.within)
+    }
+
     /// The same colour all over, of something that isn't round.
     pub fn of(color: Color, images: Handle<Image>) -> Self {
         Self {
@@ -205,6 +213,37 @@ impl PieceMaterial {
         }
     }
 
+    /// For chunks that are made of the inside of something with this look. `blank` is any 3D image.
+    pub fn of_chunks(look: Look, blank: Handle<Image>, sky: Handle<Image>, sun: Vec3) -> Self {
+        let inside = look.inside.map(|color| color.to_linear().to_vec4());
+        Self {
+            uniform: PieceUniform {
+                color: look.color.to_linear().to_vec4(),
+                half_size: Vec3::ONE,
+                cell: CELL,
+                tower_corner: Vec3::ZERO,
+                mirrored_count: 0,
+                dims: Vec3::ONE,
+                tube: Vec3::ZERO,
+                sun,
+                inside: inside.unwrap_or(Vec4::NEG_ONE),
+                // As for something with an uneven shape.
+                skin_dims: Vec3::ONE,
+                skin_corner: Vec3::ZERO,
+                outward: Vec3::ZERO,
+                outside: look.outside,
+                within: look.within,
+                mirrored: [default(); MAX_MIRRORED],
+            },
+            skin: blank.clone(),
+            grid: blank,
+            sky,
+            images: look.images,
+            drawn: DrawnAs::Loose,
+            style: SurfaceStyles::default(),
+        }
+    }
+
     /// Its materials outside and inside, if they come from a file.
     fn surfaces(&self) -> [SurfaceUniform; 2] {
         [self.uniform.outside, self.uniform.within]
@@ -213,6 +252,11 @@ impl PieceMaterial {
     /// Whether any light can get through it. Glass that is filled with something else is only a pane in
     /// front of that. The shader has the same rule.
     fn is_see_through(&self) -> bool {
+        if self.drawn == DrawnAs::Loose {
+            // Only the inside shows, and broken glass is opaque there.
+            let has_inside = self.uniform.inside.w >= 0.0;
+            return self.surfaces()[usize::from(has_inside)].is_see_through();
+        }
         let filled = (0.0..0.5).contains(&self.uniform.inside.w);
         let own = self.surfaces().iter().any(SurfaceUniform::is_see_through);
         own || (self.uniform.color.w >= 0.5 && !filled)
@@ -240,7 +284,7 @@ impl Material for PieceMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         if self.is_see_through() {
             AlphaMode::Premultiplied
-        } else if self.drawn == DrawnAs::Model {
+        } else if matches!(self.drawn, DrawnAs::Model | DrawnAs::Loose) {
             // It has no holes that don't show in the mesh.
             AlphaMode::Opaque
         } else {
@@ -265,6 +309,14 @@ impl Material for PieceMaterial {
             fragment.shader_defs.push("OWN_LOOK".into());
         }
         let drawn = key.bind_group_data.drawn;
+        if drawn == DrawnAs::Loose {
+            if let Some(fragment) = &mut descriptor.fragment {
+                fragment.shader_defs.push("MODEL".into());
+                fragment.shader_defs.push("LOOSE".into());
+            }
+            descriptor.primitive.cull_mode = Some(Face::Back);
+            return Ok(());
+        }
         if drawn == DrawnAs::Box {
             if let Some(fragment) = &mut descriptor.fragment {
                 fragment.shader_defs.push("PLAIN".into());
@@ -327,6 +379,11 @@ pub fn grid_image(piece: &Piece) -> Image {
 /// The same for the grid it had at first.
 pub fn skin_image(skin: &Skin) -> Image {
     image_of(skin.dims, &skin.grid)
+}
+
+/// A grid for what isn't drawn from one.
+pub fn blank_grid() -> Image {
+    image_of(UVec3::ONE, &[0.0])
 }
 
 fn image_of(dims: UVec3, grid: &[f32]) -> Image {

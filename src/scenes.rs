@@ -21,6 +21,7 @@ use bevy::{
     prelude::*,
 };
 use sdfengine_core::{
+    chunks::Makeup,
     fade::FadeRule,
     flip::Flip,
     level::{BoxShape, Cut, Finish, Level, Visual},
@@ -415,6 +416,15 @@ fn build_level(
     let mut stack = Stack::new(pictures);
     let physics = Physics::from_level(&mut level);
     look.outward = facades::outward_sides(&physics, level.carvables.len());
+    look.makeups = vec![None; level.carvables.len()];
+    for body in &physics.bodies {
+        if let Some(makeup) = look.makeups.get_mut(body.tower as usize) {
+            *makeup = Some(Makeup {
+                substance: body.piece.substance,
+                style: body.piece.style.inside,
+            });
+        }
+    }
     for carvable in level.carvables {
         look.tubes.push(if carvable.mesh.is_some() {
             Vec3::ZERO

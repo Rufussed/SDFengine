@@ -1,8 +1,12 @@
 //! Rounds from the autoRifle. Unlike the singularityLauncher's balls they stop inside what they hit, and only
 //! then is their hole cut. Drawing and firing them is up to `rifle.rs`.
 
-use crate::physics::{Body, Effect, World};
+use crate::{
+    chunks,
+    physics::{Body, Effect, World},
+};
 use glam::Vec3;
+use std::f32::consts::TAU;
 
 /// The hole is a cylinder of this radius, in metres. It is only a little wider than a cell of a
 /// piece's grid, so holes come out uneven. Much narrower ones could miss every node of it.
@@ -80,7 +84,8 @@ impl World {
         let start = bullet.nose();
         let distance = distance.min(bullet.range - bullet.travelled);
         if !bullet.embedding
-            && let Some((contact, effect)) = self.first_contact(start, bullet.dir, distance)
+            && let Some((contact, effect)) =
+                self.first_contact(start, bullet.dir, distance, bullet.hole)
         {
             self.effects.push(effect);
             bullet.embedding = true;
@@ -103,12 +108,19 @@ impl World {
                 point: bullet.nose(),
                 out: normal,
                 glass: false,
+                chunks: 0,
             });
         }
     }
 
-    /// The nearest carvable material along a line, and what hitting it looks like.
-    fn first_contact(&self, start: Vec3, dir: Vec3, reach: f32) -> Option<(f32, Effect)> {
+    /// The nearest carvable material along a line, and what hitting it looks like if this is the hole.
+    fn first_contact(
+        &self,
+        start: Vec3,
+        dir: Vec3,
+        reach: f32,
+        hole: Hole,
+    ) -> Option<(f32, Effect)> {
         let (contact, body) = self
             .bodies
             .iter()
@@ -121,6 +133,7 @@ impl World {
             point,
             out: -dir,
             glass: body.piece.on_outside(body.to_local(point)),
+            chunks: chunks::count_for(TAU * hole.radius * hole.depth),
         };
         Some((contact, effect))
     }
