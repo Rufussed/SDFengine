@@ -21,8 +21,8 @@ use sdfengine_core::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The index of the scene with the crates and the walker: the skyscraper, which is 50 m wide.
-pub const SCENE: usize = 2;
+/// The number of the scene with the crates and the walker: the skyscraper, which is 50 m wide.
+pub const SCENE: usize = 3;
 /// How far the camera is behind the walker, and how far above their middle it looks, in metres.
 const BEHIND: f32 = 5.0;
 const ABOVE: f32 = 1.6;
