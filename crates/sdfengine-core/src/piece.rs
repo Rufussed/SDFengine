@@ -454,6 +454,17 @@ impl Piece {
         if (centre + to_middle).distance(self.box_centre()) > reach {
             return false;
         }
+        // Tall pillars that stand side by side are within that reach, but their boxes don't overlap. Looking at
+        // every node takes far too long with a thousand of them.
+        let turned = Mat3::from_quat(rotation);
+        let half = other.size() * 0.5;
+        let half = turned.x_axis.abs() * half.x
+            + turned.y_axis.abs() * half.y
+            + turned.z_axis.abs() * half.z;
+        let between = (centre + to_middle - self.box_centre()).abs();
+        if between.cmpgt(half + self.size() * 0.5).any() {
+            return false;
+        }
         let back = rotation.inverse();
         let hole = |p: Vec3| other.distance(back * (p - centre));
         let deep = -TOUCHING * self.cell.min(other.cell);
@@ -1370,6 +1381,24 @@ mod tests {
 
     fn tower() -> Piece {
         Piece::cuboid(Vec3::new(12.0, 40.0, 12.0))
+    }
+
+    #[test]
+    fn only_pieces_whose_boxes_overlap_are_carved() {
+        let turn = Quat::from_rotation_y(0.5);
+        for (gap, carved) in [(12.5, false), (11.0, true)] {
+            let mut piece = tower();
+            // Turned with it, so that it is still a side that faces the other.
+            let mut turned = tower();
+            assert_eq!(
+                piece.carve_piece(Vec3::X * gap, Quat::IDENTITY, &tower()),
+                carved
+            );
+            let other = Piece::cuboid(Vec3::new(12.0, 2.0, 12.0));
+            let reach = 6.0 + 6.0 * (0.5f32.cos() + 0.5f32.sin());
+            let away = reach + if carved { -1.5 } else { 0.5 };
+            assert_eq!(turned.carve_piece(Vec3::X * away, turn, &other), carved);
+        }
     }
 
     /// Shoots a horizontal hole along z at the given offset and height.
