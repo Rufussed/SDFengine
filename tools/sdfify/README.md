@@ -139,6 +139,7 @@ A material is what something looks like. A substance is how it behaves, and it c
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Cell Size | 0.5 m | Size of the grid's cells in every carvable object that doesn't have its own. |
+| Water Cell Size | 0.1 m | Size of the cells that water is simulated in, in scenes with a water source. |
 | Fade Below | 2 m³ | Loose bits that broke off something and have less material than this shrink away. 0 keeps them all. |
 | Fade Time | 6 s | How long that takes. |
 | Patch Radius | 3 m | A patch of the patchGun gets at most twice this wide, across the hole. |
@@ -173,7 +174,21 @@ SDFify keeps these objects in the collection "SDFify Holes" as well. Leave it th
 - **Snap Corners to Cells** moves every corner of the mesh to the nearest point of the grid. In Edit Mode it moves only what is selected. Sides and edges on the grid come out exact, so it suits blocky shapes. On detailed ones it crushes whatever is smaller than a cell.
 - **Undo SDFify** makes it an ordinary object again.
 
-## Fluids
+## Water
+
+These buttons are under **Water** in the SDFengine tab.
+
+**Water Source** lets water come out of the selected objects all the time. SDFify an object first if it should be solid: it stays carvable, and the water stops when it is destroyed. Objects that aren't carvable or colliders get the ending `-water-source` and are only there as a place where water comes from. Afterwards, change these below the buttons:
+
+- **Litres per Minute:** 1000 is a small spring. The panel says so if the flow is so low that it would only drip.
+- **Speed:** in metres per second. 1 is a spring, and 5 a fountain more than a metre high.
+- **Side:** where the water comes out. It turns with the object, so rotate that to aim.
+
+**Water Remover** turns objects into places where water vanishes, such as a plane or a filled circle below a waterfall. It isn't seen in the game.
+
+**Water Cell Size** in the scene settings is how fine the water is. The default of 0.1 m suits scenes up to about 13 x 10 x 10 m. [Naming objects in Blender](../../docs/blender-naming.md#water-sources-and-removers) has tips for streams that look good.
+
+**Undo Water** takes all of this off an object again.
 
 **Fill with Fluid** names an object as a space full of water, oil, honey or lava, and adds the custom properties for it. The game doesn't use thickness and weight yet, so all of them still flow like water.
 

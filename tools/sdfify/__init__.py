@@ -17,6 +17,7 @@
 - castle.py: the same for a castle
 - add_skyscraper.py, add_castle.py: the buttons that add one to the scene
 - scenery.py: what those two share, such as ground and a camera
+- water.py: spaces full of water, sources and removers
 - panel.py: the other buttons, in the sidebar of the 3D view (press N) under "SDFengine"
 
 This file ties them to Blender and to its glTF exporter.
@@ -26,7 +27,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 16, 0),
+    "version": (1, 17, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -38,7 +39,7 @@ import bpy
 from bpy.app.handlers import persistent
 
 from . import (
-    add_castle, add_skyscraper, components, nodes, opening, panel, scene_settings, settings, substance_panel, substances)
+    add_castle, add_skyscraper, components, nodes, opening, panel, scene_settings, settings, substance_panel, substances, water)
 # Blender's glTF exporter and importer look for these here.
 from .materials import glTF2ExportUserExtension  # noqa: F401
 from .opening import glTF2ImportUserExtension  # noqa: F401
@@ -116,6 +117,7 @@ def register():
     opening.register()
     panel.register()
     substance_panel.register()
+    water.register()
     bpy.app.handlers.depsgraph_update_post.append(keep_up)
     bpy.app.handlers.load_post.append(bring_up_to_date)
 
@@ -123,6 +125,7 @@ def register():
 def unregister():
     bpy.app.handlers.load_post.remove(bring_up_to_date)
     bpy.app.handlers.depsgraph_update_post.remove(keep_up)
+    water.unregister()
     substance_panel.unregister()
     panel.unregister()
     opening.unregister()

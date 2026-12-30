@@ -10,6 +10,8 @@ An object's name says what the game does with it. Put one of these endings in th
 | `<shape>-sdf` | `tower-cuboid-sdf` | yes | yes | yes |
 | `-water-simple` | `tank-water-simple` | as water | no | no |
 | `-water-complex` | `tank-water-complex` | as water | no | no |
+| `-water-source` | `spring-water-source` | only its water | no | no |
+| `-water-remover` | `pit-water-remover` | no | no | no |
 | `-fluid-simple`, `-fluid-complex` | `honey-fluid-complex` | as water, for now | no | no |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
@@ -86,6 +88,22 @@ There are two kinds:
 
 Those cells have to hold the water and everything carvable around it. `water` alone means `water-complex`. A scene can have one kind: if objects ask for both, the first counts and the game says so.
 
+## Water sources and removers
+
+A **source** keeps pouring water into the scene, for springs, streams and fountains. Any object can be one: give it the custom property `water_source`, in litres per minute. It stays what it is otherwise. If it should be only a place where water comes from, end its name in `-water-source`. Then it isn't there itself, and gives 1000 litres per minute unless `water_source` says otherwise.
+
+- **Water comes out of one side**, all over it and straight away from it. `water_side` says which, in the object's own directions, `top` if left out. So turn the object to aim it. A flat shape will do too.
+- **`water_speed`** is how fast it comes out, in metres per second. Upwards, 3 m/s gets it about half a metre high, and 6 m/s nearly 2 m. If the side is too small for that much water at that speed, it comes out faster.
+- **A carvable source can be destroyed.** Where that side is cut away, no more water comes. If the object falls, its water goes along.
+
+A **remover** takes away all water that touches it. End the name in `-water-remover`. It isn't seen, can be flat, and never moves. Put one wherever the water should end, such as far below a waterfall. Without one, water collects until there are 150000 more particles than at the start, and then the sources wait. Water that gets too far from everything vanishes as well.
+
+- **Only with complex water.** Both do nothing in a scene with `water-simple`.
+- **Small cells matter.** A particle of water is an eighth of a cell, so 1000 litres per minute are 133 particles a second in cells of 0.1 m, but only one in cells of 0.5 m, which drips. In a scene with a source, cells are 0.1 m unless `water_cell_size` of the scene or `cell_size` of an object with water in its name says otherwise.
+- **Small cells don't reach far.** 1.3 million of them are about 13 x 10 x 10 m at 0.1 m. In a bigger scene, the water is simulated as far around the sources and removers as that goes.
+- **Thin water looks lumpy.** Let streams run in a channel, so that they are at least about one cell deep. Its walls should be at least one cell thick, better two.
+- **Example:** `tools/make_scene13.py`.
+
 ## Other fluids
 
 `fluid` in a name means exactly the same as `water`, also with `-simple` and `-complex`. What the space is full of is up to the custom property `fluid`:
@@ -125,6 +143,9 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `inside_material` | carvable objects | String | The name of the material [on the inside](#the-inside), such as `concrete`. |
 | `inside_color` | carvable objects | Float Array, 3 long, or a colour | Its Base Color. Grey if left out. |
 | `bond_left`, `bond_right`, `bond_front`, `bond_back`, `bond_top`, `bond_bottom` | carvable objects | Boolean | Whether that side is joined to what it touches. On if left out. See [Buildings](#buildings). No effect on blocks with `friction`. |
+| `water_source` | any object | Float | Makes it a [water source](#water-sources-and-removers) of this many litres per minute. |
+| `water_speed` | water sources | Float | How fast the water comes out, from 0.1 to 30 metres per second. As slowly as it can, but at least 0.5, if left out. |
+| `water_side` | water sources | String | The side it comes out of: `top`, `bottom`, `left`, `right`, `front` or `back`. `top` if left out. |
 | `fluid` | water | String | What it is: `water`, `oil`, `honey` or `lava`. Water if left out. No effect yet. |
 | `viscosity` | water | Float | How many times thicker than water. That of the `fluid` if left out. No effect yet. |
 | `density` | water | Float | How many times heavier than water. That of the `fluid` if left out. No effect yet. |

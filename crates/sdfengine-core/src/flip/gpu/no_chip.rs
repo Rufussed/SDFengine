@@ -25,7 +25,7 @@ impl Tank {
     pub fn patch(&self, _: usize, _: &[u32]) {
         match *self {}
     }
-    pub fn step(&mut self, _: &[u32], _: &[u32], _: usize) {
+    pub fn step(&mut self, _: &[u32], _: &[u32], _: &[f32], _: usize) {
         match *self {}
     }
     pub fn take(&mut self, _: &mut [u32]) {

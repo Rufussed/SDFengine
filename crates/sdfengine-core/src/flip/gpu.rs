@@ -29,7 +29,12 @@ use half::f16;
 
 /// Loose particles that come back, at most.
 const MAX_LOOSE: usize = 4096;
-/// Numbers for each of those, and for each wet cell.
+/// Numbers for each particle.
+const PARTICLE_WORDS: usize = 8;
+/// Steps that can be on their way at once. Results take a few frames to come back, however
+/// fast the graphics chip is, and water that waited for them would play in slow motion.
+const IN_FLIGHT: usize = 4;
+/// Numbers for each of the loose ones, and for each wet cell.
 const LOOSE_WORDS: usize = 6;
 const WET_WORDS: usize = 3;
 /// Numbers in front of the results.
@@ -41,6 +46,9 @@ const PATCH: usize = 4 + TILE.pow(3) as usize * (CELL_WORDS + FINE.pow(3) as usi
 /// Bits in the flags of a cell. See `walls` in the shader.
 const FILLED: u32 = 24;
 const NEAR: u32 = 25;
+const DRAINS: u32 = 26;
+/// Particles that sources can add in a step, at most.
+pub const MAX_NEW: usize = 4096;
 
 /// How far the graphics chip is.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,10 +81,10 @@ pub struct Gpu {
 impl Gpu {
     /// Hands over all of the water. The walls follow with the first step.
     pub fn start(flip: &Flip, chip: &Chip) -> Self {
-        let mut particles = Vec::with_capacity(flip.positions.len() * 8);
-        for (p, v) in flip.positions.iter().zip(&flip.velocities) {
-            particles.extend([p.x, p.y, p.z, 1.0, v.x, v.y, v.z, 0.0]);
-        }
+        let there = flip.positions.iter().zip(&flip.velocities);
+        let mut particles: Vec<f32> = there.flat_map(|(&p, &v)| pack_particle(p, v)).collect();
+        // The rest are places for water that comes from sources later.
+        particles.resize(flip.capacity() * PARTICLE_WORDS, 0.0);
         let sizes = [MAX_LOOSE, max_wet(flip), MAX_PATCHES * PATCH];
         Self {
             tank: Tank::new(chip, flip.dims, &particles, sizes),
@@ -98,10 +106,20 @@ impl Gpu {
         self.tank.landed()
     }
 
-    /// Starts on a step, which only works on these tiles.
-    pub fn step(&mut self, settings: &[u32; 20], walls: &mut Walls, tiles: &[u32]) {
+    /// Starts on a step, which only works on these tiles. `new` is the water that comes in: where, and how
+    /// fast.
+    pub fn step(
+        &mut self,
+        settings: &[u32; 20],
+        walls: &mut Walls,
+        tiles: &[u32],
+        new: &[(Vec3, Vec3)],
+    ) {
         send_walls(&self.tank, walls);
-        self.tank.step(settings, tiles, super::pressure::ROUNDS);
+        let new = new.iter().take(MAX_NEW);
+        let new: Vec<f32> = new.flat_map(|&(p, v)| pack_particle(p, v)).collect();
+        self.tank
+            .step(settings, tiles, &new, super::pressure::ROUNDS);
     }
 }
 
@@ -129,7 +147,8 @@ impl Flip {
             gpu.wet.push(i);
         }
         let wet = gpu.wet.iter().map(|&i| self.walls.place(i));
-        gpu.highest = speed(totals[2]);
+        let wet = wet.chain(self.outlet_cells());
+        gpu.highest = speed(totals[2]).max(self.sources.fastest());
         gpu.has_results = true;
         self.busy.update(wet, self.reach_of(gpu, 0));
         let count = (totals[3] as usize).min(MAX_LOOSE);
@@ -146,6 +165,14 @@ impl Flip {
         (speed(totals[1]) / gpu.count.max(1) as f32, gpu.highest)
     }
 
+    /// Makes room for all that can happen before the first results are here.
+    pub(super) fn make_way(&mut self) {
+        let wet = self.positions.iter().map(|p| p.as_uvec3());
+        let wet = wet.chain(self.outlet_cells());
+        let speed = (self.sources.fastest() + SURPRISE) / self.cell;
+        self.busy.update(wet, reach(speed * (IN_FLIGHT + 1) as f32));
+    }
+
     /// How far the water can get in the steps that are on their way, and the next one.
     fn reach_of(&self, gpu: &Gpu, flying: u32) -> u32 {
         reach((gpu.highest + SURPRISE) / self.cell * (flying + 1) as f32)
@@ -156,13 +183,19 @@ impl Flip {
         let flying = gpu.tank.flying() as u32;
         if flying > 0 && gpu.has_results {
             let wet = gpu.wet.iter().map(|&i| self.walls.place(i));
+            let wet = wet.chain(self.outlet_cells());
             self.busy.update(wet, self.reach_of(gpu, flying));
         }
     }
 }
 
+/// `Particle` in the shader.
+fn pack_particle(p: Vec3, v: Vec3) -> [f32; PARTICLE_WORDS] {
+    [p.x, p.y, p.z, 1.0, v.x, v.y, v.z, 0.0]
+}
+
 /// `Settings` in the shader.
-pub fn settings(flip: &Flip) -> [u32; 20] {
+pub fn settings(flip: &Flip, new: usize) -> [u32; 20] {
     let UVec3 { x, y, z } = flip.dims;
     let numbers = [
         flip.cell,
@@ -178,16 +211,17 @@ pub fn settings(flip: &Flip) -> [u32; 20] {
         RATE,
     ];
     let mut settings = [0; 20];
-    settings[..4].copy_from_slice(&[x, y, z, flip.positions.len() as u32]);
+    settings[..4].copy_from_slice(&[x, y, z, flip.capacity() as u32]);
     settings[4..15].copy_from_slice(&numbers.map(f32::to_bits));
     settings[15] = MAX_LOOSE as u32;
     settings[16] = max_wet(flip) as u32;
+    settings[17] = new.min(MAX_NEW) as u32;
     settings
 }
 
 /// The most cells that can have any water in them. Each particle counts for the 8 around it.
 fn max_wet(flip: &Flip) -> usize {
-    (flip.positions.len() * 8).min(flip.density.len())
+    (flip.capacity() * 8).min(flip.density.len())
 }
 
 /// Passes on the walls in the tiles that changed since the last time.
@@ -228,6 +262,7 @@ fn pack_tile(walls: &Walls, tile: usize, patch: &mut [u32]) {
 /// How open the faces of a cell are, its flags, and its room.
 fn pack_cell(walls: &Walls, i: usize) -> [u32; 2] {
     let mut packed = u32::from(walls.fills(i)) << FILLED | u32::from(walls.is_near(i)) << NEAR;
+    packed |= u32::from(walls.drains(i)) << DRAINS;
     for axis in 0..3 {
         // The smallest opening there is stays more than nothing.
         packed |= ((walls.opening(axis, i) * 255.0).round() as u32) << (8 * axis);

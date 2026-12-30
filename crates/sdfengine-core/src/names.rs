@@ -31,6 +31,11 @@ pub enum Role {
     /// `-water` or `-fluid`: a space that is full of water, or of the fluid that its custom properties
     /// name, when the scene starts. `simple` and `complex` say how it moves.
     Fluid { simple: bool },
+    /// `-water-source`: water keeps coming out of it. It isn't there itself. Anything else can be a source too,
+    /// with the custom property `water_source`.
+    Source,
+    /// `-water-remover`: complex water that touches it is gone. It isn't drawn either.
+    Remover,
 }
 
 /// Reads the markers in an object's name. They are whole words, so `column` isn't a `col`.
@@ -71,6 +76,12 @@ pub fn role(name: &str) -> Result<Role, String> {
         });
     }
     Ok(if has("water") || has("fluid") {
+        match (has("source"), has("remover")) {
+            (true, true) => return Err("can't be both a source and a remover".into()),
+            (true, false) => return Ok(Role::Source),
+            (false, true) => return Ok(Role::Remover),
+            (false, false) => {}
+        }
         if has("simple") && has("complex") {
             return Err("can't be both simple and complex".into());
         }
@@ -113,6 +124,11 @@ mod tests {
         let simple = Ok(Role::Fluid { simple: true });
         assert_eq!(role("tank-water-simple.001"), simple);
         assert!(role("water-simple-complex").is_err());
+        assert_eq!(role("spring-water-source.001"), Ok(Role::Source));
+        assert_eq!(role("pit-water-remover"), Ok(Role::Remover));
+        assert!(role("water-source-remover").is_err());
+        // Without water, those are ordinary words.
+        assert_eq!(role("light-source"), Ok(Role::Visual));
         assert_eq!(role("ground-colvis"), Ok(Role::Collider { visible: true }));
         assert_eq!(role("wall-col.012"), Ok(Role::Collider { visible: false }));
     }

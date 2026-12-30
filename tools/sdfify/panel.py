@@ -11,8 +11,6 @@ from .baking import models
 # What the last check found, by the name of the object.
 _found = {}
 
-FLUIDS = {"water": (1.0, 1.0), "oil": (100.0, 0.9), "honey": (5000.0, 1.4), "lava": (100000.0, 2.7)}
-
 
 def meshes(context):
     """What the buttons change: the selected meshes, and for instances the components that they show."""
@@ -313,40 +311,6 @@ class SDFIFY_OT_check(NeedsMesh, bpy.types.Operator):
         return {"FINISHED"}
 
 
-class SDFIFY_OT_fluid(NeedsMesh, bpy.types.Operator):
-    """Make the selected objects spaces that are full of a fluid when the scene starts"""
-    bl_idname = "object.sdfify_fluid"
-    bl_label = "Fill with Fluid"
-
-    fluid: EnumProperty(name="Fluid", items=[(key, key.title(), "") for key in FLUIDS])
-    simple: BoolProperty(
-        name="Simple", description="Move by a few rules instead of a real simulation. For big scenes")
-
-    def invoke(self, context, _event):
-        return context.window_manager.invoke_props_dialog(self)
-
-    def execute(self, context):
-        for thing in meshes(context):
-            if settings.modifier(thing):
-                self.report({"WARNING"}, f"{thing.name} is carvable. Undo SDFify first")
-                continue
-            thing.name = names.fluid(thing.name, self.simple)
-            thing["fluid"] = self.fluid
-            for key, value, description in zip(
-                    ("viscosity", "density"), FLUIDS[self.fluid],
-                    ("How many times thicker than water", "How many times heavier than water")):
-                thing[key] = value
-                low, high = (0.01, 1e9) if key == "viscosity" else (0.01, 20.0)
-                thing.id_properties_ui(key).update(min=low, max=high, description=description)
-            if not self.simple and "cell_size" not in thing:
-                thing["cell_size"] = 1.0
-                thing.id_properties_ui("cell_size").update(
-                    min=0.01, max=2.0, description="Size of the cells it is simulated in, in metres")
-            elif self.simple and "cell_size" in thing:
-                del thing["cell_size"]
-        return {"FINISHED"}
-
-
 class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
     """Save the scene as a GLB file, with everything that the game needs switched on"""
     bl_idname = "export_scene.sdfengine"
@@ -588,25 +552,6 @@ class SDFIFY_PT_bonds(Section, bpy.types.Panel):
                     row.label(text="")
 
 
-class SDFIFY_PT_fluid(bpy.types.Panel):
-    bl_label = "Fluid"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "SDFengine"
-    bl_order = 2
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        layout.operator(SDFIFY_OT_fluid.bl_idname, icon="MOD_FLUIDSIM")
-        thing = context.object
-        if thing and names.is_fluid(thing.name):
-            for key in ("fluid", "viscosity", "density", "cell_size"):
-                if key in thing:
-                    layout.prop(thing, f'["{key}"]', text=key.replace("_", " ").title())
-            layout.label(text="All fluids still flow like water", icon="INFO")
-
-
 class SDFIFY_PT_generate(bpy.types.Panel):
     bl_label = "Generate"
     bl_space_type = "VIEW_3D"
@@ -634,8 +579,8 @@ class SDFIFY_PT_export(bpy.types.Panel):
 CLASSES = (
     SDFIFY_OT_add, SDFIFY_OT_use, SDFIFY_OT_separate, SDFIFY_OT_component, SDFIFY_OT_own, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap,
     SDFIFY_OT_follow, SDFIFY_OT_check,
-    SDFIFY_OT_fluid, SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
-    SDFIFY_PT_fluid, SDFIFY_PT_generate, SDFIFY_PT_export,
+    SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
+    SDFIFY_PT_generate, SDFIFY_PT_export,
 )
 
 

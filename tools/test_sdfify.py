@@ -67,7 +67,7 @@ bpy.ops.preferences.addon_install(filepath=str(FOLDER / "sdfify.zip"))
 bpy.ops.preferences.addon_enable(module="sdfify")
 import sdfify  # noqa: E402
 from sdfify import (  # noqa: E402
-    checks, components, holes, materials, names, nodes, opening, panel, settings, substance_panel, substances)
+    checks, components, holes, materials, names, nodes, opening, panel, settings, substance_panel, substances, water)
 
 assert "sdfify" in bpy.context.preferences.addons
 
@@ -233,7 +233,7 @@ class Layout:
 def draw(thing):
     select(thing)
     layout = Layout()
-    for one in panel.CLASSES + substance_panel.CLASSES:
+    for one in panel.CLASSES + substance_panel.CLASSES + water.CLASSES:
         if issubclass(one, bpy.types.Panel) and getattr(one, "poll", lambda _: True)(bpy.context):
             stand_in = type("Panel", (), {"layout": layout, **{
                 name: one.__dict__[name] for name in one.__dict__ if not name.startswith("__")}})
@@ -278,6 +278,49 @@ pool.name = "Pool"
 bpy.ops.object.sdfify_fluid(fluid="honey")
 assert pool.name == "Pool-fluid-complex" and pool["viscosity"] == 5000
 assert "Viscosity" in draw(pool) and "object.sdfify" in draw(pool)
+
+# Water sources and removers.
+assert [names.water_role(name) for name in ("a-water-source.001", "b-water-remover", "c-water", "light-source", "x-cuboid-sdf-water")] \
+    == ["source", "remover", "fluid", None, None]
+bpy.data.objects.remove(pool)
+bpy.ops.mesh.primitive_circle_add(radius=1, fill_type="NGON", location=(80, 0, 5))
+spring = bpy.context.object
+spring.name = "Spring"
+bpy.ops.object.sdfify_water_source(flow=2000, speed=2.5, side="bottom")
+assert spring.name == "Spring-water-source" and spring.display_type == "WIRE"
+assert (spring["water_source"], spring["water_speed"], spring["water_side"]) == (2000, 2.5, "bottom")
+shown = draw(spring)
+assert "Litres per Minute" in shown and "Water cells: 0.1 m" in shown, shown
+spring["water_source"] = 100.0
+assert "Will only drip with 0.1 m cells" in draw(spring)
+spring["water_source"] = 2000.0
+spring.sdfengine_water_side = "front"
+assert spring["water_side"] == "front"
+# A carvable one stays carvable, and keeps its own cell size, which isn't that of the water.
+bpy.ops.mesh.primitive_cube_add(size=1, location=(84, 0, 0))
+rock = bpy.context.object
+rock.name = "Rock"
+bpy.ops.object.sdfify()
+bpy.ops.object.sdfify_water_source(flow=1000)
+assert rock.name == "Rock-mesh-sdf" and rock["water_source"] == 1000 and rock["water_side"] == "top"
+assert water.cell_size(bpy.context.scene) == 0.1
+bpy.ops.mesh.primitive_plane_add(size=4, location=(80, 0, -5))
+pit = bpy.context.object
+pit.name = "Pit"
+bpy.ops.object.sdfify_water_remover()
+assert pit.name == "Pit-water-remover" and "Takes away water that touches it" in draw(pit)
+bpy.context.scene["water_cell_size"] = 0.2
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "water.glb"))
+file, found = contents(FOLDER / "water.glb"), nodes_in(FOLDER / "water.glb")
+assert file["scenes"][0]["extras"]["water_cell_size"] == 0.2
+assert found["Spring-water-source"]["extras"] == {"water_source": 2000, "water_speed": 2.5, "water_side": "front"}
+assert found["Rock-mesh-sdf"]["extras"]["water_source"] == 1000 and "Pit-water-remover" in found
+del bpy.context.scene["water_cell_size"]
+select(spring, rock, pit)
+bpy.ops.object.sdfify_no_water()
+assert spring.name == "Spring" and pit.name == "Pit" and "water_source" not in rock and rock.name == "Rock-mesh-sdf"
+for thing in (spring, rock, pit):
+    bpy.data.objects.remove(thing)
 
 # Exports. Blender's own exporter must get the settings and the original mesh too.
 bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "a.glb"))

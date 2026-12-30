@@ -18,6 +18,13 @@ pub const SIDES: [(&str, usize, f32); 6] = [
     ("bond_front", 2, 1.0),
 ];
 
+/// The direction that a side faces along the object's own axes, by its name without `bond_`.
+pub fn side(name: &str) -> Option<Vec3> {
+    let known = |(key, ..): &&(&str, usize, f32)| key.strip_prefix("bond_") == Some(name);
+    let &(_, axis, sign) = SIDES.iter().find(known)?;
+    Some(Vec3::AXES[axis] * sign)
+}
+
 /// Objects count as touching from this distance, in metres.
 const TOUCH: f32 = 0.1;
 

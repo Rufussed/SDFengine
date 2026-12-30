@@ -35,8 +35,11 @@ class glTF2ImportUserExtension:
         carvable = [(thing, node) for thing, node in self.things
                     if thing.type == "MESH" and thing.data.vertices and settings.is_carvable(thing)]
         cameras = [thing for thing, _ in self.things if thing.type == "CAMERA"]
-        if not carvable and not any(names.is_fluid(thing.name) for thing, _ in self.things):
+        if not carvable and not any(names.water_role(thing.name) for thing, _ in self.things):
             return  # Not a level, but something else that was saved as GLB.
+        for thing, _ in self.things:
+            if names.water_role(thing.name) in ("source", "remover"):
+                thing.display_type = "WIRE"  # The game doesn't show them either.
         if cameras:
             scene.camera = cameras[0]
         insides = [inside_material(thing, node, gltf) for thing, node in carvable]

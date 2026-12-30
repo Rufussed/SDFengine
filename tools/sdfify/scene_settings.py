@@ -18,6 +18,11 @@ SETTINGS = {
         min=0.01, max=2, precision=3, step=5, unit="LENGTH",
         description="Size of the grid's cells in every carvable object that doesn't have its own. "
                     "Half the size takes 8 times the memory")),
+    # `SPRING_CELL` in crates/sdfengine-core/src/level.rs. Without a water source, the game takes 1 m.
+    "water_cell_size": ("Water Cell Size", 0.1, dict(
+        min=0.01, max=2, precision=3, step=1, unit="LENGTH",
+        description="Size of the cells that water is simulated in, in scenes with a water source. Smaller ones show "
+                    "finer streams, but reach less far: 0.1 m is good for about 13 x 10 x 10 m")),
     # `FadeRule::USUAL` in crates/sdfengine-core/src/fade.rs.
     "fade_volume": ("Fade Below", 2.0, dict(
         min=0, max=1e6, soft_max=50, precision=2, step=50, unit="VOLUME",

@@ -7,6 +7,7 @@
 use super::tiles::{Set, Tiling};
 use crate::collections::HashMap;
 use crate::physics::{Body, World};
+use crate::solid::Solid;
 use glam::{Mat3, UVec3, Vec3};
 
 /// Cells with fewer places for particles than this count as walls.
@@ -43,6 +44,8 @@ pub struct Walls {
     room: Vec<f32>,
     /// Whether anything solid is in or close to a cell.
     near: Vec<bool>,
+    /// Cells in which water is taken away.
+    drains: Vec<bool>,
     /// How fast the solid in or next to a cell moves, and the cells where it does.
     pub motion: Vec<Vec3>,
     moving: Vec<usize>,
@@ -72,12 +75,34 @@ impl Walls {
             open: vec![u8::MAX; count],
             room: vec![1.0; count],
             near: vec![false; count],
+            drains: vec![false; count],
             motion: vec![Vec3::ZERO; count],
             moving: Vec::new(),
             moving_tiles: Set::new(tiling),
             bodies: world.bodies.iter().map(|b| (b.id, b.bounds())).collect(),
             changes: Set::new(tiling),
         }
+    }
+
+    /// Marks the cells in which one of these takes water away. They reach a little further than the solids,
+    /// so that no water can slip through a thin one.
+    pub fn add_drains(&mut self, removers: &[Solid]) {
+        for solid in removers {
+            let far = 0.75 * self.size;
+            let (lo, hi) = self.around(solid.min - far, solid.max + far, self.cells, 1);
+            for n in all(lo, hi) {
+                let p = self.origin + (n.as_vec3() + 0.5) * self.size;
+                if solid.surface(p).0 < far {
+                    let i = self.cell(n);
+                    self.drains[i] = true;
+                }
+            }
+        }
+    }
+
+    /// Whether water is taken away in the cell with this index.
+    pub fn drains(&self, i: usize) -> bool {
+        self.drains[i]
     }
 
     /// Takes in what broke or moved since last time, in the tiles that are `near` water. Returns

@@ -27,9 +27,19 @@ def use(name):
     return "hole" if "sub" in found else "inset" if "inset" in found else "solid"
 
 
-def is_fluid(name):
+def water_role(name):
+    """What an object that only has to do with water is for: "fluid" if it is full of it, "source" or "remover".
+    None for all others."""
     found = words(name)
-    return "sdf" not in found and ("water" in found or "fluid" in found)
+    if "sdf" in found or not ("water" in found or "fluid" in found):
+        return None
+    return next((role for role in ("source", "remover") if role in found), "fluid")
+
+
+def is_solid(name):
+    """Whether it is an ordinary collider, which nothing can carve."""
+    found = words(name)
+    return "sdf" not in found and not water_role(name) and ("col" in found or "colvis" in found)
 
 
 def without_markers(name):
@@ -39,7 +49,7 @@ def without_markers(name):
     if carvable_shape(name):
         name = re.sub(r"(?i)(^|[\W_])(sub|inset)(?=$|[\W_])", "", name)
     name = re.sub(rf"(?i)(^|[\W_])(({shapes})[\W_]+)?sdf(?=$|[\W_])", "", name)
-    name = re.sub(r"(?i)(^|[\W_])(water|fluid)([\W_]+(simple|complex))?(?=$|[\W_])", "", name)
+    name = re.sub(r"(?i)(^|[\W_])(water|fluid)([\W_]+(simple|complex|source|remover))?(?=$|[\W_])", "", name)
     return name.strip(" -_.") or "object"
 
 
@@ -52,6 +62,10 @@ def carvable(name, shape, use="solid"):
 
 def fluid(name, simple):
     return f"{without_markers(name)}-fluid-{'simple' if simple else 'complex'}"
+
+
+def water(name, role):
+    return f"{without_markers(name)}-water-{role}"
 
 
 def finish(material):

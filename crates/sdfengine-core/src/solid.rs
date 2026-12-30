@@ -46,6 +46,11 @@ pub struct Solid {
 impl Solid {
     /// Builds a collider from a mesh whose triangles run anticlockwise seen from outside.
     pub fn from_triangles(triangles: &[[Vec3; 3]]) -> Result<Self, &'static str> {
+        Self::with_thickness(triangles, FLAT_THICKNESS)
+    }
+
+    /// The same, but a flat mesh goes this far back behind its front, in metres.
+    pub fn with_thickness(triangles: &[[Vec3; 3]], thickness: f32) -> Result<Self, &'static str> {
         // Twice the area, along the normal. Triangles without any area have no normal to use.
         let cross = |[a, b, c]: &[Vec3; 3]| (b - a).cross(c - a);
         let triangles: Vec<_> = triangles
@@ -75,7 +80,7 @@ impl Solid {
             max,
         };
         if flat {
-            let back = -front.normal * FLAT_THICKNESS;
+            let back = -front.normal * thickness;
             solid.min = min.min(min + back);
             solid.max = max.max(max + back);
             solid.add(Plane::through(first[0] + back, -front.normal), tolerance);

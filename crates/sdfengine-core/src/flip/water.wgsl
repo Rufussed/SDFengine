@@ -25,6 +25,8 @@ struct Settings {
     rate: f32,
     max_loose: i32,
     max_wet: i32,
+    // Particles in `poured`.
+    fresh: i32,
 }
 
 struct Particle {
@@ -72,17 +74,21 @@ const PATCH_WORDS = 4 + 64 * 6 + 512;
 // How many groups of 64 those make, as WebGPU wants to have it.
 @group(0) @binding(13) var<storage, read_write> groups: array<u32, 6>;
 
+// Water that sources add in this step.
+@group(0) @binding(14) var<storage, read> poured: array<Particle>;
+
 // Atomics only add whole numbers, so everything is scaled up by this.
 const FIXED = 16384.0;
 const FILLED = 24u;
 const NEAR = 25u;
+const DRAINS = 26u;
 // Slots in `sums`, times the number of cells.
 const WEIGHT = 3;
 const COUNT = 6;
 const DENSITY = 7;
 const SPEED = 8;
 // The totals after those: particles, their speed (more coarsely), the highest, the loose ones, wet cells
-// of each colour, and cells that go back.
+// of each colour, cells that go back, and places found for new particles.
 const TOTALS = 9;
 
 fn cells() -> i32 { return settings.size.x * settings.size.y * settings.size.z; }
@@ -201,6 +207,8 @@ fn fly(@builtin(global_invocation_id) id: vec3u) {
         gone = any(p < vec3f(1.0)) || any(p > hi);
         if (gone) { break; }
         let i = index(vec3i(p));
+        gone = ((walls[i].x >> DRAINS) & 1u) == 1u;
+        if (gone) { break; }
         if (is_near(i)) {
             let distance = wall_distance(p);
             if (distance < settings.gap) {
@@ -217,6 +225,15 @@ fn fly(@builtin(global_invocation_id) id: vec3u) {
     v.y -= settings.fall;
     particles[me].position = p;
     particles[me].velocity = v;
+}
+
+// Puts new water in the places of particles that are gone.
+@compute @workgroup_size(64)
+fn pour(@builtin(global_invocation_id) id: vec3u) {
+    let me = i32(id.x);
+    if (me >= settings.particles || particles[me].there != 0.0) { return; }
+    let slot = atomicAdd(&sums[total(7)], 1);
+    if (slot < settings.fresh) { particles[me] = poured[slot]; }
 }
 
 // Adds up the particles around each cell and each face.

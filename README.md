@@ -142,6 +142,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/glazing.rs` | Glass cut out of a building, which peels off and falls. |
 | `src/fluid.rs` | The fluids that scenes can ask for, and how thick and heavy they are. Only read so far. |
 | `src/water_simple.rs`, `src/water_simple/` | Simple water: how it flows, falls and comes to rest, its jets, and how connected waters push each other up until they are level. |
+| `src/springs.rs` | Water sources: where water comes out of them, and how fast. `src/flip/sources.rs` adds it to the simulation. |
 | `src/flip.rs`, `src/flip/` | Complex water: a simulation with particles and a grid (FLIP). |
 | `src/flip/gpu.rs`, `src/flip/gpu/`, `src/flip/water.wgsl` | That simulation on the graphics chip, with wgpu. Only built with the `gpu` feature, which the game switches on. |
 | `src/water_jets.rs` | The mesh of water that flies through the air. |
@@ -242,6 +243,8 @@ The ninth scene is a castle that SDFify generates: some 930 loose blocks with cu
 The tenth scene is a hexagonal dungeon of 1,333 basalt pillars with rooms and corridors between them. Rufus made it with [DungeonBuilder](tools/dungeon_builder.py), an addon for Blender. The pillars can be carved, and the floor can't. All pillars share one grid until something breaks them. Its source is `assets/blender/hexadungeon.blend`. `tools/make_scene10.py --replace` turns that into the scene. It leaves out hidden objects, and starts the player in the room in the middle if there is no camera.
 
 The eleventh scene shows materials that come straight from Blender, on things to break: brick with rubble inside, wood, painted metal with gold inside, a mirror ball, a ball of rock that is molten inside, and jelly to look through. The photographs are from [Poly Haven](https://polyhaven.com) (CC0). `tools/make_scene11.py` makes it.
+
+The thirteenth scene is an island in the sky with water that never stops. A spring feeds a stream that falls into a pool with a fountain, and what runs over falls off the edge, where an invisible remover takes it away. `tools/make_scene13.py` made it. Break the spring or the nozzle of the fountain, and its water stops. [How to add sources and removers in Blender](docs/blender-naming.md#water-sources-and-removers).
 
 There are two kinds of water, and each scene has one of them. The fourth has `water-simple`, which follows a few rules and is cheap enough for skyscrapers. The others have `water-complex`, which is a simulation.
 

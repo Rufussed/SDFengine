@@ -11,8 +11,11 @@ use crate::{
     own_substances::OwnSubstances,
     patch_gun::{self, PatchLimits},
     piece::{CELL, Piece},
-    properties::{Properties, read_fade, read_patch_limits, read_scene_cell},
+    properties::{
+        Properties, read_fade, read_patch_limits, read_scene_cell, read_scene_water_cell,
+    },
     solid::Solid,
+    springs::{Source, USUAL_FLOW},
     substance::Substance,
     surface::{self, Surface},
     surface_style::SurfaceStyles,
@@ -24,6 +27,10 @@ use std::{f32::consts::FRAC_PI_4, sync::Arc};
 const MAX_SIDE: f32 = 500.0;
 /// Size of the cells of water that doesn't ask for another, in metres.
 const WATER_CELL: f32 = 1.0;
+/// The same in a scene with a water source, whose water would only drip with cells that big.
+const SPRING_CELL: f32 = 0.1;
+/// Flat water removers are this thick, in metres.
+const REMOVER_THICKNESS: f32 = 0.05;
 /// No carvable shape gets more grid nodes than this for asking for small cells.
 const MAX_NODES: f32 = 4_000_000.0;
 /// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
@@ -43,6 +50,11 @@ pub struct Level {
     pub simple_water: bool,
     /// Size of the cells that complex water is simulated in, in metres.
     pub water_cell: f32,
+    /// What an object says that should be.
+    asked_water_cell: Option<f32>,
+    /// Where water keeps coming in, and spaces that take it out again. Both are for complex water.
+    pub sources: Vec<Source>,
+    pub removers: Vec<Solid>,
     /// What those spaces are full of, if an object says so. There is one fluid in a level.
     pub fluid: Option<Fluid>,
     pub solids: Vec<Solid>,
@@ -78,6 +90,9 @@ impl Default for Level {
             water: Vec::new(),
             simple_water: false,
             water_cell: WATER_CELL,
+            asked_water_cell: None,
+            sources: Vec::new(),
+            removers: Vec::new(),
             fluid: None,
             solids: Vec::new(),
             visuals: Vec::new(),
@@ -291,6 +306,20 @@ impl Level {
         for node in scene.nodes() {
             level.add_node(&node, Mat4::IDENTITY, &blob, &mut copies);
         }
+        let scene_water_cell = read_scene_water_cell(scene.extras()).unwrap_or_else(|problem| {
+            level.report("The scene", &problem);
+            None
+        });
+        let usual = if level.sources.is_empty() {
+            WATER_CELL
+        } else {
+            SPRING_CELL
+        };
+        let asked = level.asked_water_cell.or(scene_water_cell);
+        level.water_cell = asked.unwrap_or(usual);
+        if level.simple_water && !level.sources.is_empty() {
+            level.report("Simple water", "can't have water sources");
+        }
         level.own_cell = most_common(&level.asked_cells).unwrap_or(level.cell);
         Ok(level)
     }
@@ -300,7 +329,11 @@ impl Level {
         let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         if let Some(mesh) = node.mesh() {
             let name = node.name().unwrap_or("an object without a name");
-            let properties = if matches!(role(name), Ok(Role::Fluid { .. })) {
+            let is_space = matches!(
+                role(name),
+                Ok(Role::Fluid { .. } | Role::Source | Role::Remover)
+            );
+            let properties = if is_space {
                 // A substance is something solid.
                 Properties::read(node.extras())
             } else {
@@ -314,7 +347,14 @@ impl Level {
                 self.report(name, &problem);
                 Properties::default()
             });
-            self.add_object(name, matrix, read_parts(&mesh, blob), properties, copies);
+            let parts = read_parts(&mesh, blob);
+            let source = read_source(name, matrix, &parts, &properties);
+            let before = self.carvables.len();
+            self.add_object(name, matrix, parts, properties, copies);
+            self.sources.extend(source.map(|source| Source {
+                carvable: self.carvables.len() > before,
+                ..source
+            }));
         }
         if node.camera().is_some() && self.start.is_none() {
             // Cameras look along their own -z.
@@ -365,7 +405,7 @@ impl Level {
                     "can't have a cell_size: simple water has cells of 1 m",
                 );
             }
-            self.water_cell = size;
+            self.asked_water_cell = Some(size);
         }
         if let Some(fluid) = properties.fluid {
             self.fill_with(name, fluid);
@@ -573,6 +613,19 @@ impl Level {
                 }
                 return;
             }
+            Ok(Role::Source) => {
+                self.asked_water_cell = properties.cell_size.or(self.asked_water_cell);
+                return;
+            }
+            Ok(Role::Remover) => {
+                match Solid::with_thickness(&triangles(&local, matrix), REMOVER_THICKNESS) {
+                    Ok(space) => self.removers.push(space),
+                    Err(problem) => {
+                        self.report(name, &format!("can't take water away: it {problem}"));
+                    }
+                }
+                return;
+            }
             Ok(role) => role,
             Err(problem) => {
                 self.report(name, &problem);
@@ -593,6 +646,29 @@ impl Level {
             }
         }
     }
+}
+
+/// The water source that an object is, if it is one. Whether it is carvable isn't known here.
+fn read_source(
+    name: &str,
+    matrix: Mat4,
+    parts: &[Part],
+    properties: &Properties,
+) -> Option<Source> {
+    let is_only_that = role(name) == Ok(Role::Source);
+    let usual = is_only_that.then_some(USUAL_FLOW);
+    let litres_per_minute = properties.water_source.or(usual)?;
+    let side = properties.water_side.unwrap_or(Vec3::Y);
+    // The way that a side faces if the object is stretched or skewed.
+    let turn = Mat3::from_mat4(matrix).inverse().transpose();
+    let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
+    Some(Source {
+        triangles: triangles(&local, matrix),
+        direction: (turn * side).normalize_or(Vec3::Y),
+        litres_per_minute,
+        speed: properties.water_speed,
+        carvable: false,
+    })
 }
 
 /// Unpacks the triangles of a mesh.

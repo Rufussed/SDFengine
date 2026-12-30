@@ -24,7 +24,7 @@ def baked_by(material):
 
 def _is_seen(thing):
     """Holes, fluids and invisible colliders have materials that nobody sees."""
-    return not (names.use(thing.name) == "hole" or names.is_fluid(thing.name) or "col" in names.words(thing.name))
+    return not (names.use(thing.name) == "hole" or names.water_role(thing.name) or "col" in names.words(thing.name))
 
 
 def _users(things):

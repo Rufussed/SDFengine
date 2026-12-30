@@ -385,16 +385,19 @@ fn change_scene(
         *pov = Pov::looking(position, ahead);
     }
     let spaces = std::mem::take(&mut level.water);
+    let sources = std::mem::take(&mut level.sources);
+    let removers = std::mem::take(&mut level.removers);
     let (simple, water_cell) = (level.simple_water, level.water_cell);
     let own_cell = level.own_cell;
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
     let is_lab = scene == Choice::Listed(lab::SCENE);
     lab.open(&mut simulation.0, is_lab, keep_view);
-    if !spaces.is_empty() {
+    if !spaces.is_empty() || !sources.is_empty() {
         let made = if simple {
             Water::new(&spaces, &simulation.0).map(|water| flood.simple = Some(water))
         } else {
-            Flip::new(&spaces, &simulation.0, water_cell).map(|water| flood.complex = Some(water))
+            Flip::with_sources(&spaces, &sources, &removers, &simulation.0, water_cell)
+                .map(|water| flood.complex = Some(water))
         };
         if let Err(problem) = made {
             problems.push(problem.into());

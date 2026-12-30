@@ -129,3 +129,22 @@ fn new_water_can_start_while_the_old_is_on_its_way() {
         flow(&mut world, &mut flip, 0.2);
     }
 }
+
+/// A spring on a block above a remover, on the graphics chip and on the processor.
+#[test]
+fn sources_and_removers_work_as_on_the_processor() {
+    let Some(chip) = chip() else { return };
+    for direction in [Vec3::X, Vec3::Y] {
+        let (mut world, mut flip) = crate::flip::tests::spring(6000.0, direction, 2.0);
+        let (mut same_world, mut same) = crate::flip::tests::spring(6000.0, direction, 2.0);
+        flip.move_to_gpu(&chip);
+        for second in 1..=4 {
+            flow(&mut world, &mut flip, 1.0);
+            crate::flip::tests::flow(&mut same_world, &mut same, 1.0);
+            let (here, there) = (flip.count(), same.count());
+            println!("{second} s: {here} particles, and {there} on the processor");
+            // It is a few steps behind.
+            assert!(here.abs_diff(there) < there / 4, "{here} {there}");
+        }
+    }
+}

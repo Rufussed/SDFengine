@@ -3,7 +3,7 @@
 //! This is all there is to know about wgpu in here, which works the same in a browser and in an app.
 //! `gpu.rs` decides what to send, and makes sense of the results.
 
-use super::{LOOSE_WORDS, State, TOTALS, WET_WORDS};
+use super::{IN_FLIGHT, LOOSE_WORDS, MAX_NEW, PARTICLE_WORDS, State, TOTALS, WET_WORDS};
 use crate::flip::tiles::TILE;
 use glam::UVec3;
 use std::{
@@ -18,10 +18,11 @@ use std::{
 use wgpu::{BufferUsages, ComputePass, ErrorFilter};
 
 /// Each program, and the buffers that it uses, by their binding numbers in the shader.
-const PROGRAMS: [(&str, &[usize]); 13] = [
+const PROGRAMS: [(&str, &[usize]); 14] = [
     ("patch_walls", &[0, 5, 6, 7, 11]),
     ("clear", &[0, 2, 10]),
     ("fly", &[0, 1, 5, 6, 7]),
+    ("pour", &[0, 1, 2, 14]),
     ("scatter", &[0, 1, 2, 5]),
     ("average", &[0, 2, 3, 5, 7, 8, 10]),
     ("measure", &[0, 2, 3, 4, 5, 7, 8, 10, 12]),
@@ -41,12 +42,9 @@ const RESULTS: usize = 9;
 const TILES: usize = 10;
 const PATCHES: usize = 11;
 const GROUPS: usize = 13;
-/// Numbers for each particle, and for each cell in `sums`.
-const PARTICLE_WORDS: usize = 8;
+const NEW: usize = 14;
+/// Numbers for each cell in `sums`.
 const SUM_WORDS: usize = 9;
-/// Steps that can be on their way at once. Results take a few frames to come back, however
-/// fast the graphics chip is, and water that waited for them would play in slow motion.
-const IN_FLIGHT: usize = 4;
 /// Calls of a program that one group makes.
 const GROUP: u32 = 64;
 /// Bytes in a number.
@@ -158,6 +156,7 @@ impl Tank {
             patch_words,
             max_wet * 2,
             6,
+            MAX_NEW * PARTICLE_WORDS,
         ];
         let storage = BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC;
         let make = |(binding, words): (usize, usize)| {
@@ -271,19 +270,23 @@ impl Tank {
     }
 
     /// Starts one step in these tiles, unless too many are on their way. `settings` is what the shader
-    /// calls that.
-    pub fn step(&mut self, settings: &[u32], tiles: &[u32], rounds: usize) {
+    /// calls that, and `new` has 8 numbers for each particle that sources add.
+    pub fn step(&mut self, settings: &[u32], tiles: &[u32], new: &[f32], rounds: usize) {
         let Some(back) = self.free.pop() else {
             return;
         };
         self.write(SETTINGS, settings);
         self.write(TILES, tiles);
+        let has_new = !new.is_empty();
+        if has_new {
+            self.write(NEW, bytemuck::cast_slice(new));
+        }
         let totals = (self.cells * SUM_WORDS) as u64 * WORD;
         let totals_size = TOTALS as u64 * WORD;
         let results_size = (self.max_loose * LOOSE_WORDS + self.expected * WET_WORDS) as u64 * WORD;
         self.submit(|encoder| {
             encoder.clear_buffer(&self.buffers[SUMS], totals, Some(totals_size));
-            self.run_programs(encoder, tiles.len() as u32, rounds);
+            self.run_programs(encoder, tiles.len() as u32, has_new, rounds);
             encoder.copy_buffer_to_buffer(&self.buffers[SUMS], totals, &back, 0, Some(totals_size));
             encoder.copy_buffer_to_buffer(
                 &self.buffers[RESULTS],
@@ -308,13 +311,22 @@ impl Tank {
     }
 
     /// All the programs that make up a step.
-    fn run_programs(&self, encoder: &mut wgpu::CommandEncoder, tiles: u32, rounds: usize) {
+    fn run_programs(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        tiles: u32,
+        has_new: bool,
+        rounds: usize,
+    ) {
         let mut pass = encoder.begin_compute_pass(&Default::default());
         let pass = &mut pass;
         let each_cell = TILE.pow(3) / GROUP;
         let each_particle = (self.particles as u32).div_ceil(GROUP);
         self.go(pass, "clear", each_cell, tiles);
         self.go(pass, "fly", each_particle, 1);
+        if has_new {
+            self.go(pass, "pour", each_particle, 1);
+        }
         self.go(pass, "scatter", each_particle, 1);
         self.go(pass, "average", each_cell, tiles);
         self.go(pass, "measure", each_cell, tiles);

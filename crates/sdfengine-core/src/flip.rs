@@ -10,11 +10,14 @@
 //! In here, all lengths are in cells and all speeds in cells per second, unless something says
 //! otherwise.
 //!
+//! Water can also come in while it runs, and be taken out again. See `flip/sources.rs`.
+//!
 //! `flip/walls.rs` knows where the solid things are, and `flip/pressure.rs` works on the grid.
 
 mod gpu;
 mod grid;
 mod pressure;
+mod sources;
 mod tiles;
 mod walls;
 
@@ -22,6 +25,7 @@ use crate::collections::HashMap;
 use crate::{
     physics::World,
     solid::Solid,
+    springs::Source,
     water_surface::{SIDE, Sample},
 };
 use glam::{IVec3, UVec3, Vec2, Vec3};
@@ -29,6 +33,7 @@ pub use gpu::Chip;
 use gpu::{Gpu, State};
 use grid::{Face, corners};
 use pressure::{EVEN, SPREAD_OUT};
+use sources::Sources;
 use tiles::{Busy, Set};
 use walls::Walls;
 
@@ -80,6 +85,22 @@ fn reach(speed: f32) -> u32 {
     (speed * DT).ceil() as u32 + 3
 }
 
+/// The part of the world to simulate around a box, if that isn't too big: its lowest cell, and its size in
+/// cells.
+fn find_room((lo, hi): (Vec3, Vec3), cell: f32) -> Option<(Vec3, Vec3)> {
+    let area = |margin: f32| {
+        let lowest = (lo / cell - Vec3::new(margin, 2.0, margin)).floor();
+        let size = (hi / cell + Vec3::new(margin, HEADROOM, margin)).ceil() - lowest;
+        (lowest, size)
+    };
+    let fits = |limit: f32| {
+        let margins = (HEADROOM as u32..=MARGIN as u32).rev();
+        let mut areas = margins.map(|margin| area(margin as f32));
+        areas.find(|(_, size)| size.element_product() <= limit)
+    };
+    fits(ENOUGH_CELLS).or_else(|| fits(MAX_CELLS))
+}
+
 /// A cell of the grid.
 #[derive(Clone, Copy, PartialEq)]
 enum Cell {
@@ -117,29 +138,46 @@ pub struct Flip {
     /// Set if the graphics chip does the work. Then `positions` and `velocities` only say how the water
     /// started out.
     gpu: Option<Gpu>,
+    /// Where water keeps coming in.
+    sources: Sources,
 }
 
 impl Flip {
     /// Fills the open parts of these spaces with water. `cell` is the size of its cells in metres.
     pub fn new(spaces: &[Solid], world: &World, cell: f32) -> Result<Self, &'static str> {
+        Self::with_sources(spaces, &[], &[], world, cell)
+    }
+
+    /// The same, with sources that keep adding water, and spaces that take it away.
+    pub fn with_sources(
+        spaces: &[Solid],
+        sources: &[Source],
+        removers: &[Solid],
+        world: &World,
+        cell: f32,
+    ) -> Result<Self, &'static str> {
+        let sources = Sources::new(sources, world, cell)?;
+        let spaces_of = |solids: &[Solid]| -> Vec<_> {
+            solids.iter().map(|solid| (solid.min, solid.max)).collect()
+        };
+        let wet = [spaces_of(spaces), spaces_of(removers), sources.bounds()].concat();
         let bodies = world.bodies.iter().map(|b| b.bounds());
-        let (lo, hi) = bodies
-            .chain(spaces.iter().map(|space| (space.min, space.max)))
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        let around = |boxes: &mut dyn Iterator<Item = (Vec3, Vec3)>| {
+            boxes.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        };
+        let all = around(&mut bodies.chain(wet.iter().copied()))
             .ok_or("There is nowhere to put the water")?;
-        let area = |margin: f32| {
-            let lowest = (lo / cell - Vec3::new(margin, 2.0, margin)).floor();
-            let size = (hi / cell + Vec3::new(margin, HEADROOM, margin)).ceil() - lowest;
-            (lowest, size)
-        };
-        let fits = |limit: f32| {
-            let margins = (HEADROOM as u32..=MARGIN as u32).rev();
-            let mut areas = margins.map(|margin| area(margin as f32));
-            areas.find(|(_, size)| size.element_product() <= limit)
-        };
-        let (lowest, size) = fits(ENOUGH_CELLS)
-            .or_else(|| fits(MAX_CELLS))
-            .ok_or("The scene is too big to simulate its water")?;
+        let mut room = find_room(all, cell);
+        if let (None, false, Some(least)) = (room, sources.is_empty(), around(&mut wet.into_iter()))
+        {
+            // Sources want small cells, which rarely fill a whole scene. So it goes as far as it can
+            // from where the water comes and goes.
+            room = (0..=32).rev().find_map(|part| {
+                let part = part as f32 / 32.0;
+                find_room((least.0.lerp(all.0, part), least.1.lerp(all.1, part)), cell)
+            });
+        }
+        let (lowest, size) = room.ok_or("The scene is too big to simulate its water")?;
         let (origin, dims) = (lowest * cell, size.as_uvec3());
         let count = dims.element_product() as usize;
         let mut flip = Self {
@@ -159,10 +197,13 @@ impl Flip {
             average: 0.0,
             still_for: 0,
             gpu: None,
+            sources,
         };
+        flip.walls.add_drains(removers);
         for space in spaces {
             flip.fill(space, world);
         }
+        flip.set_limit();
         flip.sort_into_cells();
         flip.walls.refresh(world, &flip.busy.near);
         flip.sort_into_cells();
@@ -211,10 +252,15 @@ impl Flip {
         if self.walls.update(world, changed, &self.busy.near) {
             self.still_for = 0;
         }
-        if self.is_asleep() || self.positions.is_empty() {
+        let new = self.pour(world, self.positions.len());
+        if self.is_asleep() || self.positions.is_empty() && new.is_empty() {
             return false;
         }
         self.fly();
+        for (position, velocity) in new {
+            self.positions.push(position);
+            self.velocities.push(velocity);
+        }
         self.sort_into_cells();
         self.to_grid();
         self.press();
@@ -225,6 +271,7 @@ impl Flip {
 
     /// Lets the graphics chip do the work from now on, if it can. A [`Chip`] takes the `gpu` feature.
     pub fn move_to_gpu(&mut self, chip: &Chip) {
+        self.make_way();
         self.gpu = Some(Gpu::start(self, chip));
     }
 
@@ -263,7 +310,9 @@ impl Flip {
             self.still_for = 0;
         }
         if !self.is_asleep() {
-            gpu.step(&gpu::settings(self), &mut self.walls, self.busy.near.list());
+            let new = self.pour(world, gpu.count);
+            let settings = gpu::settings(self, new.len());
+            gpu.step(&settings, &mut self.walls, self.busy.near.list(), &new);
         }
         self.gpu = Some(gpu);
         steps
@@ -283,11 +332,8 @@ impl Flip {
 
     /// Keeps track of how long the water has been still, which decides whether it can sleep.
     fn count_stillness(&mut self, falling: bool) {
-        self.still_for = if self.average < SLEEP_SPEED && !falling {
-            self.still_for + 1
-        } else {
-            0
-        };
+        let calm = self.average < SLEEP_SPEED && !falling && self.sources.is_empty();
+        self.still_for = if calm { self.still_for + 1 } else { 0 };
     }
 
     /// Passes on what the pressure does to the bodies.
@@ -318,6 +364,7 @@ impl Flip {
             for _ in 0..hops as u32 {
                 p += *velocity * DT / hops;
                 gone = p.cmplt(Vec3::ONE).any() || p.cmpgt(hi).any();
+                gone = gone || self.walls.drains(self.walls.cell(p.as_uvec3()));
                 if gone {
                     break;
                 }
@@ -332,7 +379,7 @@ impl Flip {
                     }
                 }
             }
-            // Beyond the grid, it is gone.
+            // Beyond the grid or in a remover, it is gone.
             if gone || self.is_past_shore(p) {
                 self.positions.swap_remove(n);
                 self.velocities.swap_remove(n);
@@ -364,6 +411,8 @@ impl Flip {
         let wet = self.positions.iter().map(|p| p.as_uvec3());
         let fastest = self.velocities.iter().map(|v| v.length_squared());
         let fastest = fastest.fold(0.0, f32::max).sqrt();
+        let fastest = fastest.max(self.sources.fastest() / self.cell);
+        let wet = wet.chain(self.outlet_cells());
         self.busy.update(wet, reach(fastest + SURPRISE / self.cell));
     }
 
@@ -793,6 +842,92 @@ pub mod tests {
                 assert!(below < all / 50, "{below}");
             }
         }
+    }
+
+    /// A block with a source on one side, one metre above a remover that is 4 m wide.
+    pub fn spring(litres_per_minute: f32, direction: Vec3, speed: f32) -> (World, Flip) {
+        let mut world = World::default();
+        let middle = Vec3::new(0.0, 1.5, 0.0);
+        world.place(
+            Piece::with_cell(Vec3::ONE, 0.1),
+            middle,
+            Quat::IDENTITY,
+            true,
+        );
+        world.bodies[0].anchored = true;
+        let source = Source {
+            triangles: box_triangles(middle - 0.5, middle + 0.5),
+            direction,
+            litres_per_minute,
+            speed: Some(speed),
+            carvable: true,
+        };
+        let pit = cuboid(Vec3::new(-2.0, -0.2, -2.0), Vec3::new(2.0, 0.2, 2.0));
+        let flip = Flip::with_sources(&[], &[source], &[pit], &world, 0.1).unwrap();
+        (world, flip)
+    }
+
+    #[test]
+    fn a_source_pours_as_much_as_it_should_and_a_remover_takes_it_away() {
+        let (mut world, mut flip) = spring(6000.0, Vec3::X, 2.0);
+        // 100 litres per second, and a particle has an eighth of a litre. Nothing is far enough down yet.
+        flow(&mut world, &mut flip, 0.3);
+        let count = flip.positions.len();
+        assert!((225..=240).contains(&count), "{count}");
+        let speed = flip.velocities.iter().map(|v| v.x).sum::<f32>() / count as f32 * flip.cell;
+        assert!((1.6..2.4).contains(&speed), "{speed}");
+        flow(&mut world, &mut flip, 2.0);
+        let before = flip.positions.len();
+        flow(&mut world, &mut flip, 2.0);
+        let after = flip.positions.len();
+        println!("{before} and then {after} particles");
+        // As much goes as comes, and none gets past the remover.
+        assert!(before.abs_diff(after) < before / 5);
+        assert!(after < 1000, "{after}");
+        assert!(flip.positions.iter().all(|&p| flip.to_world(p).y > 0.0));
+        assert!(!flip.is_asleep());
+    }
+
+    #[test]
+    fn a_source_that_is_cut_away_runs_dry() {
+        let (mut world, mut flip) = spring(6000.0, Vec3::Y, 1.0);
+        flow(&mut world, &mut flip, 1.0);
+        assert!(!flip.sources.is_empty());
+        // The balls of the ultraCanon are bigger than all of it.
+        shoot(&mut world, Vec3::new(0.0, 1.5, 20.0), Vec3::NEG_Z);
+        flow(&mut world, &mut flip, 4.0);
+        assert!(flip.sources.is_empty());
+        assert!(flip.positions.len() < 50, "{}", flip.positions.len());
+    }
+
+    #[test]
+    fn sources_go_along_with_what_they_are_on() {
+        let (mut world, mut flip) = spring(6000.0, Vec3::Y, 1.0);
+        world.bodies[0].position.x = 1.0;
+        world.bodies[0].rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        flow(&mut world, &mut flip, 0.1);
+        // What was the top faces -x now.
+        let places: Vec<Vec3> = flip.positions.iter().map(|&p| flip.to_world(p)).collect();
+        assert!(places.len() > 50);
+        assert!(places.iter().all(|p| (0.2..0.52).contains(&p.x)));
+    }
+
+    #[test]
+    fn a_big_scene_is_only_simulated_around_its_sources() {
+        let (mut world, _) = spring(1000.0, Vec3::Y, 1.0);
+        let far = Vec3::new(60.0, 0.5, 60.0);
+        world.place(Piece::with_cell(Vec3::ONE, 0.25), far, Quat::IDENTITY, true);
+        let source = Source {
+            triangles: box_triangles(Vec3::new(-0.5, 1.0, -0.5), Vec3::new(0.5, 2.0, 0.5)),
+            direction: Vec3::Y,
+            litres_per_minute: 1000.0,
+            speed: None,
+            carvable: true,
+        };
+        assert!(Flip::new(&[], &world, 0.1).is_err());
+        let flip = Flip::with_sources(&[], &[source], &[], &world, 0.1).unwrap();
+        assert!(flip.dims.as_vec3().element_product() <= MAX_CELLS);
+        assert!(!flip.outlet_cells().is_empty());
     }
 
     #[test]

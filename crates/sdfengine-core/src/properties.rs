@@ -2,7 +2,7 @@
 //! object if Custom Properties is ticked. `docs/blender-naming.md` lists them for modellers.
 
 use crate::{
-    bonds::{Bonds, SIDES},
+    bonds::{self, Bonds, SIDES},
     fade::OwnFade,
     flip,
     fluid::Fluid,
@@ -31,6 +31,9 @@ const PATCH_SIZES: std::ops::RangeInclusive<f64> = 0.5..=20.0;
 const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
+/// Litres per minute of a water source, and how fast they can come out, in metres per second.
+const FLOWS: std::ops::RangeInclusive<f64> = 1.0..=1e7;
+const WATER_SPEEDS: std::ops::RangeInclusive<f64> = 0.1..=30.0;
 const DENSITIES: std::ops::RangeInclusive<f64> = 0.01..=20.0;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,6 +68,12 @@ pub struct Properties {
     /// `fluid`, `viscosity` and `density`: what a space is full of. The first names one of the usual
     /// fluids, and the other two replace its numbers. `None` if none of them is there.
     pub fluid: Option<Fluid>,
+    /// `water_source`: makes it a source of this many litres of water per minute. See `springs.rs`.
+    pub water_source: Option<f32>,
+    /// `water_speed`: how fast that comes out, in metres per second.
+    pub water_speed: Option<f32>,
+    /// `water_side`: the side that it comes out of, as a direction along the object's own axes.
+    pub water_side: Option<Vec3>,
 }
 
 impl Properties {
@@ -125,6 +134,21 @@ impl Properties {
             }
         }
         properties.fluid = read_fluid(all)?;
+        if let Some(flow) = all.get("water_source") {
+            let flow = flow.as_f64().filter(|f| FLOWS.contains(f));
+            let flow =
+                flow.ok_or("needs a water_source between 1 and 10000000 litres per minute")?;
+            properties.water_source = Some(flow as f32);
+        }
+        if let Some(speed) = all.get("water_speed") {
+            let speed = speed.as_f64().filter(|s| WATER_SPEEDS.contains(s));
+            let speed = speed.ok_or("needs a water_speed between 0.1 and 30 metres per second")?;
+            properties.water_speed = Some(speed as f32);
+        }
+        if let Some(side) = all.get("water_side") {
+            let problem = "needs a water_side that is top, bottom, left, right, front or back";
+            properties.water_side = Some(side.as_str().and_then(bonds::side).ok_or(problem)?);
+        }
         // The same property says how heavy a fluid is, which has checked it.
         if let Some(density) = all.get("density").and_then(Value::as_f64) {
             properties.density = Some(density as f32 * flip::DENSITY);
@@ -134,11 +158,15 @@ impl Properties {
 }
 
 fn cell_size(all: &Value) -> Result<Option<f32>, String> {
-    let Some(size) = all.get("cell_size") else {
+    read_cell(all, "cell_size")
+}
+
+fn read_cell(all: &Value, key: &str) -> Result<Option<f32>, String> {
+    let Some(size) = all.get(key) else {
         return Ok(None);
     };
     let size = size.as_f64().filter(|size| CELL_SIZES.contains(size));
-    let size = size.ok_or("needs a cell_size between 0.01 and 2 metres")?;
+    let size = size.ok_or_else(|| format!("needs a {key} between 0.01 and 2 metres"))?;
     Ok(Some(size as f32))
 }
 
@@ -148,6 +176,15 @@ pub fn read_scene_cell(extras: &gltf::json::Extras) -> Result<Option<f32>, Strin
         return Ok(None);
     };
     cell_size(&serde_json::from_str(raw.get()).map_err(|e| e.to_string())?)
+}
+
+/// Reads the `water_cell_size` of the scene, for complex water that doesn't have its own.
+pub fn read_scene_water_cell(extras: &gltf::json::Extras) -> Result<Option<f32>, String> {
+    let Some(raw) = extras else {
+        return Ok(None);
+    };
+    let all = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+    read_cell(&all, "water_cell_size")
 }
 
 /// Reads the properties of the scene that are about debris: `fade_volume`, below which debris fades, and `fade_seconds`,
@@ -399,6 +436,18 @@ mod tests {
         assert_eq!(off(some), ["bond_left", "bond_top"]);
         assert!(read(r#"{"bond_left": "no"}"#).is_err());
         assert!(read(r#"{"bond_left": 0.5}"#).is_err());
+    }
+
+    #[test]
+    fn anything_can_be_a_water_source() {
+        let spring = r#"{"water_source": 1000, "water_speed": 2.5, "water_side": "front"}"#;
+        let spring = read(spring).unwrap();
+        assert_eq!(spring.water_source, Some(1000.0));
+        assert_eq!(spring.water_speed, Some(2.5));
+        assert_eq!(spring.water_side, Some(Vec3::Z));
+        assert!(read(r#"{"water_source": 0}"#).is_err());
+        assert!(read(r#"{"water_speed": "fast"}"#).is_err());
+        assert!(read(r#"{"water_side": "up"}"#).is_err());
     }
 
     #[test]
