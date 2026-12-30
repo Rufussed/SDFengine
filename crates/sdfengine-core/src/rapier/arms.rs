@@ -3,7 +3,7 @@
 //! gets into a wall, however it is animated.
 //!
 //! Each forearm has a collider too, which pushes light things about, such as ragdolls. Heavier ones hold the arm
-//! back, and are pushed with the strength of a person: see `push.rs`.
+//! back, and are pushed with the strength of the player: see `push.rs`.
 
 use super::{
     Engine, Pose,
@@ -36,6 +36,8 @@ const ELBOWS: [Vec3; 5] = [
 ];
 /// A hand touches what is this much further away than an arm is thick, in metres.
 const TOUCHES: f32 = 0.03;
+/// The places along a forearm where it is checked against things, from the elbow to the hand.
+const ALONG: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 /// How fast a hand moves on that is held back, for each metre that is left, but at most this fast, in metres a second.
 const EAGER: f32 = 10.0;
 const HASTE: f32 = 3.0;
@@ -179,7 +181,7 @@ impl World {
         let sleeps = |b: &&Body| b.asleep && stirs(b) && overlap(area, b.bounds());
         let touched: Vec<u32> = (self.bodies.iter().filter(sleeps))
             .filter(|b| {
-                [0.0, 0.25, 0.5, 0.75, 1.0].into_iter().any(|share| {
+                ALONG.into_iter().any(|share| {
                     let p = arm.elbow.lerp(arm.hand, share);
                     b.piece.distance(b.to_local(p)) < RADIUS + TOUCHES
                 })
@@ -192,7 +194,7 @@ impl World {
     }
 }
 
-/// Pushes whatever heavy thing keeps a hand from where it wants to be.
+/// Pushes whatever heavy thing keeps a hand from where it wants to be, or lies against the forearm.
 pub(super) fn press(
     engine: &mut Engine,
     bodies: &[Body],
@@ -202,23 +204,40 @@ pub(super) fn press(
 ) {
     let wanted = arm.shoulder + longest(wanted - arm.shoulder);
     let left = wanted - arm.hand;
-    let Some(dir) = left.try_normalize().filter(|_| left.length() > TOUCHES) else {
-        return;
-    };
+    let held_back = left.try_normalize().filter(|_| left.length() > TOUCHES);
     let reach = RADIUS + TOUCHES;
-    let area = (arm.hand - reach, arm.hand + reach);
+    let area = (
+        arm.elbow.min(arm.hand) - reach,
+        arm.elbow.max(arm.hand) + reach,
+    );
     for body in bodies
         .iter()
         .filter(|b| !b.asleep && !b.anchored && overlap(area, b.bounds()))
     {
-        if body.piece.distance(body.to_local(arm.hand)) > reach {
+        let by_hand = held_back
+            .filter(|_| body.piece.distance(body.to_local(arm.hand)) <= reach)
+            .map(|dir| (arm.hand, dir, left.length()));
+        let Some((at, dir, far)) = by_hand.or_else(|| leans(body, arm)) else {
             continue;
-        }
+        };
         let group = engine.groups.get(&body.cluster).map(|group| group.handle);
         if let Some(body) = group.and_then(|handle| engine.rapier.bodies.get_mut(handle)) {
-            strength.push(body, arm.hand, dir, (left.length() * EAGER).min(HASTE));
+            strength.push(body, at, dir, (far * EAGER).min(HASTE));
         }
     }
+}
+
+/// Where a forearm is deepest in something, the way to push that out, and how far.
+fn leans(body: &Body, arm: &Arm) -> Option<(Vec3, Vec3, f32)> {
+    let depths = ALONG.into_iter().filter_map(|share| {
+        let p = arm.elbow.lerp(arm.hand, share);
+        let touches = body.piece.touches_ball(body.to_local(p), RADIUS);
+        let touch = touches.first()?;
+        Some((p, body.rotation * -touch.normal, RADIUS - touch.distance))
+    });
+    depths
+        .filter(|(.., depth)| *depth > 0.0)
+        .max_by(|a, b| a.2.total_cmp(&b.2))
 }
 
 /// As far as an arm gets.

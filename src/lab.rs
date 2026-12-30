@@ -16,7 +16,7 @@ use sdfengine_core::{
     rapier::{
         arms::Arm,
         enemies::EnemyRules,
-        lab::{Lab, Stance},
+        lab::{Lab, RUNNING, Stance},
         rapier3d::prelude::{QueryFilter, Ray},
     },
 };
@@ -185,7 +185,7 @@ fn choose_view(
     state.jumps |= keys.just_pressed(KeyCode::Space) | controls::take_jump_button();
 }
 
-/// Moves the walker where the keys or the buttons point, as seen by the camera.
+/// Moves the walker where the keys or the buttons point, as seen by the camera. They run while Shift is held.
 pub fn walk(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<LabState>,
@@ -200,7 +200,10 @@ pub fn walk(
         let held = Vec2::new(held.x, held.z) + controls::direction();
         let ahead = pov.ahead();
         let ahead = Vec2::new(ahead.x, ahead.z).normalize_or(Vec2::NEG_Y);
-        go = ahead * held.y - ahead.perp() * -held.x;
+        go = (ahead * held.y - ahead.perp() * -held.x).clamp_length_max(1.0);
+        if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+            go *= RUNNING;
+        }
     }
     if let Some(stance) = state.stance() {
         state.was_at = stance.at;

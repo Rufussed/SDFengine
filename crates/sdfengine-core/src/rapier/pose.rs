@@ -1,9 +1,7 @@
 //! How a ragdoll that is on its feet holds its limbs. A pose says how each limb is turned, and the joints say
 //! where that puts them, so nothing ever comes apart, not even halfway between two poses.
 
-use crate::props::{
-    BELLY, CHEST, HEAD, JOINTS, LIMBS, LOWER_ARMS, SHINS, THIGHS, UPPER_ARMS,
-};
+use crate::props::{BELLY, CHEST, HEAD, JOINTS, LIMBS, LOWER_ARMS, SHINS, THIGHS, UPPER_ARMS};
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 

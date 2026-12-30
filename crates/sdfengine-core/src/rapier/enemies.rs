@@ -73,9 +73,7 @@ const REST: (f32, f32) = (300.0, 2000.0);
 /// It takes this long to stand still, in seconds. Its limbs sleep after that, until something happens.
 const STANDS_STILL: f32 = 1.0;
 /// It needs its head, torso and legs, and at least this share of each.
-const NEEDS: [usize; 7] = [
-    CHEST, BELLY, HEAD, THIGHS[0], THIGHS[1], SHINS[0], SHINS[1],
-];
+const NEEDS: [usize; 7] = [CHEST, BELLY, HEAD, THIGHS[0], THIGHS[1], SHINS[0], SHINS[1]];
 const LEAST: f32 = 0.5;
 /// Only something as level as this is ground, as the height of its normal.
 const LEVEL: f32 = 0.5;
@@ -284,7 +282,11 @@ fn rests(engine: &Engine, world: &World, held: &[Held]) -> bool {
                 } else {
                     pair.collider1
                 };
-                let other = engine.rapier.colliders.get(other).map_or(0, |c| c.user_data);
+                let other = engine
+                    .rapier
+                    .colliders
+                    .get(other)
+                    .map_or(0, |c| c.user_data);
                 let is_own = other & !0xFFFF_FFFF == BODY && own.contains(&(other as u32));
                 // The player isn't ground either.
                 if other == 0 || is_own {
@@ -329,7 +331,9 @@ fn find_room(queries: &QueryPipeline, belly: Vec3) -> Option<Vec3> {
             let step = Vec3::new(angle.sin() * aside, lift, angle.cos() * aside);
             let at = belly + step;
             // Not on the other side of something.
-            let free = queries.cast_ray(&Ray::new(belly, step), 1.0, true).is_none();
+            let free = queries
+                .cast_ray(&Ray::new(belly, step), 1.0, true)
+                .is_none();
             let place = Place::from_translation(at);
             if free && queries.intersect_shape(place, &shape).next().is_none() {
                 let down = lab::ground_below(queries, &shape, at, 1.0)?;
