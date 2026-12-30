@@ -2,6 +2,7 @@
 
 use crate::{
     city::{self, SceneObject, Simulation},
+    settings::Settings,
     sky::{SkyImage, sun_direction},
     water_view::to_mesh,
 };
@@ -72,7 +73,13 @@ fn prepare_look(
     })));
 }
 
-fn flow(mut spilt: ResMut<Spilt>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+fn flow(
+    mut spilt: ResMut<Spilt>,
+    mut simulation: ResMut<Simulation>,
+    settings: Res<Settings>,
+    time: Res<Time>,
+) {
+    spilt.blood.rule = settings.blood;
     spilt.blood.step(&mut simulation.0, time.delta_secs());
 }
 

@@ -74,8 +74,8 @@ third scene starts out with them, and has crates and ragdolls to play with.
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 
 - Ragdolls are red and white inside, and every surface that a cut lays open gives off 1 litre of blood over 15
-  seconds. It drips, runs down whatever it lands on and makes puddles about 4 mm deep. How much and how fast is up to
-  `BloodRule` in the engine's `blood.rs`. There are never more than 12 litres; the oldest dries up first.
+  seconds. It drips, runs down whatever it lands on and makes puddles about 4 mm deep. How much and how fast can be
+  changed in the panel, under ragdollThrower. There are never more than 12 litres; the oldest dries up first.
 
 ### The physics engine
 
