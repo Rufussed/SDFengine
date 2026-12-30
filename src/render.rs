@@ -7,9 +7,11 @@ use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     render::render_resource::{
-        AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, ShaderType,
-        SpecializedMeshPipelineError, TextureDimension, TextureFormat,
+        AsBindGroup, Buffer, BufferDescriptor, BufferUsages, Extent3d, Face,
+        RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension,
+        TextureFormat, encase::StorageBuffer,
     },
+    render::renderer::{RenderDevice, RenderQueue},
     shader::{ShaderRef, load_shader_library},
 };
 use sdfengine_core::{
@@ -28,7 +30,8 @@ impl Plugin for PieceRenderPlugin {
         load_shader_library!(app, "noise.wesl");
         load_shader_library!(app, "surface.wesl");
         embedded_asset!(app, "piece.wesl");
-        app.add_plugins(MaterialPlugin::<PieceMaterial>::default());
+        app.add_plugins(MaterialPlugin::<PieceMaterial>::default())
+            .add_systems(PreStartup, prepare_mirrors);
     }
 }
 
@@ -37,12 +40,73 @@ pub const MAX_MIRRORED: usize = 24;
 
 /// A plain box, as seen in the mirrors of other pieces. Holes are left out. The last part of the
 /// colour is 1 for mirror glass and 0 for a plain colour.
-#[derive(Clone, Copy, Default, ShaderType)]
+#[derive(Clone, Copy, Default, PartialEq, ShaderType)]
 pub struct MirroredBox {
     pub centre: Vec4,
     pub half_size: Vec4,
     pub rotation: Vec4,
     pub color: Vec4,
+}
+
+/// What the shader reads for [`Mirrors`].
+#[derive(Clone, PartialEq, ShaderType)]
+struct MirroredBoxes {
+    count: u32,
+    boxes: [MirroredBox; MAX_MIRRORED],
+}
+
+impl MirroredBoxes {
+    /// The first of these, as far as there is room.
+    fn of(boxes: &[MirroredBox]) -> Self {
+        let count = boxes.len().min(MAX_MIRRORED);
+        let mut all = [default(); MAX_MIRRORED];
+        all[..count].copy_from_slice(&boxes[..count]);
+        Self {
+            count: count as u32,
+            boxes: all,
+        }
+    }
+}
+
+/// What all mirrors show, besides sky and ground, in memory of the graphics card that every piece shares.
+///
+/// It changes in every frame in which something moves. If it were part of each piece's material, Bevy would
+/// make a new buffer and a new bind group for every piece of glass each time, and with a few hundred of
+/// those, browsers can't keep up.
+#[derive(Resource)]
+pub struct Mirrors {
+    pub buffer: Buffer,
+    /// What it holds now.
+    boxes: MirroredBoxes,
+}
+
+impl Mirrors {
+    /// Sets what mirrors show from the next frame on.
+    pub fn show(&mut self, boxes: &[MirroredBox], queue: &RenderQueue) {
+        let boxes = MirroredBoxes::of(boxes);
+        if self.boxes != boxes {
+            queue.write_buffer(&self.buffer, 0, &bytes_of(&boxes));
+            self.boxes = boxes;
+        }
+    }
+}
+
+fn bytes_of(boxes: &MirroredBoxes) -> Vec<u8> {
+    let mut bytes = StorageBuffer::new(Vec::new());
+    bytes.write(boxes).expect("a vector has room for it");
+    bytes.into_inner()
+}
+
+/// The new buffer is full of zeros, so it says that there are no boxes.
+fn prepare_mirrors(mut commands: Commands, device: Res<RenderDevice>) {
+    let boxes = MirroredBoxes::of(&[]);
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("mirrored boxes"),
+        size: bytes_of(&boxes).len() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    commands.insert_resource(Mirrors { buffer, boxes });
 }
 
 #[derive(Clone, Copy, ShaderType)]
@@ -54,7 +118,8 @@ pub struct PieceUniform {
     cell: f32,
     /// Position of the box's corner within its original tower.
     tower_corner: Vec3,
-    mirrored_count: u32,
+    /// 1 if it can show what is in [`Mirrors`], and 0 if it only ever shows sky and ground.
+    mirrors: u32,
     /// Number of grid nodes along each axis.
     dims: Vec3,
     /// See [`PieceMaterial::new`].
@@ -72,7 +137,6 @@ pub struct PieceUniform {
     /// See [`Look::outside`] and [`Look::within`].
     outside: SurfaceUniform,
     within: SurfaceUniform,
-    mirrored: [MirroredBox; MAX_MIRRORED],
 }
 
 /// What the graphics card gets to draw for a piece.
@@ -131,6 +195,9 @@ pub struct PieceMaterial {
     #[texture(6, dimension = "2d_array")]
     #[sampler(7)]
     images: Handle<Image>,
+    /// See [`Mirrors`].
+    #[storage(8, read_only, buffer, visibility(fragment))]
+    mirrored: Buffer,
     drawn: DrawnAs,
     style: SurfaceStyles,
 }
@@ -186,6 +253,7 @@ impl PieceMaterial {
         look: Look,
         sun: Vec3,
         drawn: DrawnAs,
+        mirrors: &Mirrors,
     ) -> Self {
         let first = piece.skin.as_ref();
         let inside = look.inside.map(|color| color.to_linear().to_vec4());
@@ -195,7 +263,7 @@ impl PieceMaterial {
                 half_size: piece.size() * 0.5,
                 cell: piece.cell,
                 tower_corner: piece.tower_corner,
-                mirrored_count: 0,
+                mirrors: 0,
                 dims: piece.dims.as_vec3(),
                 tube: look.tube,
                 sun,
@@ -205,19 +273,25 @@ impl PieceMaterial {
                 outward: look.outward,
                 outside: look.outside,
                 within: look.within,
-                mirrored: [default(); MAX_MIRRORED],
             },
             skin: skin.unwrap_or_else(|| grid.clone()),
             grid,
             sky,
             images: look.images,
+            mirrored: mirrors.buffer.clone(),
             drawn,
             style: piece.style,
         }
     }
 
     /// For chunks that are made of the inside of something with this look. `blank` is any 3D image.
-    pub fn of_chunks(look: Look, blank: Handle<Image>, sky: Handle<Image>, sun: Vec3) -> Self {
+    pub fn of_chunks(
+        look: Look,
+        blank: Handle<Image>,
+        sky: Handle<Image>,
+        sun: Vec3,
+        mirrors: &Mirrors,
+    ) -> Self {
         let inside = look.inside.map(|color| color.to_linear().to_vec4());
         Self {
             uniform: PieceUniform {
@@ -225,7 +299,7 @@ impl PieceMaterial {
                 half_size: Vec3::ONE,
                 cell: CELL,
                 tower_corner: Vec3::ZERO,
-                mirrored_count: 0,
+                mirrors: 0,
                 dims: Vec3::ONE,
                 tube: Vec3::ZERO,
                 sun,
@@ -236,12 +310,12 @@ impl PieceMaterial {
                 outward: Vec3::ZERO,
                 outside: look.outside,
                 within: look.within,
-                mirrored: [default(); MAX_MIRRORED],
             },
             skin: blank.clone(),
             grid: blank,
             sky,
             images: look.images,
+            mirrored: mirrors.buffer.clone(),
             drawn: DrawnAs::Loose,
             style: SurfaceStyles::default(),
         }
@@ -278,11 +352,10 @@ impl PieceMaterial {
         own || (self.uniform.color.w >= 0.5 && !filled)
     }
 
-    /// Sets what this piece's glass reflects, besides sky and ground.
-    pub fn reflect(&mut self, boxes: &[MirroredBox]) {
-        let count = boxes.len().min(MAX_MIRRORED);
-        self.uniform.mirrored[..count].copy_from_slice(&boxes[..count]);
-        self.uniform.mirrored_count = count as u32;
+    /// The same, but it also shows what is in [`Mirrors`], besides sky and ground.
+    pub fn with_mirrors(mut self) -> Self {
+        self.uniform.mirrors = 1;
+        self
     }
 }
 
@@ -424,4 +497,26 @@ fn image_of(dims: UVec3, grid: &[f32]) -> Image {
         ..default()
     });
     image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirrors_have_the_layout_of_the_shader() {
+        let size = MirroredBoxes::min_size().get() as usize;
+        assert_eq!(size, 16 + MAX_MIRRORED * 64);
+        // An empty buffer has to mean the same as no boxes.
+        assert_eq!(bytes_of(&MirroredBoxes::of(&[])), vec![0; size]);
+        let red = MirroredBox {
+            color: Vec4::X,
+            ..default()
+        };
+        let many = MirroredBoxes::of(&[red; MAX_MIRRORED + 3]);
+        assert_eq!(many.count as usize, MAX_MIRRORED);
+        let bytes = bytes_of(&MirroredBoxes::of(&[red]));
+        assert_eq!(bytes[..4], 1u32.to_le_bytes());
+        assert_eq!(bytes[16 + 48..16 + 52], 1f32.to_le_bytes());
+    }
 }

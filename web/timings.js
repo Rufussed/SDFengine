@@ -2,6 +2,9 @@
 //
 // It asks the graphics chip to note the time at the start and end of every pass that the game sends it,
 // by standing between the game and the browser's WebGPU functions. The game itself knows nothing of this.
+// What the game asks of the browser counts too, because some of that takes longer than drawing, and no pass
+// shows it.
+//
 // Browsers round those times, and some have none to give. Then only the frame rate and the total are shown.
 
 if (new URLSearchParams(location.search).has("timings") && navigator.gpu) (() => {
@@ -22,6 +25,9 @@ const NAMES = [
 const totals = new Map();
 let working = 0, frames = 0, slowest = 0, last = 0, since = 0, waited = 0, waits = 0;
 
+// How often the game did what is slow in some browsers.
+let buffers = 0, groups = 0, draws = 0;
+
 const add = (name, ms) => totals.set(name, (totals.get(name) ?? 0) + ms);
 const nameOf = (label) => NAMES.find(([start]) => label.startsWith(start))?.[1] ?? "everything else";
 
@@ -33,6 +39,7 @@ GPUAdapter.prototype.requestDevice = async function (wanted = {}) {
   const device = await requestDevice.call(this, { ...wanted, requiredFeatures: [...features] });
   if (features.has("timestamp-query")) timePasses(device);
   timeSubmissions(device.queue);
+  countCalls();
   return device;
 };
 
@@ -115,6 +122,16 @@ function timeSubmissions(queue) {
   };
 }
 
+function countCalls() {
+  const count = (kind, name, note) => {
+    const call = kind.prototype[name];
+    kind.prototype[name] = function (...all) { note(); return call.apply(this, all); };
+  };
+  count(GPUDevice, "createBuffer", () => buffers++);
+  count(GPUDevice, "createBindGroup", () => groups++);
+  for (const name of ["draw", "drawIndexed", "drawIndirect", "drawIndexedIndirect"]) count(GPURenderPassEncoder, name, () => draws++);
+}
+
 // One line for each thing that takes time, in milliseconds per frame.
 const panel = document.createElement("div");
 panel.id = "timings";
@@ -147,10 +164,11 @@ const frame = (now) => {
     `${(waits ? waited / waits : 0).toFixed(1).padStart(6)} ms until the graphics chip is done`,
     each(working) + "of the processor's time",
     ...[...totals].sort((a, b) => b[1] - a[1]).map(([name, ms]) => each(ms) + name),
+    `per frame: ${Math.round(draws / frames)} draw calls, ${Math.round(buffers / frames)} new buffers, ${Math.round(groups / frames)} bind groups`,
   ];
   panel.textContent = lines.join("\n");
   totals.clear();
-  working = frames = slowest = waited = waits = 0;
+  working = frames = slowest = waited = waits = buffers = groups = draws = 0;
   since = now;
 };
 requestAnimationFrame(frame);

@@ -40,6 +40,12 @@ struct MirroredBox {
     color: vec4<f32>,
 }
 
+// See `Mirrors` in render.rs.
+struct MirroredBoxes {
+    count: u32,
+    boxes: array<MirroredBox, 24>,
+}
+
 struct Piece {
     // As above, except that the plain colour is that of concrete. With 0.25 as the last part it is
     // plain all over.
@@ -47,7 +53,8 @@ struct Piece {
     half_size: vec3<f32>,
     cell: f32,
     tower_corner: vec3<f32>,
-    mirrored_count: u32,
+    // 1 if it can show the mirrored boxes, and 0 if it only ever shows sky and ground.
+    mirrors: u32,
     dims: vec3<f32>,
     // Radii of a round tower, outside and inside, and the height of its floor. Zero if it isn't round.
     // For stone blocks, the size they were cut to.
@@ -64,7 +71,6 @@ struct Piece {
     // The material from the file for the outside and for the inside, if that is what they look like.
     outside: Surface,
     within: Surface,
-    mirrored: array<MirroredBox, 24>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> piece: Piece;
@@ -74,6 +80,9 @@ struct Piece {
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var sky_sampler: sampler;
 // The grid as it was before anything broke, to tell the original outside from what a cut laid open.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var skin: texture_3d<f32>;
+
+// What all mirrors show, which is the same for every piece. 6 and 7 are in surface.wesl.
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var<storage, read> mirrored_boxes: MirroredBoxes;
 
 // Rays that run along a wall take many short steps. Few others take more than 20.
 const MAX_STEPS: i32 = 128;
@@ -518,8 +527,8 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
         let haze = smoothstep(200.0, 900.0, nearest);
         color = mix(GROUND, HAZE, haze);
     }
-    for (var i = 0u; i < piece.mirrored_count; i++) {
-        let other = piece.mirrored[i];
+    for (var i = 0u; i < mirrored_boxes.count * piece.mirrors; i++) {
+        let other = mirrored_boxes.boxes[i];
         let back = vec4(-other.rotation.xyz, other.rotation.w);
         let o = rotate(back, origin - other.centre.xyz);
         let d = rotate(back, dir);

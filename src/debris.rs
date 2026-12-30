@@ -4,7 +4,7 @@
 use crate::{
     city::{SceneLook, SceneObject, Simulation},
     effects,
-    render::{Look, PieceMaterial, blank_grid},
+    render::{Look, Mirrors, PieceMaterial, blank_grid},
     sky::{SkyImage, sun_direction},
 };
 use bevy::{
@@ -40,6 +40,7 @@ fn draw_chunks(
     look: Res<SceneLook>,
     simulation: Res<Simulation>,
     sky: Res<SkyImage>,
+    mirrors: Res<Mirrors>,
     time: Res<Time>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -69,6 +70,7 @@ fn draw_chunks(
                 blank.clone(),
                 sky.0.clone(),
                 sun_direction(),
+                &mirrors,
             );
             let entity = commands.spawn((
                 MeshMaterial3d(materials.add(material)),

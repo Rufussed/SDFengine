@@ -5,7 +5,7 @@ use crate::{
     camera::Pov,
     cast::{self, Fire},
     city::{self, ICE_CREAM, SceneObject, Simulation},
-    render::{DrawnAs, Look, PieceMaterial, grid_image},
+    render::{DrawnAs, Look, Mirrors, PieceMaterial, grid_image},
     settings::Settings,
     sky::{SkyImage, sun_direction},
     surfaces::{Pictures, Stack},
@@ -42,6 +42,7 @@ fn fire(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<PieceMaterial>>,
     sky: Res<SkyImage>,
+    mirrors: Res<Mirrors>,
     weapon: Res<Weapon>,
     settings: Res<Settings>,
 ) {
@@ -66,6 +67,7 @@ fn fire(
                 Look::of(ICE_CREAM, images.add(Stack::new(&Pictures::none()).image())),
                 sun_direction(),
                 DrawnAs::Grid,
+                &mirrors,
             )),
         )
     });

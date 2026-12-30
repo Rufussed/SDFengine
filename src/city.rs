@@ -4,7 +4,8 @@ use crate::{
     camera, figure,
     patches::Growing,
     render::{
-        DrawnAs, Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, mesh_of, skin_image,
+        DrawnAs, Look, MAX_MIRRORED, MirroredBox, Mirrors, PieceMaterial, grid_image, mesh_of,
+        skin_image,
     },
     sky::{SkyImage, sun_direction},
     surfaces::SurfaceUniform,
@@ -16,6 +17,7 @@ use bevy::{
         time::Instant,
     },
     prelude::*,
+    render::renderer::RenderQueue,
 };
 use sdfengine_core::{
     chunks::Makeup,
@@ -231,6 +233,8 @@ pub fn draw_pieces(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<PieceMaterial>>,
+    mut mirrors: ResMut<Mirrors>,
+    queue: Res<RenderQueue>,
 ) {
     let bodies = &simulation.0.bodies;
     let drawn = &mut on_screen.0;
@@ -322,7 +326,7 @@ pub fn draw_pieces(
         });
         let (mesh, material) = twin.map_or_else(
             || {
-                let material = PieceMaterial::new(
+                let mut material = PieceMaterial::new(
                     &body.piece,
                     image.clone(),
                     sky.0.clone(),
@@ -338,7 +342,15 @@ pub fn draw_pieces(
                     },
                     sun_direction(),
                     drawn_as,
+                    &mirrors,
                 );
+                // Something can look like glass without breaking like it.
+                if body.piece.substance == Substance::Glass
+                    || tint.alpha() == 1.0
+                    || surfaces.iter().any(SurfaceUniform::is_shiny)
+                {
+                    material = material.with_mirrors();
+                }
                 let mesh = mesh_of(&body.piece, drawn_as);
                 (meshes.add(mesh), materials.add(material))
             },
@@ -385,7 +397,7 @@ pub fn draw_pieces(
         );
     }
 
-    // The towers mirror each other, so when one moves they all need to know.
+    // The towers mirror each other, so when one moves the others show it.
     if changed {
         // What is inside a building doesn't show, and a building that stands can't see itself. So
         // its glass only matters if there are others.
@@ -417,23 +429,6 @@ pub fn draw_pieces(
             .chain(pieces)
             .take(MAX_MIRRORED)
             .collect();
-        let mirrors = bodies.iter().filter(|body| {
-            // Something can look like glass without breaking like it.
-            body.piece.substance == Substance::Glass
-                || look
-                    .glass_tint(body.tower)
-                    .is_some_and(|tint| tint.alpha() == 1.0)
-                || look.surfaces(body.tower).iter().any(|s| s.is_shiny())
-        });
-        // Copies share one material.
-        let mut done = HashSet::new();
-        for drawn in mirrors.filter_map(|body| drawn.get(&body.id)) {
-            if !done.insert(drawn.material.id()) {
-                continue;
-            }
-            if let Some(mut material) = materials.get_mut(&drawn.material) {
-                material.reflect(&boxes);
-            }
-        }
+        mirrors.show(&boxes, &queue);
     }
 }
