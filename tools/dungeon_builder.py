@@ -2,7 +2,7 @@
 bl_info = {
     "name": "DungeonBuilder",
     "author": "SDFengine",
-    "version": (1, 1, 0),
+    "version": (1, 3, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > DungeonBuilder",
     "category": "Add Mesh",
@@ -59,6 +59,16 @@ class DungeonSettings(bpy.types.PropertyGroup):
     live: BoolProperty(name="Live Update", default=True, update=schedule)
     span: FloatProperty(name="Field across flats", default=300, min=1, unit='LENGTH', update=schedule)
     width: FloatProperty(name="Cell across flats", default=3, min=0.1, unit='LENGTH', update=schedule)
+    fit: BoolProperty(name="Fit to Grid", default=False, update=schedule,
+        description="Shape the pillars so that all their corners lie on the grid of SDFify. The game then keeps "
+                    "their edges and flat tops exact. The hexagons get slightly irregular, and the rows move with them. "
+                    "Their heights go in steps of a cell, from one cell up")
+    grid_cell: FloatProperty(name="Grid Cell", default=.3, min=.05, max=1, precision=3, unit='LENGTH', update=schedule,
+        description="The SDFify cell size, which the pillars get too. For pillars 3 m wide, 0.3 m fits well")
+    ground: BoolProperty(name="Solid Floor", default=True, update=schedule,
+        description="Make the floor one big hexagon that the pillars stand in, instead of a tile for each. The game "
+                    "takes it as ground: it holds them up, never moves and can't be broken. Its rim is hidden "
+                    "inside the outermost pillars, and it is as thick as they are long")
     depth: FloatProperty(name="Tile thickness", default=5, min=0.01, unit='LENGTH', update=schedule)
     offset: FloatProperty(name="Z Offset", default=0, unit='LENGTH', update=schedule)
     low: FloatProperty(name="Shortest", default=24, min=0.1, unit='LENGTH', update=schedule)
@@ -76,9 +86,71 @@ class DungeonSettings(bpy.types.PropertyGroup):
     rocks: PointerProperty(type=bpy.types.Object)
 
 
+def hexagon(s):
+    """The width of a cell across its flats, and half the length of the sides along y. The points of the hexagon
+    are twice that from its middle, and rows are three times that apart."""
+    half, side = s.width/2, s.width/(2*math.sqrt(3))
+    if s.fit:
+        half, side = (max(1, round(v/s.grid_cell)) * s.grid_cell for v in (half, side))
+    return 2*half, side
+
+
+def tallest(s):
+    """The length of the pillars, which are all the same and stick out of the ground by different amounts."""
+    return (max(1, round(s.high/s.grid_cell)) * s.grid_cell if s.fit else s.high) + sunk(s)
+
+
+def sunk(s):
+    """How much of the tallest pillar is in a solid floor. The game holds what is more than half a metre in it."""
+    if not s.ground:
+        return 0
+    return math.ceil(1/s.grid_cell - 1e-4) * s.grid_cell if s.fit else 1
+
+
+def step(s):
+    """What heights are multiples of, or 0 if they can be anything."""
+    return s.grid_cell if s.fit else 0
+
+
+def stepped(height, cell):
+    """At least one cell, or the top would lie in the floor and flicker."""
+    return max(1, round(height/cell)) * cell if cell else height
+
+
+def irregular(s):
+    """How much the sides of the hexagon differ, as a share of their length."""
+    width, side = hexagon(s)
+    slanted = math.hypot(width/2, side)
+    return abs(slanted - 2*side) / max(slanted, 2*side)
+
+
+def fitted(points, s):
+    """Where cells go. Everything else is worked out for regular hexagons, so fitting doesn't change the maze."""
+    if not s.fit:
+        return points
+    width, side = hexagon(s)
+    along, across = width/s.width, 3*side / (s.width*math.sqrt(3)/2)
+    return [(x*along, y*across) for x, y in points]
+
+
+def signatures(s):
+    """What the floor, the pillars and the maze were made from, to tell what has to be made again."""
+    fit = (s.grid_cell,) if s.fit else ()
+    # How thick a solid floor is depends on the pillars. The 0 tells it from tiles.
+    floor = (s.span, s.width, 0, s.high, *fit) if s.ground else (s.span, s.width, s.depth, *fit)
+    rock = (s.width, s.high, step(s), sunk(s)) if s.ground else (s.width, s.high, *fit)
+    return (floor, rock,
+            (s.span, s.width, s.rooms, s.radius, s.corridor, s.loops, s.seed))
+
+
+def rings(s):
+    """How far the field reaches from its middle to each of its six sides, in half cells."""
+    return math.floor(s.span / s.width) - 1
+
+
 def cells(s):
     # Axial coordinates. Clip against the six flat faces of the larger hexagon.
-    limit = math.floor(s.span / s.width) - 1
+    limit = rings(s)
     bound = 2 * limit // 3
     for r in range(-bound, bound + 1):
         for q in range(-bound, bound + 1):
@@ -359,6 +431,19 @@ def basalt(tiles=False, width=3):
     return mat
 
 
+def scale_tiles(material, s):
+    """Tells the pavers how big a tile is. They count in half cells of a regular hexagon."""
+    node = material.node_tree.nodes.get("Half-cell units") if material and material.node_tree else None
+    if not node:
+        return
+    if s.fit or node.operation == 'MULTIPLY':
+        width, side = hexagon(s)
+        node.operation = 'MULTIPLY'
+        node.inputs[1].default_value = (2/width, 1/(math.sqrt(3)*side), 2/width)
+    else:
+        node.inputs["Scale"].default_value = 2/s.width
+
+
 def tile_coordinates(mesh):
     # Normalized local coordinates repeat independently on each closed prism.
     xy = mesh.attributes.new("tile_xy", 'FLOAT_VECTOR', 'POINT')
@@ -372,6 +457,28 @@ def tile_coordinates(mesh):
     tone.data.foreach_set("value", [t for t in tones for _ in range(12)])
 
 
+def ground_mesh(mesh, s):
+    """One hexagon under the whole field. In every other row the last pillar is half a cell further in. The sides
+    are a quarter of a cell inside the outer face of those, so that every pillar at the rim hides them, and a
+    quarter inside the others, so that the floor holds those too."""
+    reach = max(rings(s) - .5, .5) * s.width/2
+    ring = [(1, 1), (0, 2), (-1, 1), (-1, -1), (0, -2), (1, -1)]
+    ring = fitted([(x*reach, y*reach/math.sqrt(3)) for x, y in ring], s)
+    verts = [(x, y, z) for z in (-tallest(s), 0) for x, y in ring]
+    faces = [(5, 4, 3, 2, 1, 0), (6, 7, 8, 9, 10, 11), *((i, (i+1) % 6, (i+1) % 6 + 6, i + 6) for i in range(6))]
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+
+
+def name_floor(s):
+    """The game takes what has this ending for solid ground. It can't have it as thousands of tiles."""
+    name = s.floor.name
+    if s.ground and "-colvis" not in name:
+        s.floor.name = name + "-colvis"
+    elif not s.ground and "-colvis" in name:
+        s.floor.name = name.replace("-colvis", "")
+
+
 def stone_sides(s):
     mesh = s.floor.data
     rock = s.rocks.data.materials[0]
@@ -380,7 +487,8 @@ def stone_sides(s):
         slot = len(mesh.materials)
         mesh.materials.append(rock)
     for face in mesh.polygons:
-        if abs(face.normal.z) < .01:
+        # The pavers need tiles.
+        if s.ground or abs(face.normal.z) < .01:
             face.material_index = slot
     mesh.update()
 
@@ -396,6 +504,7 @@ class DUNGEON_OT_pavers(bpy.types.Operator):
             tile_coordinates(mesh)
         mesh.materials.clear()
         mesh.materials.append(basalt(tiles=True, width=context.scene.dungeon_builder.width))
+        scale_tiles(mesh.materials[0], context.scene.dungeon_builder)
         stone_sides(context.scene.dungeon_builder)
         mesh.update()
         return {'FINISHED'}
@@ -420,12 +529,13 @@ def fill_mesh(mesh, points, s, pillars):
     # Each cell is a closed solid. Shared integer corner coordinates keep
     # adjoining hexagons coincident even at the outer edge of the field.
     corners = [(1, 1), (0, 2), (-1, 1), (-1, -1), (0, -2), (1, -1)]
-    dx, dy = s.width/2, s.width/(2*math.sqrt(3))
+    width, dy = hexagon(s)
+    dx = width/2
     verts, faces = [], []
 
     for x, y in points:
         base = len(verts)
-        bottom, shoulder = (0, s.high) if pillars else (-s.depth, 0)
+        bottom, shoulder = (0, tallest(s)) if pillars else (-s.depth, 0)
         for z in (bottom, shoulder):
             verts.extend((x + i*dx, y + j*dy, z) for i, j in corners)
         faces.append(tuple(range(base+5, base-1, -1)))
@@ -477,6 +587,20 @@ def pillar_component(context, s):
     master.hide_viewport = master.hide_render = False
     components.show(context, home, False)
     return own
+
+
+def fit_component(s):
+    """Gives the pillar the cell size that it was made for."""
+    if not s.fit:
+        return
+    from sdfify import settings
+    one = settings.modifier(s.rocks)
+    if one:
+        settings.setting(one, "Cell Size").value = s.grid_cell
+        s.rocks.update_tag()
+        settings.write(s.rocks)
+    else:
+        s.rocks["cell_size"] = s.grid_cell  # SDFify takes it from here.
 
 
 def saved_cells(s, key):
@@ -551,9 +675,8 @@ class DUNGEON_OT_build(bpy.types.Operator):
             return {'CANCELLED'}
         make_local(context, s)
         points = list(cells(s))
-        grid = (s.span, s.width, s.depth)
-        rock = (s.width, s.high)
-        maze = (s.span, s.width, s.rooms, s.radius, s.corridor, s.loops, s.seed)
+        places = fitted(points, s)
+        grid, rock, maze = signatures(s)
         live = self.incremental and s.rocks and s.floor and s.copies
         try:
             from sdfify import components
@@ -572,12 +695,20 @@ class DUNGEON_OT_build(bpy.types.Operator):
         deleted = saved_cells(s, "deleted_cells") | (saved_cells(s, "occupied_cells") - previous.keys())
         same_maze = live and tuple(s.get("last_maze", ())) == maze
         opened = None if same_maze else carve(points, s)
+        # Pillars that somebody moved up or down stay so, as long as the terrain is the same.
+        same_relief = (same_maze and tuple(s.get("last_relief", ())) == (s.low, s.offset, s.scale, s.contrast)
+                       and s.get("last_rocks", (0, 0))[1] == s.high)
+        old_length = max(corner.co.z for corner in s.rocks.data.vertices) if same_relief else 0
+        old_step = next(iter(s.get("last_rocks", ())[2:]), 0)
         occupied = set()
         for key, name, signature in [('floor', 'Hex Floor', grid), ('rocks', 'Rock Pillars', rock)]:
             if live and tuple(s.get("last_" + key, ())) == signature:
                 continue
             mesh = bpy.data.meshes.new(name)
-            fill_mesh(mesh, points if key == 'floor' else [(0, 0)], s, key == 'rocks')
+            if key == 'floor' and s.ground:
+                ground_mesh(mesh, s)
+            else:
+                fill_mesh(mesh, places if key == 'floor' else [(0, 0)], s, key == 'rocks')
             obj = getattr(s, key)
             if obj and obj.type == 'MESH' and obj.name in scene.objects and obj.users_scene == (scene,):
                 old = obj.data
@@ -592,32 +723,39 @@ class DUNGEON_OT_build(bpy.types.Operator):
                 setattr(s, key, obj)
             if not mesh.materials:
                 mesh.materials.append(basalt(tiles=key == "floor", width=s.width))
-            if key == "floor" and mesh.materials[0] and mesh.materials[0].node_tree:
-                scale = mesh.materials[0].node_tree.nodes.get("Half-cell units")
-                if scale:
-                    scale.inputs["Scale"].default_value = 2/s.width
+            if key == "floor":
+                scale_tiles(mesh.materials[0], s)
         if not live or tuple(s.get("last_floor", ())) != grid:
             stone_sides(s)
+        name_floor(s)
         if not components.home_of(scene, s.rocks):
             s.rocks.name = "Pillar Master"
         own = pillar_component(context, s)
+        fit_component(s)
         root = grid_origin(scene, s)
-        for (x, y), height in zip(points, relief(points, s)):
+        length = tallest(s)
+        for (x, y), (px, py), height in zip(points, places, relief(points, s)):
             cell = axial_cell(x, y, s.width)
             if cell in deleted or (cell not in previous if same_maze else cell in opened):
                 continue
             occupied.add(cell)
             obj = previous.pop(cell, None)
-            if obj is None:
+            is_new = obj is None
+            if is_new:
                 obj = components.instance(f"Pillar {cell[0]} {cell[1]}", own)
                 obj["dungeon_copy"] = True
                 obj["dungeon_cell"] = cell
                 obj.parent = root
                 s.copies.objects.link(obj)
-            z = height - s.high + s.offset
-            if (abs(obj.location.x-x) > 1e-5 or abs(obj.location.y-y) > 1e-5
+            top = stepped(height + s.offset, step(s))
+            if same_relief and not is_new:
+                by_hand = obj.location.z - (stepped(height + s.offset, old_step) - old_length)
+                top += by_hand if abs(by_hand) > 1e-3 else 0
+                top = stepped(top, step(s))
+            z = top - length
+            if (abs(obj.location.x-px) > 1e-5 or abs(obj.location.y-py) > 1e-5
                     or abs(obj.location.z-z) > 1e-5):
-                obj.location = (x, y, z)
+                obj.location = (px, py, z)
         if previous:
             bpy.data.batch_remove(ids=list(previous.values()))
         remember_cells(s, occupied, deleted)
@@ -675,7 +813,7 @@ class LayoutRecord(bpy.types.PropertyGroup):
 
 def copy_settings(src, dst):
     for key in ("span", "width", "depth", "offset", "low", "high", "rooms",
-                "radius", "corridor", "loops", "scale", "contrast", "seed", "live"):
+                "radius", "corridor", "loops", "scale", "contrast", "seed", "live", "fit", "grid_cell", "ground"):
         dst[key] = getattr(src, key)
     for key in ("last_floor", "last_rocks", "last_maze", "last_relief", "occupied_cells", "deleted_cells"):
         if key in src:
@@ -775,10 +913,10 @@ class DUNGEON_OT_layout(bpy.types.Operator):
                 self.report({'ERROR'}, validation_error(s))
                 return {'CANCELLED'}
             if self.action == 'GENERATE':
-                maze = (s.span, s.width, s.rooms, s.radius, s.corridor, s.loops, s.seed)
+                grid, rock, maze = signatures(s)
                 if (tuple(s.get("last_maze", ())) != maze or
-                        tuple(s.get("last_floor", ())) != (s.span, s.width, s.depth) or
-                        tuple(s.get("last_rocks", ())) != (s.width, s.high) or
+                        tuple(s.get("last_floor", ())) != grid or
+                        tuple(s.get("last_rocks", ())) != rock or
                         tuple(s.get("last_relief", ())) != (s.low, s.offset, s.scale, s.contrast)):
                     bpy.ops.dungeon.build(index=self.index, incremental=True)
             name = self.title.strip() or "hexgrid-hex"
@@ -1110,6 +1248,17 @@ class DUNGEON_PT_field(bpy.types.Panel):
             body.label(text="Foot at 3D cursor")
             body.operator("dungeon.stairs")
 
+    @staticmethod
+    def draw_fit(layout, s):
+        layout.prop(s, "fit")
+        if not s.fit:
+            return
+        layout.prop(s, "grid_cell")
+        width, side = hexagon(s)
+        layout.label(text=f"{width:.3g} x {4*side:.3g} x {tallest(s):.4g} m")
+        off = irregular(s)
+        layout.label(text=f"Sides differ by {off:.0%}", icon='ERROR' if off > .08 else 'NONE')
+
     def draw_grid(self, layout, s, i):
         if s.floor:
             layout.operator("dungeon.origin").index = i
@@ -1125,8 +1274,13 @@ class DUNGEON_PT_field(bpy.types.Panel):
                              ('Rolling terrain', ('scale', 'contrast', 'seed'))]:
             col = layout.column(align=True)
             col.label(text=title)
+            if title == 'Ground':
+                col.prop(s, "ground")
             for prop in props:
-                col.prop(s, prop)
+                if prop != 'depth' or not s.ground:
+                    col.prop(s, prop)
+            if title == 'Pillars':
+                self.draw_fit(col, s)
         if s.rocks and s.copies and "occupied_cells" not in s:
             layout.operator("dungeon.convert_components")
         if s.rocks and s.floor and s.origin:
