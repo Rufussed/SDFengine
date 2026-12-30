@@ -1,12 +1,12 @@
 //! How hard the one who walks can push. The colliders of their body and arms go wherever they are told to, so
 //! Rapier would let them move anything, even a tower that was just cut. So only light things feel those. Whatever
-//! is heavier stops them, and gets a push that is no stronger than `NEWTONS`.
+//! is heavier stops them, and gets a push that is no stronger than they are.
 
 use rapier3d::{geometry::Group, prelude::*};
 
-/// How hard they push, with their body and arms together, in newtons. About three times what a strong person
+/// How hard they push unless something else is asked for, with their body and arms together, in newtons. About three times what a strong person
 /// manages.
-const NEWTONS: f32 = 2000.0;
+pub(super) const NEWTONS: f32 = 2000.0;
 /// Masses are in cubic metres of concrete, which weigh this much, in kilograms.
 const CONCRETE: f32 = 2400.0;
 /// Things under 120 kg are light: a person can slide those along the ground.
@@ -34,9 +34,9 @@ pub(super) fn gentle() -> InteractionGroups {
 pub(super) struct Strength(f32);
 
 impl Strength {
-    /// All of it, for a step of this length.
-    pub fn fresh(dt: f32) -> Self {
-        Self(NEWTONS / CONCRETE * dt)
+    /// All of it, in newtons, for a step of this length.
+    pub fn fresh(newtons: f32, dt: f32) -> Self {
+        Self(newtons / CONCRETE * dt)
     }
 
     /// Pushes something at a point, until that goes this fast in the direction, which is 1 long.

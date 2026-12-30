@@ -20,7 +20,6 @@ use crate::{
     movers::{self, Mover},
     physics::{Body, Contact, GRAVITY, World},
     solid::Solid,
-    trebuchet,
 };
 use dispatch::FieldDispatcher;
 use glam::{Mat3, Quat, Vec3};
@@ -371,7 +370,7 @@ impl Engine {
 
 fn shape_of(body: &Body) -> SharedShape {
     if body.is_stone() {
-        SharedShape::ball(trebuchet::RADIUS)
+        SharedShape::ball(body.radius)
     } else {
         SharedShape::new(Field::Piece(body.piece.clone()))
     }

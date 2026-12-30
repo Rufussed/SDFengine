@@ -63,6 +63,11 @@ pub struct Level {
     pub patch_limits: PatchLimits,
     /// The cell size of carvable objects that don't have their own.
     cell: f32,
+    /// The cell size that most carvable objects have, as far as the file goes.
+    pub own_cell: f32,
+    /// What each of them has there, and how many times as big it is to be. See [`Level::from_glb_with`].
+    asked_cells: Vec<f32>,
+    cell_factor: f32,
 }
 
 impl Default for Level {
@@ -84,8 +89,19 @@ impl Default for Level {
             fade: OwnFade::default(),
             patch_limits: patch_gun::USUAL_LIMITS,
             cell: CELL,
+            own_cell: CELL,
+            asked_cells: Vec::new(),
+            cell_factor: 1.0,
         }
     }
+}
+
+/// The number that is in a list most often.
+fn most_common(numbers: &[f32]) -> Option<f32> {
+    let mut sorted = numbers.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let same = sorted.chunk_by(|a, b| a == b);
+    same.max_by_key(|same| same.len()).map(|same| same[0])
 }
 
 /// What the surface of a carvable object looks like. The name of its material says so.
@@ -231,6 +247,12 @@ struct Part {
 impl Level {
     /// Reads the contents of a GLB file. Fails only if the file itself is unusable.
     pub fn from_glb(bytes: &[u8]) -> Result<Self, String> {
+        Self::from_glb_with(bytes, 1.0)
+    }
+
+    /// The same, but with the cells of all carvable objects this many times as big as the file says. Those of
+    /// water stay as they are.
+    pub fn from_glb_with(bytes: &[u8], cell_factor: f32) -> Result<Self, String> {
         let gltf::Gltf { document, blob } =
             gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
         let blob = blob.ok_or("the file has no data in it. Export it as GLB")?;
@@ -259,6 +281,7 @@ impl Level {
             Ok(cell) => level.cell = cell.unwrap_or(CELL),
             Err(problem) => level.report("The scene", &problem),
         }
+        level.cell_factor = cell_factor;
         let mut problems = Vec::new();
         level.substances = OwnSubstances::read(scene.extras(), |name, problem| {
             problems.push(format!("{name} {problem}"));
@@ -268,6 +291,7 @@ impl Level {
         for node in scene.nodes() {
             level.add_node(&node, Mat4::IDENTITY, &blob, &mut copies);
         }
+        level.own_cell = most_common(&level.asked_cells).unwrap_or(level.cell);
         Ok(level)
     }
 
@@ -365,7 +389,9 @@ impl Level {
 
     /// The cell size of a carvable object, whose box has this volume in cubic metres.
     fn choose_cell(&mut self, name: &str, volume: f32, properties: &Properties) -> f32 {
-        let cell = properties.cell_size.unwrap_or(self.cell);
+        let asked = properties.cell_size.unwrap_or(self.cell);
+        self.asked_cells.push(asked);
+        let cell = (asked * self.cell_factor).clamp(0.01, 2.0);
         let finest = (volume / MAX_NODES).cbrt();
         if cell >= finest.min(CELL) {
             return cell;
@@ -912,6 +938,21 @@ mod tests {
         assert_eq!(cells, [0.25, 0.1]);
         // Water is a simulation, with a default of its own.
         assert_eq!((level.water.len(), level.water_cell), (1, WATER_CELL));
+    }
+
+    #[test]
+    fn a_level_can_be_read_with_other_cells() {
+        let tower = include_bytes!("../tests/data/scene3.glb");
+        let cells = |factor| {
+            let level = Level::from_glb_with(tower, factor).unwrap();
+            assert_eq!(level.own_cell, CELL);
+            let cells = level.carvables.iter().map(|one| one.cell);
+            cells.collect::<Vec<_>>()
+        };
+        for (new, old) in cells(2.0).iter().zip(&cells(1.0)) {
+            assert!((new / old - 2.0).abs() < 1e-3, "{new} {old}");
+        }
+        assert_eq!(most_common(&[0.5, 0.25, 0.1, 0.25]), Some(0.25));
     }
 
     #[test]

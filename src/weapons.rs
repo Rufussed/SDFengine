@@ -1,9 +1,8 @@
 //! Which weapon a tap fires. The weapons themselves are in `shots.rs`, `rifle.rs`,
 //! `lobber.rs`, `trebuchet.rs`, `patches.rs`, `lab.rs`, `saber.rs` and `beam.rs`.
 
-use crate::{controls, patches, rifle, scenes::ctrl_held, shots};
+use crate::{controls, patches, rifle, scenes::ctrl_held, settings::Settings};
 use bevy::prelude::*;
-use sdfengine_core::{scoops, trebuchet};
 
 pub struct WeaponsPlugin;
 
@@ -29,7 +28,7 @@ pub enum Weapon {
 
 impl Weapon {
     /// What its button says.
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::SingularityLauncher => "singularityLauncher",
             Self::AutoRifle => "autoRifle",
@@ -45,15 +44,15 @@ impl Weapon {
 
     /// How big what it fires is, from the middle to the outside, in metres. A shot starts at least this far above
     /// the floor.
-    pub fn radius(self) -> f32 {
+    pub fn radius(self, settings: &Settings) -> f32 {
         match self {
-            Self::SingularityLauncher => shots::BALL_RADIUS,
-            Self::AutoRifle => rifle::BULLET_RADIUS,
-            Self::IcecreamLobber => scoops::RADIUS,
-            Self::Trebuchet => trebuchet::RADIUS,
+            Self::SingularityLauncher => settings.singularity.radius,
+            Self::AutoRifle => rifle::bullet_radius(settings.hole),
+            Self::IcecreamLobber => settings.scoop.radius,
+            Self::Trebuchet => settings.stone.radius,
             Self::PatchGun => patches::WIDTH * 0.5,
-            // Half of a crate, and of a ragdoll, which starts upright.
-            Self::CrateThrower => 0.5,
+            Self::CrateThrower => settings.cube.side * 0.5,
+            // Half of a ragdoll, which starts upright.
             Self::RagdollThrower => 1.0,
             Self::Lightsaber | Self::LaserBeam => 0.0,
         }

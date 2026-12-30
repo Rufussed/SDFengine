@@ -8,6 +8,7 @@ use crate::{
     camera::{self, Pov, Tap},
     city::Simulation,
     lab::LabState,
+    settings::Settings,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
@@ -91,6 +92,7 @@ pub fn cast(
     lab: Res<LabState>,
     simulation: Res<Simulation>,
     camera: Single<(&Camera, &Transform, &Pov)>,
+    settings: Res<Settings>,
     time: Res<Time>,
 ) {
     let (camera, transform, pov) = *camera;
@@ -126,7 +128,8 @@ pub fn cast(
     let chest = stance.at + Vec3::Y * (CHEST - 1.0);
     // The camera is behind the player, so what they aim at is looked for from beside them.
     let eye = transform.translation + *dir * pov.distance();
-    fires.write(from_chest(&simulation.0, chest, eye, dir, weapon.radius()));
+    let radius = weapon.radius(&settings);
+    fires.write(from_chest(&simulation.0, chest, eye, dir, radius));
 }
 
 /// A shot from in front of the chest to what is seen from `eye`, of something with this radius.

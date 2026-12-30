@@ -6,14 +6,15 @@ use crate::{
     camera::Pov,
     cast::{self, Fire},
     city::{self, STONE, SceneObject, Simulation},
+    settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::trebuchet::{RADIUS, Stone};
+use sdfengine_core::trebuchet::Stone;
 use std::collections::HashMap;
 
-/// A stone starts out around the camera, and only shows once it is this far away, in metres.
-const SHOWS_FROM: f32 = RADIUS + 1.0;
+/// A stone starts out around the camera, and only shows once its outside is this far away, in metres.
+const SHOWS_FROM: f32 = 1.0;
 
 pub struct TrebuchetPlugin;
 
@@ -32,7 +33,7 @@ impl Plugin for TrebuchetPlugin {
 #[derive(Component)]
 struct Thrown(Stone);
 
-/// The mesh and material of all stones.
+/// The mesh and material of all stones. The mesh has a radius of 1.
 #[derive(Resource)]
 struct StoneLook(Handle<Mesh>, Handle<StandardMaterial>);
 
@@ -46,7 +47,7 @@ fn make_look(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.insert_resource(StoneLook(
-        meshes.add(Sphere::new(RADIUS)),
+        meshes.add(Sphere::new(1.0)),
         materials.add(StandardMaterial {
             base_color: STONE,
             perceptual_roughness: 0.95,
@@ -61,18 +62,20 @@ fn fire(
     mut commands: Commands,
     look: Res<StoneLook>,
     weapon: Res<Weapon>,
+    settings: Res<Settings>,
 ) {
     if *weapon != Weapon::Trebuchet {
         fires.clear();
         return;
     }
+    let ball = settings.stone;
     for Fire { from, dir } in fires.read() {
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
-            Transform::from_translation(*from),
+            Transform::from_translation(*from).with_scale(Vec3::splat(ball.radius)),
             Visibility::Hidden,
-            Thrown(Stone::lob(*from, **dir)),
+            Thrown(Stone::launch(ball, *from, **dir)),
             SceneObject,
         ));
     }
@@ -102,7 +105,7 @@ fn draw_flying(
     for (Thrown(stone), mut transform, mut visibility) in &mut stones {
         transform.translation = stone.position + stone.velocity * time.overstep().as_secs_f32();
         let away = transform.translation.distance(camera.translation);
-        let shown = if away > SHOWS_FROM {
+        let shown = if away > stone.ball.radius + SHOWS_FROM {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -128,7 +131,9 @@ fn draw_landed(
         alive
     });
     for stone in stones() {
-        let transform = Transform::from_translation(stone.position).with_rotation(stone.rotation);
+        let transform = Transform::from_translation(stone.position)
+            .with_rotation(stone.rotation)
+            .with_scale(Vec3::splat(stone.radius));
         if let Some(entity) = landed.0.get(&stone.id) {
             commands.entity(*entity).try_insert(transform);
         } else {

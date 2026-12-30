@@ -193,7 +193,7 @@ impl World {
                 dir: (stone.velocity - other.velocity).normalize_or(inwards),
                 mass: stone.piece.mass,
                 speed,
-                radius: crate::trebuchet::RADIUS,
+                radius: stone.radius,
                 cracks: true,
             };
             hits.push((stone.id, other.id, strike, inwards));
