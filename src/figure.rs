@@ -1,12 +1,17 @@
 //! What the player looks like: the simple shape of a ragdoll, with a crude walk. What the arms
 //! do is up to `arms.rs`. Only for looks, the physics sees a capsule.
 
-use crate::{arms::Arms, camera::Pov, city::SceneObject, lab::LabState, weapons::Weapon};
-use bevy::{light::NotShadowCaster, prelude::*};
-use sdfengine_core::{
-    props::{LIMBS, LOWER_ARMS, SHINS, THIGHS, UPPER_ARMS},
-    saber,
+use crate::{
+    arms::Arms,
+    camera::Pov,
+    city::SceneObject,
+    glow::{self, Layer},
+    lab::LabState,
+    saber::SaberSize,
+    weapons::Weapon,
 };
+use bevy::prelude::*;
+use sdfengine_core::props::{LIMBS, LOWER_ARMS, SHINS, THIGHS, UPPER_ARMS};
 use std::f32::consts::PI;
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
@@ -38,7 +43,9 @@ struct OnScreen {
     scene: u32,
     root: Option<Entity>,
     limbs: Vec<Entity>,
-    blade: Vec<Entity>,
+    blade: Vec<(Entity, Layer)>,
+    /// What the blade was drawn for.
+    size: SaberSize,
     /// How far through its two steps it is, in turns.
     stride: f32,
 }
@@ -70,6 +77,7 @@ fn draw(
     mut materials: ResMut<Assets<StandardMaterial>>,
     lab: Res<LabState>,
     weapon: Res<Weapon>,
+    size: Res<SaberSize>,
     mut arms: ResMut<Arms>,
     pov: Single<&Pov>,
     time: Res<Time>,
@@ -86,8 +94,16 @@ fn draw(
     let Some(stance) = lab.seen(share_of_step) else {
         return;
     };
-    if on_screen.root.is_none() {
+    let is_new = on_screen.root.is_none();
+    if is_new {
         spawn(&mut on_screen, &mut commands, &mut meshes, &mut materials);
+    }
+    if is_new || on_screen.size != *size {
+        on_screen.size = *size;
+        for (part, layer) in &on_screen.blade {
+            let mesh = meshes.add(layer.mesh(size.length, size.thickness));
+            commands.entity(*part).insert(Mesh3d(mesh));
+        }
     }
     let Some(root) = on_screen.root else { return };
     // While it lies on the ground, there is a ragdoll in its place.
@@ -129,10 +145,8 @@ fn draw(
         set(LOWER_ARMS[n], between(arm.elbow, arm.hand));
     }
     // From where the hand got to, as something may be in its way.
-    let middle = now[1].hand + dir * saber::LENGTH * 0.5;
-    let along = Quat::from_rotation_arc(Vec3::Y, dir);
-    for &part in &on_screen.blade {
-        let at = Transform::from_translation(middle).with_rotation(along);
+    let at = glow::place(now[1].hand, dir, size.length);
+    for &(part, _) in &on_screen.blade {
         commands.entity(part).insert((at, shown(holds)));
     }
 }
@@ -159,27 +173,10 @@ fn spawn(
         entity.id()
     });
     let limbs: Vec<Entity> = limbs.collect();
-    // The blade: a bright middle, as thick as what it cuts, in a glow that fades outwards.
-    let radius = saber::THICKNESS * 0.5;
-    let shells = [
-        (0.5, Color::srgb(1.0, 0.55, 0.5), AlphaMode::Opaque),
-        (1.0, Color::srgba(1.0, 0.02, 0.02, 0.8), AlphaMode::Blend),
-        (1.7, Color::srgba(1.0, 0.02, 0.02, 0.3), AlphaMode::Blend),
-        (2.6, Color::srgba(1.0, 0.02, 0.02, 0.15), AlphaMode::Blend),
-    ];
-    let blade = shells.into_iter().map(|(wide, base_color, alpha_mode)| {
-        let mesh = meshes.add(Capsule3d::new(radius * wide, saber::LENGTH - 2.0 * radius));
-        let material = materials.add(StandardMaterial {
-            base_color,
-            alpha_mode,
-            unlit: true,
-            ..default()
-        });
-        let parts = (Mesh3d(mesh), MeshMaterial3d(material), NotShadowCaster);
-        commands.spawn((parts, Visibility::Hidden)).id()
-    });
-    let blade: Vec<Entity> = blade.collect();
+    let (middle, glow) = (Color::srgb(1.0, 0.55, 0.5), Color::srgb(1.0, 0.02, 0.02));
+    let blade = glow::spawn(commands, materials, middle, glow);
+    let parts: Vec<Entity> = blade.iter().map(|(part, _)| *part).collect();
     commands.entity(root).add_children(&limbs);
-    commands.entity(root).add_children(&blade);
+    commands.entity(root).add_children(&parts);
     (on_screen.root, on_screen.limbs, on_screen.blade) = (Some(root), limbs, blade);
 }

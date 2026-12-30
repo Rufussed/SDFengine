@@ -17,7 +17,6 @@ use crate::{
     chunks,
     physics::{Body, Contact, Effect, World, friction_between},
     piece::{Bounds, Piece},
-    trebuchet,
 };
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -620,7 +619,7 @@ impl World {
                 },
                 mass: loose.piece.mass,
                 speed,
-                radius: if is_stone { trebuchet::RADIUS } else { 0.5 },
+                radius: if is_stone { loose.radius } else { 0.5 },
                 cracks: is_stone,
             };
             let pair = |s: &&mut (u32, u32, Strike)| (s.0, s.1) == (loose.id, wall.id);
@@ -1252,7 +1251,7 @@ mod tests {
     fn momentum_goes_from_the_stone_into_the_wall() {
         let mut world = wall(0.0);
         let mut stone = Stone::lob(Vec3::new(0.2, 15.0, 4.0), Vec3::NEG_Z);
-        let before = crate::trebuchet::template().mass * crate::scoops::lob_speed();
+        let before = crate::trebuchet::usual().piece().mass * crate::balls::lob_speed();
         while !stone.finished() {
             world.advance_stone(&mut stone, DT);
         }

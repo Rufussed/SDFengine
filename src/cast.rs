@@ -2,12 +2,13 @@
 //! of them once those are stretched out. Then the arms sink again, unless the next shot comes before that.
 //! Without a walker, shots leave from the camera at once.
 //!
-//! Every weapon but the lightsaber waits for a [`Fire`] and not for a tap.
+//! Every weapon but the lightsaber and the laserBeam waits for a [`Fire`] and not for a tap.
 
 use crate::{
     camera::{self, Pov, Tap},
     city::Simulation,
     lab::LabState,
+    settings::Settings,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
@@ -91,6 +92,7 @@ pub fn cast(
     lab: Res<LabState>,
     simulation: Res<Simulation>,
     camera: Single<(&Camera, &Transform, &Pov)>,
+    settings: Res<Settings>,
     time: Res<Time>,
 ) {
     let (camera, transform, pov) = *camera;
@@ -98,12 +100,12 @@ pub fn cast(
         let ray = camera.viewport_to_world(&GlobalTransform::from(*transform), tapped);
         ray.ok().map(|ray| ray.direction)
     };
-    if weapon.is_changed() || *weapon == Weapon::Lightsaber {
+    if weapon.is_changed() || weapon.is_blade() {
         cast.waiting.clear();
     }
     let tapped = taps.read().map(|Tap(at)| *at);
-    if *weapon == Weapon::Lightsaber {
-        // It has its own use for them.
+    if weapon.is_blade() {
+        // The lightsaber has its own use for them.
         tapped.for_each(drop);
         cast.reach = 0.0;
         return;
@@ -126,7 +128,8 @@ pub fn cast(
     let chest = stance.at + Vec3::Y * (CHEST - 1.0);
     // The camera is behind the player, so what they aim at is looked for from beside them.
     let eye = transform.translation + *dir * pov.distance();
-    fires.write(from_chest(&simulation.0, chest, eye, dir, weapon.radius()));
+    let radius = weapon.radius(&settings);
+    fires.write(from_chest(&simulation.0, chest, eye, dir, radius));
 }
 
 /// A shot from in front of the chest to what is seen from `eye`, of something with this radius.

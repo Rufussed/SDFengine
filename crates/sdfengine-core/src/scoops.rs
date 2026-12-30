@@ -8,22 +8,20 @@
 
 use crate::collections::HashMap;
 use crate::{
+    balls::{Ball, lob_speed},
     chunks,
     impact::{LEAST_ANGLE, random},
     masonry::Strike,
     physics::{BOUNCE, Body, CRACK_PAUSE, CRACK_SPEED, Contact, Effect, World},
     piece::{EVERYWHERE, Piece},
     structure::{Part, Weld},
-    substance::Substance,
 };
 use glam::{Quat, Vec3};
 use std::{f32::consts::PI, sync::OnceLock};
 
 pub const RADIUS: f32 = 1.0;
-/// As heavy as the blocks of a wall, where 1 is concrete. It doesn't change how scoops fly.
+/// As heavy as the blocks of a wall, where 1 is concrete.
 const DENSITY: f32 = 1.0;
-/// How far above the camera a scoop gets when it is aimed up at 45 degrees, in metres.
-const PEAK: f32 = 50.0;
 const GRAVITY: f32 = 9.81;
 /// A scoop sticks once this share of its volume is inside other things...
 const STICKS_AT: f32 = 0.3;
@@ -31,10 +29,8 @@ const STICKS_AT: f32 = 0.3;
 const GRAZES_AT: f32 = 0.08;
 /// Flying scoops are checked this often along their way, in metres.
 const STRIDE: f32 = 0.15;
-/// Distance between the nodes of a scoop's grid. Fine enough for it to look round.
-const CELL: f32 = 0.25;
-/// Empty space around the sphere in its grid, so that no part of it lies on the box around it.
-const MARGIN: f32 = 0.25;
+/// How far apart the points are that are looked at in a scoop, as a share of its radius.
+const SPACING: f32 = 0.25;
 /// When there are more scoops than this, the oldest one disappears, to keep phones fast.
 const MAX_SCOOPS: usize = 300;
 /// Whatever is at least this heavy breaks a scoop that it falls on, faster than this.
@@ -47,8 +43,18 @@ const ABYSS: f32 = -300.0;
 /// The tower number of all scoops, which decides their colour.
 pub const TOWER: u32 = u32::MAX;
 
+/// The usual scoop.
+pub fn usual() -> Ball {
+    Ball {
+        radius: RADIUS,
+        density: DENSITY,
+        speed: lob_speed(),
+    }
+}
+
 /// A scoop in flight.
 pub struct Scoop {
+    pub ball: Ball,
     pub position: Vec3,
     pub velocity: Vec3,
     /// The share of it that was inside something when that was last checked.
@@ -57,10 +63,16 @@ pub struct Scoop {
 }
 
 impl Scoop {
+    /// The usual one.
     pub fn lob(position: Vec3, dir: Vec3) -> Self {
+        Self::launch(usual(), position, dir)
+    }
+
+    pub fn launch(ball: Ball, position: Vec3, dir: Vec3) -> Self {
         Self {
+            ball,
             position,
-            velocity: dir * lob_speed(),
+            velocity: dir * ball.speed,
             buried: 0.0,
             finished: false,
         }
@@ -72,39 +84,22 @@ impl Scoop {
     }
 }
 
-/// How fast scoops are lobbed, in metres per second.
-pub fn lob_speed() -> f32 {
-    // Upwards at 45 degrees, half of the energy goes into height.
-    (4.0 * GRAVITY * PEAK).sqrt()
-}
-
 /// Moves something that flies freely.
 pub(crate) fn fall(position: &mut Vec3, velocity: &mut Vec3, dt: f32) {
     *position += *velocity * dt + Vec3::NEG_Y * (0.5 * GRAVITY * dt * dt);
     velocity.y -= GRAVITY * dt;
 }
 
-/// The body that every scoop turns into. They all share its grid until they are cut.
-pub fn template() -> &'static Piece {
-    static TEMPLATE: OnceLock<Piece> = OnceLock::new();
-    TEMPLATE.get_or_init(|| {
-        let mut piece = Piece::ball(RADIUS, MARGIN, CELL, DENSITY);
-        // White, but in every other way the same stone as a wall.
-        piece.substance = Substance::Concrete;
-        piece
-    })
-}
-
-/// Points spread evenly through a scoop, relative to its centre.
+/// Points spread evenly through a ball with a radius of 1, relative to its centre.
 fn samples() -> &'static [Vec3] {
     static SAMPLES: OnceLock<Vec<Vec3>> = OnceLock::new();
     SAMPLES.get_or_init(|| {
-        let steps = (RADIUS / CELL) as i32;
-        let line = || (-steps..=steps).map(|n| n as f32 * CELL);
+        let steps = (1.0 / SPACING) as i32;
+        let line = || (-steps..=steps).map(|n| n as f32 * SPACING);
         let points = line().flat_map(|x| line().flat_map(move |y| line().map(move |z| (x, y, z))));
         points
             .map(Vec3::from)
-            .filter(|p| p.length() <= RADIUS)
+            .filter(|p| p.length() <= 1.0)
             .collect()
     })
 }
@@ -126,12 +121,12 @@ impl World {
             }
             let before = scoop.position;
             fall(&mut scoop.position, &mut scoop.velocity, dt);
-            let buried = self.share_inside(scoop.position);
+            let buried = self.share_inside(scoop.position, scoop.ball.radius);
             if buried >= STICKS_AT {
-                self.add_scoop(scoop.position, scoop.velocity);
+                self.add_scoop(scoop.ball, scoop.position, scoop.velocity);
                 scoop.finished = true;
             } else if buried < scoop.buried && scoop.buried >= GRAZES_AT {
-                self.add_scoop(before, scoop.velocity);
+                self.add_scoop(scoop.ball, before, scoop.velocity);
                 scoop.finished = true;
             }
             scoop.buried = buried;
@@ -140,17 +135,17 @@ impl World {
     }
 
     /// The share of a scoop's volume that would be inside other things.
-    fn share_inside(&self, centre: Vec3) -> f32 {
+    fn share_inside(&self, centre: Vec3, radius: f32) -> f32 {
         let near: Vec<&Body> = self
             .bodies
             .iter()
-            .filter(|b| b.piece.distance(b.to_local(centre)) < RADIUS)
+            .filter(|b| b.piece.distance(b.to_local(centre)) < radius)
             .collect();
-        if near.is_empty() && !self.touches_fixed(centre, RADIUS) {
+        if near.is_empty() && !self.touches_fixed(centre, radius) {
             return 0.0;
         }
         let inside = |p: &&Vec3| {
-            let p = centre + **p;
+            let p = centre + **p * radius;
             self.touches_fixed(p, 0.0) || near.iter().any(|b| b.piece.distance(b.to_local(p)) < 0.0)
         };
         samples().iter().filter(inside).count() as f32 / samples().len() as f32
@@ -168,7 +163,7 @@ impl World {
     }
 
     /// Turns a scoop into a body, stuck to whatever it is in.
-    fn add_scoop(&mut self, position: Vec3, velocity: Vec3) {
+    fn add_scoop(&mut self, ball: Ball, position: Vec3, velocity: Vec3) {
         let scoops = self.bodies.iter().filter(|b| b.is_scoop());
         let ids: Vec<u32> = scoops.map(|b| b.id).collect();
         if ids.len() >= MAX_SCOOPS
@@ -177,9 +172,9 @@ impl World {
             self.remove(oldest);
         }
 
-        let i = self.place(template().clone(), position, Quat::IDENTITY, false);
+        let i = self.place(ball.piece(), position, Quat::IDENTITY, false);
         let body = &mut self.bodies[i];
-        body.tower = TOWER;
+        (body.tower, body.radius) = (TOWER, ball.radius);
         body.part = Some(Part::Scoop);
         body.velocity = velocity;
         let id = body.id;
@@ -204,11 +199,14 @@ impl World {
         let welds: Vec<Weld> = self
             .bodies
             .iter()
-            .filter(|b| b.id != scoop.id && b.piece.distance(b.to_local(scoop.position)) < RADIUS)
+            .filter(|b| {
+                b.id != scoop.id && b.piece.distance(b.to_local(scoop.position)) < scoop.radius
+            })
             .filter_map(|other| {
                 let points: Vec<[Vec3; 2]> = samples()
                     .iter()
-                    .map(|&p| [p, other.to_local(scoop.to_world(p))])
+                    .map(|&p| p * scoop.radius)
+                    .map(|p| [p, other.to_local(scoop.to_world(p))])
                     .filter(|[p, q]| {
                         other.piece.distance(*q) <= 0.0
                             && scoop.piece.holds_at(*p)
@@ -354,8 +352,8 @@ impl World {
             tower: old.tower,
             point,
             normal: normals[0],
-            reach: RADIUS * 0.5,
-            chunks: chunks::count_for(4.0 * RADIUS * RADIUS),
+            reach: old.radius * 0.5,
+            chunks: chunks::count_for(4.0 * old.radius.powi(2)),
         });
         // A grazing hit would only chip off dust, so the line runs closer to the middle.
         let back = old.rotation.inverse();
@@ -396,7 +394,7 @@ impl World {
     /// inside that is crushed when the scoop breaks, or the bits would stay wedged in there.
     fn surroundings(&self, scoop: &Body) -> impl Fn(Vec3) -> f32 {
         const GAP: f32 = 0.02;
-        let near = |b: &&Body| b.piece.distance(b.to_local(scoop.position)) < 2.0 * RADIUS;
+        let near = |b: &&Body| b.piece.distance(b.to_local(scoop.position)) < 2.0 * scoop.radius;
         let near: Vec<&Body> = self.bodies.iter().filter(near).collect();
         let ground = if self.ground { 0.0 } else { f32::NEG_INFINITY };
         move |p| {
@@ -447,17 +445,20 @@ impl World {
             }
         }
         for &(id, point, normal, _) in &broken {
+            let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
+                continue;
+            };
             if self.too_much_rubble() {
                 // Only dust, to keep phones fast.
                 self.effects.push(Effect::Crack {
                     tower: TOWER,
                     point,
                     normal,
-                    reach: RADIUS * 0.5,
-                    chunks: chunks::count_for(4.0 * RADIUS * RADIUS),
+                    reach: self.bodies[i].radius * 0.5,
+                    chunks: chunks::count_for(4.0 * self.bodies[i].radius.powi(2)),
                 });
                 self.remove(id);
-            } else if let Some(i) = self.bodies.iter().position(|b| b.id == id) {
+            } else {
                 // It keeps going, except in the direction of the hit.
                 let velocity = self.bodies[i].velocity.reject_from_normalized(normal);
                 self.shatter(i, point, normal, velocity);
@@ -503,11 +504,34 @@ mod tests {
 
     #[test]
     fn a_scoop_is_a_round_ball_that_weighs_as_much_as_stone() {
-        let piece = template();
+        let piece = usual().piece();
         let volume = PI * 4.0 / 3.0 * RADIUS.powi(3);
         assert!((piece.mass / volume - 1.0).abs() < 0.05);
         let dir = Vec3::new(0.3, -0.7, 0.5).normalize();
         assert!((piece.distance(dir * 1.0)).abs() < 0.03);
+    }
+
+    #[test]
+    fn small_and_big_scoops_stick_too() {
+        for radius in [0.5, 3.0] {
+            let mut world = world();
+            let ball = Ball {
+                radius,
+                speed: 30.0,
+                ..usual()
+            };
+            let mut scoop = Scoop::launch(ball, Vec3::new(0.0, 30.0, 20.0), Vec3::NEG_Z);
+            while !scoop.finished() {
+                world.advance_scoop(&mut scoop, DT);
+            }
+            run(&mut world, 1.0);
+            let [scoop] = scoops(&world)[..] else {
+                panic!("{radius}")
+            };
+            // Part of it is inside the front of the tower, at z = 6.
+            let out = scoop.position.z - 6.0;
+            assert!(out.abs() < radius && scoop.position.y > 20.0, "{out}");
+        }
     }
 
     #[test]
@@ -668,7 +692,7 @@ mod tests {
     fn a_trebuchet_stone_breaks_a_scoop_into_pieces() {
         // Stuck to a tower, to a wall of a building, and to the ground.
         let mut on_ground = World::default();
-        on_ground.add_scoop(Vec3::new(0.0, 0.3, 0.0), Vec3::ZERO);
+        on_ground.add_scoop(usual(), Vec3::new(0.0, 0.3, 0.0), Vec3::ZERO);
         let mut on_tower = world();
         lob(&mut on_tower, Vec3::new(0.0, 30.0, 20.0), Vec3::NEG_Z);
         let mut on_building = skyscraper();
@@ -703,7 +727,7 @@ mod tests {
     #[test]
     fn a_stone_that_was_already_lying_there_breaks_nothing() {
         let mut world = World::default();
-        world.add_scoop(Vec3::new(0.0, 0.3, 0.0), Vec3::ZERO);
+        world.add_scoop(usual(), Vec3::new(0.0, 0.3, 0.0), Vec3::ZERO);
         let mut stone = Stone::lob(Vec3::new(0.0, 1.5, 8.0), Vec3::NEG_Z);
         // Rolling, not flying.
         stone.velocity = Vec3::NEG_Z * 5.0;
@@ -720,7 +744,7 @@ mod tests {
         for (height, breaks) in [(3.0, false), (30.0, true)] {
             let mut world = World::default();
             // Nothing holds it.
-            world.add_scoop(Vec3::Y * height, Vec3::ZERO);
+            world.add_scoop(usual(), Vec3::Y * height, Vec3::ZERO);
             run(&mut world, 6.0);
             assert_eq!(scoops(&world).is_empty(), breaks, "from {height} m");
             assert_eq!(bits(&world).len() >= 2, breaks, "from {height} m");
@@ -731,7 +755,7 @@ mod tests {
     fn the_oldest_scoop_makes_room() {
         let mut world = World::default();
         for i in 0..MAX_SCOOPS + 5 {
-            world.add_scoop(Vec3::new(i as f32 * 3.0, 0.2, 0.0), Vec3::ZERO);
+            world.add_scoop(usual(), Vec3::new(i as f32 * 3.0, 0.2, 0.0), Vec3::ZERO);
         }
         assert_eq!(scoops(&world).len(), MAX_SCOOPS);
         assert!(world.bodies.iter().all(|b| b.id >= 5));

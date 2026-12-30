@@ -19,9 +19,23 @@ On a laptop or desktop, click the game to take control:
 - **1** to **9** go straight to that scene, and **0** to the tenth. The number of the scene you are in starts it afresh, and so does **Enter**.
 - **+** and **-** go to the next scene and the one before. They also reach the scenes after the tenth, and go round at both ends.
 - **Tab** swaps weapons.
+- **C** opens and closes the panel with all keys and settings.
 - **Esc** lets go of the mouse.
 
-The Linux app has the same mouse and keyboard controls. Start it with `cargo run --release`. It has no on-screen buttons or messages: those are part of the web page.
+The Linux app has the same mouse and keyboard controls. Start it with `cargo run --release`. Its only button on the screen is the one for the panel. The others are part of the web page.
+
+### Changing things while you play
+
+The **Controls** button at the top right, or **C**, opens a panel with all keys and with sliders for the scene, the
+player and each weapon, those of the weapon in hand first. Numbers can be typed too. Whatever you change counts at
+once, for what is fired from then on, and stays until the page or the app is closed. Those of the scene go back to
+the scene's own when another one opens.
+
+- A new **grid cell size** starts the scene again, since the pieces of a building have to share the same cells. You
+  stay where you are, but the damage is gone. Objects with cells of their own size keep their proportion to the
+  others. Half the size means eight times as many cells, so cuts take longer. An object that would need too much memory gets
+  the smallest cells it can have.
+- **Weight** follows the size of a ball or crate, as if it were made of the same stuff, unless you change it after that.
 
 The button at the bottom right with a weapon's name on it swaps weapons:
 
@@ -48,10 +62,13 @@ third scene starts out with them, and has crates and ragdolls to play with.
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
   lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
   or as wide as a cell where the grid of what it cuts is coarser than that.
+- After that comes the `laserBeam`: the same in bright green and 100 m long. It is only there, and only cuts, while
+  the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
+  too. The panel changes the length and thickness of both.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
   their chest, but at least its own radius above the floor.
 - Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
-  with 2000 N, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
+  with 2000 N, which the panel can change, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
   ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is. What hits them hard knocks them over for 4 seconds.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
@@ -69,7 +86,7 @@ to walk around as:
   that and buttons for O and B.
 
 The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, behind the feature `rapier`, and in
-`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs` and `src/saber.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
+`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs`, `src/saber.rs`, `src/beam.rs` and `src/glow.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
 engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
 plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
 `--example blade -- assets/scenes/scene9.glb` measures what it costs that the lightsaber cuts all the time.
@@ -116,6 +133,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/hinges.rs` | Doors: what they hang on, how far they open, and when they are torn off. |
 | `src/movers.rs` | Lets joined pieces move as one. |
 | `src/solid.rs` | Indestructible colliders, which can be any convex mesh. |
+| `src/balls.rs` | What scoops and stones have in common: their size, weight and launch speed. |
 | `src/bullets.rs` | The rounds of the autoRifle, and the holes they bore. |
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
@@ -151,6 +169,9 @@ The game, at the top of the repository:
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
 | `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
 | `src/main.rs` | Puts the parts together. |
+| `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |
+| `src/shortcuts.rs` | The list of keys that the panel shows. |
+| `src/panel.rs`, `web/panel.js`, `web/panel.css` | That panel, in the Linux app and on the web page. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
 The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. The panes of a building mirror more seen from outside (`MIRROR_OUTSIDE` in `src/piece.wesl`) than from inside. Glass reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken, its edge is dark green with a dull metallic sheen. Nothing shows through that and it mirrors only the sky, which is cheap to draw. Concrete is coarse there. The simple towers of the first, second and fourth scene are different: their glass is only on the outside, and inside they are coarse grey noise.
@@ -221,7 +242,7 @@ The physics keeps a list of things worth showing: glass broken by a ball, cracks
 
 **Loose chunks** are small solids with six uneven sides that tumble, bounce, come to rest and shrink away after 4 to 7 seconds. They look like the inside of what broke: its colour or material, images included. Its substance decides their shape, so glass gives flat shards, wood gives splinters, and concrete and stone give lumps. Its inside surface decides the edges: smooth ones are rounded, jagged ones are pointed, and all others are sharp. A hit makes one for each square metre of surface that it lays open, but at least 5 and at most 20 for each object. The lightsaber and the laser beam make none. The physics doesn't feel them. The numbers are at the top of `crates/sdfengine-core/src/chunks.rs`.
 
-Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `HOLE_RADIUS` in `crates/sdfengine-core/src/bullets.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `crates/sdfengine-core/src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
+What the panel changes starts out as in `Settings::default` in `src/settings.rs`. Other things worth tuning are constants at the top of each file, such as `MAX_DUST` in `crates/sdfengine-core/src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 
 ## Building
 

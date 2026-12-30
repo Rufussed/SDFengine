@@ -446,6 +446,7 @@ impl<'a> Surroundings<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bullets::Hole;
 
     const CONCRETE: Makeup = Makeup {
         substance: Substance::Concrete,
@@ -501,7 +502,8 @@ mod tests {
             .filter(|effect| matches!(effect, Effect::Glass { .. }))
             .collect();
         assert_eq!(made(&through), MOST);
-        let mut bullet = world.launch_bullet(Vec3::new(0.0, 40.0, 50.0), Vec3::NEG_Z, 1000.0);
+        let from = Vec3::new(0.0, 40.0, 50.0);
+        let mut bullet = world.launch_bullet(from, Vec3::NEG_Z, 1000.0, Hole::default());
         while !bullet.finished() {
             world.advance_bullet(&mut bullet, 2.5);
         }

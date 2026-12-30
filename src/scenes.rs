@@ -7,6 +7,7 @@ use crate::{
     ground::{self, Ground, MatteMaterial},
     lab,
     render::MirroredBox,
+    settings::{SceneSettings, Settings},
     sky::SkyShine,
     surfaces::{Pictures, Stack, SurfaceUniform},
     water_view::Flood,
@@ -55,7 +56,7 @@ impl Plugin for ScenesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Showing>().add_systems(
             Update,
-            (choose_scene, change_scene)
+            (choose_scene, change_cells, change_scene)
                 .chain()
                 .before(camera::fly)
                 .before(city::draw_pieces),
@@ -186,8 +187,10 @@ struct Showing {
     scene: Option<Choice>,
     /// How often one was chosen.
     chosen: u32,
-    /// Whether what arrives is a new version of the file that is showing.
+    /// Whether what arrives is a new version of what is showing: of the file, or with other cells.
     again: bool,
+    /// The one that was built last, and how many times as big as its own its cells were.
+    built: Option<(Choice, f32)>,
 }
 
 /// Opens the first scene when the game starts, the next one when the page asks for it or + is
@@ -254,9 +257,39 @@ fn follow_changes(mut showing: ResMut<Showing>, mut watched: Local<(u32, Option<
     }
 }
 
+/// Asks for the scene once more after the player chose another cell size, as soon as the slider rests.
+fn change_cells(
+    mut showing: ResMut<Showing>,
+    settings: Res<Settings>,
+    time: Res<Time<Real>>,
+    mut waited: Local<(f32, f32)>,
+) {
+    /// In seconds.
+    const RESTS: f32 = 0.4;
+    let wanted = settings.cell_factor();
+    if waited.0 != wanted {
+        *waited = (wanted, 0.0);
+    }
+    waited.1 += time.delta_secs();
+    let Some((built, factor)) = &mut showing.built else {
+        return;
+    };
+    if *factor == wanted || waited.1 < RESTS {
+        return;
+    }
+    // Only once, even if the file is gone by now.
+    *factor = wanted;
+    let built = built.clone();
+    if showing.scene.as_ref() == Some(&built) {
+        files::request(&built.path());
+        showing.again = true;
+    }
+}
+
 /// Puts the chosen scene in place of the one that is showing, once its file is there.
 fn change_scene(
-    showing: ResMut<Showing>,
+    mut showing: ResMut<Showing>,
+    mut settings: ResMut<Settings>,
     old: Query<Entity, With<SceneObject>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -274,7 +307,7 @@ fn change_scene(
     shine: Res<SkyShine>,
 ) {
     let arrived = files::take_arrived();
-    let Some(scene) = &showing.scene else {
+    let Some(scene) = showing.scene.clone() else {
         return;
     };
     // Anything else was asked for before the player chose another scene.
@@ -282,7 +315,10 @@ fn change_scene(
     let Some(file) = arrived.filter(|file| file.path == path) else {
         return;
     };
-    let level = file.contents.and_then(|bytes| Level::from_glb(&bytes));
+    // Starting the same scene again keeps what the player changed about it.
+    let is_same = (showing.built.as_ref()).is_some_and(|(built, _)| *built == scene);
+    let cell_factor = if is_same { settings.cell_factor() } else { 1.0 };
+    let level = (file.contents).and_then(|bytes| Level::from_glb_with(&bytes, cell_factor));
     let level = level.map_err(|problem| format!("{} can't be read: {problem}", scene.title()));
     if showing.again
         && let Err(problem) = &level
@@ -294,6 +330,7 @@ fn change_scene(
     let mut fade_rule = scene.fade_rule();
     let title = scene.title();
     let keep_view = showing.again;
+    showing.built = Some((scene.clone(), cell_factor));
 
     for entity in &old {
         commands.entity(entity).despawn();
@@ -346,14 +383,16 @@ fn change_scene(
         *pov = Pov::looking(position, ahead);
     }
     let spaces = std::mem::take(&mut level.water);
-    let (simple, cell) = (level.simple_water, level.water_cell);
+    let (simple, water_cell) = (level.simple_water, level.water_cell);
+    let own_cell = level.own_cell;
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
-    lab.open(&mut simulation.0, *scene == Choice::Listed(lab::SCENE));
+    let is_lab = scene == Choice::Listed(lab::SCENE);
+    lab.open(&mut simulation.0, is_lab, keep_view);
     if !spaces.is_empty() {
         let made = if simple {
             Water::new(&spaces, &simulation.0).map(|water| flood.simple = Some(water))
         } else {
-            Flip::new(&spaces, &simulation.0, cell).map(|water| flood.complex = Some(water))
+            Flip::new(&spaces, &simulation.0, water_cell).map(|water| flood.complex = Some(water))
         };
         if let Err(problem) = made {
             problems.push(problem.into());
@@ -361,6 +400,8 @@ fn change_scene(
     }
     // What the page's address says counts for more than either.
     simulation.0.fade_rule = controls::fade_rule().unwrap_or(fade_rule);
+    // And what the player changed in the panel for more than all of them.
+    settings.open_scene(SceneSettings::of(own_cell, &simulation.0), is_same);
     controls::show_problems(&problems.join("\n"));
 }
 

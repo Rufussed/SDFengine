@@ -4,17 +4,13 @@ use crate::{
     cast::{self, Fire},
     city::{self, SceneObject, Simulation},
     lab::LabState,
+    settings::{Settings, Singularity},
     weapons::Weapon,
 };
 use bevy::{
     asset::embedded_asset, prelude::*, render::render_resource::AsBindGroup, shader::ShaderRef,
 };
 use sdfengine_core::physics::Shot;
-
-pub const BALL_RADIUS: f32 = 3.0;
-const BALL_SPEED: f32 = 250.0;
-/// How far a ball flies before it vanishes, in metres.
-const BALL_RANGE: f32 = 1000.0;
 
 const SHADER: &str = "embedded://sdfengine/singularity.wesl";
 
@@ -31,7 +27,11 @@ impl Plugin for ShotsPlugin {
 }
 
 #[derive(Component)]
-struct Ball(Shot);
+struct Ball {
+    shot: Shot,
+    /// In metres per second.
+    speed: f32,
+}
 
 /// Black with white arms that swirl. The shader does it all, so there is nothing to set.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -48,7 +48,7 @@ impl Material for SingularityMaterial {
     }
 }
 
-/// The mesh and material that all balls share.
+/// The mesh and material that all balls share. The mesh has a radius of 1.
 #[derive(Resource)]
 struct BallLook(Handle<Mesh>, Handle<SingularityMaterial>);
 
@@ -58,7 +58,7 @@ fn prepare_look(
     mut materials: ResMut<Assets<SingularityMaterial>>,
 ) {
     commands.insert_resource(BallLook(
-        meshes.add(Sphere::new(BALL_RADIUS)),
+        meshes.add(Sphere::new(1.0)),
         materials.add(SingularityMaterial {}),
     ));
 }
@@ -70,28 +70,42 @@ fn fire(
     look: Res<BallLook>,
     weapon: Res<Weapon>,
     simulation: Res<Simulation>,
+    settings: Res<Settings>,
     mut lab: ResMut<LabState>,
 ) {
+    let ball = settings.singularity;
     for (from, dir) in lab.blasts() {
-        launch(&mut commands, &simulation, &look, from, dir);
+        launch(&mut commands, &simulation, &look, ball, from, dir);
     }
     if *weapon != Weapon::SingularityLauncher {
         fires.clear();
         return;
     }
     for Fire { from, dir } in fires.read() {
-        launch(&mut commands, &simulation, &look, *from, **dir);
+        launch(&mut commands, &simulation, &look, ball, *from, **dir);
     }
 }
 
-fn launch(commands: &mut Commands, simulation: &Simulation, look: &BallLook, from: Vec3, to: Vec3) {
-    let shot = simulation.0.launch(from, to, BALL_RADIUS, BALL_RANGE);
+fn launch(
+    commands: &mut Commands,
+    simulation: &Simulation,
+    look: &BallLook,
+    ball: Singularity,
+    from: Vec3,
+    to: Vec3,
+) {
+    let shot = simulation.0.launch(from, to, ball.radius, ball.range);
     commands.spawn((
         Mesh3d(look.0.clone()),
         MeshMaterial3d(look.1.clone()),
         // The arms wind around the way it flies.
-        Transform::from_translation(shot.position()).looking_to(shot.dir, Vec3::Y),
-        Ball(shot),
+        Transform::from_translation(shot.position())
+            .looking_to(shot.dir, Vec3::Y)
+            .with_scale(Vec3::splat(ball.radius)),
+        Ball {
+            shot,
+            speed: ball.speed,
+        },
         SceneObject,
     ));
 }
@@ -104,10 +118,11 @@ fn advance(
     time: Res<Time>,
 ) {
     for (entity, mut ball) in &mut balls {
+        let speed = ball.speed;
         simulation
             .0
-            .advance_shot(&mut ball.0, BALL_SPEED * time.delta_secs());
-        if ball.0.finished() {
+            .advance_shot(&mut ball.shot, speed * time.delta_secs());
+        if ball.shot.finished() {
             commands.entity(entity).despawn();
         }
     }
@@ -115,8 +130,8 @@ fn advance(
 
 /// Places the balls, a little ahead of the simulation so that they move smoothly at any frame rate.
 fn draw_balls(mut balls: Query<(&Ball, &mut Transform)>, time: Res<Time<Fixed>>) {
-    let ahead = BALL_SPEED * time.overstep().as_secs_f32();
-    for (ball, mut transform) in &mut balls {
-        transform.translation = ball.0.position() + ball.0.dir * ahead;
+    for (Ball { shot, speed }, mut transform) in &mut balls {
+        let ahead = speed * time.overstep().as_secs_f32();
+        transform.translation = shot.position() + shot.dir * ahead;
     }
 }

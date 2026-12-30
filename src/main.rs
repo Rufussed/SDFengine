@@ -1,6 +1,7 @@
 //! Glass towers you can shoot holes in, on the web. See the README for how it fits together.
 
 mod arms;
+mod beam;
 mod camera;
 mod cast;
 mod city;
@@ -10,18 +11,23 @@ mod effects;
 mod facades;
 mod figure;
 mod files;
+mod glow;
 mod ground;
 mod lab;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
+#[cfg(not(target_arch = "wasm32"))]
+mod panel;
 mod patches;
 mod render;
 mod rifle;
 mod saber;
 mod scenes;
+mod settings;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod sharpness;
+mod shortcuts;
 mod shots;
 mod sky;
 mod surfaces;
@@ -79,7 +85,13 @@ fn main() {
             trebuchet::TrebuchetPlugin,
             patches::PatchesPlugin,
             lab::LabPlugin,
-            (figure::FigurePlugin, saber::SaberPlugin, cast::CastPlugin),
+            (
+                figure::FigurePlugin,
+                saber::SaberPlugin,
+                beam::BeamPlugin,
+                cast::CastPlugin,
+            ),
+            settings::SettingsPlugin,
         ),
         (effects::EffectsPlugin, debris::DebrisPlugin),
         water_view::WaterPlugin,
@@ -89,7 +101,7 @@ fn main() {
     app.add_plugins(sharpness::SharpnessPlugin);
     // On the web, the page captures the mouse.
     #[cfg(not(target_arch = "wasm32"))]
-    app.add_plugins(mouse::MousePlugin);
+    app.add_plugins((mouse::MousePlugin, panel::PanelPlugin));
     app.run();
 }
 

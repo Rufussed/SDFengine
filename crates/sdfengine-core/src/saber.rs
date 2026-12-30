@@ -1,12 +1,13 @@
 //! What a lightsaber cuts: everything that its blade moves through. The game says where the blade is in each step,
-//! and [`World::slash`] cuts what lies between there and where it was before.
+//! and [`World::slash`] cuts what lies between there and where it was before. A blade can be of any length, so
+//! the beam that is 100 m long is one as well.
 
-use crate::physics::{Body, Effect, World};
-use glam::Vec3;
+use crate::{
+    physics::{Body, Effect, World},
+    piece::Bounds,
+};
+use glam::{Quat, Vec3};
 
-/// From the hilt to the tip, and across, in metres.
-pub const LENGTH: f32 = 2.0;
-pub const THICKNESS: f32 = 0.1;
 /// In a grid that is coarser than the blade, the slot gets as wide as a cell, and this much more to make up
 /// for rounding. Of any two neighbouring nodes on either side, one is always in the slot then, so it shows, and
 /// what it goes right through is in two parts.
@@ -17,8 +18,12 @@ const STAB_SPARE: f32 = 1.42;
 const PUSH: f32 = 1.0;
 /// A cut raises dust if the blade moves at least this far in one step, in metres. Slower ones only give sparks.
 const DUSTY: f32 = 0.2;
-/// At most so many places give off sparks at once.
+/// At most so many places give off sparks at once, and so many raise dust in one cut.
 const MOST_SPARKS: usize = 2;
+const MOST_DUST: usize = 6;
+/// A blade that turns further than this at once, in radians, is moved in several steps. The way of its tip is cut
+/// short a little in each.
+const MOST_TURN: f32 = 0.2;
 /// How close to the sides of its slot the blade has to be for that, in metres.
 const CLOSE: f32 = 0.03;
 
@@ -28,24 +33,32 @@ pub struct Blade {
     pub hilt: Vec3,
     /// 1 long.
     pub dir: Vec3,
+    /// From the hilt to the tip, and across, in metres.
+    pub length: f32,
+    pub thickness: f32,
 }
 
 impl Blade {
-    pub fn tip(&self) -> Vec3 {
-        self.hilt + self.dir * LENGTH
+    fn at(&self, far: f32) -> Vec3 {
+        self.hilt + self.dir * far
     }
 
-    /// The first place along the blade that is closer than `reach` to something, and the point on the surface of
+    pub fn tip(&self) -> Vec3 {
+        self.at(self.length)
+    }
+
+    /// The first place along this stretch of the blade that is closer than `reach` to something, and the point on the surface of
     /// that. `surface` gives the distance to it, and the way out.
     fn first_touch(
         &self,
+        (near, end): (f32, f32),
         reach: f32,
         surface: impl Fn(Vec3) -> (f32, Vec3),
     ) -> Option<(f32, Vec3)> {
         const STEP: f32 = 0.03;
-        let mut far = 0.0;
-        while far <= LENGTH {
-            let p = self.hilt + self.dir * far;
+        let mut far = near;
+        while far <= end {
+            let p = self.at(far);
             let (distance, out) = surface(p);
             if distance < reach {
                 return Some((far, p - out * distance));
@@ -88,15 +101,48 @@ impl Slash {
     /// How wide the slot is in a body.
     fn width(&self, body: &Body) -> f32 {
         let spare = if self.is_stab() { STAB_SPARE } else { SPARE };
-        THICKNESS.max(body.piece.cell * spare)
+        self.to.thickness.max(body.piece.cell * spare)
     }
 
-    /// A box around everything it can reach, with a slot of this width.
-    fn bounds(&self, width: f32) -> (Vec3, Vec3) {
-        let ends = [self.from.tip(), self.to.hilt, self.to.tip()];
-        let first = self.from.hilt;
+    /// How far along the blade a ball can be that it goes through: from here to there, or `None` if it is out
+    /// of reach.
+    fn stretch(&self, centre: Vec3, radius: f32) -> Option<(f32, f32)> {
+        // No point of the way is further than that from the same point of the blade where it starts.
+        let reach = radius + self.to.moved(&self.from);
+        let far = (centre - self.from.hilt).dot(self.from.dir);
+        let (near, far) = ((far - reach).max(0.0), (far + reach).min(self.to.length));
+        (near < far && self.distance(centre) < radius).then_some((near, far))
+    }
+
+    /// A box around everything that this stretch of the blade can reach, with a slot of this width.
+    fn bounds(&self, (near, far): (f32, f32), width: f32) -> Bounds {
+        let first = self.from.at(near);
+        let ends = [self.from.at(far), self.to.at(near), self.to.at(far)];
         let (lo, hi) = (ends.iter()).fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
         (lo - width * 0.5, hi + width * 0.5)
+    }
+
+    /// The same way in steps in which the blade doesn't turn far.
+    fn parts(&self) -> impl Iterator<Item = Self> + use<> {
+        let Self { from, to } = *self;
+        let count = (from.dir.angle_between(to.dir) / MOST_TURN).ceil().max(1.0) as usize;
+        let turn = Quat::from_rotation_arc(from.dir, to.dir);
+        let at = move |n: usize| match n {
+            0 => from,
+            n if n == count => to,
+            n => {
+                let share = n as f32 / count as f32;
+                Blade {
+                    hilt: from.hilt.lerp(to.hilt, share),
+                    dir: Quat::IDENTITY.slerp(turn, share) * from.dir,
+                    ..to
+                }
+            }
+        };
+        (0..count).map(move |n| Self {
+            from: at(n),
+            to: at(n + 1),
+        })
     }
 }
 
@@ -120,31 +166,48 @@ fn to_triangle(p: Vec3, corners: [Vec3; 3]) -> f32 {
 impl World {
     /// Cuts everything that can be cut out of the way of the blade. Returns whether there was anything.
     pub fn slash(&mut self, slash: &Slash) -> bool {
-        let near = |b: &&Body| {
-            let ((lo, hi), (other_lo, other_hi)) = (slash.bounds(slash.width(b)), b.bounds());
-            lo.cmple(other_hi).all() && other_lo.cmple(hi).all()
-        };
-        let near: Vec<u32> = self.bodies.iter().filter(near).map(|b| b.id).collect();
-        let (from, to) = (slash.from.tip(), slash.to.tip());
-        let (way, moved) = (
-            (to - from).normalize_or(Vec3::Y),
-            slash.to.moved(&slash.from),
-        );
+        let mut dust = Vec::new();
         let mut cut_any = false;
-        for id in near {
+        for part in slash.parts() {
+            cut_any |= self.slash_part(&part, &mut dust);
+        }
+        // Those at the hilt are the ones that are seen best.
+        dust.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let dust = dust.into_iter().take(MOST_DUST);
+        self.effects.extend(dust.map(|(_, effect)| effect));
+        if cut_any {
+            self.masonry.note_blade();
+        }
+        cut_any
+    }
+
+    /// `dust` gets what goes up in dust, and how far along the blade that is.
+    fn slash_part(&mut self, slash: &Slash, dust: &mut Vec<(f32, Effect)>) -> bool {
+        let stretch = |b: &Body| {
+            let radius = b.piece.size().length() * 0.5 + slash.width(b) * 0.5;
+            slash.stretch(b.to_world(b.piece.box_centre()), radius)
+        };
+        let near = self.bodies.iter().filter_map(|b| {
+            let stretch = stretch(b)?;
+            let area = overlap(slash.bounds(stretch, slash.width(b)), b.bounds())?;
+            Some((b.id, stretch, area))
+        });
+        let near: Vec<_> = near.collect();
+        let (from, to) = (slash.from.tip(), slash.to.tip());
+        let way = (to - from).normalize_or(Vec3::Y);
+        let mut cut_any = false;
+        for (id, (start, end), area) in near {
             // Breaking one body moves the others about in the list.
             let Some(index) = self.bodies.iter().position(|b| b.id == id) else {
                 continue;
             };
             let body = &self.bodies[index];
             let (half, tower, wound) = (slash.width(body) * 0.5, body.tower, body.wound());
-            let reach = slash.bounds(half * 2.0);
             let mut ids = vec![id];
-            let cut = self.carve(index, reach, &mut ids, |body| {
+            let cut = self.carve(index, area, &mut ids, |body| {
                 let (position, rotation) = (body.position, body.rotation);
-                let area = around(body, reach);
-                let removed = (body.piece)
-                    .carve_shape(area, |p| slash.distance(position + rotation * p) - half);
+                let removed =
+                    (body.piece).carve_near(|p| slash.distance(position + rotation * p) - half);
                 body.version += u32::from(removed);
                 removed
             });
@@ -152,15 +215,20 @@ impl World {
                 continue;
             }
             cut_any = true;
+            // How far the blade moved in there, and not at its tip.
+            let moved = slash.to.at(end).distance(slash.from.at(end));
             if moved > DUSTY {
-                self.effects.push(Effect::Chip {
+                let point = slash.to.at((start + end) * 0.5);
+                let effect = Effect::Chip {
                     tower: Some(tower),
-                    point: slash.to.hilt + slash.to.dir * LENGTH * 0.5,
+                    // Not outside of what is cut, as the stretch is a bit longer than that.
+                    point: point.clamp(area.0, area.1),
                     out: way,
                     glass: false,
                     // Rufus wants none from blades and beams.
                     chunks: 0,
-                });
+                };
+                dust.push((start, effect));
             }
             let Some(wound) = wound else { continue };
             for id in ids {
@@ -169,9 +237,6 @@ impl World {
                     self.nudge(id, at, push, 1.0 / 60.0);
                 }
             }
-        }
-        if cut_any {
-            self.masonry.note_blade();
         }
         cut_any
     }
@@ -185,24 +250,26 @@ impl World {
         };
         let mut hits: Vec<(f32, Vec3, Option<u32>)> = Vec::new();
         for body in &self.bodies {
-            let reach = THICKNESS.max(body.piece.cell * SPARE) * 0.5 + CLOSE;
-            let ((lo, hi), (other_lo, other_hi)) = (still.bounds(reach * 2.0), body.bounds());
-            if !(lo.cmple(other_hi).all() && other_lo.cmple(hi).all()) {
+            let reach = blade.thickness.max(body.piece.cell * SPARE) * 0.5 + CLOSE;
+            let radius = body.piece.size().length() * 0.5 + reach;
+            let middle = body.to_world(body.piece.box_centre());
+            let Some(stretch) = still.stretch(middle, radius) else {
                 continue;
-            }
-            let hit = blade.first_touch(reach, |p| {
+            };
+            let hit = blade.first_touch(stretch, reach, |p| {
                 let (distance, out) = body.piece.clearance(body.to_local(p));
                 (distance, body.rotation * out)
             });
             hits.extend(hit.map(|(far, point)| (far, point, Some(body.tower))));
         }
-        let reach = THICKNESS * 0.5;
+        let reach = blade.thickness * 0.5;
+        let all = (0.0, blade.length);
         for solid in &self.solids {
-            let hit = blade.first_touch(reach, |p| solid.surface(p));
+            let hit = blade.first_touch(all, reach, |p| solid.surface(p));
             hits.extend(hit.map(|(far, point)| (far, point, None)));
         }
         if self.ground {
-            let hit = blade.first_touch(reach, |p| (p.y, Vec3::Y));
+            let hit = blade.first_touch(all, reach, |p| (p.y, Vec3::Y));
             hits.extend(hit.map(|(far, point)| (far, point, None)));
         }
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -216,18 +283,29 @@ impl World {
     }
 }
 
-/// The box around a box in the world, as a body sees it.
-fn around(body: &Body, (lo, hi): (Vec3, Vec3)) -> (Vec3, Vec3) {
-    let middle = body.to_local((lo + hi) * 0.5);
-    let half = glam::Mat3::from_quat(body.rotation.inverse()).abs() * ((hi - lo) * 0.5);
-    (middle - half, middle + half)
+/// What two boxes have in common.
+fn overlap((lo, hi): Bounds, (other_lo, other_hi): Bounds) -> Option<Bounds> {
+    let (lo, hi) = (lo.max(other_lo), hi.min(other_hi));
+    lo.cmple(hi).all().then_some((lo, hi))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{piece::Piece, props::DOLL};
-    use glam::Quat;
+
+    const LENGTH: f32 = 2.0;
+    const THICKNESS: f32 = 0.1;
+
+    /// As long and thick as the lightsaber of the game.
+    fn saber(hilt: Vec3, dir: Vec3) -> Blade {
+        Blade {
+            hilt,
+            dir,
+            length: LENGTH,
+            thickness: THICKNESS,
+        }
+    }
 
     /// Half a turn from the left to the right, at this height, in as many steps as in the game.
     fn swing(world: &mut World, at: Vec3, tilt: f32) {
@@ -236,7 +314,7 @@ mod tests {
             let angle = (n as f32 * 10.0 - 90.0).to_radians();
             let dir = turn * Vec3::new(angle.sin(), 0.0, -angle.cos());
             let hilt = at + dir * 0.6;
-            Blade { hilt, dir }
+            saber(hilt, dir)
         };
         for n in 0..18 {
             let (from, to) = (blade(n), blade(n + 1));
@@ -288,9 +366,9 @@ mod tests {
             // Its front is at 0.
             world.place(wall, Vec3::new(0.0, 4.0, -1.5), Quat::IDENTITY, true);
             let at = Vec3::new(0.037 * n as f32, 3.0 + 0.061 * n as f32, 0.0);
-            let blade = |step: usize| Blade {
-                hilt: at + Vec3::Z * (2.2 - 0.05 * step as f32),
-                dir: Vec3::NEG_Z,
+            let blade = |step: usize| {
+                let hilt = at + Vec3::Z * (2.2 - 0.05 * step as f32);
+                saber(hilt, Vec3::NEG_Z)
             };
             for step in 0..24 {
                 let (from, to) = (blade(step), blade(step + 1));
@@ -306,6 +384,39 @@ mod tests {
         }
     }
 
+    /// A blade of 100 m goes through everything in its way at once, also if it turns by half a circle in one step.
+    #[test]
+    fn a_long_one_cuts_a_row_of_posts_and_all_around() {
+        let post = || Piece::cuboid(Vec3::new(2.0, 10.0, 2.0));
+        let mut world = World::default();
+        for n in 1..=9 {
+            let at = Vec3::new(0.0, 5.0, -10.0 * n as f32);
+            world.place(post(), at, Quat::IDENTITY, false);
+        }
+        // To one side and behind.
+        world.place(post(), Vec3::new(60.0, 5.0, 0.0), Quat::IDENTITY, false);
+        world.place(post(), Vec3::new(0.0, 5.0, 40.0), Quat::IDENTITY, false);
+        // Too far away, and too high.
+        world.place(post(), Vec3::NEG_Z * 104.0, Quat::IDENTITY, false);
+        world.place(post(), Vec3::new(5.0, 12.0, -20.0), Quat::IDENTITY, false);
+        let blade = |degrees: f32| Blade {
+            length: 100.0,
+            ..saber(
+                Vec3::Y * 5.0,
+                Quat::from_rotation_y(-degrees.to_radians()) * Vec3::NEG_Z,
+            )
+        };
+        let sweep = |from: f32, to: f32| Slash {
+            from: blade(from),
+            to: blade(to),
+        };
+        world.slash(&sweep(-15.0, 15.0));
+        assert_eq!(world.bodies.len(), 13 + 9, "the row");
+        assert!(world.effects.len() <= MOST_DUST, "not too much dust");
+        world.slash(&sweep(15.0, 190.0));
+        assert_eq!(world.bodies.len(), 13 + 11, "all around");
+    }
+
     #[test]
     fn it_sparks_where_it_goes_into_something() {
         let mut world = World::default();
@@ -317,7 +428,7 @@ mod tests {
         );
         let mut sparks = |dir: Vec3| {
             world.effects.clear();
-            world.spark(&Blade { hilt: Vec3::Y, dir });
+            world.spark(&saber(Vec3::Y, dir));
             let points = world.effects.iter().map(|e| match e {
                 Effect::Spark { point, .. } => *point,
                 _ => panic!(),

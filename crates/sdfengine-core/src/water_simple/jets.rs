@@ -182,6 +182,7 @@ impl Water {
 mod tests {
     use super::super::tests::flow;
     use super::*;
+    use crate::bullets::Hole;
     use crate::structure::tests::from_glb;
 
     /// Bores a rifle hole through the front of the right tank in scene 4 and returns how far in front
@@ -190,7 +191,12 @@ mod tests {
         let (mut world, level) = from_glb(include_bytes!("../../tests/data/tanks.glb"));
         let mut water = Water::new(&level.water, &world).unwrap();
         for _ in 0..6 {
-            let mut bullet = world.launch_bullet(Vec3::new(45.3, height, 60.0), Vec3::NEG_Z, 500.0);
+            let mut bullet = world.launch_bullet(
+                Vec3::new(45.3, height, 60.0),
+                Vec3::NEG_Z,
+                500.0,
+                Hole::default(),
+            );
             while !bullet.finished() {
                 world.advance_bullet(&mut bullet, 2.0);
             }
