@@ -25,6 +25,8 @@ fn main() {
             let blade = |step: usize| Blade {
                 hilt: feet + Vec3::new(step as f32 * 0.1 - 0.5, height, 1.0),
                 dir: Vec3::NEG_Z,
+                length: 2.0,
+                thickness: 0.1,
             };
             for step in 0..10 {
                 let (from, to) = (blade(step), blade(step + 1));
