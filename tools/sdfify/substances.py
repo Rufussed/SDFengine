@@ -78,7 +78,7 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
     known_as: StringProperty(options={"HIDDEN"})  # The name that objects have.
     breaks_like: EnumProperty(
         name="Breaks Like", update=_changed,
-        description="What cuts and breaks look like, and whether dust or shards fly",
+        description="What cuts and breaks look like",
         items=[(key, key.title(), usual.breaks) for key, usual in USUAL.items()])
     strength: FloatProperty(
         name="Strength", default=14000, min=1, max=1e6, precision=0, step=10000, update=_changed,
