@@ -1,10 +1,7 @@
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
-import sdfengine::sky::{sky_uv, unpack_sky, to_screen};
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var sky_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(1) var sky_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> sun: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sun: vec4<f32>;
 
 fn hash(p: vec2<f32>) -> f32 {
     var q = fract(vec3(p.xyx) * 0.1031);
@@ -26,20 +23,9 @@ fn noise(p: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    if in.uv.x < -1.5 {
+    if in.uv.x < 0.0 {
         // A spark, which shines by itself, brighter than anything lit.
         return vec4(in.color.rgb * 2.2, in.color.a);
-    }
-    if in.uv.x < 0.0 {
-        // A glass shard: a little mirror that flashes as it tumbles.
-        let look = normalize(in.world_position.xyz - view.world_position);
-        let normal = normalize(in.world_normal);
-        let dir = reflect(look, normal);
-        let stored = textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb;
-        let ground = vec3(0.17, 0.21, 0.13);
-        let light = select(ground, unpack_sky(stored, dir), dir.y > 0.0);
-        let flash = pow(max(dot(dir, sun.xyz), 0.0), 60.0) * 6.0;
-        return vec4(to_screen(light * in.color.rgb + flash), 0.9);
     }
 
     // A puff of dust: a soft ball with a cloudy pattern, lit from the sun's side.

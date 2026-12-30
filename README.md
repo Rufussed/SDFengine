@@ -120,7 +120,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
-| `src/particles.rs` | How glass shards and dust move. |
+| `src/particles.rs` | How dust, spray and sparks move. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable. |
 
 The game, at the top of the repository:
@@ -148,7 +148,7 @@ The game, at the top of the repository:
 | `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
-| `src/effects.rs`, `src/particle.wesl` | Draws the glass shards and dust as one mesh. |
+| `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
 | `src/main.rs` | Puts the parts together. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
@@ -216,7 +216,7 @@ The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/klo
 
 Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `crates/sdfengine-core/src/physics.rs`.
 
-The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU. Particles bounce off the same grids as everything else.
+The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a puff of dust, moved on the CPU. Dust stays out of the same grids as everything else. Broken glass only shows as the pieces that the physics moves: there are no glass splinters as particles.
 
 Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `HOLE_RADIUS` in `crates/sdfengine-core/src/bullets.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `crates/sdfengine-core/src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 

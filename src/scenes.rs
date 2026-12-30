@@ -382,7 +382,7 @@ fn build_level(
         });
         let surface = carvable.surface;
         let tint = if surface.is_own() {
-            // Shards, dust and mirrors only know this one colour.
+            // Dust and mirrors only know this one colour.
             coded_color(stack.average(&surface), Finish::Plain)
         } else {
             coded_color(surface.color, surface.finish)

@@ -63,8 +63,8 @@ const HOPELESS_WEIGHT: f32 = 20.0;
 /// Glass under a building or that lands hard breaks into quarters, until it is down to this many cubic
 /// metres. For concrete that is [`LUMP`].
 const PANE_RUBBLE: f32 = 12.0;
-/// Panes of this many square metres are ground to shards under a building, and bits of solid glass of
-/// this many cubic metres to dust.
+/// Panes of this many square metres are ground to dust under a building, and bits of solid glass of
+/// this many cubic metres as well.
 const PANE_DUST: f32 = 2.0;
 const DUST: f32 = 4.0;
 /// How much of a column, or of a sheet of glass, goes at a time, in metres.
@@ -1083,7 +1083,7 @@ impl World {
                 speed: 25.0,
             }
         } else {
-            glazing::shards(tower, point, Vec3::Y, body.piece.mass)
+            glazing::dust(tower, point, Vec3::Y, body.piece.mass)
         });
     }
 

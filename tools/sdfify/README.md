@@ -116,7 +116,7 @@ A material is what something looks like. A substance is how it behaves, and it c
 
 | Property | What it does |
 | --- | --- |
-| Breaks Like | The shape of cuts, whether dust or shards fly, and whether it can carry a building. |
+| Breaks Like | The shape of cuts, and whether it can carry a building. |
 | Strength, Crumble | How much it carries, and into how many pieces it breaks. |
 | Density | How many times heavier than water it is. |
 | Loose Blocks, Friction | Objects made of it lie on each other without being joined. |
