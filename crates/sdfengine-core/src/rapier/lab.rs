@@ -508,6 +508,7 @@ mod tests {
                 dir: side * Vec3::NEG_Z,
                 length: 2.0,
                 thickness: 0.1,
+                in_limbs: 0.05,
             };
             if let Some(from) = last.filter(|last| last.moved(&blade) < 3.0) {
                 world.slash(&Slash { from, to: blade });

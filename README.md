@@ -47,7 +47,7 @@ third scene starts out with them, and has crates and ragdolls to play with.
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
   lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
-  or as wide as a cell where the grid of what it cuts is coarser than that.
+  or as wide as a cell where the grid of what it cuts is coarser than that, and only 5 cm in ragdolls.
 - After that comes the `laserBeam`: the same in bright green and 100 m long. It is only there, and only cuts, while
   the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
   too. Its length and thickness are in `BeamSize`, in `src/beam.rs`.
@@ -58,6 +58,11 @@ third scene starts out with them, and has crates and ragdolls to play with.
   ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is. What hits them hard knocks them over for 4 seconds.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
+- Ragdolls are the enemies. Three seconds after one hits the ground it gets up and runs straight away from the
+  player, or from the camera while that flies, until it is 30 m away. It runs 1.5 times as fast as the player walks,
+  so running catches it, and walls and corners stop it. A heavy blow or a long fall knocks it over, and it
+  gets up again. It runs on without an arm, but not without its head, a leg or half of its torso. The distance, the
+  speed and the time are in `EnemyRules`, in the engine's `rapier/enemies.rs`.
 
 ### The physics engine
 

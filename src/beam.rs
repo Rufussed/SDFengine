@@ -110,6 +110,7 @@ fn aimed(hilt: Vec3, pov: &Pov, size: &BeamSize) -> Blade {
         dir: (end - hilt).normalize_or(ahead),
         length: size.length,
         thickness: size.thickness,
+        in_limbs: size.thickness,
     }
 }
 

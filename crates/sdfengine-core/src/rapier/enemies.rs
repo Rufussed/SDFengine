@@ -672,6 +672,9 @@ mod tests {
             let blade = |n: f32| Blade {
                 hilt: at + way * n * 0.02 - side,
                 dir: side,
+                length: 2.0,
+                thickness: 0.1,
+                in_limbs: 0.05,
             };
             for n in -20..20 {
                 let (from, to) = (blade(n as f32), blade(n as f32 + 1.0));

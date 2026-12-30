@@ -36,6 +36,8 @@ pub struct Blade {
     /// From the hilt to the tip, and across, in metres.
     pub length: f32,
     pub thickness: f32,
+    /// How wide it cuts the limbs of ragdolls, which have a much finer grid than anything else, in metres.
+    pub in_limbs: f32,
 }
 
 impl Blade {
@@ -101,7 +103,12 @@ impl Slash {
     /// How wide the slot is in a body.
     fn width(&self, body: &Body) -> f32 {
         let spare = if self.is_stab() { STAB_SPARE } else { SPARE };
-        self.to.thickness.max(body.piece.cell * spare)
+        let thickness = if body.is_limb() {
+            self.to.in_limbs
+        } else {
+            self.to.thickness
+        };
+        thickness.max(body.piece.cell * spare)
     }
 
     /// How far along the blade a ball can be that it goes through: from here to there, or `None` if it is out
@@ -294,6 +301,7 @@ mod tests {
 
     const LENGTH: f32 = 2.0;
     const THICKNESS: f32 = 0.1;
+    const IN_LIMBS: f32 = 0.05;
 
     /// As long and thick as the lightsaber of the game.
     fn saber(hilt: Vec3, dir: Vec3) -> Blade {
@@ -302,6 +310,7 @@ mod tests {
             dir,
             length: LENGTH,
             thickness: THICKNESS,
+            in_limbs: IN_LIMBS,
         }
     }
 
@@ -350,7 +359,7 @@ mod tests {
         swing(&mut world, Vec3::Y * 0.76, 0.0);
         assert_eq!(world.bodies.len(), 14);
         let lost = (before - mass(&world)) / 0.45;
-        let expected = 2.0 * std::f32::consts::PI * 0.085 * 0.085 * THICKNESS;
+        let expected = 2.0 * std::f32::consts::PI * 0.085 * 0.085 * IN_LIMBS;
         assert!((lost / expected - 1.0).abs() < 0.3, "{lost} of {expected}");
         assert_eq!(world.links.len(), 10);
     }
