@@ -71,11 +71,8 @@ const PATCH_WORDS = 4 + 64 * 6 + 512;
 @group(0) @binding(11) var<storage, read> patches: array<u32>;
 // The wet cells of either colour, half of the list for each.
 @group(0) @binding(12) var<storage, read_write> wet: array<u32>;
-// How many groups of 64 those make, as WebGPU wants to have it.
-@group(0) @binding(13) var<storage, read_write> groups: array<u32, 6>;
-
 // Water that sources add in this step.
-@group(0) @binding(14) var<storage, read> poured: array<Particle>;
+@group(0) @binding(13) var<storage, read> poured: array<Particle>;
 
 // Atomics only add whole numbers, so everything is scaled up by this.
 const FIXED = 16384.0;
@@ -340,17 +337,6 @@ fn measure(@builtin(global_invocation_id) id: vec3u) {
     let colour = ((n & 1) + ((n >> 4) & 1) + ((n >> 2) & 1)) & 1;
     let slot = atomicAdd(&sums[total(4 + colour)], 1);
     if (slot < settings.max_wet) { wet[colour * settings.max_wet + slot] = u32(i); }
-}
-
-// Works out how many groups the rounds need.
-@compute @workgroup_size(1)
-fn plan() {
-    for (var colour = 0; colour < 2; colour++) {
-        let count = min(atomicLoad(&sums[total(4 + colour)]), settings.max_wet);
-        groups[colour * 3] = u32(count + 63) / 64u;
-        groups[colour * 3 + 1] = 1u;
-        groups[colour * 3 + 2] = 1u;
-    }
 }
 
 // One round of evening out the pressure, for the cells of one colour of a chessboard.

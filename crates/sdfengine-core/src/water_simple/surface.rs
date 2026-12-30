@@ -49,10 +49,12 @@ fn sample(water: &Water, cell: IVec3) -> Sample {
             wall: false,
             wet: true,
             foam: if falls(water, cell) { 1.0 } else { stir },
-            depth: if water.look(cell - IVec3::Y).is_wet() {
-                1.0
+            depth: if water.look(cell + IVec3::Y).is_wet() {
+                0.0
             } else {
-                level
+                // Cells are a metre high. Past that many, it is dark anyway.
+                let below = (1..32).map(|n| water.look(cell - IVec3::Y * n));
+                level + below.take_while(|look| look.is_wet()).count() as f32
             },
         },
         // Falling water leaves gaps, which would make it look like a string of beads.

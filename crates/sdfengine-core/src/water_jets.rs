@@ -8,6 +8,8 @@ use glam::Vec3;
 const AROUND: usize = 6;
 /// Its cross-sections: how far along from the middle, and how wide, as shares of the whole.
 const RINGS: [(f32, f32); 4] = [(-1.0, 0.0), (-0.45, 0.85), (0.45, 0.85), (1.0, 0.0)];
+/// Corners of the triangles of one streak: two rows of points and one of squares.
+const CORNERS: usize = AROUND * 4 * 3;
 /// A streak is as long as the drop flies in this many steps of the water, if that is more than it is
 /// wide.
 const TRAIL: f32 = 4.0;
@@ -24,14 +26,23 @@ pub struct Drop {
 
 /// Builds the streaks, where the drops will be `ahead` seconds from their last step.
 pub fn build(drops: &[Drop], ahead: f32) -> Surface {
-    let mut surface = Surface::default();
+    let circle = std::array::from_fn(|k| {
+        let angle = k as f32 / AROUND as f32 * std::f32::consts::TAU;
+        (angle.cos(), angle.sin())
+    });
+    let count = drops.len() * CORNERS;
+    let mut surface = Surface {
+        positions: Vec::with_capacity(count),
+        normals: Vec::with_capacity(count),
+        uvs: Vec::with_capacity(count),
+    };
     for drop in drops {
-        add_streak(&mut surface, drop, ahead);
+        add_streak(&mut surface, drop, ahead, &circle);
     }
     surface
 }
 
-fn add_streak(surface: &mut Surface, drop: &Drop, ahead: f32) {
+fn add_streak(surface: &mut Surface, drop: &Drop, ahead: f32, circle: &[(f32, f32); AROUND]) {
     let speed = drop.velocity.length();
     let dir = drop.velocity.normalize_or(Vec3::Y);
     let (across, up) = dir.any_orthonormal_pair();
@@ -42,28 +53,31 @@ fn add_streak(surface: &mut Surface, drop: &Drop, ahead: f32) {
     let width = (ball * (ball / half).sqrt()).max(0.06);
     let foam = (0.5 + drop.age * 0.3).min(0.95);
 
-    let corner = |ring: usize, k: usize| {
-        let (along, wide) = RINGS[ring];
-        let angle = (k % AROUND) as f32 / AROUND as f32 * std::f32::consts::TAU;
-        let out = across * angle.cos() + up * angle.sin();
-        let normal = (out * wide + dir * along * 0.6).normalize();
-        (middle + dir * along * half + out * wide * width, normal)
-    };
+    // Each corner belongs to several triangles.
+    let corners = RINGS.map(|(along, wide)| {
+        let along = dir * along;
+        circle.map(|(cos, sin)| {
+            let out = (across * cos + up * sin) * wide;
+            let at = middle + along * half + out * width;
+            (at.to_array(), (out + along * 0.6).normalize().to_array())
+        })
+    });
     for ring in 0..RINGS.len() - 1 {
         for k in 0..AROUND {
+            let next = (k + 1) % AROUND;
             let quad = [
-                corner(ring, k),
-                corner(ring, k + 1),
-                corner(ring + 1, k + 1),
-                corner(ring + 1, k),
+                corners[ring][k],
+                corners[ring][next],
+                corners[ring + 1][next],
+                corners[ring + 1][k],
             ];
             // The tips are points, where half of the quad would be empty.
             let triangles = [([0, 1, 2], ring > 0), ([0, 2, 3], ring + 2 < RINGS.len())];
-            for corners in triangles.iter().filter(|(_, shows)| *shows).map(|(c, _)| c) {
-                for &c in corners {
+            for (triangle, _) in triangles.iter().filter(|(_, shows)| *shows) {
+                for &c in triangle {
                     let (at, normal) = quad[c];
-                    surface.positions.push(at.to_array());
-                    surface.normals.push(normal.to_array());
+                    surface.positions.push(at);
+                    surface.normals.push(normal);
                     surface.uvs.push([foam, 1.0]);
                 }
             }

@@ -21,7 +21,7 @@ pub const SIDE: usize = CHUNK as usize + 2 * RIM as usize;
 pub struct Surface {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
-    /// Foam, from 0 to 1, and how deep the water is, up to 1.
+    /// Foam, from 0 to 1, and how deep the water is, in metres.
     pub uvs: Vec<[f32; 2]>,
 }
 
@@ -33,6 +33,7 @@ pub struct Sample {
     pub wall: bool,
     pub wet: bool,
     pub foam: f32,
+    /// In metres, if this is at the surface. Otherwise 0.
     pub depth: f32,
 }
 
@@ -98,13 +99,13 @@ impl Block {
 
         let wet = cells.iter().filter(|cell| cell.wet);
         let (foam, depth, wet) = wet.fold((0.0, 0.0, 0.0), |(foam, depth, n), cell| {
-            (foam + cell.foam, depth + cell.depth, n + 1.0)
+            (foam + cell.foam, cell.depth.max(depth), n + 1.0)
         });
         let wet = f32::max(wet, 1.0);
         Vertex {
             at: self.first + (n.as_vec3() + sum / f32::max(count, 1.0) + reach) * self.size,
             normal: (-slope).normalize_or(Vec3::Y),
-            uv: [foam / wet, depth / wet],
+            uv: [foam / wet, depth],
         }
     }
 }

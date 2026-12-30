@@ -506,12 +506,14 @@ impl Flip {
         if !self.busy.is_wet(lo.as_uvec3(), hi.as_uvec3()) {
             return None;
         }
-        let mut samples = Vec::with_capacity(SIDE * SIDE * SIDE);
+        // Walls also depend on the cells beside them, so this takes one more on each side.
+        let near = Nearby::new(self, start - 1);
+        let mut samples = Vec::with_capacity(SIDE.pow(3));
         let mut wet = false;
-        for y in 0..side {
-            for z in 0..side {
-                for x in 0..side {
-                    let sample = self.sample(start + IVec3::new(x, y, z));
+        for y in 1..=SIDE {
+            for z in 1..=SIDE {
+                for i in near.row(y, z) {
+                    let sample = self.sample(&near, i);
                     wet |= sample.wet;
                     samples.push(sample);
                 }
@@ -520,42 +522,37 @@ impl Flip {
         wet.then_some(samples)
     }
 
-    /// The cell with this index, if it is in the grid.
-    fn cell_at(&self, cell: IVec3) -> Option<usize> {
-        let inside = cell.cmpge(IVec3::ZERO).all() && cell.cmplt(self.dims.as_ivec3()).all();
-        inside.then(|| self.index(cell.as_uvec3()))
-    }
-
-    /// How much water there is in a cell, if it isn't a wall.
-    fn wetness(&self, cell: IVec3) -> Option<f32> {
-        let i = self.cell_at(cell)?;
-        (!self.walls.fills(i) && self.density[i] > 0.02).then(|| self.density[i])
-    }
-
-    fn sample(&self, cell: IVec3) -> Sample {
-        let Some(i) = self.cell_at(cell) else {
+    /// Looks at one of the cells of a block.
+    fn sample(&self, near: &Nearby, i: usize) -> Sample {
+        let density = near.density[i];
+        if density == 0.0 {
             return Sample::default();
-        };
-        if !self.walls.fills(i) {
-            let Some(density) = self.wetness(cell) else {
-                return Sample::default();
-            };
-            let deep = self.wetness(cell - IVec3::Y).is_some_and(|d| d > 0.5);
+        }
+        let above = near.density[i + Nearby::UP];
+        if density > 0.0 {
             return Sample {
                 density,
                 wall: false,
                 wet: true,
-                foam: ((self.speed[i] * self.cell - 2.5) / 9.0).clamp(0.0, 0.9),
-                depth: if deep { 1.0 } else { density.min(1.0) },
+                foam: ((self.speed[near.cells[i]] * self.cell - 2.5) / 9.0).clamp(0.0, 0.9),
+                depth: if above > 0.0 {
+                    0.0
+                } else {
+                    self.depth(near.cells[i])
+                },
             };
         }
         // Walls go on where the water leaves off, so that the surface runs straight up to them.
-        let density = if self.wetness(cell + IVec3::Y).is_some() {
+        let density = if above > 0.0 {
             1.0
         } else {
-            let near =
-                (0..9).filter_map(|k| self.wetness(cell + IVec3::new(k % 3 - 1, 0, k / 3 - 1)));
-            let (sum, count) = near.fold((0.0, 0.0), |(sum, n), d| (sum + d, n + 1.0));
+            let corner = i - Nearby::BACK - 1;
+            let around = (0..3).flat_map(|z| {
+                let row = corner + z * Nearby::BACK;
+                &near.density[row..row + 3]
+            });
+            let wet = around.filter(|density| **density > 0.0);
+            let (sum, count) = wet.fold((0.0, 0.0), |(sum, n), d| (sum + d, n + 1.0));
             sum / f32::max(count, 1.0)
         };
         Sample {
@@ -563,6 +560,69 @@ impl Flip {
             wall: true,
             ..Sample::default()
         }
+    }
+
+    /// How deep the water is below a cell at its surface, in metres.
+    fn depth(&self, cell: usize) -> f32 {
+        let layer = (self.dims.x * self.dims.z) as usize;
+        let column = (0..=cell / layer).map(|n| cell - n * layer);
+        let wet = column.take_while(|&i| !self.walls.fills(i) && self.density[i] > WET);
+        // Past that many, it is dark anyway.
+        let depth: f32 = wet.take(64).map(|i| self.density[i].min(1.0)).sum();
+        depth * self.cell
+    }
+}
+
+/// How dense cells have to be to count as wet when they are drawn.
+const WET: f32 = 0.02;
+
+/// A block of cells, looked up once, as each gets looked at many times.
+struct Nearby {
+    /// How much water there is in each: 0 for hardly any, and -1 for walls.
+    density: Vec<f32>,
+    /// Their indices, if they are in the grid.
+    cells: Vec<usize>,
+}
+
+impl Nearby {
+    const SIDE: usize = SIDE + 2;
+    /// Steps from a cell to the ones behind and above it.
+    const BACK: usize = Self::SIDE;
+    const UP: usize = Self::SIDE * Self::SIDE;
+
+    fn new(flip: &Flip, start: IVec3) -> Self {
+        let mut near = Self {
+            density: vec![0.0; Self::SIDE.pow(3)],
+            cells: vec![0; Self::SIDE.pow(3)],
+        };
+        let dims = flip.dims.as_ivec3();
+        // The part of each axis that is in the grid.
+        let from = (-start).max(IVec3::ZERO);
+        let to = (dims - start).min(IVec3::splat(Self::SIDE as i32));
+        for y in from.y..to.y {
+            for z in from.z..to.z {
+                for x in from.x..to.x {
+                    let n = IVec3::new(x, y, z);
+                    let cell = flip.index((start + n).as_uvec3());
+                    let i = x as usize + Self::BACK * z as usize + Self::UP * y as usize;
+                    near.cells[i] = cell;
+                    near.density[i] = if flip.walls.fills(cell) {
+                        -1.0
+                    } else if flip.density[cell] > WET {
+                        flip.density[cell]
+                    } else {
+                        0.0
+                    };
+                }
+            }
+        }
+        near
+    }
+
+    /// The cells in one row of a block, without the ones at the ends.
+    fn row(&self, y: usize, z: usize) -> std::ops::Range<usize> {
+        let first = 1 + Self::BACK * z + Self::UP * y;
+        first..first + SIDE
     }
 }
 

@@ -18,15 +18,14 @@ use std::{
 use wgpu::{BufferUsages, ComputePass, ErrorFilter};
 
 /// Each program, and the buffers that it uses, by their binding numbers in the shader.
-const PROGRAMS: [(&str, &[usize]); 14] = [
+const PROGRAMS: [(&str, &[usize]); 13] = [
     ("patch_walls", &[0, 5, 6, 7, 11]),
     ("clear", &[0, 2, 10]),
     ("fly", &[0, 1, 5, 6, 7]),
-    ("pour", &[0, 1, 2, 14]),
+    ("pour", &[0, 1, 2, 13]),
     ("scatter", &[0, 1, 2, 5]),
     ("average", &[0, 2, 3, 5, 7, 8, 10]),
     ("measure", &[0, 2, 3, 4, 5, 7, 8, 10, 12]),
-    ("plan", &[0, 2, 13]),
     ("red", &[0, 2, 4, 5, 8, 12]),
     ("black", &[0, 2, 4, 5, 8, 12]),
     ("press", &[0, 3, 4, 5, 10]),
@@ -41,8 +40,7 @@ const SUMS: usize = 2;
 const RESULTS: usize = 9;
 const TILES: usize = 10;
 const PATCHES: usize = 11;
-const GROUPS: usize = 13;
-const NEW: usize = 14;
+const NEW: usize = 13;
 /// Numbers for each cell in `sums`.
 const SUM_WORDS: usize = 9;
 /// Calls of a program that one group makes.
@@ -155,7 +153,6 @@ impl Tank {
             product(size.map(|side| side.div_ceil(TILE))),
             patch_words,
             max_wet * 2,
-            6,
             MAX_NEW * PARTICLE_WORDS,
         ];
         let storage = BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC;
@@ -165,7 +162,6 @@ impl Tank {
                 size: words as u64 * WORD,
                 usage: match binding {
                     SETTINGS => BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                    GROUPS => storage | BufferUsages::INDIRECT,
                     _ => storage,
                 },
                 mapped_at_creation: false,
@@ -330,13 +326,13 @@ impl Tank {
         self.go(pass, "scatter", each_particle, 1);
         self.go(pass, "average", each_cell, tiles);
         self.go(pass, "measure", each_cell, tiles);
-        self.go(pass, "plan", 1, 1);
-        // `plan` has worked out how many groups each colour takes.
+        // Each colour has about half of the wet cells, and `expected` leaves room for a good deal more.
+        // The chip knows the exact number, but browsers check every size that comes from the chip, which
+        // takes longer than the few groups too many.
+        let wet = (self.expected * 5 / 8).min(self.max_wet) as u32;
         for _ in 0..rounds {
-            self.choose(pass, "red");
-            pass.dispatch_workgroups_indirect(&self.buffers[GROUPS], 0);
-            self.choose(pass, "black");
-            pass.dispatch_workgroups_indirect(&self.buffers[GROUPS], 3 * WORD);
+            self.go(pass, "red", wet.div_ceil(GROUP), 1);
+            self.go(pass, "black", wet.div_ceil(GROUP), 1);
         }
         self.go(pass, "press", each_cell, tiles);
         self.go(pass, "gather", each_particle, 1);
