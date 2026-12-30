@@ -1628,10 +1628,11 @@ pub mod tests {
         let mut world = wall_with(&[(hole.with_z(0.1), false)], Some(hole));
         let mass = |world: &World| world.bodies.iter().map(|b| b.piece.mass).sum::<f32>();
         let before = mass(&world);
-        let stone = trebuchet::template().clone();
+        let stone = trebuchet::usual().piece();
         let weight = stone.mass;
         let i = world.place(stone, Vec3::new(1.0, 9.1, 0.0), Quat::IDENTITY, false);
         world.bodies[i].tower = trebuchet::TOWER;
+        world.bodies[i].radius = trebuchet::RADIUS;
         world.bodies[i].velocity = Vec3::NEG_Y * 8.0;
         run(&mut world, 2.0);
         assert!((mass(&world) - weight - before).abs() < 0.01);

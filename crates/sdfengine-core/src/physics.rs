@@ -18,7 +18,6 @@ use crate::{
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
     touch::Touch,
-    trebuchet,
 };
 use glam::{Mat3, Quat, Vec3};
 use std::sync::OnceLock;
@@ -96,6 +95,8 @@ pub struct Body {
     /// Which original tower this came from.
     pub tower: u32,
     pub piece: Piece,
+    /// The radius of a trebuchet stone or a scoop, which are balls. 0 for anything else.
+    pub radius: f32,
     /// World position of the centre of mass.
     pub position: Vec3,
     pub rotation: Quat,
@@ -638,6 +639,7 @@ impl World {
             version: 0,
             tower: self.next_id,
             piece,
+            radius: 0.0,
             position,
             rotation,
             velocity: Vec3::ZERO,
@@ -887,6 +889,7 @@ impl World {
                 version: old.version + 1,
                 tower: old.tower,
                 piece,
+                radius: old.radius,
                 position: old.position + offset,
                 rotation: old.rotation,
                 velocity: old.velocity + old.spin.cross(offset),
@@ -1262,7 +1265,7 @@ impl World {
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
         for (a, body) in self.bodies.iter().enumerate() {
             if self.ground && !body.asleep && body.is_stone() {
-                let depth = trebuchet::RADIUS - body.position.y;
+                let depth = body.radius - body.position.y;
                 contacts.extend((depth > -GROUND_MARGIN).then(|| Contact {
                     a,
                     b: None,
@@ -1328,7 +1331,7 @@ impl World {
         let (body, solid) = (&self.bodies[a], &self.solids[s]);
         if body.is_stone() {
             let (distance, normal) = solid.surface(body.position);
-            let depth = trebuchet::RADIUS - distance;
+            let depth = body.radius - distance;
             found.extend((depth > -GROUND_MARGIN).then(|| Contact {
                 a,
                 b: None,
@@ -1369,13 +1372,13 @@ impl World {
         let (ball, other) = (&self.bodies[a], &self.bodies[b]);
         let touches = if other.is_stone() {
             let apart = ball.position - other.position;
-            let distance = apart.length() - trebuchet::RADIUS;
+            let distance = apart.length() - other.radius;
             let normal = apart.normalize_or(Vec3::Y);
-            let touch = (distance < trebuchet::RADIUS).then_some(Touch { distance, normal });
+            let touch = (distance < ball.radius).then_some(Touch { distance, normal });
             touch.into_iter().collect()
         } else {
             let centre = other.to_local(ball.position);
-            let mut touches = other.piece.touches_ball(centre, trebuchet::RADIUS);
+            let mut touches = other.piece.touches_ball(centre, ball.radius);
             for touch in &mut touches {
                 touch.normal = other.rotation * touch.normal;
             }
@@ -1387,7 +1390,7 @@ impl World {
             solid: None,
             point: ball.position - normal * distance,
             normal,
-            depth: trebuchet::RADIUS - distance,
+            depth: ball.radius - distance,
         };
         touches.into_iter().map(contact).collect()
     }
@@ -1398,12 +1401,12 @@ impl World {
         /// How far into things it may get, in metres.
         const INTO: f32 = 0.1;
         let length = velocity.length() * dt;
-        if length < 0.3 * trebuchet::RADIUS {
+        if length < 0.3 * ball.radius {
             return 1.0;
         }
         let dir = velocity.normalize();
         let near = |b: &&Body| {
-            let reach = b.piece.size().length() * 0.5 + trebuchet::RADIUS + length;
+            let reach = b.piece.size().length() * 0.5 + ball.radius + length;
             let middle = b.to_world(b.piece.box_centre());
             b.id != ball.id && !b.is_stone() && middle.distance(ball.position) < reach
         };
@@ -1411,8 +1414,8 @@ impl World {
         // Whether something is in the way: it isn't if the ball leaves it, or slides along it.
         let stops = |b: &Body, p: Vec3| {
             let into = b.to_local(ball.position);
-            let depth = |t: &Touch| trebuchet::RADIUS - t.distance;
-            let touches = |p| b.piece.touches_ball(p, trebuchet::RADIUS);
+            let depth = |t: &Touch| ball.radius - t.distance;
+            let touches = |p| b.piece.touches_ball(p, ball.radius);
             let before = touches(into).first().map_or(0.0, depth);
             let way = b.rotation.inverse() * dir;
             let hits = |t: Touch| depth(&t) > INTO.max(before + 0.02) && t.normal.dot(way) < 0.0;
@@ -1422,7 +1425,7 @@ impl World {
         while gone < length {
             let p = ball.position + dir * gone;
             let gap = |b: &&Body| b.piece.distance(b.to_local(p));
-            let gap = near.iter().map(gap).fold(f32::INFINITY, f32::min) - trebuchet::RADIUS;
+            let gap = near.iter().map(gap).fold(f32::INFINITY, f32::min) - ball.radius;
             if gap < -INTO && near.iter().any(|b| stops(b, p)) {
                 break;
             }

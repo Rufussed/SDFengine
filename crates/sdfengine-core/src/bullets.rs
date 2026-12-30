@@ -9,10 +9,28 @@ use glam::Vec3;
 const HOLE_RADIUS: f32 = 0.35;
 /// How deep a round goes after first contact, which is also how long the hole is.
 const DEPTH: f32 = 2.0;
+/// What a round leaves behind, in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hole {
+    /// Crates and ragdolls get smaller ones, in proportion. See `props.rs`.
+    pub radius: f32,
+    pub depth: f32,
+}
+
+impl Default for Hole {
+    fn default() -> Self {
+        Self {
+            radius: HOLE_RADIUS,
+            depth: DEPTH,
+        }
+    }
+}
+
 /// The hole is cut this much longer on the outside, so that a slanting hit leaves no lip.
 const TAIL: f32 = 1.0;
 
 pub struct Bullet {
+    hole: Hole,
     origin: Vec3,
     pub dir: Vec3,
     /// Where its flight ends. Gets shorter once it hits something.
@@ -40,9 +58,10 @@ const PUSH: f32 = 0.6;
 
 impl World {
     /// Prepares a round. As for the balls, solids that stop it are known from the start.
-    pub fn launch_bullet(&self, origin: Vec3, dir: Vec3, range: f32) -> Bullet {
+    pub fn launch_bullet(&self, origin: Vec3, dir: Vec3, range: f32, hole: Hole) -> Bullet {
         let stop = self.first_solid(origin, dir, 0.0, range);
         Bullet {
+            hole,
             origin,
             dir,
             range: stop.map_or(range, |(distance, _)| distance),
@@ -65,7 +84,7 @@ impl World {
         {
             self.effects.push(effect);
             bullet.embedding = true;
-            let end = bullet.travelled + contact + DEPTH;
+            let end = bullet.travelled + contact + bullet.hole.depth;
             if end < bullet.range {
                 bullet.range = end;
                 bullet.stopped_by = None;
@@ -76,7 +95,7 @@ impl World {
             return;
         }
         if bullet.embedding {
-            self.cut_hole(bullet.nose(), bullet.dir);
+            self.cut_hole(bullet.nose(), bullet.dir, bullet.hole);
         }
         if let Some(normal) = bullet.stopped_by {
             self.effects.push(Effect::Chip {
@@ -107,8 +126,8 @@ impl World {
     }
 
     /// Subtracts the hole of a round that ended up at `end` from every body with material in its way.
-    fn cut_hole(&mut self, end: Vec3, dir: Vec3) {
-        let length = DEPTH + TAIL;
+    fn cut_hole(&mut self, end: Vec3, dir: Vec3, hole: Hole) {
+        let length = hole.depth + TAIL;
         let start = end - dir * length;
         let hit = |body: &Body| body.first_material(start, dir, length).is_some();
         let targets: Vec<u32> = self
@@ -123,7 +142,9 @@ impl World {
                 continue;
             };
             let (radius, push) = (self.bodies[index].wound())
-                .map_or((HOLE_RADIUS, PUSH), |wound| (wound.hole, wound.push));
+                .map_or((hole.radius, PUSH), |wound| {
+                    (wound.hole * hole.radius / HOLE_RADIUS, wound.push)
+                });
             let area = (start.min(end) - radius, start.max(end) + radius);
             self.carve(index, area, &mut Vec::new(), |body| {
                 let (from, to) = (body.to_local(start), body.to_local(end));
@@ -153,7 +174,8 @@ mod tests {
 
     /// Fires along -z and returns where the round's nose ended up.
     fn fire(world: &mut World, x: f32, y: f32) -> Vec3 {
-        let mut bullet = world.launch_bullet(Vec3::new(x, y, 80.0), Vec3::NEG_Z, 1000.0);
+        let mut bullet =
+            world.launch_bullet(Vec3::new(x, y, 80.0), Vec3::NEG_Z, 1000.0, Hole::default());
         while !bullet.finished() {
             world.advance_bullet(&mut bullet, 2.5);
         }

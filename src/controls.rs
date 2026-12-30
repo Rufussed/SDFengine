@@ -94,6 +94,36 @@ pub fn fade_rule() -> Option<FadeRule> {
     FADE_RULE.lock().ok().and_then(|rule| *rule)
 }
 
+static SETTINGS: Mutex<Vec<(String, f32)>> = Mutex::new(Vec::new());
+
+/// Called by the page when somebody changes a number in its panel, by its name in `settings.rs`. The name
+/// "reset" sets everything back.
+#[wasm_bindgen]
+pub fn change_setting(id: String, to: f32) {
+    if let Ok(mut changes) = SETTINGS.lock() {
+        changes.push((id, to));
+    }
+}
+
+/// What was changed there since this was last asked.
+pub fn take_settings() -> Vec<(String, f32)> {
+    (SETTINGS.lock()).map_or(Vec::new(), |mut changes| std::mem::take(&mut changes))
+}
+
+/// Gives the page what its panel shows, as JSON. The desktop app draws its own, see `panel.rs`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+pub fn show_settings(json: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_name = showSettings)]
+            fn show_settings(json: &str);
+        }
+        show_settings(json);
+    }
+}
+
 /// Called by the page when the weapon button is pressed.
 #[wasm_bindgen]
 pub fn swap_weapon() {

@@ -14,7 +14,10 @@ use crate::{
     substance::Substance,
 };
 use glam::{Quat, Vec3};
-use std::{f32::consts::PI, sync::OnceLock};
+use std::{
+    f32::consts::PI,
+    sync::{Mutex, OnceLock},
+};
 
 /// The tower numbers of props, which decide their colour: a crate, a ragdoll, and the one that the player
 /// becomes when knocked over.
@@ -195,20 +198,68 @@ impl Body {
     }
 }
 
+/// How big and heavy a thrown crate is. All its sides are this long, in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cube {
+    pub side: f32,
+    /// Where 1 is concrete.
+    pub density: f32,
+}
+
+impl Default for Cube {
+    fn default() -> Self {
+        Self {
+            side: 1.0,
+            density: CRATE_DENSITY,
+        }
+    }
+}
+
+/// How heavy ragdolls are, where 1 is concrete.
+pub const USUAL_DOLL_DENSITY: f32 = DOLL_DENSITY;
+
+/// How much a ragdoll with the density of concrete weighs, where 1 is a cubic metre of it.
+pub fn doll_volume() -> f32 {
+    let volume =
+        |limb: &Limb| PI * limb.radius * limb.radius * (2.0 * limb.half + 4.0 / 3.0 * limb.radius);
+    LIMBS.iter().map(volume).sum()
+}
+
 /// A wooden box. Those of the usual size share their grid, until something is cut out of them.
 fn crate_piece(size: Vec3) -> Piece {
     static USUAL: OnceLock<Piece> = OnceLock::new();
-    let make = |size: Vec3| {
-        let mut piece = Piece::with_cell(size, CRATE_CELL);
-        (piece.density, piece.substance) = (CRATE_DENSITY, Substance::Wood);
-        piece.recentre();
-        piece
-    };
     if size == Vec3::ONE {
-        USUAL.get_or_init(|| make(size)).clone()
+        USUAL.get_or_init(|| wooden(size, CRATE_CELL)).clone()
     } else {
-        make(size)
+        wooden(size, CRATE_CELL)
     }
+}
+
+/// A thrown one. It has as many cells as the usual one, however big it is, and all that were thrown since its
+/// size was last changed share their grid.
+fn cube_piece(cube: Cube) -> Piece {
+    static LAST: Mutex<Option<(f32, Piece)>> = Mutex::new(None);
+    if cube.side == 1.0 {
+        let mut piece = crate_piece(Vec3::ONE);
+        piece.set_density(cube.density);
+        return piece;
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref().is_none_or(|(side, _)| *side != cube.side) {
+        let piece = wooden(Vec3::splat(cube.side), CRATE_CELL * cube.side);
+        *last = Some((cube.side, piece));
+    }
+    let known = last.as_ref().map(|(_, piece)| piece.clone());
+    let mut piece = known.unwrap_or_else(|| crate_piece(Vec3::ONE));
+    piece.set_density(cube.density);
+    piece
+}
+
+fn wooden(size: Vec3, cell: f32) -> Piece {
+    let mut piece = Piece::with_cell(size, cell);
+    (piece.density, piece.substance) = (CRATE_DENSITY, Substance::Wood);
+    piece.recentre();
+    piece
 }
 
 /// The limbs, each with its middle as its origin. All ragdolls share their grids.
@@ -231,6 +282,11 @@ impl World {
         self.add_prop(crate_piece(size), at, turn, CRATE, velocity)
     }
 
+    /// Adds a crate of any size and weight, and returns its id.
+    pub fn add_cube(&mut self, at: Vec3, turn: Quat, cube: Cube, velocity: Vec3) -> u32 {
+        self.add_prop(cube_piece(cube), at, turn, CRATE, velocity)
+    }
+
     fn add_prop(&mut self, piece: Piece, at: Vec3, turn: Quat, tower: u32, velocity: Vec3) -> u32 {
         let index = self.place(piece, at, turn, false);
         let body = &mut self.bodies[index];
@@ -241,11 +297,25 @@ impl World {
     /// Somebody without any strength, 2 m tall, who stands at `feet`. Returns the ids of their
     /// [limbs](LIMBS). `tower` is [`DOLL`] or [`FALLEN_PLAYER`].
     pub fn add_doll(&mut self, feet: Vec3, turn: Quat, tower: u32, velocity: Vec3) -> Vec<u32> {
+        self.add_doll_of(DOLL_DENSITY, feet, turn, tower, velocity)
+    }
+
+    /// The same with another density, where 1 is concrete.
+    pub fn add_doll_of(
+        &mut self,
+        density: f32,
+        feet: Vec3,
+        turn: Quat,
+        tower: u32,
+        velocity: Vec3,
+    ) -> Vec<u32> {
         let upright = |limb: &Limb| Quat::from_rotation_z(limb.lies);
         let ids: Vec<u32> = (LIMBS.iter().zip(limb_pieces()))
             .map(|(limb, piece)| {
                 let (at, turn) = (feet + turn * limb.at, turn * upright(limb));
-                self.add_prop(piece.clone(), at, turn, tower, velocity)
+                let mut piece = piece.clone();
+                piece.set_density(density);
+                self.add_prop(piece, at, turn, tower, velocity)
             })
             .collect();
         if tower == DOLL {

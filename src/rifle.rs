@@ -3,17 +3,16 @@
 use crate::{
     cast::{self, Fire},
     city::{self, SceneObject, Simulation},
+    settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::bullets::Bullet;
+use sdfengine_core::bullets::{Bullet, Hole};
 
-/// Slower than the singularityLauncher's balls, so that rounds can be seen flying.
-const BULLET_SPEED: f32 = 150.0;
 /// How far a round flies if it hits nothing, in metres.
 const BULLET_RANGE: f32 = 1000.0;
-/// The visible part of a round, which is narrower than the hole it leaves.
-pub const BULLET_RADIUS: f32 = 0.25;
+/// The visible part of a round is narrower than the hole it leaves: by this share.
+const BULLET_SHARE: f32 = 0.7;
 const BULLET_LENGTH: f32 = 1.0;
 
 pub struct RiflePlugin;
@@ -27,9 +26,18 @@ impl Plugin for RiflePlugin {
 }
 
 #[derive(Component)]
-struct Round(Bullet);
+struct Round {
+    bullet: Bullet,
+    /// In metres per second.
+    speed: f32,
+}
 
-/// The mesh and material that all rounds share.
+/// The radius of the visible part of a round that leaves such a hole.
+pub fn bullet_radius(hole: Hole) -> f32 {
+    hole.radius * BULLET_SHARE
+}
+
+/// The mesh and material that all rounds share. The mesh has a radius of 1.
 #[derive(Resource)]
 struct RoundLook(Handle<Mesh>, Handle<StandardMaterial>);
 
@@ -39,7 +47,7 @@ fn prepare_look(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.insert_resource(RoundLook(
-        meshes.add(Cylinder::new(BULLET_RADIUS, BULLET_LENGTH)),
+        meshes.add(Cylinder::new(1.0, BULLET_LENGTH)),
         materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.45, 0.05),
             // Full brightness, like a tracer.
@@ -56,19 +64,25 @@ fn fire(
     look: Res<RoundLook>,
     weapon: Res<Weapon>,
     simulation: Res<Simulation>,
+    settings: Res<Settings>,
 ) {
     if *weapon != Weapon::AutoRifle {
         fires.clear();
         return;
     }
+    let wide = bullet_radius(settings.hole);
     for Fire { from, dir } in fires.read() {
-        let bullet = (simulation.0).launch_bullet(*from, **dir, BULLET_RANGE);
+        let bullet = (simulation.0).launch_bullet(*from, **dir, BULLET_RANGE, settings.hole);
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
             Transform::from_translation(bullet.nose())
-                .with_rotation(Quat::from_rotation_arc(Vec3::Y, bullet.dir)),
-            Round(bullet),
+                .with_rotation(Quat::from_rotation_arc(Vec3::Y, bullet.dir))
+                .with_scale(Vec3::new(wide, 1.0, wide)),
+            Round {
+                bullet,
+                speed: settings.bullet_speed,
+            },
             SceneObject,
         ));
     }
@@ -82,10 +96,9 @@ fn advance(
     time: Res<Time>,
 ) {
     for (entity, mut round) in &mut rounds {
-        simulation
-            .0
-            .advance_bullet(&mut round.0, BULLET_SPEED * time.delta_secs());
-        if round.0.finished() {
+        let distance = round.speed * time.delta_secs();
+        simulation.0.advance_bullet(&mut round.bullet, distance);
+        if round.bullet.finished() {
             commands.entity(entity).despawn();
         }
     }
@@ -93,8 +106,8 @@ fn advance(
 
 /// Places the rounds, a little ahead of the simulation so that they move smoothly.
 fn draw_rounds(mut rounds: Query<(&Round, &mut Transform)>, time: Res<Time<Fixed>>) {
-    let ahead = BULLET_SPEED * time.overstep().as_secs_f32();
-    for (Round(bullet), mut transform) in &mut rounds {
+    for (Round { bullet, speed }, mut transform) in &mut rounds {
+        let ahead = speed * time.overstep().as_secs_f32();
         transform.translation = bullet.nose() + bullet.dir * (ahead - BULLET_LENGTH * 0.5);
     }
 }

@@ -6,15 +6,16 @@ use crate::{
     cast::{self, Fire},
     city::{self, ICE_CREAM, SceneObject, Simulation},
     render::{DrawnAs, Look, PieceMaterial, grid_image},
+    settings::Settings,
     sky::{SkyImage, sun_direction},
     surfaces::{Pictures, Stack},
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::scoops::{self, RADIUS, Scoop};
+use sdfengine_core::scoops::Scoop;
 
-/// A scoop starts out around the camera, and only shows once it is this far away, in metres.
-const SHOWS_FROM: f32 = RADIUS + 1.0;
+/// A scoop starts out around the camera, and only shows once its outside is this far away, in metres.
+const SHOWS_FROM: f32 = 1.0;
 
 pub struct LobberPlugin;
 
@@ -28,9 +29,9 @@ impl Plugin for LobberPlugin {
 #[derive(Component)]
 struct Flying(Scoop);
 
-/// The mesh and material of all flying scoops. They are drawn in the same way as the bodies that
+/// The mesh and material of flying scoops with this radius. They are drawn in the same way as the bodies that
 /// they turn into, so nothing seems to change when they do.
-struct ScoopLook(Handle<Mesh>, Handle<PieceMaterial>);
+struct ScoopLook(f32, Handle<Mesh>, Handle<PieceMaterial>);
 
 /// Lobs a scoop from the camera towards the tapped point. It falls short of anything far away.
 fn fire(
@@ -42,14 +43,20 @@ fn fire(
     mut materials: ResMut<Assets<PieceMaterial>>,
     sky: Res<SkyImage>,
     weapon: Res<Weapon>,
+    settings: Res<Settings>,
 ) {
     if *weapon != Weapon::IcecreamLobber {
         fires.clear();
         return;
     }
+    let ball = settings.scoop;
+    if look.as_ref().is_some_and(|look| look.0 != ball.radius) {
+        *look = None;
+    }
     let look = look.get_or_insert_with(|| {
-        let piece = scoops::template();
+        let piece = &ball.piece();
         ScoopLook(
+            ball.radius,
             meshes.add(Cuboid::from_size(piece.size())),
             materials.add(PieceMaterial::new(
                 piece,
@@ -64,11 +71,11 @@ fn fire(
     });
     for Fire { from, dir } in fires.read() {
         commands.spawn((
-            Mesh3d(look.0.clone()),
-            MeshMaterial3d(look.1.clone()),
+            Mesh3d(look.1.clone()),
+            MeshMaterial3d(look.2.clone()),
             Transform::from_translation(*from),
             Visibility::Hidden,
-            Flying(Scoop::lob(*from, **dir)),
+            Flying(Scoop::launch(ball, *from, **dir)),
             SceneObject,
         ));
     }
@@ -98,7 +105,7 @@ fn draw_scoops(
     for (Flying(scoop), mut transform, mut visibility) in &mut scoops {
         transform.translation = scoop.position + scoop.velocity * time.overstep().as_secs_f32();
         let away = transform.translation.distance(camera.translation);
-        let shown = if away > SHOWS_FROM {
+        let shown = if away > scoop.ball.radius + SHOWS_FROM {
             Visibility::Inherited
         } else {
             Visibility::Hidden

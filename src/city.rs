@@ -1,7 +1,7 @@
 //! Everything carvable: running its physics, and showing the result. `scenes.rs` puts it there.
 
 use crate::{
-    camera, controls, figure,
+    camera, figure,
     patches::Growing,
     render::{
         DrawnAs, Look, MAX_MIRRORED, MirroredBox, PieceMaterial, grid_image, mesh_of, skin_image,
@@ -177,9 +177,6 @@ fn slow_down_when_busy(mut time: ResMut<Time<Virtual>>) {
 }
 
 pub fn step(mut simulation: ResMut<Simulation>, mut speed: ResMut<StepTimes>, time: Res<Time>) {
-    if let Some(rule) = controls::fade_rule() {
-        simulation.0.fade_rule = rule;
-    }
     let start = Instant::now();
     simulation.0.step(time.delta_secs());
     speed.0.push(start.elapsed().as_secs_f32() * 1e3);

@@ -7,6 +7,7 @@ use crate::{
     cast::{self, Fire},
     city::{self, Simulation, StepTimes},
     controls,
+    settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
@@ -16,7 +17,7 @@ use sdfengine_core::{
     rapier::{
         arms::Arm,
         enemies::EnemyRules,
-        lab::{Lab, RUNNING, Stance},
+        lab::{Lab, Stance},
         rapier3d::prelude::{QueryFilter, Ray},
     },
 };
@@ -27,8 +28,7 @@ pub const SCENE: usize = 3;
 /// How far the camera is behind the walker, and how far above their middle it looks, in metres.
 const BEHIND: f32 = 5.0;
 const ABOVE: f32 = 1.6;
-/// How fast things are thrown, and how far in front of the camera they appear.
-const THROW_SPEED: f32 = 30.0;
+/// How far in front of the camera thrown things appear, in metres.
 const THROW_FROM: f32 = 2.0;
 
 /// The shots that B fires: how many, how long between two of them, and how far apart they fly.
@@ -43,7 +43,6 @@ pub struct LabPlugin;
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LabState>()
-            .init_resource::<Enemies>()
             .add_systems(FixedUpdate, (walk, flee).chain().before(city::step))
             .add_systems(
                 Update,
@@ -55,10 +54,6 @@ impl Plugin for LabPlugin {
             );
     }
 }
-
-/// How ragdolls behave that came to life. It is read in every step, so it can be changed during play.
-#[derive(Resource, Default)]
-pub struct Enemies(pub EnemyRules);
 
 /// The crates and dolls of the scene that is showing, and whether the player walks or flies.
 #[derive(Resource, Default)]
@@ -86,8 +81,11 @@ pub fn take_other_engine(keys: &ButtonInput<KeyCode>) -> bool {
 }
 
 impl LabState {
-    /// Called for each new scene. Only one of them gets things to play with.
-    pub fn open(&mut self, physics: &mut Physics, is_lab: bool) {
+    /// Called for each new scene. Only one of them gets things to play with. If it is a new version of the one
+    /// that was showing, whoever walks there stays where they are.
+    pub fn open(&mut self, physics: &mut Physics, is_lab: bool, is_again: bool) {
+        let walked = self.stance().map(|stance| stance.at - Vec3::Y);
+        let (walks, flew_at) = (self.walks, self.flew_at.take());
         *self = Self {
             scene: self.scene + 1,
             ..default()
@@ -99,6 +97,11 @@ impl LabState {
         if is_lab {
             self.lab.furnish_skyscraper(physics);
             self.walks = true;
+        }
+        if is_again && let Some(feet) = walked {
+            // A little higher, as the floor may be a little higher now.
+            self.lab.add_walker(physics, feet + Vec3::Y * 0.1);
+            (self.walks, self.flew_at) = (walks, flew_at);
         }
     }
 
@@ -190,6 +193,7 @@ pub fn walk(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
+    settings: Res<Settings>,
     pov: Single<&Pov>,
     time: Res<Time>,
 ) {
@@ -202,18 +206,19 @@ pub fn walk(
         let ahead = Vec2::new(ahead.x, ahead.z).normalize_or(Vec2::NEG_Y);
         go = (ahead * held.y - ahead.perp() * -held.x).clamp_length_max(1.0);
         if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-            go *= RUNNING;
+            go *= settings.player.running;
         }
     }
     if let Some(stance) = state.stance() {
         state.was_at = stance.at;
     }
+    state.lab.abilities = settings.player;
     (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
 }
 
 /// Ragdolls get up and run away from the player, or from the camera while that flies.
 fn flee(
-    rules: Res<Enemies>,
+    settings: Res<Settings>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     pov: Single<&Pov>,
@@ -221,8 +226,12 @@ fn flee(
 ) {
     let walker = state.stance().filter(|_| state.is_walking());
     let player = walker.map_or(pov.transform().translation, |stance| stance.at);
+    let rules = EnemyRules {
+        walk_speed: settings.player.walk_speed,
+        ..settings.enemies
+    };
     let enemies = &mut state.lab.enemies;
-    enemies.step(&mut simulation.0, Some(player), &rules.0, time.delta_secs());
+    enemies.step(&mut simulation.0, Some(player), &rules, time.delta_secs());
 }
 
 /// Keeps the camera behind the walker, and out of walls.
@@ -254,6 +263,7 @@ fn throw(
     mut fires: MessageReader<Fire>,
     weapon: Res<Weapon>,
     state: Res<LabState>,
+    settings: Res<Settings>,
     mut simulation: ResMut<Simulation>,
 ) {
     let throws = matches!(*weapon, Weapon::CrateThrower | Weapon::RagdollThrower);
@@ -265,12 +275,15 @@ fn throw(
     // Not into the camera, if it comes from there.
     let ahead = if state.is_walking() { 0.0 } else { THROW_FROM };
     for Fire { from, dir } in fires.read() {
-        let (from, velocity) = (*from + **dir * ahead, **dir * THROW_SPEED);
+        let from = *from + **dir * ahead;
         let turn = Quat::from_rotation_y((-dir.x).atan2(-dir.z));
         if *weapon == Weapon::CrateThrower {
-            physics.add_crate(from, turn, Vec3::ONE, velocity);
+            let velocity = **dir * settings.cube_speed;
+            physics.add_cube(from, turn, settings.cube, velocity);
         } else {
-            physics.add_doll(from - Vec3::Y, turn, DOLL, velocity);
+            let velocity = **dir * settings.doll_speed;
+            let feet = from - Vec3::Y;
+            physics.add_doll_of(settings.doll_density, feet, turn, DOLL, velocity);
         }
     }
 }

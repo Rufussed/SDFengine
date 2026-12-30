@@ -147,6 +147,7 @@ fn link_joint(link: &Link) -> GenericJoint {
 #[cfg(test)]
 mod tests {
     use crate::{
+        bullets::Hole,
         hinges::{Hanging, Side},
         physics::World,
         piece::Piece,
@@ -216,7 +217,7 @@ mod tests {
         let arm = props::LIMBS[props::UPPER_ARMS[1]].at;
         for up in [-0.05, 0.0, 0.05] {
             let from = Vec3::new(arm.x, arm.y + up, 5.0);
-            let mut bullet = world.launch_bullet(from, Vec3::NEG_Z, 50.0);
+            let mut bullet = world.launch_bullet(from, Vec3::NEG_Z, 50.0, Hole::default());
             while !bullet.finished() {
                 world.advance_bullet(&mut bullet, 1.0);
             }

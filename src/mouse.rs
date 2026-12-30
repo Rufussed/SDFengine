@@ -1,13 +1,14 @@
 //! Capturing the mouse in the desktop app, and the crosshair it then aims with. On the web, the page
 //! does both: see `index.html`.
 
-use crate::controls;
+use crate::{controls, panel::Panel, scenes::ctrl_held};
 use bevy::{
     input::InputSystems,
     light::NotShadowCaster,
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
 };
+use bevy_egui::EguiPreUpdateSet;
 
 /// How far in front of the camera the crosshair floats, in metres. Nothing solid gets this close,
 /// because the camera keeps a larger distance from walls.
@@ -25,25 +26,41 @@ pub struct MousePlugin;
 impl Plugin for MousePlugin {
     fn build(&self, app: &mut App) {
         // Before anything in `Update` asks whether the mouse is captured.
-        app.add_systems(PreUpdate, capture.after(InputSystems))
-            .add_observer(add_crosshair)
-            .add_systems(Update, show_crosshair);
+        // The panel has to have taken the clicks and keys that are for it.
+        app.add_systems(
+            PreUpdate,
+            capture
+                .after(InputSystems)
+                .after(EguiPreUpdateSet::ProcessInput),
+        )
+        .add_observer(add_crosshair)
+        .add_systems(Update, show_crosshair);
     }
 }
 
-/// A click captures the mouse. Esc, or switching to another window, lets go of it.
+/// A click captures the mouse. Esc, or switching to another window, lets go of it. Opening the panel does too, and
+/// closing it by its key takes the mouse back. A click beside the panel closes it.
 fn capture(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut focus: MessageReader<WindowFocused>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mut panel: ResMut<Panel>,
 ) {
     let left = focus.read().any(|change| !change.focused);
     let captured = controls::mouse_captured();
-    let wanted = if left || keys.just_pressed(KeyCode::Escape) {
+    if keys.just_pressed(KeyCode::KeyC) && !ctrl_held(&keys) {
+        panel.toggle(captured);
+    }
+    let clicked = buttons.just_pressed(MouseButton::Left);
+    if clicked || keys.just_pressed(KeyCode::Escape) {
+        panel.is_open = false;
+    }
+    let wants_back = std::mem::take(&mut panel.gives_back);
+    let wanted = if left || panel.is_open || keys.just_pressed(KeyCode::Escape) {
         false
     } else {
-        captured || buttons.just_pressed(MouseButton::Left)
+        captured || clicked || wants_back
     };
     if wanted == captured {
         return;

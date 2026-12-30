@@ -20,8 +20,9 @@ use rapier3d::prelude::*;
 pub struct EnemyRules {
     /// They run until they are this far from the player, in metres.
     pub flee_distance: f32,
-    /// How fast, as a multiple of the player's walking speed.
+    /// How fast, as a multiple of the player's walking speed, and what that is, in metres a second.
     pub run_factor: f32,
+    pub walk_speed: f32,
     /// How long they lie on the ground, in seconds.
     pub lie_for: f32,
 }
@@ -31,6 +32,7 @@ impl Default for EnemyRules {
         Self {
             flee_distance: 30.0,
             run_factor: 1.5,
+            walk_speed: lab::WALK_SPEED,
             lie_for: 3.0,
         }
     }
@@ -302,7 +304,11 @@ fn rests(engine: &Engine, world: &World, held: &[Held]) -> bool {
 
 /// The ids of what is too light to stop somebody. They kick it aside.
 fn kicked(bodies: &[Body]) -> HashSet<u32> {
-    let light = |b: &&Body| !b.anchored && b.cluster == b.id && b.piece.mass < push::LIGHT;
+    let light = |b: &&Body| {
+        // Ragdolls can be made heavier than that.
+        let loose = !b.anchored && b.cluster == b.id;
+        b.is_limb() || loose && b.piece.mass < push::LIGHT
+    };
     bodies.iter().filter(light).map(|b| b.id).collect()
 }
 
@@ -428,7 +434,7 @@ impl Runner {
             let away = threat.map_or(Vec3::ZERO, |threat| (self.at - threat).with_y(0.0));
             let ahead = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos());
             let wish = if self.flees {
-                away.normalize_or(ahead) * rules.run_factor * lab::WALK_SPEED
+                away.normalize_or(ahead) * rules.run_factor * rules.walk_speed
             } else {
                 Vec3::ZERO
             };
@@ -667,10 +673,18 @@ mod tests {
             // Through the middle of that limb, at a right angle to it.
             let body = scene.limb(limb);
             let (at, along) = (body.position, body.rotation * Vec3::Y);
-            let side = along.any_orthonormal_vector();
+            // Away from the middle, so that nothing else is cut with an arm.
+            let out = at - scene.limb(CHEST).position;
+            let out = out.with_y(0.0).reject_from(along);
+            let is_arm = limb == crate::props::LOWER_ARMS[0];
+            let (side, from) = if is_arm {
+                (out.normalize(), 0.1)
+            } else {
+                (along.any_orthonormal_vector(), 1.0)
+            };
             let way = along.cross(side);
             let blade = |n: f32| Blade {
-                hilt: at + way * n * 0.02 - side,
+                hilt: at + way * n * 0.02 - side * from,
                 dir: side,
                 length: 2.0,
                 thickness: 0.1,
