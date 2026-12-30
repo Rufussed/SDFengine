@@ -78,6 +78,10 @@ third scene starts out with them, and has crates and ragdolls to play with.
   gets up again. It runs on without an arm, but not without its head, a leg or half of its torso. The panel
   (C) can change the distance, the speed and the time. The code is in the engine's `rapier/enemies.rs`.
 
+- Ragdolls are red and white inside, and every surface that a cut lays open gives off 1 litre of blood over 15
+  seconds. It drips, runs down whatever it lands on and makes puddles about 4 mm deep. How much and how fast can be
+  changed in the panel, under ragdollThrower. There are never more than 12 litres; the oldest dries up first.
+
 ### The physics engine
 
 [Rapier](https://rapier.rs) moves the pieces. It collides with the carved grids themselves, not with simpler
@@ -116,6 +120,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/surface_style.rs` | The five ways a surface can look, from smooth to faceted. |
 | `src/chisel.rs` | Cuts with big flat sides, or jagged as in glass, for objects that ask for them. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
+| `src/blood.rs`, `src/blood/` | What ragdolls give off where they are cut: finding the wounds, drops that fly, flow and spread, and the fine grid of distances (1 cm) that they are drawn from. |
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/mesh.rs` | Turns any closed mesh into a grid of distances, so that it can be carved. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
@@ -157,6 +162,7 @@ The game, at the top of the repository:
 | `src/facades.rs` | Which side of a pane faces out of its building. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
+| `src/blood.rs`, `src/blood.wesl` | Drawing the blood. |
 | `src/weapons.rs` | Which weapon a tap fires. |
 | `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
 | `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |

@@ -2,6 +2,7 @@
 
 mod arms;
 mod beam;
+mod blood;
 mod camera;
 mod cast;
 mod city;
@@ -94,6 +95,7 @@ fn main() {
         ),
         effects::EffectsPlugin,
         water_view::WaterPlugin,
+        blood::BloodPlugin,
     ))
     .insert_resource(RenderErrorHandler(stop_drawing));
     #[cfg(target_arch = "wasm32")]

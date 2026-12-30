@@ -67,6 +67,9 @@ pub mod trebuchet;
 pub mod own_substances;
 pub mod particles;
 
+// What comes out of ragdolls that are cut.
+pub mod blood;
+
 // The two kinds of water, and the meshes to draw them with.
 pub mod flip;
 pub mod water_jets;

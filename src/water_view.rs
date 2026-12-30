@@ -175,7 +175,7 @@ fn show(commands: &mut Commands, look: &WaterLook) -> Entity {
         .id()
 }
 
-fn to_mesh(surface: Surface) -> Mesh {
+pub fn to_mesh(surface: Surface) -> Mesh {
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),

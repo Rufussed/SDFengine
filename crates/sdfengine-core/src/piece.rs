@@ -119,6 +119,24 @@ pub struct Skin {
     pub model: Option<Arc<Model>>,
 }
 
+/// The value of a grid between its nodes. Points outside get that of the nearest side.
+fn interpolate(grid: &[f32], dims: UVec3, node: Vec3) -> f32 {
+    let g = node.clamp(Vec3::ZERO, (dims - 1).as_vec3());
+    let base = g.as_uvec3().min(dims - 2);
+    let f = g - base.as_vec3();
+    let at = |x, y, z| {
+        let n = base + UVec3::new(x, y, z);
+        grid[(n.x + dims.x * (n.y + dims.y * n.z)) as usize]
+    };
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let row = |y, z| lerp(at(0, y, z), at(1, y, z), f.x);
+    lerp(
+        lerp(row(0, 0), row(1, 0), f.y),
+        lerp(row(0, 1), row(1, 1), f.y),
+        f.z,
+    )
+}
+
 /// The mesh that a grid was made from. Drawing that is a lot faster than looking for the surface in the grid.
 pub struct Model {
     /// Relative to the middle of the piece's box. Every three corners make a triangle.
@@ -311,6 +329,27 @@ impl Piece {
             let p = self.position(n);
             (d.abs() <= 0.5 * self.cell).then(|| p - self.grid_gradient(p) * d)
         })
+    }
+
+    /// The points of its surface that a cut laid open, as for [`Self::surface_points`], each with the way out of
+    /// the material. None if it doesn't remember its [`Skin`].
+    pub(crate) fn fresh_points(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
+        /// How far below the old outside a point has to be, in grid cells.
+        const BELOW: f32 = 0.5;
+        let skin = self.skin.as_deref();
+        let is_fresh = move |p: &Vec3| {
+            skin.is_some_and(|skin| {
+                let node = (self.to_pattern(*p) - skin.corner) / self.cell;
+                interpolate(&skin.grid, skin.dims, node) < -BELOW * self.cell
+            })
+        };
+        let points = self.surface_points(EVERYWHERE).filter(is_fresh);
+        points.map(|p| (p, self.grid_gradient(p)))
+    }
+
+    /// Where a point is in the tower that it was cut from. That stays the same when the piece breaks up.
+    pub(crate) fn to_pattern(&self, p: Vec3) -> Vec3 {
+        p - self.min + self.tower_corner
     }
 
     #[cfg(test)]
@@ -792,17 +831,7 @@ impl Piece {
 
     /// Distance held by the grid at a point inside the box.
     fn sample_grid(&self, p: Vec3) -> f32 {
-        let g = ((p - self.min) / self.cell).clamp(Vec3::ZERO, (self.dims - 1).as_vec3());
-        let base = g.as_uvec3().min(self.dims - 2);
-        let f = g - base.as_vec3();
-        let at = |x, y, z| self.grid[self.index(base + UVec3::new(x, y, z))];
-        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let row = |y, z| lerp(at(0, y, z), at(1, y, z), f.x);
-        lerp(
-            lerp(row(0, 0), row(1, 0), f.y),
-            lerp(row(0, 1), row(1, 1), f.y),
-            f.z,
-        )
+        interpolate(&self.grid, self.dims, (p - self.min) / self.cell)
     }
 
     /// The same, for other files.

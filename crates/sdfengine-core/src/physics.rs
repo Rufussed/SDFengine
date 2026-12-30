@@ -572,6 +572,8 @@ pub struct World {
     pub(crate) links: Vec<Link>,
     /// Which limb of which ragdoll a body is or was part of, by its id.
     pub(crate) limbs: HashMap<u32, LimbPart>,
+    /// Which limbs broke since `blood.rs` last looked, and the new bodies that came of that.
+    pub(crate) severed: Vec<(u32, u32)>,
     /// The walls of blocks.
     pub(crate) masonry: Masonry,
     /// The sleeping cluster that `support.rs` looked at last.
@@ -606,6 +608,7 @@ impl Default for World {
             hinges: Vec::new(),
             links: Vec::new(),
             limbs: HashMap::default(),
+            severed: Vec::new(),
             masonry: Masonry::default(),
             last_looked_at: 0,
             crack_cost: 0.0,
@@ -938,6 +941,10 @@ impl World {
                 ids.push(id);
                 placed.push((id, com));
             }
+        }
+        if old.is_limb() {
+            let new = placed.iter().map(|&(id, _)| (old.id, id));
+            self.severed.extend(new.filter(|(old, new)| old != new));
         }
         self.pass_on_hinges(old.id, &placed);
         self.pass_on_links(old.id, &placed);

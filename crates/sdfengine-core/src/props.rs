@@ -270,6 +270,8 @@ fn limb_pieces() -> &'static [Piece] {
             let mut piece = Piece::capsule(limb.radius, limb.half, 2.0 * DOLL_CELL, DOLL_CELL);
             (piece.density, piece.substance) = (DOLL_DENSITY, Substance::Wood);
             piece.recentre();
+            // Cuts look different from the outside, and bleed. See `blood.rs`.
+            piece.keep_skin();
             piece
         };
         LIMBS.iter().map(make).collect()

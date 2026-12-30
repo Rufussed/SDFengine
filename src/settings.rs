@@ -13,6 +13,7 @@ use crate::{
 use bevy::prelude::*;
 use sdfengine_core::{
     balls::Ball,
+    blood::BloodRule,
     bullets::Hole,
     level::Level,
     physics::World as Physics,
@@ -106,6 +107,8 @@ pub struct Settings {
     pub cube_speed: f32,
     pub doll_density: f32,
     pub doll_speed: f32,
+    /// What ragdolls lose where they are cut.
+    pub blood: BloodRule,
     pub saber: SaberSize,
     pub beam: BeamSize,
 }
@@ -131,6 +134,7 @@ impl Default for Settings {
             cube_speed: 30.0,
             doll_density: props::USUAL_DOLL_DENSITY,
             doll_speed: 30.0,
+            blood: BloodRule::default(),
             saber: SaberSize::default(),
             beam: BeamSize::default(),
         }
@@ -595,6 +599,23 @@ pub const GROUPS: &[Group] = &[
                 (0.0, 100.0, 1.0),
                 |s| s.doll_speed,
                 |s, to| s.doll_speed = to,
+            ),
+            setting(
+                "blood_litres",
+                "Blood per cut surface",
+                "l",
+                (0.0, 5.0, 0.1),
+                |s| s.blood.litres,
+                |s, to| s.blood.litres = to,
+            )
+            .note("There are never more than 12 litres at once"),
+            setting(
+                "blood_seconds",
+                "A cut bleeds for",
+                "s",
+                (1.0, 60.0, 1.0),
+                |s| s.blood.seconds,
+                |s, to| s.blood.seconds = to,
             ),
         ],
     },
