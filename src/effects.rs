@@ -1,9 +1,9 @@
-//! Shows the glass shards and dust. How they move is in `particles.rs`.
+//! Shows dust, spray and sparks. How they move is in `particles.rs`.
 
 use crate::{
     camera::Pov,
     city::{self, SceneLook, Simulation},
-    sky::{SkyImage, sun_direction},
+    sky::sun_direction,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -16,10 +16,7 @@ use bevy::{
     },
     shader::ShaderRef,
 };
-use sdfengine_core::{
-    particles::{Particles, Vertices},
-    patch_gun, scoops,
-};
+use sdfengine_core::particles::{Particles, Vertices};
 
 const SHADER: &str = "embedded://sdfengine/particle.wesl";
 
@@ -38,14 +35,11 @@ impl Plugin for EffectsPlugin {
 #[derive(Component)]
 struct ParticleCloud;
 
-/// Draws both shards and dust, told apart by their uv.
+/// Draws both dust and sparks, told apart by their uv.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 struct ParticleMaterial {
-    #[texture(0)]
-    #[sampler(1)]
-    sky: Handle<Image>,
     /// Direction towards the sun.
-    #[uniform(2)]
+    #[uniform(0)]
     sun: Vec4,
 }
 
@@ -72,21 +66,16 @@ impl Material for ParticleMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        // Shards tumble, so both sides show.
+        // A spark can face either way, so both sides show.
         descriptor.primitive.cull_mode = None;
         Ok(())
     }
 }
 
-fn spawn_cloud(
-    mut commands: Commands,
-    mut materials: ResMut<Assets<ParticleMaterial>>,
-    sky: Res<SkyImage>,
-) {
+fn spawn_cloud(mut commands: Commands, mut materials: ResMut<Assets<ParticleMaterial>>) {
     commands.spawn((
         ParticleCloud,
         MeshMaterial3d(materials.add(ParticleMaterial {
-            sky: sky.0.clone(),
             sun: sun_direction().extend(0.0),
         })),
         Transform::default(),
@@ -108,16 +97,11 @@ fn update_cloud(
     time: Res<Time>,
 ) {
     for effect in std::mem::take(&mut simulation.0.effects) {
-        let glass = match effect.tower() {
-            Some(tower) => look.glass_tint(tower),
-            None => Some(Color::WHITE),
-        };
         // Nothing flies off an invisible tower.
-        let Some(glass) = glass else { continue };
-        // Scoops and patches are stone as well, only white.
-        let is_white = |tower| tower == scoops::TOWER || patch_gun::is_patch(tower);
-        let concrete = glass.alpha() < 0.1 || effect.tower().is_some_and(is_white);
-        particles.burst(&effect, (!concrete).then(|| glass.to_linear().to_vec3()));
+        let hidden = (effect.tower()).is_some_and(|tower| look.glass_tint(tower).is_none());
+        if !hidden {
+            particles.burst(&effect);
+        }
     }
     // Capped so that particles don't jump after a slow frame.
     let dt = time.delta_secs().min(0.05);

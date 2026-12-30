@@ -149,7 +149,7 @@ You can define as many as you like, and many objects can share one. [SDFify](../
 - **An object** has a custom property `substance` with one of those names. Capitals don't matter.
 - **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `friction`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
 - **What an object says itself** counts for more than its substance.
-- **`breaks_like` decides what no number does:** the shape of cuts, whether dust or shards fly, and whether it can carry a building. Glass can't, unless it is very thick. It also fills in the numbers you leave out. If it is left out, the name of the material decides.
+- **`breaks_like` decides what no number does:** the shape of cuts, and whether it can carry a building. Glass can't, unless it is very thick. It also fills in the numbers you leave out. If it is left out, the name of the material decides.
 - **`material`** is the name of the material outside. The game takes that from the object's faces, so this is only a note for SDFify.
 - **`concrete`, `stone`, `glass`, `wood` and `iron`** are there without being defined.
 - **`strength` is relative to weight,** because it is the height of a pillar. Something twice as heavy with the same `strength` holds up just as high a tower of itself.

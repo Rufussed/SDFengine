@@ -1,11 +1,12 @@
 //! How hard the one who walks can push. The colliders of their body and arms go wherever they are told to, so
 //! Rapier would let them move anything, even a tower that was just cut. So only light things feel those. Whatever
-//! is heavier stops them, and gets a push that is no stronger than that of a person.
+//! is heavier stops them, and gets a push that is no stronger than `NEWTONS`.
 
 use rapier3d::{geometry::Group, prelude::*};
 
-/// What a strong person manages with both feet on the ground, in newtons.
-const NEWTONS: f32 = 600.0;
+/// How hard they push, with their body and arms together, in newtons. About three times what a strong person
+/// manages.
+const NEWTONS: f32 = 2000.0;
 /// Masses are in cubic metres of concrete, which weigh this much, in kilograms.
 const CONCRETE: f32 = 2400.0;
 /// Things under 120 kg are light: a person can slide those along the ground.
