@@ -1,9 +1,9 @@
 //! Water sources, which keep pouring water into a scene, and how they are described in a level. Only
 //! `water-complex` has them: `flip.rs` puts the water that comes out of them on its way.
 //!
-//! A source is any object. Water leaves through the side of it that was chosen, straight out. If the
-//! object can be carved, the water comes from what is left of that side: where it is cut away, nothing
-//! comes any more, and if it falls, the water goes along.
+//! A source is any object. Water leaves through its whole surface, along the normals, or straight out of one
+//! side if that was chosen. If the object can be carved, the water comes from what is left of its surface:
+//! where it is cut away, nothing comes any more, and if it falls, the water goes along.
 
 use crate::{
     collections::HashMap,
@@ -30,8 +30,8 @@ const FACING: f32 = 0.3;
 #[derive(Clone, Debug)]
 pub struct Source {
     pub triangles: Vec<[Vec3; 3]>,
-    /// Where the water goes. Has a length of 1.
-    pub direction: Vec3,
+    /// The way that the side with the water faces, with a length of 1. `None` for the whole surface.
+    pub side: Option<Vec3>,
     pub litres_per_minute: f32,
     /// In metres per second. Without one, it is as slow as the flow and the size of the side let it be.
     pub speed: Option<f32>,
@@ -39,7 +39,10 @@ pub struct Source {
     pub carvable: bool,
 }
 
-/// A place on the side of a source where water comes out.
+/// The outlets that are tried for a particle, until there is room in front of one.
+const TRIES: u32 = 8;
+
+/// A place on the surface of a source where water comes out.
 struct Outlet {
     place: Vec3,
     direction: Vec3,
@@ -64,11 +67,17 @@ pub struct Spring {
 impl Spring {
     /// `cell` is the size of the water's cells in metres.
     pub fn new(source: &Source, world: &World, cell: f32) -> Result<Self, &'static str> {
-        let (places, area) = places_on(&source.triangles, source.direction, cell);
-        let outlet = |place| {
+        let (places, area) = match source.side {
+            Some(side) => {
+                let (places, area) = places_on(&source.triangles, side, cell);
+                (places.into_iter().map(|p| (p, side)).collect(), area)
+            }
+            None => places_all_over(&source.triangles, cell),
+        };
+        let outlet = |(place, direction)| {
             let mut outlet = Outlet {
                 place,
-                direction: source.direction,
+                direction,
                 held: None,
             };
             let holds = !source.carvable || outlet.take_hold(world, cell);
@@ -152,16 +161,20 @@ impl Spring {
         self.due += self.flow * share * dt / particle;
         while self.due >= 1.0 {
             self.due -= 1.0;
-            self.released = self.released.wrapping_add(1);
-            let at = (f64::from(self.released) * GOLDEN).fract() * self.outlets.len() as f64;
-            let outlet = &self.outlets[at as usize];
-            // As if they had come out one after the other since the last step.
-            let on_the_way = self.random.range(0.0, self.speed * dt);
-            let place = outlet.place + outlet.direction * (ahead + on_the_way);
-            if free(place) {
-                let body = outlet.held.and_then(|(id, ..)| bodies.get(&id));
-                let along = body.map_or(Vec3::ZERO, |body| body.velocity_at(outlet.place));
-                release(place, outlet.direction * self.speed + along);
+            // Some outlets can be blocked, such as those under a rock that lies on the ground.
+            for _ in 0..TRIES {
+                self.released = self.released.wrapping_add(1);
+                let at = (f64::from(self.released) * GOLDEN).fract() * self.outlets.len() as f64;
+                let outlet = &self.outlets[at as usize];
+                // As if they had come out one after the other since the last step.
+                let on_the_way = self.random.range(0.0, self.speed * dt);
+                let place = outlet.place + outlet.direction * (ahead + on_the_way);
+                if free(place) {
+                    let body = outlet.held.and_then(|(id, ..)| bodies.get(&id));
+                    let along = body.map_or(Vec3::ZERO, |body| body.velocity_at(outlet.place));
+                    release(place, outlet.direction * self.speed + along);
+                    break;
+                }
             }
         }
     }
@@ -188,6 +201,42 @@ impl Outlet {
 /// The bodies of a world by their ids.
 pub fn by_id(world: &World) -> HashMap<u32, &Body> {
     world.bodies.iter().map(|body| (body.id, body)).collect()
+}
+
+/// Places all over a mesh with the way that its surface faces there, and its area in square metres.
+fn places_all_over(triangles: &[[Vec3; 3]], cell: f32) -> (Vec<(Vec3, Vec3)>, f32) {
+    let areas: Vec<f32> = triangles
+        .iter()
+        .map(|[a, b, c]| (b - a).cross(c - a).length() * 0.5)
+        .collect();
+    let area: f32 = areas.iter().sum();
+    if !area.is_finite() || area <= 0.0 {
+        return (Vec::new(), 0.0);
+    }
+    // A closed mesh that was modelled inside out has a negative volume. A flat one has next to none.
+    let start = triangles[0][0];
+    let volume = |[a, b, c]: &[Vec3; 3]| (a - start).dot((b - start).cross(c - start)) / 6.0;
+    let inside_out = triangles.iter().map(volume).sum::<f32>() < -1e-3 * area.powf(1.5);
+    let outwards = if inside_out { -1.0 } else { 1.0 };
+
+    let count = (area / (SPACING * cell).powi(2)).clamp(1.0, MAX_OUTLETS) as usize;
+    let mut places = Vec::with_capacity(count);
+    // Each place stands for the same area, so triangles get as many as they are big.
+    let (mut n, mut passed) = (0, 0.0);
+    for (&[a, b, c], area_here) in triangles.iter().zip(areas) {
+        passed += area_here;
+        let normal = (b - a).cross(c - a).normalize_or_zero() * outwards;
+        while n < count && (n as f32 + 0.5) * area / count as f32 <= passed {
+            // Spread evenly over a square, which is then folded into the triangle.
+            let mut across = [0.754_877_7, 0.569_840_3].map(|step| (n as f32 * step).fract());
+            if across[0] + across[1] > 1.0 {
+                across = across.map(|part| 1.0 - part);
+            }
+            places.push((a + (b - a) * across[0] + (c - a) * across[1], normal));
+            n += 1;
+        }
+    }
+    (places, area)
 }
 
 /// Places all over the side of a mesh that faces in a direction, and how big that side is as seen from there,
@@ -266,6 +315,26 @@ mod tests {
         let (places, area) = places_on(&triangles, Vec3::NEG_X, 0.2);
         assert_eq!(places.len(), 10 * 5);
         assert!((area - 0.5).abs() < 1e-3, "{area}");
+    }
+
+    #[test]
+    fn water_comes_out_all_around_along_the_normals() {
+        let mut triangles = box_triangles(Vec3::NEG_ONE, Vec3::new(1.0, 0.0, 1.0));
+        for _ in 0..2 {
+            let (places, area) = places_all_over(&triangles, 0.2);
+            assert!((area - 16.0).abs() < 1e-3, "{area}");
+            assert!(places.len().abs_diff(1600) < 5, "{}", places.len());
+            let middle = Vec3::Y * -0.5;
+            assert!(
+                places
+                    .iter()
+                    .all(|(p, normal)| (p - middle).dot(*normal) > 0.4)
+            );
+            let up = places.iter().filter(|(_, normal)| *normal == Vec3::Y);
+            assert!(up.count().abs_diff(400) < 5);
+            // The same if it is inside out.
+            triangles = triangles.iter().map(|&[a, b, c]| [a, c, b]).collect();
+        }
     }
 
     #[test]

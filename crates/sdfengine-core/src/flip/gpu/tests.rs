@@ -134,7 +134,7 @@ fn new_water_can_start_while_the_old_is_on_its_way() {
 #[test]
 fn sources_and_removers_work_as_on_the_processor() {
     let Some(chip) = chip() else { return };
-    for direction in [Vec3::X, Vec3::Y] {
+    for direction in [Some(Vec3::X), None] {
         let (mut world, mut flip) = crate::flip::tests::spring(6000.0, direction, 2.0);
         let (mut same_world, mut same) = crate::flip::tests::spring(6000.0, direction, 2.0);
         flip.move_to_gpu(&chip);

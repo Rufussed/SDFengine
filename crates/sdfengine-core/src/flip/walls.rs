@@ -7,7 +7,6 @@
 use super::tiles::{Set, Tiling};
 use crate::collections::HashMap;
 use crate::physics::{Body, World};
-use crate::solid::Solid;
 use glam::{Mat3, UVec3, Vec3};
 
 /// Cells with fewer places for particles than this count as walls.
@@ -84,15 +83,18 @@ impl Walls {
         }
     }
 
-    /// Marks the cells in which one of these takes water away. They reach a little further than the solids,
-    /// so that no water can slip through a thin one.
-    pub fn add_drains(&mut self, removers: &[Solid]) {
-        for solid in removers {
-            let far = 0.75 * self.size;
-            let (lo, hi) = self.around(solid.min - far, solid.max + far, self.cells, 1);
+    /// Marks the cells in which these meshes take water away: all that their surfaces go through. They can
+    /// have any shape.
+    pub fn add_drains(&mut self, removers: &[Vec<[Vec3; 3]>]) {
+        // From the middle of a cell to its corners, so that no water can slip through between two.
+        let far = 0.87 * self.size;
+        for corners in removers.iter().flatten() {
+            let [a, b, c] = *corners;
+            let (lo, hi) = (a.min(b).min(c) - far, a.max(b).max(c) + far);
+            let (lo, hi) = self.around(lo, hi, self.cells, 1);
             for n in all(lo, hi) {
                 let p = self.origin + (n.as_vec3() + 0.5) * self.size;
-                if solid.surface(p).0 < far {
+                if distance_to_triangle(p, corners) < far {
                     let i = self.cell(n);
                     self.drains[i] = true;
                 }
@@ -537,6 +539,23 @@ pub fn all(lo: UVec3, hi: UVec3) -> impl Iterator<Item = UVec3> {
     (lo.y..hi.y).flat_map(move |y| {
         (lo.z..hi.z).flat_map(move |z| (lo.x..hi.x).map(move |x| UVec3::new(x, y, z)))
     })
+}
+
+/// How far a point is from the nearest point of a triangle.
+fn distance_to_triangle(p: Vec3, &[a, b, c]: &[Vec3; 3]) -> f32 {
+    let normal = (b - a).cross(c - a);
+    let edges = [(a, b), (b, c), (c, a)];
+    // Straight above or below it, if it is on the inner side of all edges.
+    let above = |&(from, to): &(Vec3, Vec3)| (to - from).cross(p - from).dot(normal) >= 0.0;
+    if normal != Vec3::ZERO && edges.iter().all(above) {
+        return (p - a).dot(normal.normalize()).abs();
+    }
+    let to_edge = |(from, to): (Vec3, Vec3)| {
+        let along = to - from;
+        let share = (p - from).dot(along) / along.length_squared().max(1e-12);
+        p.distance(from + along * share.clamp(0.0, 1.0))
+    };
+    edges.map(to_edge).into_iter().fold(f32::INFINITY, f32::min)
 }
 
 #[cfg(test)]

@@ -148,11 +148,12 @@ impl Flip {
         Self::with_sources(spaces, &[], &[], world, cell)
     }
 
-    /// The same, with sources that keep adding water, and spaces that take it away.
+    /// The same, with sources that keep adding water, and meshes that take it away where it
+    /// touches them.
     pub fn with_sources(
         spaces: &[Solid],
         sources: &[Source],
-        removers: &[Solid],
+        removers: &[Vec<[Vec3; 3]>],
         world: &World,
         cell: f32,
     ) -> Result<Self, &'static str> {
@@ -160,7 +161,11 @@ impl Flip {
         let spaces_of = |solids: &[Solid]| -> Vec<_> {
             solids.iter().map(|solid| (solid.min, solid.max)).collect()
         };
-        let wet = [spaces_of(spaces), spaces_of(removers), sources.bounds()].concat();
+        let corners = removers.iter().filter_map(|mesh| {
+            let boxes = mesh.iter().flatten().map(|&p| (p, p));
+            boxes.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        });
+        let wet = [spaces_of(spaces), corners.collect(), sources.bounds()].concat();
         let bodies = world.bodies.iter().map(|b| b.bounds());
         let around = |boxes: &mut dyn Iterator<Item = (Vec3, Vec3)>| {
             boxes.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
@@ -845,7 +850,11 @@ pub mod tests {
     }
 
     /// A block with a source on one side, one metre above a remover that is 4 m wide.
-    pub fn spring(litres_per_minute: f32, direction: Vec3, speed: f32) -> (World, Flip) {
+    pub fn spring(
+        litres_per_minute: f32,
+        side: impl Into<Option<Vec3>>,
+        speed: f32,
+    ) -> (World, Flip) {
         let mut world = World::default();
         let middle = Vec3::new(0.0, 1.5, 0.0);
         world.place(
@@ -857,12 +866,12 @@ pub mod tests {
         world.bodies[0].anchored = true;
         let source = Source {
             triangles: box_triangles(middle - 0.5, middle + 0.5),
-            direction,
+            side: side.into(),
             litres_per_minute,
             speed: Some(speed),
             carvable: true,
         };
-        let pit = cuboid(Vec3::new(-2.0, -0.2, -2.0), Vec3::new(2.0, 0.2, 2.0));
+        let pit = box_triangles(Vec3::new(-2.0, -0.2, -2.0), Vec3::new(2.0, 0.2, 2.0));
         let flip = Flip::with_sources(&[], &[source], &[pit], &world, 0.1).unwrap();
         (world, flip)
     }
@@ -886,6 +895,44 @@ pub mod tests {
         assert!(after < 1000, "{after}");
         assert!(flip.positions.iter().all(|&p| flip.to_world(p).y > 0.0));
         assert!(!flip.is_asleep());
+    }
+
+    #[test]
+    fn a_whole_surface_pours_and_a_bent_remover_catches_it() {
+        let (mut world, _) = spring(1000.0, None, 1.0);
+        world.ground = false; // It would be above the remover.
+        let source = Source {
+            triangles: box_triangles(Vec3::new(-0.5, 1.0, -0.5), Vec3::new(0.5, 2.0, 0.5)),
+            side: None,
+            litres_per_minute: 6000.0,
+            speed: Some(1.0),
+            carvable: true,
+        };
+        // Two flat sides that make a V, open at the top.
+        let (deep, far) = (Vec3::new(0.0, -1.0, 0.0), 3.0);
+        let side = |x: f32| {
+            let [a, b] = [-far, far].map(|z| deep.with_z(z));
+            let [c, d] = [far, -far].map(|z| Vec3::new(x, 0.5, z));
+            [[a, b, c], [a, c, d]]
+        };
+        let pit = [side(-far), side(far)].concat();
+        let mut flip = Flip::with_sources(&[], &[source], &[pit], &world, 0.1).unwrap();
+        flow(&mut world, &mut flip, 0.2);
+        let count = flip.positions.len();
+        assert!((140..=160).contains(&count), "{count}");
+        let places: Vec<Vec3> = flip.positions.iter().map(|&p| flip.to_world(p)).collect();
+        for (axis, middle) in [(0, 0.0), (1, 1.5), (2, 0.0)] {
+            for sign in [-1.0, 1.0] {
+                let beyond = places.iter().filter(|p| (p[axis] - middle) * sign > 0.5);
+                let beyond = beyond.count();
+                assert!(beyond > count / 12, "{beyond} on axis {axis}");
+            }
+        }
+        flow(&mut world, &mut flip, 3.0);
+        println!("{} particles", flip.positions.len());
+        assert!(flip.positions.len() < 1500);
+        let low = |p: &Vec3| flip.to_world(*p).y < -1.2;
+        assert_eq!(flip.positions.iter().filter(|p| low(p)).count(), 0);
     }
 
     #[test]
@@ -919,7 +966,7 @@ pub mod tests {
         world.place(Piece::with_cell(Vec3::ONE, 0.25), far, Quat::IDENTITY, true);
         let source = Source {
             triangles: box_triangles(Vec3::new(-0.5, 1.0, -0.5), Vec3::new(0.5, 2.0, 0.5)),
-            direction: Vec3::Y,
+            side: None,
             litres_per_minute: 1000.0,
             speed: None,
             carvable: true,

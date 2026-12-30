@@ -18,8 +18,9 @@ PARTICLES_PER_CELL = 8
 # With fewer particles per second than this, a source only drips.
 LEAST_PARTICLES = 60
 
-SIDES = tuple((side, side.title(), f"Water comes out of the {side}, straight away from it")
-              for side in ("top", "bottom", "front", "back", "left", "right"))
+SIDES = (("all", "Whole Surface", "Water comes out all over the surface, along its normals"),
+         *((side, side.title(), f"Water comes out of the {side} only, straight away from it")
+           for side in ("top", "bottom", "front", "back", "left", "right")))
 SOURCE_KEYS = ("water_source", "water_speed", "water_side")
 
 # What Blender should know about the numbers.
@@ -65,7 +66,7 @@ def side_field():
     def set_(thing, index):
         thing["water_side"] = keys[index]
 
-    return EnumProperty(name="Side", items=SIDES, get=get, set=set_, description="The side that the water comes out of")
+    return EnumProperty(name="Flows From", items=SIDES, get=get, set=set_, description="Where the water comes out")
 
 
 class SDFIFY_OT_fluid(panel.NeedsMesh, bpy.types.Operator):
@@ -109,7 +110,7 @@ class SDFIFY_OT_water_source(panel.NeedsMesh, bpy.types.Operator):
 
     flow: FloatProperty(name="Litres per Minute", default=USUAL_FLOW, min=1, max=1e7, soft_max=60000, precision=0)
     speed: FloatProperty(name="Speed", default=1.0, min=0.1, max=30, precision=1, description="In metres per second")
-    side: EnumProperty(name="Side", items=SIDES, description="The side that the water comes out of")
+    side: EnumProperty(name="Flows From", items=SIDES, description="Where the water comes out")
 
     def invoke(self, context, _event):
         return context.window_manager.invoke_props_dialog(self)
@@ -126,7 +127,7 @@ class SDFIFY_OT_water_source(panel.NeedsMesh, bpy.types.Operator):
 
 
 class SDFIFY_OT_water_remover(panel.NeedsMesh, bpy.types.Operator):
-    """Turn the selected objects into spaces that take water away when it touches them. They can be flat, and aren't seen in the game"""
+    """Let the selected objects take away all water that touches their surface. They can have any shape, also a flat one, and aren't seen in the game"""
     bl_idname = "object.sdfify_water_remover"
     bl_label = "Water Remover"
 

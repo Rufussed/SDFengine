@@ -182,9 +182,9 @@ These buttons are under **Water** in the SDFengine tab.
 
 - **Litres per Minute:** 1000 is a small spring. The panel says so if the flow is so low that it would only drip.
 - **Speed:** in metres per second. 1 is a spring, and 5 a fountain more than a metre high.
-- **Side:** where the water comes out. It turns with the object, so rotate that to aim.
+- **Flows From:** the whole surface, along its normals, or one side only, straight out. Pick a side for a fountain or a spout. It turns with the object, so rotate that to aim.
 
-**Water Remover** turns objects into places where water vanishes, such as a plane or a filled circle below a waterfall. It isn't seen in the game.
+**Water Remover** turns objects into places where water vanishes, such as a plane or a filled circle below a waterfall. They can have any shape. It isn't seen in the game.
 
 **Water Cell Size** in the scene settings is how fine the water is. The default of 0.1 m suits scenes up to about 13 x 10 x 10 m. [Naming objects in Blender](../../docs/blender-naming.md#water-sources-and-removers) has tips for streams that look good.
 

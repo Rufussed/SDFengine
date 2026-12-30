@@ -73,6 +73,7 @@ pub struct Properties {
     /// `water_speed`: how fast that comes out, in metres per second.
     pub water_speed: Option<f32>,
     /// `water_side`: the side that it comes out of, as a direction along the object's own axes.
+    /// `None` if it is `all` of them.
     pub water_side: Option<Vec3>,
 }
 
@@ -146,8 +147,11 @@ impl Properties {
             properties.water_speed = Some(speed as f32);
         }
         if let Some(side) = all.get("water_side") {
-            let problem = "needs a water_side that is top, bottom, left, right, front or back";
-            properties.water_side = Some(side.as_str().and_then(bonds::side).ok_or(problem)?);
+            let problem = "needs a water_side that is all, top, bottom, left, right, front or back";
+            properties.water_side = match side.as_str().ok_or(problem)? {
+                "all" => None,
+                side => Some(bonds::side(side).ok_or(problem)?),
+            };
         }
         // The same property says how heavy a fluid is, which has checked it.
         if let Some(density) = all.get("density").and_then(Value::as_f64) {
@@ -445,6 +449,8 @@ mod tests {
         assert_eq!(spring.water_source, Some(1000.0));
         assert_eq!(spring.water_speed, Some(2.5));
         assert_eq!(spring.water_side, Some(Vec3::Z));
+        let all = read(r#"{"water_source": 5, "water_side": "all"}"#);
+        assert_eq!(all.unwrap().water_side, None);
         assert!(read(r#"{"water_source": 0}"#).is_err());
         assert!(read(r#"{"water_speed": "fast"}"#).is_err());
         assert!(read(r#"{"water_side": "up"}"#).is_err());

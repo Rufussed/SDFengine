@@ -29,8 +29,6 @@ const MAX_SIDE: f32 = 500.0;
 const WATER_CELL: f32 = 1.0;
 /// The same in a scene with a water source, whose water would only drip with cells that big.
 const SPRING_CELL: f32 = 0.1;
-/// Flat water removers are this thick, in metres.
-const REMOVER_THICKNESS: f32 = 0.05;
 /// No carvable shape gets more grid nodes than this for asking for small cells.
 const MAX_NODES: f32 = 4_000_000.0;
 /// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
@@ -52,9 +50,10 @@ pub struct Level {
     pub water_cell: f32,
     /// What an object says that should be.
     asked_water_cell: Option<f32>,
-    /// Where water keeps coming in, and spaces that take it out again. Both are for complex water.
+    /// Where water keeps coming in, and the meshes that take it away where it touches them. Both are for
+    /// complex water.
     pub sources: Vec<Source>,
-    pub removers: Vec<Solid>,
+    pub removers: Vec<Vec<[Vec3; 3]>>,
     /// What those spaces are full of, if an object says so. There is one fluid in a level.
     pub fluid: Option<Fluid>,
     pub solids: Vec<Solid>,
@@ -617,15 +616,7 @@ impl Level {
                 self.asked_water_cell = properties.cell_size.or(self.asked_water_cell);
                 return;
             }
-            Ok(Role::Remover) => {
-                match Solid::with_thickness(&triangles(&local, matrix), REMOVER_THICKNESS) {
-                    Ok(space) => self.removers.push(space),
-                    Err(problem) => {
-                        self.report(name, &format!("can't take water away: it {problem}"));
-                    }
-                }
-                return;
-            }
+            Ok(Role::Remover) => return self.removers.push(triangles(&local, matrix)),
             Ok(role) => role,
             Err(problem) => {
                 self.report(name, &problem);
@@ -658,13 +649,12 @@ fn read_source(
     let is_only_that = role(name) == Ok(Role::Source);
     let usual = is_only_that.then_some(USUAL_FLOW);
     let litres_per_minute = properties.water_source.or(usual)?;
-    let side = properties.water_side.unwrap_or(Vec3::Y);
     // The way that a side faces if the object is stretched or skewed.
     let turn = Mat3::from_mat4(matrix).inverse().transpose();
     let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
     Some(Source {
         triangles: triangles(&local, matrix),
-        direction: (turn * side).normalize_or(Vec3::Y),
+        side: (properties.water_side).map(|side| (turn * side).normalize_or(Vec3::Y)),
         litres_per_minute,
         speed: properties.water_speed,
         carvable: false,

@@ -112,7 +112,7 @@ for side, low, high in (("left", -half, -gap), ("right", gap, half)):
     stone(f"basin-front-{side}", (BASIN[1] - WALL, BASIN_FLOOR, low), (BASIN[1], rim, high))
 middle = (BASIN[0] + BASIN[1] - WALL) / 2
 between("spring-cuboid-sdf", (middle - 0.3, BASIN_FLOOR, -0.3), (middle + 0.3, BASIN_FLOOR + 0.1, 0.3), "dark stone",
-        cell_size=0.05, water_source=SPRING)
+        cell_size=0.05, water_source=SPRING, water_side="top")
 
 channel("stream", STREAM, STREAM_FLOOR, STREAM_WIDTH, 0.3)
 stone("post", (-1.8, 0, -0.4), (-1.5, 1.8, 0.4), "dark stone")
@@ -137,7 +137,8 @@ between("pool-water-complex", (POOL[0], POOL_FLOOR, -half), (POOL[1], OUTLET_FLO
 scene.cylinder("pillar-cylinder-sdf", (0.5, 0.6, 0.5), (1.4, POOL_FLOOR + 0.3, 0), looks["stone"],
                cell_size=0.05, strength=STRENGTH)
 scene.cylinder("fountain-cylinder-sdf", (0.2, 0.2, 0.2), (1.4, POOL_FLOOR + 0.7, 0), looks["dark stone"],
-               cell_size=0.025, strength=STRENGTH, water_source=FOUNTAIN, water_speed=FOUNTAIN_SPEED)
+               cell_size=0.025, strength=STRENGTH, water_source=FOUNTAIN, water_speed=FOUNTAIN_SPEED,
+               water_side="top")
 
 # Where the water ends. Nobody sees it.
 scene.plane("abyss-water-remover", 7, 7, (6.5, REMOVER, 0), looks["water"])

@@ -302,7 +302,7 @@ rock = bpy.context.object
 rock.name = "Rock"
 bpy.ops.object.sdfify()
 bpy.ops.object.sdfify_water_source(flow=1000)
-assert rock.name == "Rock-mesh-sdf" and rock["water_source"] == 1000 and rock["water_side"] == "top"
+assert rock.name == "Rock-mesh-sdf" and rock["water_source"] == 1000 and rock["water_side"] == "all"
 assert water.cell_size(bpy.context.scene) == 0.1
 bpy.ops.mesh.primitive_plane_add(size=4, location=(80, 0, -5))
 pit = bpy.context.object
