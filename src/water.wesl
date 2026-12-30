@@ -1,8 +1,10 @@
 // Draws the surface of the water. Calm water is clear, with the sky mirrored in it and a pattern of ripples.
-// Fast water is white. It takes a few sines and one look at the sky for each pixel, so it is cheap.
+// Fast water is white. It takes a few sines and one look at the sky for each pixel, so it is cheap, and only
+// foam takes some noise.
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
+import sdfengine::noise::noise;
 import sdfengine::sky::{sky_uv, unpack_sky, to_screen};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var sky_texture: texture_2d<f32>;
@@ -19,6 +21,12 @@ const THICKEST: f32 = 0.62;
 const CLEAR_FOR: f32 = 4.5;
 // Ripples per metre, times two pi.
 const FINE: f32 = 4.2;
+// How much of the sky shows in water seen from straight above.
+const MIRROR: f32 = 0.07;
+// Speed of the streaks in falling water, in metres per second.
+const FALL: f32 = 12.0;
+// How much white water hides at most.
+const WHITE: f32 = 0.88;
 
 // Ripples that run through each other: how steep they are along x and z, and how bright the light is that
 // they gather, from 0 to 1.
@@ -30,6 +38,31 @@ fn ripples(p: vec2<f32>) -> vec3<f32> {
     // Bright where neither is steep, which gives a net of thin lines.
     let bright = 1.0 - 0.5 * abs(sin(q.x) + sin(q.y));
     return vec3(cos(q), bright * bright * bright * bright);
+}
+
+// How white the water is, from 0 to 1. `pixel` is the size of a pixel in metres.
+fn foam(p: vec3<f32>, foaminess: f32, upward: f32, pixel: f32) -> f32 {
+    if foaminess < 0.02 { return 0.0; }
+    // Detail that is finer than a few pixels would only flicker, so it fades to its average.
+    let broad = 1.0 - smoothstep(0.15, 0.5, pixel);
+    let fine = 1.0 - smoothstep(0.04, 0.15, pixel);
+    var shape = 0.0;
+    // Streaks where it falls, much longer than wide, in bunches of all widths.
+    if upward < 1.0 {
+        let q = p + vec3(0.0, globals.time * FALL, 0.0);
+        let bunches = noise(q * vec3(0.9, 0.10, 0.9)) - 0.5;
+        let streaks = noise(q * vec3(2.6, 0.32, 2.6) + 7.0) - 0.5;
+        let threads = noise(q * vec3(8.0, 0.9, 8.0) + 19.0) - 0.5;
+        shape += (1.0 - upward) * (0.7 * bunches + 0.6 * streaks * broad + 0.45 * threads * fine);
+    }
+    // Patches where it rushes.
+    if upward > 0.0 {
+        let t = globals.time;
+        let patches = noise(vec3(p.x * 1.6, t * 0.8, p.z * 1.6)) - 0.5;
+        let bubbles = noise(vec3(p.x * 6.0, t * 1.5, p.z * 6.0) + 11.0) - 0.5;
+        shape += upward * (0.8 * patches * broad + 0.6 * bubbles * fine);
+    }
+    return smoothstep(-0.35, 0.45, shape + 0.7 * foaminess - 0.65) * smoothstep(0.02, 0.2, foaminess);
 }
 
 @fragment
@@ -50,7 +83,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     normal = normalize(normal - vec3(pattern.x, 0.0, pattern.y) * near * (0.05 + 0.12 * foaminess));
 
     let facing = max(-dot(look, normal), 0.0);
-    let fresnel = 0.03 + 0.97 * pow(1.0 - facing, 5.0);
+    // Real water mirrors a little less than this.
+    let fresnel = MIRROR + (1.0 - MIRROR) * pow(1.0 - facing, 4.0);
     var dir = reflect(look, normal);
     dir.y = abs(dir.y);
     let sky = unpack_sky(textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb, dir);
@@ -62,10 +96,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let tinted = THINNEST + (THICKEST - THINNEST) * (1.0 - exp(-passed / CLEAR_FOR));
     let lines = 0.22 * pattern.z * near;
 
-    // White streaks where it falls, and patches where it rushes.
-    let streaks = 0.5 + 0.5 * sin((p.x + p.z) * 9.0 + 1.5 * sin(p.y * 2.0 + globals.time * 9.0));
-    let broken = mix(streaks, pattern.z, upward);
-    let foam = smoothstep(0.75, 0.25, broken + 0.62 - foaminess * 0.62) * smoothstep(0.02, 0.2, foaminess);
+    let white = WHITE * foam(p, foaminess, upward, length(fwidth(p)));
 
     // Each layer hides a part of those below it, and the last is the ground.
     var alpha = tinted;
@@ -75,8 +106,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let added = lines * lit + glint;
     light += FOAM * lines * lit + glint;
     alpha = max(alpha, min(added, 1.0));
-    light = mix(light, FOAM * (0.45 + 0.6 * lit), foam);
-    alpha = mix(alpha, 1.0, foam);
+    light = mix(light, FOAM * (0.45 + 0.6 * lit), white);
+    alpha = mix(alpha, 1.0, white);
     // `light` already has its share, and blending would take that off again.
     return vec4(to_screen(light / max(alpha, 1e-3) * 1.4), alpha);
 }
