@@ -2,7 +2,7 @@
 //! of them once those are stretched out. Then the arms sink again, unless the next shot comes before that.
 //! Without a walker, shots leave from the camera at once.
 //!
-//! Every weapon but the lightsaber waits for a [`Fire`] and not for a tap.
+//! Every weapon but the lightsaber and the laserBeam waits for a [`Fire`] and not for a tap.
 
 use crate::{
     camera::{self, Pov, Tap},
@@ -98,12 +98,12 @@ pub fn cast(
         let ray = camera.viewport_to_world(&GlobalTransform::from(*transform), tapped);
         ray.ok().map(|ray| ray.direction)
     };
-    if weapon.is_changed() || *weapon == Weapon::Lightsaber {
+    if weapon.is_changed() || weapon.is_blade() {
         cast.waiting.clear();
     }
     let tapped = taps.read().map(|Tap(at)| *at);
-    if *weapon == Weapon::Lightsaber {
-        // It has its own use for them.
+    if weapon.is_blade() {
+        // The lightsaber has its own use for them.
         tapped.for_each(drop);
         cast.reach = 0.0;
         return;

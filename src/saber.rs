@@ -41,6 +41,7 @@ pub struct SaberPlugin;
 impl Plugin for SaberPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Saber>()
+            .init_resource::<SaberSize>()
             .init_resource::<Arms>()
             .add_systems(Update, start.after(weapons::swap))
             .add_systems(
@@ -50,6 +51,22 @@ impl Plugin for SaberPlugin {
                     .after(lab::walk)
                     .before(city::step),
             );
+    }
+}
+
+/// How long and how thick the blade is, in metres. Can be changed at any time.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct SaberSize {
+    pub length: f32,
+    pub thickness: f32,
+}
+
+impl Default for SaberSize {
+    fn default() -> Self {
+        Self {
+            length: 2.0,
+            thickness: 0.1,
+        }
     }
 }
 
@@ -204,12 +221,14 @@ fn move_on(mut saber: ResMut<Saber>, time: Res<Time>) {
 }
 
 /// Cuts what the blade went through since the last time. It starts from where the hand really is.
+#[allow(clippy::too_many_arguments)]
 fn cut(
     mut saber: ResMut<Saber>,
     mut simulation: ResMut<Simulation>,
     weapon: Res<Weapon>,
     lab: Res<LabState>,
     arms: Res<Arms>,
+    size: Res<SaberSize>,
     pov: Single<&Pov>,
 ) {
     let holds = *weapon == Weapon::Lightsaber;
@@ -221,6 +240,8 @@ fn cut(
     let blade = Blade {
         hilt: feet + turn * arm.hand,
         dir: turn * saber.grip(pov.ahead().y.asin()).dir,
+        length: size.length,
+        thickness: size.thickness,
     };
     saber.steps += 1;
     saber.dark += 1;

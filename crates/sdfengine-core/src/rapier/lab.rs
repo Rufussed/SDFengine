@@ -17,6 +17,8 @@ use rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
 const RADIUS: f32 = 0.35;
 const HALF_HEIGHT: f32 = 0.65;
 const WALK_SPEED: f32 = 7.0;
+/// How many times faster running is than walking.
+pub const RUNNING: f32 = 2.0;
 /// How high a jump from the ground goes, and how much further each one in the air, in metres. There can be
 /// any number of those.
 const JUMP: f32 = 2.0;
@@ -150,7 +152,8 @@ impl Lab {
         arms
     }
 
-    /// Moves the walker by one step, before the physics. `go` is the way on the ground, at most 1 long.
+    /// Moves the walker by one step, before the physics. `go` is the way on the ground: 1 long
+    /// to walk, and up to [`RUNNING`] to run.
     pub fn walk(&mut self, world: &mut World, go: Vec2, jump: bool, dt: f32) {
         // One after the other, as the engine has to go back to the world.
         let Some(walker) = &mut self.walker else {
@@ -282,8 +285,8 @@ fn step_walker(
     };
     let shape = rapier.colliders[walker.collider].shared_shape().clone();
     let pose = *rapier.bodies[walker.body].position();
-    let wish = Vec3::new(go.x, 0.0, go.y).clamp_length_max(1.0) * WALK_SPEED;
-    let wish = (wish + Vec3::Y * walker.fall) * dt;
+    let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(RUNNING);
+    let wish = (ahead * WALK_SPEED + Vec3::Y * walker.fall) * dt;
     let not_arms = InteractionGroups::new(Group::ALL, !arms::ARMS, InteractionTestMode::And);
     let filter = (QueryFilter::new())
         .exclude_rigid_body(walker.body)
@@ -310,7 +313,6 @@ fn step_walker(
         walker.fall = 0.0;
     }
     walker.strength = Strength::fresh(dt);
-    let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(1.0);
     if let Some(dir) = ahead.try_normalize() {
         let shoulders = pose.translation + Vec3::Y * SHOULDERS + dir * RADIUS;
         let speed = ahead.length() * WALK_SPEED;
@@ -492,6 +494,8 @@ mod tests {
             let blade = Blade {
                 hilt,
                 dir: side * Vec3::NEG_Z,
+                length: 2.0,
+                thickness: 0.1,
             };
             if let Some(from) = last.filter(|last| last.moved(&blade) < 3.0) {
                 world.slash(&Slash { from, to: blade });
@@ -532,11 +536,55 @@ mod tests {
     }
 
     #[test]
-    fn the_walker_is_as_strong_as_a_person() {
-        // 1 m of solid wood weighs 480 kg, and a box half as wide 80 kg.
-        let (heavy, light) = (pushed(Vec3::ONE), pushed(Vec3::new(0.5, 0.67, 0.5)));
-        assert!(heavy.abs() < 0.05, "a big crate moved by {heavy}");
+    fn the_walker_pushes_with_2000_newtons() {
+        // Wood weighs 480 kg per cubic metre, and rubs with 0.6 of its weight: it takes 2800 N to push a cube
+        // of 1 m, and 1400 N for half of one.
+        let (heavy, light) = (pushed(Vec3::ONE), pushed(Vec3::new(1.0, 1.0, 0.5)));
+        assert!(heavy.abs() < 0.1, "a big crate moved by {heavy}");
         assert!(light > 1.0, "a small one only by {light}");
+    }
+
+    #[test]
+    fn a_forearm_pushes_what_it_leans_on() {
+        let mut world = World::default();
+        world.use_rapier();
+        // A post of 150 kg, beside the middle of the forearm and out of the way of the body.
+        let size = Vec3::new(0.6, 3.5, 0.15);
+        world.add_crate(
+            Vec3::new(0.68, 1.75, -0.47),
+            Quat::IDENTITY,
+            size,
+            Vec3::ZERO,
+        );
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::ZERO);
+        for _ in 0..60 {
+            lab.walk(&mut world, Vec2::X * 0.03, false, DT);
+            let at = lab.stance().unwrap().at;
+            let hands = [Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.24, 0.55, -0.62)];
+            lab.hold(&mut world, Quat::IDENTITY, hands.map(|hand| at + hand));
+            world.step(DT);
+        }
+        let post = &world.bodies[0];
+        let top = post.to_world(Vec3::Y * 1.7).x;
+        assert!(top > 0.72, "its top got to {top}");
+    }
+
+    #[test]
+    fn running_is_twice_as_fast_as_walking() {
+        let far = |go: Vec2| {
+            let mut world = World::default();
+            world.use_rapier();
+            let mut lab = Lab::default();
+            lab.add_walker(&mut world, Vec3::ZERO);
+            run(&mut world, &mut lab, go, 2.0);
+            lab.stance().unwrap().at.x
+        };
+        let (walked, ran) = (far(Vec2::X), far(Vec2::X * RUNNING));
+        assert!(
+            (walked - 14.0).abs() < 0.3 && (ran - 28.0).abs() < 0.6,
+            "{walked}, {ran}"
+        );
     }
 
     #[test]

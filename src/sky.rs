@@ -1,4 +1,4 @@
-//! The sky photograph and the sunlight that matches it. Mirrors and shards reflect the same sky.
+//! The sky photograph and the sunlight that matches it. Mirrors and water reflect the same sky.
 
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},

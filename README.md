@@ -18,7 +18,7 @@ On a laptop or desktop, click the game to take control:
 - **WASD** or the **arrow keys** fly. **R** goes straight up and **F** straight down, wherever you look.
 - **1** to **9** go straight to that scene, and **0** to the tenth. The number of the scene you are in starts it afresh, and so does **Enter**.
 - **+** and **-** go to the next scene and the one before. They also reach the scenes after the tenth, and go round at both ends.
-- **Shift** swaps weapons.
+- **Tab** swaps weapons.
 - **Esc** lets go of the mouse.
 
 The Linux app has the same mouse and keyboard controls. Start it with `cargo run --release`. It has no on-screen buttons or messages: those are part of the web page.
@@ -42,17 +42,20 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 In every scene, **P** or the button at the top left drops somebody to walk around as from where the camera is. The
 third scene starts out with them, and has crates and ragdolls to play with.
 
-- P, or V, goes from walking to flying and back. WASD walks. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
-- Shift goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
+- P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
+- Tab goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and
   lowers it again. It cuts whatever it touches, all the time, and gives off sparks there. The cut is 10 cm wide,
   or as wide as a cell where the grid of what it cuts is coarser than that.
+- After that comes the `laserBeam`: the same in bright green and 100 m long. It is only there, and only cuts, while
+  the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
+  too. Its length and thickness are in `BeamSize`, in `src/beam.rs`.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
   their chest, but at least its own radius above the floor.
 - Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
-  with 600 N, like a strong person: enough for ragdolls and things up to about 100 kg. A crate of solid wood, at
-  480 kg, stays where it is. What hits them hard knocks them over for 4 seconds.
+  with 2000 N, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
+  ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is. What hits them hard knocks them over for 4 seconds.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 
@@ -73,7 +76,7 @@ to walk around as:
   that and buttons for O and B.
 
 The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, behind the feature `rapier`, and in
-`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs` and `src/saber.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
+`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs`, `src/saber.rs`, `src/beam.rs` and `src/glow.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
 engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
 plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
 `--example blade -- assets/scenes/scene9.glb` measures what it costs that the lightsaber cuts all the time.
@@ -125,7 +128,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
-| `src/particles.rs` | How glass shards and dust move. |
+| `src/particles.rs` | How dust, spray and sparks move. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable. |
 
 The game, at the top of the repository:
@@ -154,7 +157,7 @@ The game, at the top of the repository:
 | `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
-| `src/effects.rs`, `src/particle.wesl` | Draws the glass shards and dust as one mesh. |
+| `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
 | `src/main.rs` | Puts the parts together. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
@@ -222,7 +225,7 @@ The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/klo
 
 Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `crates/sdfengine-core/src/physics.rs`.
 
-The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a burst of shards or dust, moved on the CPU. Particles bounce off the same grids as everything else.
+The physics keeps a list of things worth showing: glass broken by a ball, cracks and heavy landings. Each becomes a puff of dust, moved on the CPU. Dust stays out of the same grids as everything else. Broken glass only shows as the pieces that the physics moves: there are no glass splinters as particles.
 
 Things worth tuning are constants at the top of each file, such as `BALL_RADIUS` in `src/shots.rs`, `HOLE_RADIUS` in `crates/sdfengine-core/src/bullets.rs`, `TOWERS` in `src/scenes.rs`, `MAX_DUST` in `crates/sdfengine-core/src/particles.rs` and `PIVOT_DISTANCE` in `src/camera.rs`. Setting `PIVOT_DISTANCE` above zero makes the camera orbit a point that far ahead instead of turning on the spot.
 

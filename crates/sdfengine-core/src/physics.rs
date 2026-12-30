@@ -376,7 +376,7 @@ pub enum Effect {
     Glass {
         tower: u32,
         point: Vec3,
-        /// Direction the shards fly.
+        /// Direction the glass flies.
         out: Vec3,
         radius: f32,
         speed: f32,
@@ -406,7 +406,7 @@ pub enum Effect {
         /// `None` if it is indestructible.
         tower: Option<u32>,
         point: Vec3,
-        /// Direction the splinters fly.
+        /// Direction the dust flies.
         out: Vec3,
         /// Whether it went through glass, and not into a cut surface.
         glass: bool,
@@ -422,7 +422,7 @@ pub enum Effect {
 }
 
 impl Effect {
-    /// The tower whose glass is flying about, if any is.
+    /// The tower it happened to, if it was one.
     pub fn tower(&self) -> Option<u32> {
         match *self {
             Self::Glass { tower, .. } | Self::Crack { tower, .. } | Self::Slam { tower, .. } => {

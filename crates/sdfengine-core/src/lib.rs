@@ -62,7 +62,7 @@ pub mod scoops;
 mod touch;
 pub mod trebuchet;
 
-// Dust, shards and spray.
+// Dust, spray and sparks.
 pub mod own_substances;
 pub mod particles;
 

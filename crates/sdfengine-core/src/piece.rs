@@ -625,7 +625,46 @@ impl Piece {
         removed
     }
 
-    /// The same all over the piece.
+    /// [`Self::carve_shape`] all over the piece, for a shape that gives true distances. That way whole blocks of nodes can be
+    /// skipped that are too far from it to change.
+    pub(crate) fn carve_near(&mut self, shape: impl Fn(Vec3) -> f32) -> bool {
+        const BLOCK: u32 = 8;
+        // From the middle of a block to its corners.
+        let radius = Vec3::splat((BLOCK - 1) as f32 * 0.5 * self.cell).length();
+        let blocks = self.dims.map(|n| n.div_ceil(BLOCK));
+        let mut changes = Vec::new();
+        let mut removed = false;
+        for block in 0..blocks.element_product() {
+            let across = blocks.x * blocks.y;
+            let block = UVec3::new(block % blocks.x, block % across / blocks.x, block / across);
+            let lo = block * BLOCK;
+            let middle = self.position(lo) + (BLOCK - 1) as f32 * 0.5 * self.cell;
+            if shape(middle) - radius >= BAND {
+                continue;
+            }
+            let hi = (lo + BLOCK).min(self.dims);
+            for (z, y) in (lo.z..hi.z).flat_map(|z| (lo.y..hi.y).map(move |y| (z, y))) {
+                let start = self.index(UVec3::new(lo.x, y, z));
+                for x in lo.x..hi.x {
+                    let i = start + (x - lo.x) as usize;
+                    let hole = shape(self.position(UVec3::new(x, y, z)));
+                    // As in `carve_shape`.
+                    let hole = if hole.abs() < 1e-3 { 0.0 } else { hole };
+                    if -hole > self.grid[i] {
+                        removed |= hole < 0.0 && self.grid[i] <= 0.0;
+                        changes.push((i, (-hole).min(BAND)));
+                    }
+                }
+            }
+        }
+        if removed {
+            let grid = Arc::make_mut(&mut self.grid);
+            changes.into_iter().for_each(|(i, d)| grid[i] = d);
+        }
+        removed
+    }
+
+    /// [`Self::carve_shape`] all over the piece.
     pub(crate) fn carve_everywhere(&mut self, shape: impl Fn(Vec3) -> f32) -> bool {
         self.carve_shape(EVERYWHERE, shape)
     }

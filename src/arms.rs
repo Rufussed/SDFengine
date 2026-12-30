@@ -2,7 +2,8 @@
 //! fire. This is where the hands want to be. The engine's `rapier/arms.rs` says how far they get.
 
 use crate::{
-    camera::Pov, cast::Cast, city::Simulation, lab::LabState, saber::Saber, weapons::Weapon,
+    beam::Beam, camera::Pov, cast::Cast, city::Simulation, lab::LabState, saber::Saber,
+    weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_core::rapier::arms::{Arm, BONE, SHOULDER};
@@ -69,12 +70,14 @@ fn casting(side: f32, pitch: f32) -> Vec3 {
 }
 
 /// Moves the arms by one step, after the walker.
+#[allow(clippy::too_many_arguments)]
 pub fn hold(
     mut arms: ResMut<Arms>,
     mut lab: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     weapon: Res<Weapon>,
     saber: Res<Saber>,
+    beam: Res<Beam>,
     cast: Res<Cast>,
     pov: Single<&Pov>,
 ) {
@@ -92,6 +95,11 @@ pub fn hold(
         let hand = match *weapon {
             Weapon::Lightsaber if side > 0.0 => saber.grip(pitch).hand,
             Weapon::Lightsaber => hangs,
+            // Not while the beam comes from the camera.
+            Weapon::LaserBeam if side > 0.0 && lab.is_walking() => {
+                hangs.lerp(casting(side, pitch), beam.share())
+            }
+            Weapon::LaserBeam => hangs,
             _ => hangs.lerp(casting(side, pitch), cast.share()),
         };
         feet + turn * hand
