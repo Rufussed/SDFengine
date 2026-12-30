@@ -25,8 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The number of the scene with the crates and the walker: the skyscraper, which is 50 m wide.
 pub const SCENE: usize = 3;
-/// How far the camera is behind the walker, and how far above their middle it looks, in metres.
-const BEHIND: f32 = 5.0;
+/// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
 const ABOVE: f32 = 1.6;
 /// How far in front of the camera thrown things appear, in metres.
 const THROW_FROM: f32 = 2.0;
@@ -239,6 +238,7 @@ fn follow_walker(
     mut state: ResMut<LabState>,
     simulation: Res<Simulation>,
     steps: Res<Time<Fixed>>,
+    settings: Res<Settings>,
     mut pov: Single<&mut Pov>,
 ) {
     let Some(engine) = simulation.0.engine.as_ref().filter(|_| state.is_walking()) else {
@@ -252,8 +252,9 @@ fn follow_walker(
     // Only walls that stand get in its way.
     let fixed = QueryFilter::only_fixed();
     let queries = engine.rapier.query_pipeline_with_filter(fixed);
-    let free = queries.cast_ray(&back, BEHIND, true);
-    let distance = free.map_or(BEHIND, |(_, distance)| (distance - 0.3).max(0.5));
+    let wanted = settings.camera_distance;
+    let free = queries.cast_ray(&back, wanted, true);
+    let distance = free.map_or(wanted, |(_, distance)| (distance - 0.3).max(0.5));
     state.flew_at.get_or_insert_with(|| pov.clone());
     pov.follow(pivot, distance);
 }

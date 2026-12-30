@@ -96,6 +96,8 @@ pub struct Settings {
     /// What the scene says itself.
     pub scene_default: SceneSettings,
     pub player: Abilities,
+    /// How far the camera is behind the player, in metres, where no wall is in the way.
+    pub camera_distance: f32,
     /// Their walking speed is that of the player, see `lab.rs`.
     pub enemies: EnemyRules,
     pub singularity: Singularity,
@@ -119,6 +121,7 @@ impl Default for Settings {
             scene: SceneSettings::default(),
             scene_default: SceneSettings::default(),
             player: Abilities::default(),
+            camera_distance: 5.0,
             enemies: EnemyRules::default(),
             singularity: Singularity {
                 radius: 3.0,
@@ -373,6 +376,15 @@ pub const GROUPS: &[Group] = &[
                 |s| s.player.air_jump,
                 |s, to| s.player.air_jump = to,
             ),
+            setting(
+                "camera_distance",
+                "Camera distance",
+                METRES,
+                (1.0, 30.0, 0.5),
+                |s| s.camera_distance,
+                |s, to| s.camera_distance = to,
+            )
+            .wide(),
         ],
     },
     Group {
