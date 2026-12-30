@@ -25,6 +25,8 @@ use zune_jpeg::{
 pub const HAZE: Color = Color::srgb(0.782, 0.799, 0.838);
 /// The sun in the photograph is in this direction, once turned as in `sky.wesl`.
 const SUN_POSITION: Vec3 = Vec3::new(60.0, 110.0, 80.0);
+/// How wide each of the sun's shadow maps is. `sharpness.rs` halves it where that is too much.
+pub const SHADOW_PIXELS: usize = 2048;
 const SKY_SHADER: &str = "embedded://sdfengine/background.wesl";
 /// Kloofendal 48d Partly Cloudy (Pure Sky) by Greg Zaal, from Poly Haven. Public domain (CC0).
 const SKY_JPEG: &[u8] = include_bytes!("../assets/sky.jpg");
@@ -47,7 +49,9 @@ impl Plugin for SkyPlugin {
             .insert_resource(SkyImage(sky))
             .insert_resource(shine)
             .insert_resource(ClearColor(HAZE))
-            .insert_resource(DirectionalLightShadowMap { size: 2048 })
+            .insert_resource(DirectionalLightShadowMap {
+                size: SHADOW_PIXELS,
+            })
             .insert_resource(GlobalAmbientLight {
                 color: Color::srgb(0.75, 0.85, 1.0),
                 brightness: 0.45,
