@@ -2,7 +2,7 @@
 
 use crate::{
     city::{self, SceneLook, SceneObject, Simulation},
-    sky::{SkyImage, sun_direction},
+    sky::SkyImage,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -32,11 +32,8 @@ struct JellyMaterial {
     #[texture(0)]
     #[sampler(1)]
     sky: Handle<Image>,
-    /// Direction towards the sun.
-    #[uniform(2)]
-    sun: Vec4,
     /// Linear.
-    #[uniform(3)]
+    #[uniform(2)]
     color: Vec4,
 }
 
@@ -97,7 +94,6 @@ fn draw(
         };
         let material = JellyMaterial {
             sky: sky.0.clone(),
-            sun: sun_direction().extend(0.0),
             color: tint.to_linear().to_vec4(),
         };
         commands.spawn((
