@@ -21,6 +21,10 @@ const LEAST_CELLS: f32 = 32.0;
 /// Material has to be this deep, in grid cells, to join what is on either side of it. Grid nodes on the
 /// very surface are solid too, but a string of them is drawn so thin that it can't be seen.
 const VISIBLE_DEPTH: f32 = 0.2;
+/// In grids with smaller cells than this, in metres, welds hold on to points inside of the material, this
+/// deep in grid cells. That is more than [`VISIBLE_DEPTH`].
+const FINE_GRIP: f32 = 0.2;
+const GRIP_DEPTH: f32 = 0.25;
 /// Two meshes that overlap by less than this only touch, in grid cells.
 const TOUCHING: f32 = 0.3;
 /// Half the width of a crack that is cut into a piece, in grid cells.
@@ -967,10 +971,35 @@ impl Piece {
         }
     }
 
-    /// Whether there is material right beside a point on the surface, enough to hold on to.
+    /// Where a weld at a point near the surface holds on to this piece. In a fine grid, that is a little inside
+    /// of the material, so that a cut through the point takes it away. A blade leaves a slot wider than a cell,
+    /// so what is on one side of a cut never holds on to what is on the other.
+    pub fn grip_point(&self, p: Vec3) -> Vec3 {
+        if self.cell >= FINE_GRIP {
+            return p;
+        }
+        let inside = GRIP_DEPTH * self.cell;
+        let mut p = p;
+        // The distance isn't exact near edges and cuts, so go there in a few steps.
+        for _ in 0..3 {
+            let (distance, out) = self.clearance(p);
+            if distance <= -inside {
+                break;
+            }
+            p -= out * (distance + inside);
+        }
+        p
+    }
+
+    /// Whether there is material right beside a point on the surface, enough to hold on to. In a fine grid, the
+    /// point has to be a [`Self::grip_point`].
     pub fn holds_at(&self, p: Vec3) -> bool {
         const REACH: f32 = 0.4;
         const DEPTH: f32 = 0.25;
+        if self.cell < FINE_GRIP {
+            // Looking around as below would find what is on the far side of a cut.
+            return self.distance(p) <= -self.visible_depth();
+        }
         // Thin meshes aren't that deep anywhere.
         let depth = if self.skin.is_some() {
             DEPTH.min(0.5 * self.cell)

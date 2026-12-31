@@ -505,6 +505,69 @@ mod tests {
         assert_eq!(world.bodies.len(), 13 + 11, "all around");
     }
 
+    /// Rufus cut a fir with the beam, and its top stayed up in the air: the welds between its cones reached
+    /// across the cut. All of it above a cut has to come down, and the trunk keeps what is below.
+    #[test]
+    fn a_fir_that_is_cut_through_loses_its_top_and_keeps_the_rest() {
+        let file = include_bytes!("../../../assets/scenes/scene14.glb");
+        let firs = [
+            (Vec3::new(-7.2, 0.0, -7.0), 5.4),
+            (Vec3::new(6.9, 0.0, -5.6), 4.4),
+            (Vec3::new(-7.4, 0.0, 4.4), 3.8),
+        ];
+        let mut level = crate::level::Level::from_glb(file).unwrap();
+        // Quicker to build without the snow.
+        level.snow.clear();
+        let mut world = World::from_level(&mut level);
+        let bodies = std::mem::take(&mut world.bodies);
+        let welds = std::mem::take(&mut world.welds);
+        for n in 0..96 {
+            let (foot, height) = firs[n % 3];
+            // Somewhere from just above the ground to near the tip, and level or steep.
+            let share = 0.25 + 0.6 * ((n * 37 % 97) as f32 / 97.0);
+            let turn = Quat::from_rotation_z(-0.9 + 1.8 * ((n * 61 % 89) as f32 / 88.0));
+            let at = foot + Vec3::Y * height * share;
+            let is_near = |b: &&Body| b.position.with_y(0.0).distance(foot) < 1.0;
+            world.bodies = bodies.iter().filter(is_near).cloned().collect();
+            assert_eq!(world.bodies.len(), 4, "a trunk and three cones");
+            let trunk = world.bodies[0].id;
+            let ids: Vec<u32> = world.bodies.iter().map(|b| b.id).collect();
+            let own = |w: &&crate::structure::Weld| ids.contains(&w.ids[0]);
+            world.welds = welds.iter().filter(own).cloned().collect();
+
+            let blade = |step: usize| {
+                let angle = (step as f32 * 2.0 - 30.0).to_radians();
+                Blade {
+                    length: 20.0,
+                    ..saber(
+                        at + Vec3::Z * 5.0,
+                        turn * Vec3::new(angle.sin(), 0.0, -angle.cos()),
+                    )
+                }
+            };
+            for step in 0..30 {
+                let (from, to) = (blade(step), blade(step + 1));
+                world.slash(&Slash { from, to });
+            }
+            world.regroup();
+            let up = turn * Vec3::Y;
+            for body in &world.bodies {
+                let above = (body.position - at).dot(up);
+                if above > 0.0 {
+                    let floats = body.anchored;
+                    assert!(!floats, "cut {n}: {above} m above it at {}", body.position);
+                }
+            }
+            let stands = |id: u32| world.bodies.iter().any(|b| b.id == id && b.anchored);
+            assert!(stands(trunk), "cut {n}: the trunk");
+            // The biggest part of the lowest cone, if that is below the cut and still around the trunk.
+            let lowest = world.bodies.iter().find(|b| b.id == ids[1]).unwrap();
+            if (lowest.position - at).dot(up) < 0.0 {
+                assert!(lowest.anchored, "cut {n}: the lowest cone");
+            }
+        }
+    }
+
     #[test]
     fn it_sparks_where_it_goes_into_something() {
         let mut world = World::default();

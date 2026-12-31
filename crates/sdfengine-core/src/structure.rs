@@ -137,6 +137,7 @@ pub struct Block {
 }
 
 /// Two bodies that hold on to each other.
+#[derive(Clone)]
 pub struct Weld {
     pub ids: [u32; 2],
     /// Points on the contact, relative to the centre of mass of each of the two.
@@ -1252,6 +1253,15 @@ fn join_walls(blocks: &[Block]) -> Vec<Block> {
     joined
 }
 
+/// Whether two bodies both hold on to a point of a weld, which is `p` for the one and `q` for the other. The two
+/// have to be so close to each other that no slot of a blade fits in between.
+fn is_firm(a: &Body, b: &Body, &[p, q]: &[Vec3; 2]) -> bool {
+    // The slot takes half a cell to each side, and nothing holds in the first fifth of a cell beside it.
+    const CLOSEST: f32 = 0.7;
+    let apart = a.to_world(p).distance(b.to_world(q));
+    apart <= CLOSEST * (a.piece.cell + b.piece.cell) && a.piece.holds_at(p) && b.piece.holds_at(q)
+}
+
 /// Joins two bodies where they touch.
 fn weld(a: &Body, b: &Body) -> Option<Weld> {
     // The part of a's box that b's box reaches, in a's own space.
@@ -1284,9 +1294,16 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
                 let p = lo + span * n;
                 let q = b.to_local(a.to_world(p));
                 if a.piece.clearance(p).0 < 0.1 && b.piece.clearance(q).0 < 0.1 {
-                    points.push([p, q]);
+                    points.push([a.piece.grip_point(p), b.piece.grip_point(q)]);
                 }
             }
+        }
+    }
+    if is_mesh {
+        // Those that could hold after a hit are the ones that count, if there are any.
+        let firm = |ends: &[Vec3; 2]| is_firm(a, b, ends);
+        if points.iter().any(firm) {
+            points.retain(firm);
         }
     }
     let (share, normal) = measure_contact(lo, hi, steps, middle);
@@ -1321,9 +1338,10 @@ pub(crate) fn weld_inset(inset: &Body, around: &Body) -> Option<Weld> {
     let mut points: Vec<[Vec3; 2]> = points
         .map(|p| [p, around.to_local(inset.to_world(p))])
         .filter(|&[p, q]| piece.clearance(p).0 < near && around.piece.clearance(q).0.abs() < near)
+        .map(|[p, q]| [piece.grip_point(p), around.piece.grip_point(q)])
         .collect();
     // Those that could hold after a hit are the ones that count, if there are any.
-    let firm = |[p, q]: &[Vec3; 2]| piece.holds_at(*p) && around.piece.holds_at(*q);
+    let firm = |ends: &[Vec3; 2]| is_firm(inset, around, ends);
     if points.iter().any(firm) {
         points.retain(firm);
     }
