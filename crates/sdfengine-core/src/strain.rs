@@ -1175,6 +1175,7 @@ mod tests {
             unbreakable: false,
             flammable: 0.0,
             attached_to: None,
+            elastic: None,
             cell: 0.5,
             strength: None,
             crumble: Some(0.0),

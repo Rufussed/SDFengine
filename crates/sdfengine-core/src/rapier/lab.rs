@@ -9,6 +9,7 @@ use super::{
     strides::{self, Footing, Strides, Style},
 };
 use crate::{
+    elastic::Pusher,
     physics::World,
     props::{DOLL, FALLEN_PLAYER, HEAD, SPINE2},
     snow::Foot,
@@ -41,6 +42,11 @@ const KNOCK_MASS: f32 = 0.05;
 const DOWN_FOR: f32 = 4.0;
 /// How far above the ground the chest of somebody is who lies there, in metres.
 const LIES_AT: f32 = 0.17;
+/// How hard each foot presses on something elastic: with all of 80 kg, in the unit of [`Pusher`].
+const TREAD: f32 = 80.0 * FALLS / push::CONCRETE;
+/// A ball around the sole of a foot that does so, and how far the body reaches into something elastic, in metres.
+const SOLE: f32 = 0.12;
+const LEANS: f32 = 0.06;
 
 /// What the walker is able to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,6 +159,16 @@ impl Lab {
             let turn = Quat::from_rotation_x(-1.2);
             world.add_doll(Vec3::new(x, 0.6, 3.5), turn, DOLL, Vec3::ZERO);
         }
+    }
+
+    /// Puts a walker in front of the cube of jelly, and crates that fall on it from above, with a few more to push.
+    pub fn furnish_jelly(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 6.0));
+        for (at, size) in [((-0.3, 3.6, 0.1), 0.8), ((0.35, 5.5, -0.2), 0.6)] {
+            let turn = Quat::from_rotation_y(0.4 + size);
+            world.add_crate(at.into(), turn, Vec3::splat(size), Vec3::ZERO);
+        }
+        stack_crates(world, Vec3::new(0.0, 0.0, -4.5), 2);
     }
 
     /// Puts somebody at `feet` who can be told where to go. If there is somebody already, they go there. Only
@@ -268,6 +284,7 @@ impl Lab {
             for (n, leg) in walker.strides.footing().iter().enumerate() {
                 world.snow.tread(Foot::Player(n), leg.boot());
             }
+            walker.lean_on_elastics(world, self.abilities.push);
         }
         world.engine = Some(engine);
         for id in bumped {
@@ -302,6 +319,32 @@ impl Walker {
     /// Where the middle of the torso is.
     fn torso(&self) -> Vec3 {
         self.strides.at + Vec3::Y * strides::torso(1.0).1
+    }
+
+    /// Dents what is elastic with their feet, and pushes it with their body, by this many newtons at most.
+    fn lean_on_elastics(&self, world: &mut World, newtons: f32) {
+        if world.elastics.is_empty() {
+            return;
+        }
+        let (shape, _) = strides::torso(1.0);
+        let along = |end: Vec3| self.torso() + end;
+        world.pushers.push(Pusher {
+            ends: [along(shape.segment.a), along(shape.segment.b)],
+            radius: shape.radius + LEANS,
+            force: newtons / push::CONCRETE,
+        });
+        if self.strides.is_held() {
+            // Its lowest point is a little below the sole, so that it presses.
+            let balls = self
+                .strides
+                .soles()
+                .map(|sole| sole + Vec3::Y * (SOLE * 0.5));
+            world.pushers.extend(balls.map(|ball| Pusher {
+                ends: [ball; 2],
+                radius: SOLE,
+                force: TREAD,
+            }));
+        }
     }
 
     /// Stands up where the ragdoll in its place was.
@@ -639,6 +682,62 @@ mod tests {
             );
         }
         assert!(world.bodies[0].piece.mass < 13_690.0, "it is cut");
+    }
+
+    /// A cube of jelly, 1.2 m wide.
+    fn jelly(world: &mut World) {
+        use crate::{
+            elastic::{Elastic, Elasticity},
+            piece::Piece,
+        };
+        let cube = Piece::with_cell(Vec3::splat(1.2), 0.05);
+        let at = Vec3::new(0.0, 0.6, -1.6);
+        let cube = Elastic::new(&cube, at, Quat::IDENTITY, Elasticity::default(), Some(0.42));
+        world.add_elastic(cube, 0);
+    }
+
+    #[test]
+    fn the_walker_stands_on_jelly_and_dents_it() {
+        let mut world = World::default();
+        world.use_rapier();
+        jelly(&mut world);
+        let mut lab = Lab::default();
+        run(&mut world, &mut lab, Vec2::ZERO, 1.0);
+        let top = |world: &World| world.elastics[0].bounds().1.y;
+        let before = top(&world);
+        lab.add_walker(&mut world, Vec3::new(0.0, 1.3, -1.6));
+        let mut heights = Vec::new();
+        for _ in 0..180 {
+            lab.walk(&mut world, Vec2::ZERO, false, DT);
+            world.step(DT);
+            heights.push(lab.stance().unwrap().at.y - MIDDLE);
+        }
+        let stance = lab.stance().unwrap();
+        let sinks = before - heights[179];
+        assert!(stance.upright && stance.grounded);
+        assert!((0.01..0.3).contains(&sinks), "sinks by {sinks}");
+        let late = &heights[120..];
+        let sway = late
+            .iter()
+            .fold(0.0_f32, |far, h| far.max((h - heights[179]).abs()));
+        assert!(sway < 0.03, "still moves by {sway}");
+    }
+
+    #[test]
+    fn the_walker_pushes_jelly_along() {
+        let mut world = World::default();
+        world.use_rapier();
+        jelly(&mut world);
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::ZERO);
+        run(&mut world, &mut lab, Vec2::NEG_Y * 0.5, 2.0);
+        let (at, jelly) = (lab.stance().unwrap().at.z, world.elastics[0].centre().z);
+        // It is too heavy to slide away, but it gives way and stops them.
+        println!("walker {at}, jelly {jelly}");
+        assert!(
+            jelly < -1.6 && at > jelly,
+            "walker at {at}, jelly at {jelly}"
+        );
     }
 
     /// How far somebody who walks against a box of this size gets it in three seconds.

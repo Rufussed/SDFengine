@@ -20,6 +20,7 @@ pub mod strides;
 
 use crate::{
     collections::HashMap,
+    elastic::Elastic,
     movers::{self, Mover},
     physics::{Body, Contact, GRAVITY, World},
     solid::Solid,
@@ -77,6 +78,8 @@ pub struct Engine {
     pub rapier: PhysicsWorld,
     groups: HashMap<u32, Group>,
     joints: Joints,
+    /// The hulls of elastic things, by their ids. See [`Engine::follow_elastics`].
+    hulls: HashMap<u32, ColliderHandle>,
     solids: usize,
     /// Where the time of the last step went, in milliseconds: copying, finding contacts, and solving.
     pub times: [f32; 3],
@@ -94,6 +97,7 @@ impl Default for Engine {
             rapier,
             groups: HashMap::default(),
             joints: Joints::default(),
+            hulls: HashMap::default(),
             solids: 0,
             times: [0.0; 3],
         }
@@ -158,6 +162,44 @@ impl Engine {
         }
     }
 
+    /// Puts the hulls of elastic things where they are, for whoever walks to stand on and be stopped by. Nothing else
+    /// touches those, as `elastic.rs` moves the bodies away itself.
+    pub(crate) fn follow_elastics(&mut self, elastics: &[Elastic]) {
+        let gone: Vec<u32> = (self.hulls.keys().copied())
+            .filter(|id| !elastics.iter().any(|e| e.id == *id))
+            .collect();
+        for id in gone {
+            if let Some(handle) = self.hulls.remove(&id) {
+                self.rapier.remove_collider(handle);
+            }
+        }
+        for elastic in elastics {
+            let known = self.hulls.get(&elastic.id).copied();
+            if known.is_some() && elastic.asleep {
+                continue;
+            }
+            let (corners, triangles) = elastic.hull();
+            if triangles.is_empty() {
+                continue;
+            }
+            let Ok(shape) = SharedShape::trimesh(corners, triangles) else {
+                continue;
+            };
+            if let Some(collider) = known.and_then(|c| self.rapier.colliders.get_mut(c)) {
+                collider.set_shape(shape);
+                continue;
+            }
+            let groups = InteractionGroups::new(
+                HULLS,
+                rapier3d::geometry::Group::ALL,
+                InteractionTestMode::And,
+            );
+            let collider = ColliderBuilder::new(shape).collision_groups(groups);
+            let handle = self.rapier.colliders.insert(collider);
+            self.hulls.insert(elastic.id, handle);
+        }
+    }
+
     fn add_solids(&mut self, solids: &[Solid], ground: bool) {
         for (i, solid) in solids.iter().enumerate() {
             let shape = SharedShape::new(Field::Solid(solid.clone()));
@@ -197,6 +239,7 @@ impl Engine {
                 .friction_combine_rule(CoefficientCombineRule::Min)
                 .restitution(if bounce { crate::physics::BOUNCE } else { 0.0 })
                 .restitution_combine_rule(CoefficientCombineRule::Max)
+                .collision_groups(not_hulls())
                 .solver_groups(push::groups_of(is_heavy))
                 .user_data(BODY | u128::from(body.id));
             Member {
@@ -371,6 +414,14 @@ impl Engine {
     }
 }
 
+/// The group of the hulls of elastic things, and what goes for everything that doesn't touch those.
+const HULLS: rapier3d::geometry::Group = rapier3d::geometry::Group::GROUP_6;
+
+fn not_hulls() -> InteractionGroups {
+    let all = rapier3d::geometry::Group::ALL;
+    InteractionGroups::new(all, !HULLS, InteractionTestMode::And)
+}
+
 fn shape_of(body: &Body) -> SharedShape {
     if body.is_stone() {
         SharedShape::ball(body.radius)
@@ -393,6 +444,7 @@ impl World {
         let start = clock();
         engine.follow(&self.bodies, &self.solids, self.ground, dt);
         engine.follow_joints(&self.bodies, &self.hinges, &self.links);
+        engine.follow_elastics(&self.elastics);
         let followed = clock();
         // A step that takes no time only finds the contacts.
         engine.rapier.integration_parameters.dt = 0.0;
@@ -415,6 +467,7 @@ impl World {
         let start = clock();
         engine.follow(&self.bodies, &self.solids, self.ground, dt);
         engine.follow_joints(&self.bodies, &self.hinges, &self.links);
+        engine.follow_elastics(&self.elastics);
         let followed = clock();
         engine.rapier.integration_parameters.dt = dt;
         engine.rapier.step();

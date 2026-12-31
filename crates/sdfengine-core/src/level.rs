@@ -3,6 +3,7 @@
 
 use crate::{
     bonds::Bonds,
+    elastic::Elasticity,
     fade::OwnFade,
     fluid::Fluid,
     hinges::Hanging,
@@ -218,6 +219,8 @@ pub struct Carvable {
     /// What it is attached to, by its number in the same list, if it is a `-colvis` that is parented to something
     /// carvable. It moves along with that.
     pub attached_to: Option<usize>,
+    /// How it stretches, if it is elastic. See `elastic.rs`.
+    pub elastic: Option<Elasticity>,
 }
 
 impl Carvable {
@@ -604,6 +607,7 @@ impl Level {
                         hinge: properties.hinge,
                         unbreakable,
                         attached_to: None,
+                        elastic: properties.elastic,
                         shape: *shape,
                         mesh: None,
                         visible,
@@ -671,6 +675,7 @@ impl Level {
                             hinge: properties.hinge,
                             unbreakable,
                             attached_to,
+                            elastic: properties.elastic.filter(|_| !unbreakable),
                             shape: made.shape,
                             mesh: Some(made.piece),
                             visible,

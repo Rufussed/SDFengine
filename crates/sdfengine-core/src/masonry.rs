@@ -1047,6 +1047,7 @@ mod tests {
             hinge: None,
             unbreakable: false,
             attached_to: None,
+            elastic: None,
             cell: 0.2,
             strength: None,
             crumble: None,

@@ -8,7 +8,7 @@ use rapier3d::{geometry::Group, prelude::*};
 /// manages.
 pub(super) const NEWTONS: f32 = 2000.0;
 /// Masses are in cubic metres of concrete, which weigh this much, in kilograms.
-const CONCRETE: f32 = 2400.0;
+pub(super) const CONCRETE: f32 = 2400.0;
 /// Things under 120 kg are light: a person can slide those along the ground.
 pub(super) const LIGHT: f32 = 120.0 / CONCRETE;
 /// A push wakes whatever sleeps and has less than this mass. Heavier things wouldn't move noticeably.
