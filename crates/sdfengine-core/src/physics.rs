@@ -11,6 +11,7 @@ use crate::{
     hinges::{Hinge, HingeRow},
     masonry::Masonry,
     movers::{self, Mover},
+    overlaps::Overlap,
     patch_gun::{self, PatchLimits},
     piece::{Piece, Snap, points_in_groups, points_within},
     props::{LimbPart, Link},
@@ -573,6 +574,8 @@ pub struct World {
     /// What joins the bodies of buildings, and which of those bodies were damaged since the last
     /// time that was worked out. See `structure.rs`.
     pub welds: Vec<Weld>,
+    /// Which of them are pushed into each other. See `overlaps.rs`.
+    pub(crate) overlaps: Vec<Overlap>,
     pub disturbed: Vec<u32>,
     /// Heights between which standing buildings were damaged since then.
     pub damaged: Vec<(f32, f32)>,
@@ -621,6 +624,7 @@ impl Default for World {
             effects: Vec::new(),
             changed: Vec::new(),
             welds: Vec::new(),
+            overlaps: Vec::new(),
             disturbed: Vec::new(),
             damaged: Vec::new(),
             unchecked: Vec::new(),
@@ -971,6 +975,7 @@ impl World {
             let new = placed.iter().map(|&(id, _)| (old.id, id));
             self.severed.extend(new.filter(|(old, new)| old != new));
         }
+        self.pass_on_overlaps(old.id, &placed);
         self.pass_on_hinges(old.id, &placed);
         self.pass_on_links(old.id, &placed);
         if old.part.is_some() || self.welds.iter().any(|w| w.ids.contains(&old.id)) {

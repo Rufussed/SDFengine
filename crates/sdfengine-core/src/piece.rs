@@ -544,39 +544,78 @@ impl Piece {
     /// nothing if the two only touch: the edges of meshes are up to a fraction of a cell off, and the
     /// blocks of a tower would all lose something different.
     pub fn carve_piece(&mut self, centre: Vec3, rotation: Quat, other: &Piece) -> bool {
+        if !self.overlaps(centre, rotation, other) {
+            return false;
+        }
+        let back = rotation.inverse();
+        self.carve_shape(EVERYWHERE, |p| other.distance(back * (p - centre)))
+    }
+
+    /// Whether another piece takes up some of the space of this one, and doesn't just touch it. See
+    /// [`Self::carve_piece`].
+    pub(crate) fn overlaps(&self, centre: Vec3, rotation: Quat, other: &Piece) -> bool {
         let to_middle = rotation * other.box_centre();
         let reach = (self.size().length() + other.size().length()) * 0.5;
         if (centre + to_middle).distance(self.box_centre()) > reach {
             return false;
         }
-        // Tall pillars that stand side by side are within that reach, but their boxes don't overlap. Looking at
-        // every node takes far too long with a thousand of them.
-        let turned = Mat3::from_quat(rotation);
-        let half = other.size() * 0.5;
-        let half = turned.x_axis.abs() * half.x
-            + turned.y_axis.abs() * half.y
-            + turned.z_axis.abs() * half.z;
-        let (lo, hi) = (centre + to_middle - half, centre + to_middle + half);
-        let end = self.min + self.size();
-        if lo.cmpgt(end).any() || hi.cmplt(self.min).any() {
-            return false;
-        }
-        // Outside of the other's box there is nothing to find either.
-        let last = (self.dims - 1).as_vec3();
-        let first = ((lo - self.min) / self.cell).floor().max(Vec3::ZERO);
-        let last = ((hi - self.min) / self.cell).ceil().min(last);
-        let (first, last) = (first.as_uvec3(), last.as_uvec3());
-        let back = rotation.inverse();
-        let hole = |p: Vec3| other.distance(back * (p - centre));
         let deep = -TOUCHING * self.cell.min(other.cell);
-        let overlaps = |n: UVec3| self.grid[self.index(n)] < deep && hole(self.position(n)) < deep;
-        let any_overlap = (first.z..=last.z).any(|z| {
-            (first.y..=last.y).any(|y| (first.x..=last.x).any(|x| overlaps(UVec3::new(x, y, z))))
-        });
-        if !any_overlap {
-            return false;
-        }
-        self.carve_shape(EVERYWHERE, hole)
+        self.nodes_in_box_of(centre, rotation, other, 0.0)
+            .any(|(_, d, q)| d < deep && other.distance(q) < deep)
+    }
+
+    /// The nodes that lie in the box of another piece, or at most `margin` outside of it: where each is, the
+    /// distance that it holds, and where it is for the other one. Looking at every node would take far too long
+    /// with a thousand things that nearly touch.
+    pub(crate) fn nodes_in_box_of(
+        &self,
+        centre: Vec3,
+        rotation: Quat,
+        other: &Piece,
+        margin: f32,
+    ) -> impl Iterator<Item = (Vec3, f32, Vec3)> {
+        // Matrices are faster than quaternions for many points.
+        let turn = Mat3::from_quat(rotation);
+        let (back, middle) = (turn.transpose(), other.box_centre());
+        let half = other.size() * 0.5 + margin + 1e-4;
+        // The upright box around the other's, in nodes.
+        let reach = turn.x_axis.abs() * half.x + turn.y_axis.abs() * half.y;
+        let reach = reach + turn.z_axis.abs() * half.z;
+        let to_node = |p: Vec3| (p - self.min) / self.cell;
+        let last = (self.dims - 1).as_vec3();
+        let lo = to_node(centre + turn * middle - reach).ceil();
+        let hi = to_node(centre + turn * middle + reach).floor();
+        let is_near = lo.cmple(last).all() && hi.cmpge(Vec3::ZERO).all();
+        let lo = lo.clamp(Vec3::ZERO, last).as_uvec3();
+        let hi = hi.clamp(Vec3::ZERO, last).as_uvec3();
+        let layers = (lo.z..=hi.z).filter(move |_| is_near);
+        let rows = layers.flat_map(move |z| (lo.y..=hi.y).map(move |y| (y, z)));
+        rows.flat_map(move |(y, z)| {
+            // A row of nodes is a line, which goes into the other box at one place and leaves it at another.
+            let from = back * (self.position(UVec3::new(0, y, z)) - centre) - middle;
+            let along = back.x_axis * self.cell;
+            let (mut first, mut end) = (lo.x as f32, hi.x as f32);
+            for axis in 0..3 {
+                if along[axis].abs() > 1e-6 {
+                    let sides = [-half[axis], half[axis]].map(|s| (s - from[axis]) / along[axis]);
+                    first = first.max(sides[0].min(sides[1]));
+                    end = end.min(sides[0].max(sides[1]));
+                } else if from[axis].abs() > half[axis] {
+                    end = f32::NEG_INFINITY;
+                }
+            }
+            let nodes = if first.ceil() <= end.floor() {
+                first.ceil() as u32..end.floor() as u32 + 1
+            } else {
+                0..0
+            };
+            let start = self.index(UVec3::new(0, y, z));
+            nodes.map(move |x| {
+                let d = self.grid[start + x as usize];
+                let q = from + along * x as f32 + middle;
+                (self.position(UVec3::new(x, y, z)), d, q)
+            })
+        })
     }
 
     /// Subtracts everything outside an endless cylinder of this radius along the y axis through
@@ -928,7 +967,7 @@ impl Piece {
     }
 
     /// Distance to the box around the piece, negative inside.
-    fn to_faces(&self, p: Vec3) -> f32 {
+    pub(crate) fn to_faces(&self, p: Vec3) -> f32 {
         let out = (p - self.box_centre()).abs() - self.size() * 0.5;
         out.max(Vec3::ZERO).length() + out.max_element().min(0.0)
     }

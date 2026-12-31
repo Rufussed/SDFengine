@@ -1040,6 +1040,7 @@ mod tests {
             },
             mesh: None,
             keep_skin: false,
+            opaque: true,
             substance: Substance::Concrete,
             density: None,
             style: SurfaceStyles::default(),

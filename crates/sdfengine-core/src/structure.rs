@@ -13,6 +13,7 @@ use crate::{
     glazing,
     hinges::Hanging,
     level::{BoxShape, Carvable, Cut, Level},
+    overlaps::Overlap,
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
     piece::{Burden, Piece},
     rubble::{LUMP, is_lump},
@@ -109,6 +110,8 @@ pub struct Block {
     pub mesh: Option<Arc<Piece>>,
     /// Whether its pieces should remember where the outside was. See [`crate::piece::Skin`].
     pub keep_skin: bool,
+    /// Whether nothing can be seen through it.
+    pub opaque: bool,
     /// What it is made of. Concrete can carry things. Glass only hangs on them, unless it is very thick.
     pub substance: Substance,
     /// Mass of a cubic metre, if that isn't up to its substance.
@@ -166,6 +169,8 @@ impl Weld {
 
 /// Something that takes up space in others.
 struct Filling<'a> {
+    /// What it is the space of, with its number, unless it is a cut.
+    block: Option<(u32, &'a Block)>,
     /// Its box, and what it is if not just that.
     shape: BoxShape,
     mesh: Option<&'a Piece>,
@@ -175,8 +180,13 @@ struct Filling<'a> {
 }
 
 impl Block {
-    /// The space that it takes up in others.
-    fn filling(&self) -> Filling<'_> {
+    /// Whether the two hold on to each other where they touch.
+    pub(crate) fn is_fused_to(&self, other: &Self) -> bool {
+        are_bonded((&self.shape, &self.bonds), (&other.shape, &other.bonds))
+    }
+
+    /// The space that it takes up in others, as block number `tower`.
+    fn filling(&self, tower: usize) -> Filling<'_> {
         let mut shape = self.shape;
         if self.inset && self.mesh.is_none() {
             // Its grid has whole cells only. The hole for it has to be just as big, or it hangs loose.
@@ -188,6 +198,7 @@ impl Block {
             };
         }
         Filling {
+            block: Some((tower as u32, self)),
             shape,
             mesh: self.mesh.as_deref(),
             opens: self.inset,
@@ -215,6 +226,7 @@ impl World {
             keep_skin: carvable.mesh.is_some()
                 || carvable.inside.is_some()
                 || (carvable.shape.round && carvable.style.differ()),
+            opaque: carvable.surface.opacity >= 1.0,
             style: carvable.style,
             cell: carvable.cell,
             strength: carvable.strength,
@@ -236,6 +248,8 @@ impl World {
     /// after that come those that are set into others. Number i of `blocks` becomes tower i.
     pub fn build(&mut self, blocks: &[Block], cuts: &[Cut]) {
         let blocks = &join_walls(blocks)[..];
+        // Which blocks are pushed into which others, by their numbers.
+        let mut overlaps = Vec::new();
         let volume = |i: usize| blocks[i].shape.size.element_product();
         for (i, block) in blocks.iter().enumerate() {
             // Pillars go through floors, however big those are.
@@ -251,23 +265,26 @@ impl World {
             };
             let bigger = (0..blocks.len())
                 .filter(|&j| rank(j) > rank(i) || (rank(j) == rank(i) && j < i))
-                .map(|j| blocks[j].filling());
+                .map(|j| blocks[j].filling(j));
             // What is set into a hole is there to stay.
             let cuts = cuts.iter().filter(|_| !block.inset).map(|cut| Filling {
+                block: None,
                 shape: cut.shape,
                 mesh: cut.mesh.as_deref(),
                 opens: true,
             });
             let fillings: Vec<Filling> = bigger.chain(cuts).collect();
-            self.add_block(i as u32, block, &fillings);
+            let inside = self.add_block(i as u32, block, &fillings);
+            overlaps.extend(inside.into_iter().map(|j| (i as u32, j)));
         }
+        self.note_overlaps(&overlaps);
 
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
         let towers: Vec<usize> = self.bodies.iter().map(|b| b.tower as usize).collect();
         let fused = |a: usize, b: usize| {
             let [a, b] = [a, b].map(|i| &blocks[towers[i]]);
             // The segments of a big object always are.
-            std::ptr::eq(a, b) || are_bonded((&a.shape, &a.bonds), (&b.shape, &b.bonds))
+            std::ptr::eq(a, b) || a.is_fused_to(b)
         };
         let is_attached = |i: usize| blocks[towers[i]].attached_to.is_some();
         for a in 0..self.bodies.len() {
@@ -330,6 +347,21 @@ impl World {
         self.hang_doors(blocks);
     }
 
+    /// Remembers which bodies overlap, given the numbers of their blocks: the one that gives way, and the other.
+    fn note_overlaps(&mut self, blocks: &[(u32, u32)]) {
+        let mut ids: HashMap<u32, Vec<u32>> = HashMap::default();
+        for body in &self.bodies {
+            ids.entry(body.tower).or_default().push(body.id);
+        }
+        // Big blocks have several segments, and it doesn't matter if some of those don't overlap.
+        for (one, other) in blocks {
+            let [one, other] = [one, other].map(|tower| ids.get(tower).into_iter().flatten());
+            let pairs = one.flat_map(|&a| other.clone().map(move |&b| (a, b)));
+            let pairs = pairs.map(|(gives_way, to)| Overlap { gives_way, to });
+            self.overlaps.extend(pairs);
+        }
+    }
+
     /// Joins what is attached to something to that, even if the two don't quite touch. It sticks to it as ice cream
     /// does, and like that it holds up nothing. So a block or a crate stays what it is.
     fn attach(&mut self, blocks: &[Block]) {
@@ -382,8 +414,10 @@ impl World {
         }
     }
 
-    /// `fillings` take up some of its space.
-    fn add_block(&mut self, tower: u32, block: &Block, fillings: &[Filling]) {
+    /// Adds what is left of a block. `fillings` take up some of its space. Returns the numbers of the blocks that
+    /// do so only once they come apart, see `overlaps.rs`.
+    fn add_block(&mut self, tower: u32, block: &Block, fillings: &[Filling]) -> Vec<u32> {
+        let mut inside = Vec::new();
         let shape = block.shape;
         let cell = block.cell;
         let cells = (shape.size / cell).round().as_uvec3().max(UVec3::ONE);
@@ -426,7 +460,7 @@ impl World {
                     let mut has_opening = shape.round || block.mesh.is_some();
                     // Whether something may have cut it in two.
                     let mut opened = false;
-                    for filling in fillings {
+                    let mut carve = |piece: &mut Piece, filling: &Filling| {
                         let hole = &filling.shape;
                         let centre = back * (hole.centre - position);
                         let (turn, half) = (back * hole.rotation, hole.size * 0.5);
@@ -439,7 +473,32 @@ impl World {
                         };
                         cut |= removed;
                         opened |= removed && filling.opens;
+                    };
+                    // Those that can wait, because nobody sees them in there.
+                    let mut hidden = Vec::new();
+                    for filling in fillings {
+                        let can_wait = piece.model().is_some()
+                            && filling
+                                .block
+                                .zip(filling.mesh)
+                                .is_some_and(|((_, other), mesh)| {
+                                    let centre = back * (filling.shape.centre - position);
+                                    let turn = back * filling.shape.rotation;
+                                    block.may_overlap_with(other)
+                                        && piece.overlaps(centre, turn, mesh)
+                                        && piece.hides(centre, turn, mesh)
+                                });
+                        if can_wait {
+                            hidden.push(filling);
+                        } else {
+                            carve(&mut piece, filling);
+                        }
                     }
+                    if block.mesh.is_some() && piece.model().is_none() {
+                        // It has a grid of its own now anyway, so there is nothing to wait for.
+                        (hidden.drain(..)).for_each(|filling| carve(&mut piece, filling));
+                    }
+                    inside.extend(hidden.iter().filter_map(|f| Some(f.block?.0)));
                     has_opening |= opened;
                     if cut {
                         // Buildings repeat themselves, and copies share their memory.
@@ -509,6 +568,7 @@ impl World {
                 }
             }
         }
+        inside
     }
 
     /// Hands the welds of a body that broke up to its chunks, which are already in the world. Each
@@ -642,6 +702,10 @@ impl World {
                 _ => false,
             }
         });
+        // What came apart must not be stuck in each other. Each overlap is only looked at once, so this ends.
+        if self.part_overlaps() {
+            self.regroup();
+        }
     }
 
     /// The clusters that contain something standing on the ground that can hold them up.
@@ -1288,8 +1352,11 @@ fn weld(a: &Body, b: &Body) -> Option<Weld> {
                     n / steps.max(UVec3::ONE).as_vec3()
                 };
                 let p = lo + span * n;
+                if a.piece.distance(p) >= 0.1 {
+                    continue;
+                }
                 let q = b.to_local(a.to_world(p));
-                if a.piece.clearance(p).0 < 0.1 && b.piece.clearance(q).0 < 0.1 {
+                if b.piece.distance(q) < 0.1 {
                     points.push([a.piece.grip_point(p), b.piece.grip_point(q)]);
                 }
             }
@@ -1635,6 +1702,7 @@ pub mod tests {
             },
             mesh: None,
             keep_skin: false,
+            opaque: true,
             substance: if concrete {
                 Substance::Concrete
             } else {
@@ -1742,6 +1810,7 @@ pub mod tests {
             },
             cell: mesh.as_ref().map_or(0.25, |mesh| mesh.cell),
             keep_skin: mesh.is_some(),
+            opaque: true,
             mesh,
             substance: Substance::Concrete,
             density: None,
@@ -1823,6 +1892,7 @@ pub mod tests {
                 },
                 mesh: None,
                 keep_skin: false,
+                opaque: true,
                 substance: Substance::Concrete,
                 density: None,
                 style: SurfaceStyles::default(),
