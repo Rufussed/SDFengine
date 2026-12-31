@@ -96,7 +96,7 @@ flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=15`). `to
   with everything that was cut off them and their blood.
 - All of these numbers are in `src/enemies.rs`, and three of them also in the panel (C). How enemies move is in the
   engine's `rapier/enemies.rs` and `rapier/pose.rs`.
-- Ragdolls are red and white inside, and every surface that a cut lays open gives off 1 litre of blood over 15
+- Ragdolls are red and white inside, and every surface that a cut lays open gives off 1.5 litres of blood over 15
   seconds. It drips, runs down whatever it lands on and makes puddles about 4 mm deep. How much and how fast can be
   changed in the panel, under ragdollThrower. There are never more than 12 litres; the oldest dries up first.
 
