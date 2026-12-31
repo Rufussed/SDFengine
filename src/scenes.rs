@@ -10,7 +10,7 @@ use crate::{
     ground::{self, Ground, MatteMaterial},
     lab,
     lamps::{self, Sun},
-    render::MirroredBox,
+    render::{MirroredBox, MirroredGround},
     settings::{SceneSettings, Settings},
     sky::{SkyShine, SkySun},
     surfaces::{Pictures, Stack, SurfaceUniform},
@@ -505,7 +505,14 @@ fn build_level(
         }));
     }
     look.images = images.add(stack.image());
-    for visual in level.visuals {
+    let ground = ground::ground_among(&level.visuals);
+    for (n, visual) in level.visuals.iter().enumerate() {
+        if ground == Some(n)
+            && let Some(slab) = &visual.slab
+        {
+            look.ground = MirroredGround::of(slab, stack.average(&visual.surface));
+            continue;
+        }
         let Some(shape) = visual.mirrored else {
             continue;
         };
@@ -620,6 +627,7 @@ mod tests {
             uvs: vec![Vec2::Y, Vec2::ONE, Vec2::ZERO],
             surface: Surface::default(),
             mirrored: None,
+            slab: None,
             attached_to: None,
         };
         assert_eq!(tangents(&visual), [[1.0, 0.0, 0.0, 1.0]; 3]);

@@ -14,6 +14,7 @@ import addon_utils  # Comes with bpy, so it has to be after it.
 from mathutils import Vector
 from PIL import Image
 
+from hexagon import put_on_platform
 from output import scene_file
 
 HERE = Path(__file__).resolve().parent
@@ -146,4 +147,5 @@ camera = bpy.context.object
 camera.rotation_euler = (Vector((0, 0, 6)) - camera.location).to_track_quat("-Z", "Y").to_euler()
 
 bpy.ops.export_scene.sdfengine(filepath=str(OUTPUT))
+put_on_platform(OUTPUT, 55, tile=4)
 print(OUTPUT, OUTPUT.stat().st_size // 1024, "KB")

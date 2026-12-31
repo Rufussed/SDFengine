@@ -191,6 +191,63 @@ impl Solid {
     }
 }
 
+/// Something with a level top and upright sides, such as a platform.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slab {
+    pub top: f32,
+    /// The sides: which way each faces, as x and z, and how far it is from the origin that way. Those that only
+    /// touch a corner come last.
+    pub sides: Vec<Vec3>,
+    /// The distance across, where that is the least, and from the top to the bottom, in metres.
+    pub width: f32,
+    pub thickness: f32,
+}
+
+impl Slab {
+    /// Whether a place is above or below it, instead of past one of its sides.
+    pub fn spans(&self, p: Vec3) -> bool {
+        let mut sides = self.sides.iter();
+        sides.all(|side| side.x * p.x + side.y * p.z <= side.z)
+    }
+}
+
+impl Solid {
+    /// What this is as a slab, if it is one.
+    pub fn slab(&self) -> Option<Slab> {
+        const STRAIGHT: f32 = 1e-3;
+        let mut sides = Vec::new();
+        for plane in &self.planes {
+            let n = plane.normal;
+            if n.y.abs() < STRAIGHT {
+                sides.push(Vec3::new(n.x, n.z, plane.offset));
+            } else if n.y.abs() < 1.0 - STRAIGHT {
+                return None;
+            }
+        }
+        let across = |side: &Vec3| {
+            // The corner that is the furthest from this side.
+            let along = |p: &Vec3| side.x * p.x + side.y * p.z;
+            let corners = [self.min.x, self.max.x]
+                .into_iter()
+                .flat_map(|x| [self.min.z, self.max.z].map(|z| Vec3::new(x, 0.0, z)));
+            let opposite = sides
+                .iter()
+                .find(|o| (o.truncate() + side.truncate()).length() < 0.01);
+            opposite.map_or_else(
+                || side.z - corners.map(|p| along(&p)).fold(f32::INFINITY, f32::min),
+                |opposite| side.z + opposite.z,
+            )
+        };
+        let width = sides.iter().map(across).fold(f32::INFINITY, f32::min);
+        (sides.len() >= 3).then_some(Slab {
+            top: self.max.y,
+            width,
+            thickness: self.max.y - self.min.y,
+            sides,
+        })
+    }
+}
+
 /// Rounds a point, so that corners shared between triangles compare as equal.
 fn key(p: Vec3, tolerance: f32) -> IVec3 {
     (p / tolerance).round().as_ivec3()
@@ -231,6 +288,7 @@ fn points_along_edges(triangles: &[[Vec3; 3]], tolerance: f32) -> Vec<Vec3> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use glam::Quat;
 
     /// The twelve triangles of a box.
     pub fn box_triangles(min: Vec3, max: Vec3) -> Vec<[Vec3; 3]> {
@@ -305,6 +363,46 @@ pub mod tests {
         let inside_out: Vec<_> = unit_box().iter().map(|&[a, b, c]| [a, c, b]).collect();
         assert!(Solid::from_triangles(&inside_out).is_err());
         assert!(Solid::from_triangles(&[]).is_err());
+    }
+
+    /// A hexagon with its corners this far from the middle, two of them on the z axis.
+    pub fn hexagon(radius: f32, thickness: f32) -> Vec<[Vec3; 3]> {
+        let corner = |n: usize, y: f32| {
+            let angle = n as f32 * std::f32::consts::FRAC_PI_3;
+            Vec3::new(angle.sin() * radius, y, angle.cos() * radius)
+        };
+        let mut triangles = Vec::new();
+        for n in 0..6 {
+            let [a, b] = [corner(n, 0.0), corner(n + 1, 0.0)];
+            let [c, d] = [corner(n, -thickness), corner(n + 1, -thickness)];
+            triangles.push([Vec3::ZERO, a, b]);
+            triangles.push([Vec3::NEG_Y * thickness, d, c]);
+            triangles.extend([[a, c, d], [a, d, b]]);
+        }
+        triangles
+    }
+
+    #[test]
+    fn a_platform_is_a_slab() {
+        let slab = |triangles: &[[Vec3; 3]]| Solid::from_triangles(triangles).unwrap().slab();
+        let hexagon = slab(&hexagon(20.0, 5.0)).unwrap();
+        // The box around it touches two of its corners as well.
+        assert_eq!(hexagon.sides.len(), 8);
+        assert!((hexagon.width - 34.64).abs() < 0.01 && hexagon.thickness == 5.0);
+        assert!(hexagon.top.abs() < 1e-5);
+        for (x, z, is_on) in [
+            (17.0, 0.0, true),
+            (17.5, 0.0, false),
+            (0.0, 19.9, true),
+            (9.0, 16.0, false),
+        ] {
+            assert_eq!(hexagon.spans(Vec3::new(x, 3.0, z)), is_on, "{x} {z}");
+        }
+        let square = slab(&box_triangles(Vec3::ZERO, Vec3::new(9.0, 1.0, 7.0))).unwrap();
+        assert_eq!((square.sides.len(), square.width), (4, 7.0));
+        let ramp = Quat::from_rotation_x(0.3);
+        let tilted: Vec<_> = unit_box().iter().map(|t| t.map(|p| ramp * p)).collect();
+        assert_eq!(slab(&tilted), None);
     }
 
     #[test]

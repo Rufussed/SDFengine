@@ -17,6 +17,7 @@ use bevy::{
 use sdfengine_core::{
     nets::Net,
     piece::{CELL, Piece, Skin},
+    solid::Slab,
     surface_style::{SurfaceStyle, SurfaceStyles},
 };
 
@@ -49,22 +50,53 @@ pub struct MirroredBox {
     pub color: Vec4,
 }
 
+/// How many sides the ground can have.
+const MAX_SIDES: usize = 8;
+
+/// The platform that a scene stands on, as seen in the mirrors: a level top with straight edges.
+#[derive(Clone, Copy, Default, PartialEq, ShaderType)]
+pub struct MirroredGround {
+    /// Linear, with the height of the top as the last part.
+    color: Vec4,
+    /// Which way each side faces, as x and z, and how far it is from the origin that way.
+    sides: [Vec4; MAX_SIDES],
+    /// How many sides there are, or 0 if there is no ground.
+    count: u32,
+}
+
+impl MirroredGround {
+    /// With more sides than there is room for, the rest is left out, so it goes on for longer there.
+    pub fn of(slab: &Slab, color: Vec3) -> Self {
+        let mut ground = Self {
+            color: color.extend(slab.top),
+            count: slab.sides.len().min(MAX_SIDES) as u32,
+            ..default()
+        };
+        for (to, from) in ground.sides.iter_mut().zip(&slab.sides) {
+            *to = from.extend(0.0);
+        }
+        ground
+    }
+}
+
 /// What the shader reads for [`Mirrors`].
 #[derive(Clone, PartialEq, ShaderType)]
 struct MirroredBoxes {
     count: u32,
     boxes: [MirroredBox; MAX_MIRRORED],
+    ground: MirroredGround,
 }
 
 impl MirroredBoxes {
     /// The first of these, as far as there is room.
-    fn of(boxes: &[MirroredBox]) -> Self {
+    fn of(boxes: &[MirroredBox], ground: MirroredGround) -> Self {
         let count = boxes.len().min(MAX_MIRRORED);
         let mut all = [default(); MAX_MIRRORED];
         all[..count].copy_from_slice(&boxes[..count]);
         Self {
             count: count as u32,
             boxes: all,
+            ground,
         }
     }
 }
@@ -83,8 +115,8 @@ pub struct Mirrors {
 
 impl Mirrors {
     /// Sets what mirrors show from the next frame on.
-    pub fn show(&mut self, boxes: &[MirroredBox], queue: &RenderQueue) {
-        let boxes = MirroredBoxes::of(boxes);
+    pub fn show(&mut self, boxes: &[MirroredBox], ground: MirroredGround, queue: &RenderQueue) {
+        let boxes = MirroredBoxes::of(boxes, ground);
         if self.boxes != boxes {
             queue.write_buffer(&self.buffer, 0, &bytes_of(&boxes));
             self.boxes = boxes;
@@ -98,9 +130,9 @@ fn bytes_of(boxes: &MirroredBoxes) -> Vec<u8> {
     bytes.into_inner()
 }
 
-/// The new buffer is full of zeros, so it says that there are no boxes.
+/// The new buffer is full of zeros, so it says that there are no boxes and no ground.
 fn prepare_mirrors(mut commands: Commands, device: Res<RenderDevice>) {
-    let boxes = MirroredBoxes::of(&[]);
+    let boxes = MirroredBoxes::of(&[], default());
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("mirrored boxes"),
         size: bytes_of(&boxes).len() as u64,
@@ -537,16 +569,16 @@ mod tests {
     #[test]
     fn mirrors_have_the_layout_of_the_shader() {
         let size = MirroredBoxes::min_size().get() as usize;
-        assert_eq!(size, 16 + MAX_MIRRORED * 64);
+        assert_eq!(size, 16 + MAX_MIRRORED * 64 + 16 + MAX_SIDES * 16 + 16);
         // An empty buffer has to mean the same as no boxes.
-        assert_eq!(bytes_of(&MirroredBoxes::of(&[])), vec![0; size]);
+        assert_eq!(bytes_of(&MirroredBoxes::of(&[], default())), vec![0; size]);
         let red = MirroredBox {
             color: Vec4::X,
             ..default()
         };
-        let many = MirroredBoxes::of(&[red; MAX_MIRRORED + 3]);
+        let many = MirroredBoxes::of(&[red; MAX_MIRRORED + 3], default());
         assert_eq!(many.count as usize, MAX_MIRRORED);
-        let bytes = bytes_of(&MirroredBoxes::of(&[red]));
+        let bytes = bytes_of(&MirroredBoxes::of(&[red], default()));
         assert_eq!(bytes[..4], 1u32.to_le_bytes());
         assert_eq!(bytes[16 + 48..16 + 52], 1f32.to_le_bytes());
     }

@@ -10,6 +10,7 @@ carved, and WATER_CELL_SIZE for the water.
 
 from building import add_ground, add_materials
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -60,4 +61,5 @@ for number, (x, z, width, height, look) in enumerate(STANDS):
 
 scene.camera("start", (0, 19, 37), (0, 6, 3))
 scene.save(OUTPUT)
+put_on_platform(OUTPUT, 26, middle=(0, 5))
 print(f"{OUTPUT.name}: {len(STANDS)} tanks")

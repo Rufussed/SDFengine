@@ -22,8 +22,6 @@
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
-@if(!PREPASS_PIPELINE)
-import bevy_pbr::render::mesh_view_bindings::fog;
 @if(BURNT && !PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::globals;
 import sdfengine::sky::{sky_uv, soft_uv, to_screen};
@@ -49,10 +47,19 @@ struct MirroredBox {
     color: vec4<f32>,
 }
 
+// See `MirroredGround` in render.rs.
+struct MirroredGround {
+    // With the height of the top as the last part.
+    color: vec4<f32>,
+    sides: array<vec4<f32>, 8>,
+    count: u32,
+}
+
 // See `Mirrors` in render.rs.
 struct MirroredBoxes {
     count: u32,
     boxes: array<MirroredBox, 24>,
+    ground: MirroredGround,
 }
 
 struct Piece {
@@ -539,15 +546,32 @@ fn glass_tint(color: vec3<f32>) -> vec3<f32> {
     return mix(color, vec3(1.0), 0.3);
 }
 
+// How far the ground is from a mirror at `origin` in direction `dir`, or a very long way if it isn't there.
+@if(!PREPASS_PIPELINE)
+fn to_ground(origin: vec3<f32>, dir: vec3<f32>) -> f32 {
+    let away = (origin.y - mirrored_boxes.ground.color.a) / max(-dir.y, 1e-3);
+    if dir.y > -1e-3 || away < 0.0 || mirrored_boxes.ground.count == 0u {
+        return 1e6;
+    }
+    let at = origin.xz + dir.xz * away;
+    for (var i = 0u; i < mirrored_boxes.ground.count; i++) {
+        let side = mirrored_boxes.ground.sides[i];
+        if dot(side.xy, at) > side.z {
+            return 1e6;
+        }
+    }
+    return away;
+}
+
 // What a mirror at `origin` shows in direction `dir`: another tower, the ground, or the sky.
 @if(!PREPASS_PIPELINE)
 fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
-    var nearest = 1e6;
+    var nearest = to_ground(origin, dir);
     var color = sky(dir);
-    if dir.y < -1e-3 {
-        nearest = origin.y / -dir.y;
-        let haze = smoothstep(200.0, 900.0, nearest);
-        color = mix(ground(), -log(1.0 - min(fog.base_color.rgb, vec3(0.99))), haze);
+    if nearest < 1e6 {
+        // In the open, as shadows would cost too much here.
+        let light = ambient_light(vec3(0.0, 1.0, 0.0)) + sun_color(vec3(1.0, 0.95, 0.85)) * max(to_sun().y, 0.0) * 1.5;
+        color = mirrored_boxes.ground.color.rgb * light;
     }
     for (var i = 0u; i < mirrored_boxes.count * piece.mirrors; i++) {
         let other = mirrored_boxes.boxes[i];

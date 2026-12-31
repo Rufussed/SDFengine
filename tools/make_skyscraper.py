@@ -9,6 +9,7 @@ How the parts fit together is in sdfify/skyscraper.py, which the addon for Blend
 
 from building import add_ground, add_materials, add_skyscraper
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -78,6 +79,7 @@ def build():
     away = max(HEIGHT, 3 * BUILDING_WIDTH, 3 * BUILDING_DEPTH)
     scene.camera("start", (-0.54 * away, 0.2 * away, 0.86 * away), (0, 0.43 * HEIGHT, 0))
     scene.save(OUTPUT)
+    put_on_platform(OUTPUT, 90)
 
 
 check()

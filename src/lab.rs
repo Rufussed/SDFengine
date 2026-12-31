@@ -189,7 +189,8 @@ const JUMPED: f32 = 2.0;
 /// How quickly the camera makes up for a step that the walker went up or down: this much of the way in a second.
 const FOLLOWS: f32 = 7.0;
 
-/// P or V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is.
+/// P or V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is, or from
+/// the edge of the level if it is past that.
 /// Space jumps, and B shoots at the foot of the building.
 fn choose_view(
     time: Res<Time>,
@@ -202,7 +203,8 @@ fn choose_view(
         state.walks = !state.walks;
         if state.walks && state.lab.walker.is_none() {
             let at = pov.transform().translation;
-            state.lab.add_walker(&mut simulation.0, at - Vec3::Y);
+            let feet = Lab::above_floor(&simulation.0, at - Vec3::Y);
+            state.lab.add_walker(&mut simulation.0, feet);
         }
         if let Some(before) = state.flew_at.take() {
             **pov = before;

@@ -173,28 +173,29 @@ fn prepare_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Re
             ),
         ),
     );
-    let pipeline = |label: &'static str, entry: &'static str, layout: &BindGroupLayoutDescriptor| {
-        cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some(label.into()),
-            layout: vec![layout.clone()],
-            vertex: VertexState {
-                shader: shader.clone(),
-                entry_point: Some("vertex".into()),
+    let pipeline =
+        |label: &'static str, entry: &'static str, layout: &BindGroupLayoutDescriptor| {
+            cache.queue_render_pipeline(RenderPipelineDescriptor {
+                label: Some(label.into()),
+                layout: vec![layout.clone()],
+                vertex: VertexState {
+                    shader: shader.clone(),
+                    entry_point: Some("vertex".into()),
+                    ..default()
+                },
+                fragment: Some(FragmentState {
+                    shader: shader.clone(),
+                    entry_point: Some(entry.into()),
+                    targets: vec![Some(ColorTargetState {
+                        format: FORMAT,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    ..default()
+                }),
                 ..default()
-            },
-            fragment: Some(FragmentState {
-                shader: shader.clone(),
-                entry_point: Some(entry.into()),
-                targets: vec![Some(ColorTargetState {
-                    format: FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-                ..default()
-            }),
-            ..default()
-        })
-    };
+            })
+        };
     commands.insert_resource(SkyPipelines {
         unrolled: pipeline("unrolled sky", "unrolled", &unrolled_layout),
         cube: pipeline("side of the sky", "cube_side", &cube_layout),
@@ -248,7 +249,8 @@ fn draw(
     let (Some(images), Some(buffer)) = (images, buffer) else {
         return;
     };
-    let (Some(unrolled), Some(cube)) = (textures.get(images.unrolled), textures.get(images.cube)) else {
+    let (Some(unrolled), Some(cube)) = (textures.get(images.unrolled), textures.get(images.cube))
+    else {
         return;
     };
     let (Some(unrolled_pipeline), Some(cube_pipeline)) = (
@@ -257,13 +259,18 @@ fn draw(
     ) else {
         return;
     };
-    let prepared =
-        prepared.get_or_insert_with(|| prepare(&pipelines, &cache, &device, &buffer, unrolled, cube));
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("sky") });
+    let prepared = prepared
+        .get_or_insert_with(|| prepare(&pipelines, &cache, &device, &buffer, unrolled, cube));
+    let mut encoder =
+        device.create_command_encoder(&CommandEncoderDescriptor { label: Some("sky") });
 
     // Everything at once the first time.
     let is_first = *turn == 0;
-    let bands = if is_first { 0..BANDS } else { *turn % BANDS..*turn % BANDS + 1 };
+    let bands = if is_first {
+        0..BANDS
+    } else {
+        *turn % BANDS..*turn % BANDS + 1
+    };
     let height = ROWS / BANDS;
     let rows = [bands.start * height, (bands.end - bands.start) * height];
     let (view, group) = (&prepared.unrolled_view, &prepared.unrolled_group);

@@ -2,12 +2,12 @@
 //! ocean with a curved horizon. `heavens.rs` knows where they are, `heavens.wesl` draws them, and `sky_map.rs` keeps
 //! images of all that for mirrors and matte surfaces. This here moves the clock and steers the light.
 
+pub use crate::sky_map::SkyImage;
 use crate::{
     heavens::{Heavens, to_screen},
     settings::Settings,
     sky_map::{self, HeavensBuffer, SkyMapPlugin},
 };
-pub use crate::sky_map::SkyImage;
 use bevy::{
     asset::embedded_asset,
     light::{DirectionalLightShadowMap, EnvironmentMapLight, GlobalAmbientLight},

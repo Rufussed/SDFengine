@@ -1,12 +1,7 @@
 //! The flying camera, and the touches, keys and mouse that steer it.
 
 use crate::{
-    city::Simulation,
-    controls,
-    lab::LabState,
-    lamps,
-    sky::SkyMaterial,
-    sky_map::HeavensBuffer,
+    city::Simulation, controls, lab::LabState, lamps, sky::SkyMaterial, sky_map::HeavensBuffer,
 };
 use bevy::{
     camera::Exposure,

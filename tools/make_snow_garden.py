@@ -11,6 +11,7 @@ docs/blender-naming.md tells about `-snow`.
 import math
 
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -74,4 +75,5 @@ for n, (x, z, height) in enumerate(((-7.2, -7.0, 5.4), (6.9, -5.6, 4.4), (-7.4, 
 
 scene.camera("start", (4.5, 5.5, 12.5), (-0.5, 0, -0.5))
 scene.save(OUTPUT)
+put_on_platform(OUTPUT, 30)
 print(f"wrote {OUTPUT}")

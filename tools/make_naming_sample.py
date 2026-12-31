@@ -6,6 +6,7 @@ Needs Blender's Python module: pip install bpy, then python tools/make_naming_sa
 import bpy
 
 from building import NOISE_INSIDE
+from hexagon import put_on_platform
 from output import scene_file
 
 OUTPUT = scene_file("scene14-naming-sample.glb")
@@ -47,3 +48,4 @@ for key, value in NOISE_INSIDE.items():
     bpy.context.object[key] = value
 
 bpy.ops.export_scene.gltf(filepath=str(OUTPUT), export_format="GLB", export_extras=True)
+put_on_platform(OUTPUT, 60)

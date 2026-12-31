@@ -231,7 +231,9 @@ The game, at the top of the repository:
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
-| `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph. |
+| `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and colours of the sky, and the shader that draws it and the ocean. |
+| `src/sky.rs`, `src/background.wesl` | Moves the sky on and lights the scene from it, and draws it behind everything. |
+| `src/sky_map.rs`, `src/sky_map.wesl`, `src/sky.wesl` | Images of the sky for mirrors, water and matte surfaces. |
 | `src/lamps.rs`, `src/light.wesl` | The sun, and the [lights from Blender](docs/blender-naming.md#lights). |
 | `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
 | `src/main.rs` | Puts the parts together. |
@@ -265,6 +267,8 @@ Two numbers decide how things break, and objects can have their own (see [custom
 The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#settings-of-the-whole-scene), which counts for more. To try others without building anything, add them to the address of the page: `?scene=3&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=3&fade=2,4,6` debris under 2 x 2 x 4 m.
 
 Every scene is a GLB file in `assets/scenes`, and the game shows those as they are. Each is called `scene`, its number and a name, such as `scene02-skyscraper.glb`. The number decides the order, and a new one with the next number joins in by itself. The name is optional, and what the code does specially for a scene goes by it, so scenes can get other numbers without a change to the code. To change one, open it in Blender with [SDFify](tools/sdfify/README.md) and export it to the same file. `tools` has the scripts that first made them. Nothing runs those by itself, and they only replace a scene when told to with `--replace`.
+
+**Platforms.** Nearly every scene stands on a hexagonal platform that floats in the air. Whatever goes over the edge falls and is gone: rubble, ragdolls, enemies and water. A player who falls is back where they started a few seconds later. [`tools/hexagon.py`](tools/hexagon.py) puts any scene on one, in place of its `ground-colvis`: `python3 tools/hexagon.py my-level.glb --radius 60`.
 
 **1, glass towers.** This scene has eight simple skyscrapers of mirror glass, each a single box. `tools/make_glass_towers.py` made it.
 
@@ -308,7 +312,9 @@ There are two kinds of water, and each scene has one of them. `water-simple` fol
 
 The graphics chip does the work, on the same WebGPU device that draws the game: the walls go over whenever something breaks or moves, and the shape of the water and its pressure come back a few frames later. The next steps don't wait for that, or the water would play in slow motion. If the chip can't do it, the processor does, and the game says so on screen. `crates/sdfengine-core/src/flip/water.wgsl` repeats the steps in `crates/sdfengine-core/src/flip.rs` one by one, so change both together. The line at the top of the screen tells how much of the processor's time each step takes, and how many steps it manages per second. It should be 30, which leaves 33 ms for each. It also names the graphics chip, in case a computer has two and the browser picked the slow one. When there is too much water for the processor, the water slows down, and not everything else.
 
-The sky is [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven, public domain (CC0). `tools/make_sky.py` packs its high dynamic range into a small JPEG.
+Every scene is on platforms over an ocean planet, with a sun, a planet with rings and two moons in the sky. Each of those is a sphere (and the rings a disc) on an orbit of its own, and goes all the way around: a day takes 12 minutes. They cover each other and throw shadows on each other, and so does the planet we are on, whose shadow is between the ringed planet and the moons in size. The numbers for all that are at the top of `src/heavens.rs`. The panel has a speed for the sky, and can skip ahead.
+
+None of it is a mesh. A shader works out for each pixel what its ray hits, only where nothing hides the sky. The same shader keeps a small picture of the whole sky up to date, a sixteenth per frame, for mirrors and water, with the soft light for matte surfaces in its last rows. The sun is the light that throws shadows. It takes its colour from the hour, fades in an eclipse, and at night the brightest planet or moon takes over. A scene with [a sun from Blender](docs/blender-naming.md#lights) is lit by that instead, though the sky moves on behind it.
 
 Hard impacts crack pieces too. When something hits at more than 10 m/s in one spot, the piece snaps along a jagged plane that runs from the hit along the contact normal, as squarely as it can across the piece's long side. Hits spread along most of its length need 25 m/s. The constants are at the top of `crates/sdfengine-core/src/physics.rs`.
 

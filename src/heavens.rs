@@ -209,12 +209,16 @@ impl Heavens {
         all.middle = palette.middle.extend(0.0);
         all.horizon = palette.horizon.extend(0.0);
         all.ocean = palette.ocean.extend(0.0);
-        let color = Vec3::new(1.0, 0.40, 0.15).lerp(Vec3::new(1.0, 0.88, 0.66), smooth(0.0, 0.6, height));
+        let color =
+            Vec3::new(1.0, 0.40, 0.15).lerp(Vec3::new(1.0, 0.88, 0.66), smooth(0.0, 0.6, height));
         all.sunlight = color.extend(seen);
         // Averages of what the shader draws, as far as they matter to something matte.
         let up = height_of_day(height) * seen;
-        all.above = (palette.zenith * 0.55 + palette.middle * 0.35 + palette.horizon * 0.14 + 0.055).extend(0.0);
-        all.below = (palette.ocean * 0.8 + palette.horizon * 0.12 + color * 0.05 * up + 0.02).extend(0.0);
+        all.above =
+            (palette.zenith * 0.55 + palette.middle * 0.35 + palette.horizon * 0.14 + 0.055)
+                .extend(0.0);
+        all.below =
+            (palette.ocean * 0.8 + palette.horizon * 0.12 + color * 0.05 * up + 0.02).extend(0.0);
         all.beside = (palette.horizon * 0.22).extend(0.0);
         all.more = Vec4::new(HOME_RADIUS, seconds, palette.patterns, palette.stars);
         all
@@ -238,7 +242,11 @@ impl Heavens {
             let axis = self.ring.truncate();
             let far = self.planet.truncate().dot(axis) / dir.dot(axis);
             let apart = (dir * far).distance(self.planet.truncate()) / self.ring.w;
-            if far > 0.0 && (0.56..1.0).contains(&apart) { 0.45 } else { 1.0 }
+            if far > 0.0 && (0.56..1.0).contains(&apart) {
+                0.45
+            } else {
+                1.0
+            }
         };
         (0..POINTS).map(clear).sum::<f32>() / POINTS as f32
     }
@@ -335,7 +343,9 @@ mod tests {
 
     #[test]
     fn there_are_eclipses_of_the_sun_and_of_the_others() {
-        let covered = hours().filter(|now| now.sun.y > 0.0 && now.sunlight.w < 0.1).count();
+        let covered = hours()
+            .filter(|now| now.sun.y > 0.0 && now.sunlight.w < 0.1)
+            .count();
         assert!((20..1200).contains(&covered), "{covered} seconds");
         for n in 0..3 {
             let most = hours().map(|now| {
@@ -358,7 +368,9 @@ mod tests {
 
     #[test]
     fn light_never_jumps() {
-        let beams: Vec<_> = (0..72_000).map(|n| Heavens::at(n as f32 * 0.1).beam()).collect();
+        let beams: Vec<_> = (0..72_000)
+            .map(|n| Heavens::at(n as f32 * 0.1).beam())
+            .collect();
         for pair in beams.windows(2) {
             let step = pair[0].towards * pair[0].strength - pair[1].towards * pair[1].strength;
             assert!(step.length() < 0.12, "{pair:?}");

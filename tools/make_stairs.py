@@ -8,6 +8,7 @@ The game puts the player and two ragdolls in it, see `furnish_stairs` in the eng
 """
 
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -47,4 +48,5 @@ for n, (rise, depth, count, colour) in enumerate(FLIGHTS):
 
 scene.camera("start", (7.5, 5.0, 11.0), (0, 1.2, -2))
 scene.save(OUTPUT)
+put_on_platform(OUTPUT, 36)
 print(f"wrote {OUTPUT}")

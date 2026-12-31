@@ -40,8 +40,6 @@ mod shortcuts;
 mod shots;
 mod sky;
 mod sky_map;
-mod temp_fps;
-mod temp_shots;
 mod snow;
 mod surfaces;
 mod trebuchet;
@@ -125,8 +123,6 @@ fn main() {
     // On the web, the page captures the mouse.
     #[cfg(not(target_arch = "wasm32"))]
     app.add_plugins((mouse::MousePlugin, panel::PanelPlugin));
-    app.add_systems(Update, temp_fps::fps);
-    app.add_systems(PostUpdate, temp_shots::shots.before(TransformSystems::Propagate));
     app.run();
 }
 
