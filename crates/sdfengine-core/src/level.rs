@@ -16,7 +16,7 @@ use crate::{
         Properties, read_fade, read_patch_limits, read_scene_cell, read_scene_water_cell,
     },
     snow,
-    solid::Solid,
+    solid::{Slab, Solid},
     springs::{Source, USUAL_FLOW},
     substance::Substance,
     surface::{self, Surface},
@@ -270,6 +270,8 @@ pub struct Visual {
     pub surface: Surface,
     /// Set if the mesh is a plain box that belongs in the reflections on the glass.
     pub mirrored: Option<BoxShape>,
+    /// Set if it is solid as well, with a level top and upright sides.
+    pub slab: Option<Slab>,
     /// The carvable object that it is parented to, directly or through others, by its number in
     /// [`Level::carvables`]. It goes wherever that goes. See `attached.rs`.
     pub attached_to: Option<usize>,
@@ -398,6 +400,7 @@ impl Level {
                     visual.attached_to = holder;
                     // Reflections only know where it was at first.
                     visual.mirrored = None;
+                    visual.slab = None;
                 }
             }
             self.sources.extend(source.map(|source| Source {
@@ -754,9 +757,13 @@ impl Level {
             }
         };
 
+        let mut slab = None;
         if let Role::Collider { .. } = role {
             match Solid::from_triangles(&triangles(&local, matrix)) {
-                Ok(solid) => self.solids.push(solid),
+                Ok(solid) => {
+                    slab = solid.slab().filter(|_| parts.len() == 1);
+                    self.solids.push(solid);
+                }
                 Err(problem) => self.report(name, &format!("can't be solid: it {problem}")),
             }
         }
@@ -765,6 +772,7 @@ impl Level {
             for part in parts {
                 let mut visual = place(part, matrix, mirrored);
                 visual.flammable = how_flammable(&properties, &visual.surface);
+                visual.slab = slab.clone();
                 self.visuals.push(visual);
             }
         }
@@ -947,6 +955,7 @@ fn place(part: Part, matrix: Mat4, mirrored: Option<BoxShape>) -> Visual {
         uvs,
         surface: part.surface,
         mirrored,
+        slab: None,
         attached_to: None,
         flammable: 0.0,
     }

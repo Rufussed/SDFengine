@@ -9,14 +9,13 @@ use bevy::{
     render::render_resource::{AsBindGroup, ShaderType},
     shader::ShaderRef,
 };
-use sdfengine_core::{
-    level::{BoxShape, Visual},
-    surface::Surface,
-};
+use sdfengine_core::{level::Visual, surface::Surface};
 
 const SHADER: &str = "embedded://sdfengine/ground.wesl";
-/// A box that is wider than this, in metres, is taken for the ground.
-const GROUND_WIDTH: f32 = 100.0;
+/// A platform that is at least this wide, in metres, is taken for the ground...
+const GROUND_WIDTH: f32 = 24.0;
+/// ...if it is this many times as wide as it is thick, so that it isn't a building.
+const FLAT: f32 = 2.0;
 /// Shadows are blurred at the edges, so they reach this much further than what throws them, in metres.
 const BLUR: f32 = 8.0;
 /// The box around everything that throws a shadow changes in steps of this many metres, so that it
@@ -99,13 +98,14 @@ impl Material for MatteMaterial {
     }
 }
 
-/// Which of the things that are drawn as modelled is the ground: the widest box, if it is wide enough. A
-/// box can't throw a shadow on its own sunny sides, so it doesn't count as something in the way there.
+/// Which of the things that are drawn as modelled is the ground: the widest platform, if it is wide enough. That
+/// can't throw a shadow on its own sunny sides, so it doesn't count as something in the way there.
 pub fn ground_among(visuals: &[Visual]) -> Option<usize> {
-    let width = |shape: &BoxShape| shape.size.x.min(shape.size.z);
-    let boxes = visuals.iter().enumerate();
-    let boxes = boxes.filter_map(|(n, visual)| Some((n, width(visual.mirrored.as_ref()?))));
-    let wide = boxes.filter(|(_, width)| *width >= GROUND_WIDTH);
+    let slabs = visuals.iter().enumerate();
+    let slabs = slabs.filter_map(|(n, visual)| Some((n, visual.slab.as_ref()?)));
+    let flat = slabs.filter(|(_, slab)| slab.width >= slab.thickness * FLAT);
+    let wide = flat.map(|(n, slab)| (n, slab.width));
+    let wide = wide.filter(|(_, width)| *width >= GROUND_WIDTH);
     wide.max_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, _)| n)
 }
 

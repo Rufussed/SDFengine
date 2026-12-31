@@ -11,6 +11,7 @@ import random
 
 from building import add_ground, add_materials
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -61,4 +62,5 @@ for layer in range(BLOCKS_HIGH):
 
 scene.camera("start", (18, 14, 62), (0, 8, 10))
 scene.save(OUTPUT)
+put_on_platform(OUTPUT, 75)
 print(f"{OUTPUT.name}: {count} blocks")

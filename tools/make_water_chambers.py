@@ -11,6 +11,7 @@ The outside of the basin can't be broken.
 
 from building import add_ground, add_materials
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -64,4 +65,5 @@ scene.box("footing-cuboid-sdf", (inside, 1, DEPTH), (0, -0.5, 0), looks["concret
 # Looks along the basin from the empty end, so that it fits on a phone held upright.
 scene.camera("start", (44, 62, 12), (2, 8, 0))
 scene.save(OUTPUT)
+put_on_platform(OUTPUT, 34, turn=30)
 print(f"{OUTPUT.name}: {len(CHAMBERS)} chambers")
