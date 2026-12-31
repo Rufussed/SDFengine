@@ -27,6 +27,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const SKYSCRAPER: usize = 3;
 /// The one with the snow, where the player starts on foot too.
 const GARDEN: usize = 14;
+/// The number of the scene with flights of stairs to walk on.
+const STAIRS: usize = 15;
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
 const ABOVE: f32 = 1.6;
 /// How far in front of the camera thrown things appear, in metres.
@@ -101,6 +103,7 @@ impl LabState {
         match number {
             Some(SKYSCRAPER) => self.lab.furnish_skyscraper(physics),
             Some(GARDEN) => self.lab.furnish_garden(physics),
+            Some(STAIRS) => self.lab.furnish_stairs(physics),
             _ => {}
         }
         self.walks = self.lab.walker.is_some();

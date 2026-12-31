@@ -139,6 +139,15 @@ impl Lab {
         }
     }
 
+    /// Puts a walker in front of the three flights of stairs of scene 15, and two ragdolls that run up two of them.
+    pub fn furnish_stairs(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 7.0));
+        for x in [-5.5, 5.5] {
+            let turn = Quat::from_rotation_x(-1.2);
+            world.add_doll(Vec3::new(x, 0.6, 3.5), turn, DOLL, Vec3::ZERO);
+        }
+    }
+
     /// Puts somebody at `feet` who can be told where to go. If there is somebody already, they go there. Only
     /// with Rapier.
     pub fn add_walker(&mut self, world: &mut World, feet: Vec3) {
