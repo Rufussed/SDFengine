@@ -16,6 +16,7 @@ use crate::{
     properties::{
         Properties, read_fade, read_patch_limits, read_scene_cell, read_scene_water_cell,
     },
+    rig::{self, RigPart},
     snow,
     solid::{Slab, Solid},
     springs::{Source, USUAL_FLOW},
@@ -63,6 +64,8 @@ pub struct Level {
     pub fluid: Option<Fluid>,
     /// Layers of snow: their boxes, the size of their cells in metres, and their linear colours.
     pub snow: Vec<(BoxShape, f32, Vec3)>,
+    /// The parts of creatures among the carvable objects.
+    pub rig_parts: Vec<RigPart>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
     /// The sun, if the level has one of its own.
@@ -90,6 +93,17 @@ pub struct Level {
     /// What each of them has there, and how many times as big it is to be. See [`Level::from_glb_with`].
     asked_cells: Vec<f32>,
     cell_factor: f32,
+    /// How many creatures there are.
+    creatures: usize,
+}
+
+/// What an object is parented to, however far up.
+#[derive(Clone, Copy, Default)]
+struct Holder {
+    /// The nearest carvable object.
+    carvable: Option<usize>,
+    /// The number of the creature that it is part of.
+    creature: Option<usize>,
 }
 
 impl Default for Level {
@@ -105,6 +119,7 @@ impl Default for Level {
             removers: Vec::new(),
             fluid: None,
             snow: Vec::new(),
+            rig_parts: Vec::new(),
             solids: Vec::new(),
             visuals: Vec::new(),
             sun: None,
@@ -120,6 +135,7 @@ impl Default for Level {
             own_cell: CELL,
             asked_cells: Vec::new(),
             cell_factor: 1.0,
+            creatures: 0,
         }
     }
 }
@@ -336,7 +352,7 @@ impl Level {
         level.problems.append(&mut problems);
         let mut copies = Copies::default();
         for node in scene.nodes() {
-            level.add_node(&node, Mat4::IDENTITY, None, &blob, &mut copies);
+            level.add_node(&node, Mat4::IDENTITY, Holder::default(), &blob, &mut copies);
         }
         lights::share_shadows(&mut level.lights);
         let scene_water_cell = read_scene_water_cell(scene.extras()).unwrap_or_else(|problem| {
@@ -357,16 +373,21 @@ impl Level {
         Ok(level)
     }
 
-    /// Adds an object and everything parented to it. `held_by` is the nearest carvable object that it is parented to.
+    /// Adds an object and everything parented to it.
     fn add_node(
         &mut self,
         node: &gltf::Node,
         parent: Mat4,
-        held_by: Option<usize>,
+        held_by: Holder,
         blob: &[u8],
         copies: &mut Copies,
     ) {
-        let mut holder = held_by;
+        let mut below = held_by;
+        let held_by = held_by.carvable;
+        if below.creature.is_none() && rig::is_root(node.name().unwrap_or_default()) {
+            self.creatures += 1;
+            below.creature = Some(self.creatures);
+        }
         let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         if let Some(mesh) = node.mesh() {
             let name = node.name().unwrap_or("an object without a name");
@@ -394,13 +415,18 @@ impl Level {
             let (visuals, solids) = (self.visuals.len(), self.solids.len());
             self.add_object(name, matrix, parts, properties, held_by, copies);
             if self.carvables.len() > before {
-                holder = Some(before);
+                below.carvable = Some(before);
+                if let Some(part) = rig::part_name(name) {
+                    let creature = below.creature.unwrap_or_default();
+                    self.rig_parts
+                        .push(RigPart::new(creature, part, before, matrix));
+                }
             }
             // Colliders never move, and neither does what they look like.
             if held_by.is_some() && self.solids.len() == solids {
                 for visual in &mut self.visuals[visuals..] {
                     // A `-colvis` is on its own collider, which is attached in turn.
-                    visual.attached_to = holder;
+                    visual.attached_to = below.carvable;
                     // Reflections only know where it was at first.
                     visual.mirrored = None;
                     visual.slab = None;
@@ -422,7 +448,7 @@ impl Level {
             self.add_light(node, &light, matrix);
         }
         for child in node.children() {
-            self.add_node(&child, matrix, holder, blob, copies);
+            self.add_node(&child, matrix, below, blob, copies);
         }
     }
 

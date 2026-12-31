@@ -16,6 +16,7 @@ pub mod lab;
 mod pose;
 mod push;
 pub mod shape;
+pub mod spider;
 pub mod strides;
 
 use crate::{
@@ -23,6 +24,7 @@ use crate::{
     elastic::Elastic,
     movers::{self, Mover},
     physics::{Body, Contact, GRAVITY, World},
+    rig::Bones,
     solid::Solid,
 };
 use dispatch::FieldDispatcher;
@@ -68,6 +70,8 @@ struct Member {
 /// A rigid body for a group of bodies that move as one.
 struct Group {
     handle: RigidBodyHandle,
+    /// What it touches, once that was worked out.
+    kind: Option<Kind>,
     /// Not light, as in `push.rs`.
     is_heavy: bool,
     /// Whether any of it isn't a leaf. See [`collides`].
@@ -133,7 +137,7 @@ fn is_close(a: Vec3, b: Vec3) -> bool {
 
 impl Engine {
     /// Makes Rapier's world the same as ours.
-    fn follow(&mut self, bodies: &[Body], solids: &[Solid], ground: bool, dt: f32) {
+    fn follow(&mut self, bodies: &[Body], bones: &Bones, solids: &[Solid], ground: bool, dt: f32) {
         if self.solids == 0 {
             self.add_solids(solids, ground);
         }
@@ -160,7 +164,7 @@ impl Engine {
                 None => None,
             };
             let group = group.unwrap_or_else(|| self.add_group(mover, bodies));
-            let group = self.update(group, mover, bodies, dt);
+            let group = self.update(group, mover, bodies, bones, dt);
             self.groups.insert(cluster, group);
         }
         // Whatever is left has gone, or lost or gained a part and was made anew.
@@ -211,11 +215,13 @@ impl Engine {
         for (i, solid) in solids.iter().enumerate() {
             let shape = SharedShape::new(Field::Solid(solid.clone()));
             let collider = ColliderBuilder::new(shape).user_data(SOLID | i as u128);
+            let collider = collider.collision_groups(Kind::Standing.touches());
             self.rapier.colliders.insert(collider.friction(1.0));
         }
         if ground {
             let floor = SharedShape::halfspace(Vec3::Y);
             let collider = ColliderBuilder::new(floor).user_data(SOLID | 0xFFFF_FFFF);
+            let collider = collider.collision_groups(Kind::Standing.touches());
             self.rapier.colliders.insert(collider.friction(1.0));
         }
         self.solids = solids.len() + usize::from(ground);
@@ -264,8 +270,8 @@ impl Engine {
         for gone in known.into_values() {
             self.rapier.remove_collider(gone.collider);
         }
-        // Makes `update` set the mass.
-        (group.mass, group.friction) = (mass, f32::NAN);
+        // Makes `update` set the mass, and what the new colliders touch.
+        (group.mass, group.friction, group.kind) = (mass, f32::NAN, None);
         Some(group)
     }
 
@@ -289,6 +295,7 @@ impl Engine {
         // Not a number, so that `update` sets everything.
         Group {
             handle,
+            kind: None,
             is_heavy,
             is_firm,
             mass: mass_of(mover, bodies),
@@ -318,7 +325,6 @@ impl Engine {
                 .friction_combine_rule(CoefficientCombineRule::Min)
                 .restitution(if bounce { crate::physics::BOUNCE } else { 0.0 })
                 .restitution_combine_rule(CoefficientCombineRule::Max)
-                .collision_groups(not_hulls())
                 .solver_groups(push::groups_of(is_heavy))
                 .user_data(BODY | u128::from(body.id));
             self.rapier.insert_collider(collider, Some(handle))
@@ -335,7 +341,14 @@ impl Engine {
     }
 
     /// Passes on what changed about a group since the last step.
-    fn update(&mut self, mut group: Group, mover: &Mover, bodies: &[Body], dt: f32) -> Group {
+    fn update(
+        &mut self,
+        mut group: Group,
+        mover: &Mover,
+        bodies: &[Body],
+        bones: &Bones,
+        dt: f32,
+    ) -> Group {
         let is_new = group.friction.is_nan();
         let first = &bodies[mover.members[0]];
         let single = mover.members.len() == 1;
@@ -350,6 +363,21 @@ impl Engine {
             changed = true;
             if let Some(collider) = self.rapier.colliders.get_mut(member.collider) {
                 collider.set_shape(shape_of(body));
+            }
+        }
+        let kind = if bones.is_held(first.id) {
+            Kind::Creature
+        } else if group.is_heavy && mover.inv_mass == 0.0 {
+            Kind::Standing
+        } else {
+            Kind::Loose
+        };
+        if group.kind != Some(kind) {
+            group.kind = Some(kind);
+            for member in &group.members {
+                if let Some(collider) = self.rapier.colliders.get_mut(member.collider) {
+                    collider.set_collision_groups(kind.touches());
+                }
             }
         }
         let Some(rigid) = self.rapier.bodies.get_mut(group.handle) else {
@@ -489,9 +517,32 @@ impl Engine {
 /// The group of the hulls of elastic things, and what goes for everything that doesn't touch those.
 const HULLS: rapier3d::geometry::Group = rapier3d::geometry::Group::GROUP_6;
 
-fn not_hulls() -> InteractionGroups {
-    let all = rapier3d::geometry::Group::ALL;
-    InteractionGroups::new(all, !HULLS, InteractionTestMode::And)
+/// Creatures that hold themselves up only touch what is in the first of these, and are in the other one themselves.
+/// So the limbs of one don't get in each other's way, and don't push against what she stands on.
+const MOVABLE: rapier3d::geometry::Group = rapier3d::geometry::Group::GROUP_7;
+const CREATURES: rapier3d::geometry::Group = rapier3d::geometry::Group::GROUP_8;
+
+/// What a body is to creatures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// Part of one that holds itself up.
+    Creature,
+    /// Something heavy that rests. Their feet stand on it, but the rest goes right through.
+    Standing,
+    /// Anything else. It bumps into them.
+    Loose,
+}
+
+impl Kind {
+    fn touches(self) -> InteractionGroups {
+        let all = rapier3d::geometry::Group::ALL;
+        let (is, touches) = match self {
+            Self::Creature => (CREATURES, MOVABLE),
+            Self::Standing => (all & !MOVABLE, !HULLS),
+            Self::Loose => (all, !HULLS),
+        };
+        InteractionGroups::new(is, touches, InteractionTestMode::And)
+    }
 }
 
 fn is_heavy(mover: &Mover) -> bool {
@@ -533,7 +584,7 @@ impl World {
             return Vec::new();
         };
         let start = clock();
-        engine.follow(&self.bodies, &self.solids, self.ground, dt);
+        engine.follow(&self.bodies, &self.bones, &self.solids, self.ground, dt);
         engine.follow_joints(&self.bodies, &self.hinges, &self.links);
         engine.follow_elastics(&self.elastics);
         let followed = clock();
@@ -556,7 +607,7 @@ impl World {
             return;
         };
         let start = clock();
-        engine.follow(&self.bodies, &self.solids, self.ground, dt);
+        engine.follow(&self.bodies, &self.bones, &self.solids, self.ground, dt);
         engine.follow_joints(&self.bodies, &self.hinges, &self.links);
         engine.follow_elastics(&self.elastics);
         let followed = clock();
