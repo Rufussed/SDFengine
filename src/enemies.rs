@@ -10,7 +10,7 @@ use sdfengine_core::{
     physics::World as Physics,
     props::{Build, DOLL},
     random::Random,
-    rapier::enemies::EnemyRules,
+    rapier::{enemies::EnemyRules, spider::SpiderRules},
 };
 
 /// How tall the ones are that the ragdollThrower fires, from the smallest to the biggest, in metres. All sizes
@@ -52,13 +52,28 @@ pub const RULES: EnemyRules = EnemyRules {
     dead_for: 30.0,
 };
 
+/// How the spiderCreature gets about. She doesn't mind the player yet.
+pub const SPIDER: SpiderRules = SpiderRules {
+    // In metres and radians a second.
+    speed: 1.7,
+    turn: 0.6,
+    // She turns back when she is this far from where she started, in metres.
+    strays: 11.0,
+    // About how long she walks and then stands still, in seconds.
+    walks_for: 14.0,
+    rests_for: 3.0,
+};
+
 pub struct EnemiesPlugin;
 
 impl Plugin for EnemiesPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            flee.after(crate::lab::walk).before(crate::city::step),
+            (flee, walk_spiders)
+                .chain()
+                .after(crate::lab::walk)
+                .before(crate::city::step),
         );
     }
 }
@@ -80,6 +95,11 @@ fn flee(
     };
     let enemies = state.enemies();
     enemies.step(&mut simulation.0, Some(player), &rules, time.delta_secs());
+}
+
+fn walk_spiders(mut state: ResMut<LabState>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+    let spiders = state.spiders();
+    spiders.step(&mut simulation.0, &SPIDER, time.delta_secs());
 }
 
 /// Fires one of a random size, whose middle starts at `from`.

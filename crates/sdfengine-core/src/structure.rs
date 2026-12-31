@@ -232,6 +232,7 @@ impl World {
         world.solids = std::mem::take(&mut level.solids);
         world.fade_rule = level.fade.change(FadeRule::USUAL);
         world.patch_limits = level.patch_limits;
+        world.rig_parts = std::mem::take(&mut level.rig_parts);
         for (shape, cell, color) in &level.snow {
             world.snow.add_layer(shape, *cell, *color);
         }

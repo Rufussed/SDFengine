@@ -391,6 +391,10 @@ Glass with another inside isn't see-through: it is a pane in front of that. If b
 - **Detail:** the carving grid has a point every 0.5 m, or as `cell_size` says, and sizes round to whole cells. Avoid parts thinner than two cells. The longest side can be 500 m. Sides over 254 cells are built from several segments, which doesn't show.
 - **Modifiers** are left out of the export unless you apply them or tick "Apply Modifiers".
 
+## The spiderCreature
+
+The enemy that DungeonBuilder makes walks by herself in any level. The game knows her parts by their names, such as `spider-body-mesh-sdf` or `spider-femur-L1-mesh-sdf`, and which belong together by the object called `spiderCreature` that they hang on. So keep those names, and the origins at the joints. Put her with all her feet on the ground, in her standing pose. She may be turned and scaled evenly. Give her about ten neck pieces if she is to walk under ceilings, as her neck makes a U there.
+
 ## When an object doesn't fit
 
 Nothing is dropped silently. The game lists the object's name and the reason at the top of the screen. A carvable object that can't be carved is loaded as a plain `-colvis` or `-col`, and a collider that can't be solid is only drawn. The usual causes:

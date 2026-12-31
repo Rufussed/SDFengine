@@ -6,6 +6,7 @@ use super::{
     arms::{self, Arm, Forearms},
     enemies::Enemies,
     push::{self, Strength},
+    spider::Spiders,
     strides::{self, Footing, Strides, Style},
 };
 use crate::{
@@ -124,6 +125,7 @@ pub struct Stance {
 pub struct Lab {
     pub walker: Option<Walker>,
     pub enemies: Enemies,
+    pub spiders: Spiders,
     pub abilities: Abilities,
 }
 

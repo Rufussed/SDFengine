@@ -17,6 +17,7 @@ use crate::{
     patch_gun::{self, PatchLimits},
     piece::{Piece, Snap, points_in_groups, points_within},
     props::{LimbPart, Link},
+    rig::{Bones, RigPart},
     snow::Snow,
     solid::{PLANTED, Solid},
     strain::Break,
@@ -614,6 +615,9 @@ pub struct World {
     pub(crate) links: Vec<Link>,
     /// Which limb of which ragdoll a body is or was part of, by its id.
     pub(crate) limbs: HashMap<u32, LimbPart>,
+    /// The parts of the creatures that the level has, and of which of those each body is one. See `rig.rs`.
+    pub(crate) rig_parts: Vec<RigPart>,
+    pub(crate) bones: Bones,
     /// Which limbs broke since `blood.rs` last looked, and the new bodies that came of that.
     pub(crate) severed: Vec<(u32, u32)>,
     /// Ragdolls that fade now, for `blood.rs`, which takes them out.
@@ -661,6 +665,8 @@ impl Default for World {
             hinges: Vec::new(),
             links: Vec::new(),
             limbs: HashMap::default(),
+            rig_parts: Vec::new(),
+            bones: Bones::default(),
             severed: Vec::new(),
             buried: Vec::new(),
             on_feet: HashSet::default(),
@@ -1027,6 +1033,7 @@ impl World {
         self.pass_on_overlaps(old.id, &placed);
         self.pass_on_hinges(old.id, &placed);
         self.pass_on_links(old.id, &placed);
+        self.pass_on_bones(old.id, &placed);
         if old.part.is_some() || self.welds.iter().any(|w| w.ids.contains(&old.id)) {
             let cut_from = (old.part == Some(Part::Cladding) && old.anchored && placed.len() > 1)
                 .then(|| self.away_from_building(&old, Vec3::ZERO))
