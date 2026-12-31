@@ -24,7 +24,7 @@ import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 @if(BURNT && !PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::globals;
-import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
+import sdfengine::sky::{HAZE, sky_uv, soft_uv, to_screen};
 import sdfengine::haze::under_water;
 import sdfengine::noise::{hash, noise};
 import sdfengine::surface::{Surface, sample_surface, reflected, highlight};
@@ -518,7 +518,7 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 
 @if(!PREPASS_PIPELINE)
 fn sky(dir: vec3<f32>) -> vec3<f32> {
-    return unpack_sky(textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb, dir);
+    return textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb;
 }
 
 @if(!PREPASS_PIPELINE)
@@ -670,10 +670,11 @@ fn stone(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, 
     return color * shade * worn;
 }
 
-// How much light a surface gets, without the sun: less on undersides and inside a building.
+// How much light a surface gets, without the sun. It has the colours of the sky on the side that it faces, and of
+// the ocean on undersides.
 @if(!PREPASS_PIPELINE)
 fn ambient_light(world_normal: vec3<f32>) -> vec3<f32> {
-    return vec3(0.75, 0.85, 1.0) * mix(0.22, 0.55, 0.5 + 0.5 * world_normal.y);
+    return textureSampleLevel(sky_texture, sky_sampler, soft_uv(world_normal), 0.0).rgb;
 }
 
 // How much of the sun gets to a surface, from 0 to 1.

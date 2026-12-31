@@ -6,7 +6,7 @@ import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 import sdfengine::haze::under_water;
 import sdfengine::noise::noise;
-import sdfengine::sky::{sky_uv, unpack_sky, to_screen};
+import sdfengine::sky::{sky_uv, to_screen};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var sky_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var sky_sampler: sampler;
@@ -111,7 +111,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let fresnel = MIRROR + (1.0 - MIRROR) * pow(1.0 - facing, 4.0);
     var dir = reflect(look, normal);
     dir.y = abs(dir.y);
-    let sky = unpack_sky(textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb, dir);
+    let sky = textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb;
     let glint = pow(max(dot(dir, sun.xyz), 0.0), 220.0) * 5.0;
     let lit = 0.55 + 0.6 * max(dot(normal, sun.xyz), 0.0);
 

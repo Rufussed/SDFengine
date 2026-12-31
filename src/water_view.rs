@@ -5,7 +5,7 @@ use crate::{
     camera::haze_in_air,
     city::{self, SceneObject, Simulation},
     controls,
-    sky::{SkyImage, sun_direction},
+    sky_map::{SkyImage, sun_direction},
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},

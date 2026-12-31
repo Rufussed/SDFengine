@@ -6,7 +6,7 @@ use crate::{
     city::{self, SceneLook, Simulation},
     debris::Debris,
     rehearsal,
-    sky::sun_direction,
+    sky_map::sun_direction,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},

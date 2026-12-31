@@ -5,7 +5,7 @@ use crate::{
     city::{SceneLook, SceneObject, Simulation},
     effects,
     render::{Look, Mirrors, PieceMaterial, blank_grid},
-    sky::{SkyImage, sun_direction},
+    sky_map::{SkyImage, sun_direction},
 };
 use bevy::{
     asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, light::NotShadowCaster,

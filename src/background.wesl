@@ -1,23 +1,42 @@
-import bevy_pbr::render::forward_io::VertexOutput;
+// The sky behind everything. It is drawn last of all that is solid, so only where nothing hides it.
+
+import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 import sdfengine::haze::under_water;
-import sdfengine::sky::{sky_uv, unpack_sky, to_screen};
+import sdfengine::heavens::{Heavens, heavens};
+import sdfengine::sky::to_screen;
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var sky_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(1) var sky_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<storage, read> now: Heavens;
 
-struct Output {
-    @location(0) color: vec4<f32>,
-    @builtin(frag_depth) depth: f32,
+struct Corner {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+}
+
+struct Seen {
+    @builtin(position) position: vec4<f32>,
+    @location(0) towards: vec3<f32>,
+}
+
+@vertex
+fn vertex(in: Corner) -> Seen {
+    let place = mesh_functions::get_world_from_local(in.instance_index);
+    let p = (place * vec4(in.position, 1.0)).xyz;
+    var out: Seen;
+    out.position = view.clip_from_world * vec4(p, 1.0);
+    // Infinitely far away, so everything else is in front.
+    out.position.z = 0.0;
+    out.towards = p - view.world_position;
+    return out;
 }
 
 @fragment
-fn fragment(in: VertexOutput) -> Output {
-    let dir = normalize(in.world_position.xyz - view.world_position);
-    let stored = textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb;
-    var out: Output;
-    out.color = vec4(under_water(to_screen(unpack_sky(stored, dir)), 1000.0), 1.0);
-    // Infinitely far away, so everything else is in front.
-    out.depth = 0.0;
-    return out;
+fn fragment(in: Seen) -> @location(0) vec4<f32> {
+    let dir = normalize(in.towards);
+    let px = max(length(dpdx(dir)), length(dpdy(dir)));
+    let light = heavens(now, view.world_position, dir, px);
+    // Less than one step of what a screen can show, so that slow gradients have no edges.
+    let grain = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    let color = under_water(to_screen(light), 1000.0) * (1.0 + grain * 0.02);
+    return vec4(color, 1.0);
 }

@@ -7,7 +7,7 @@ use crate::{
     city::{self, ICE_CREAM, SceneObject, Simulation},
     render::{DrawnAs, Look, Mirrors, PieceMaterial, grid_image},
     settings::Settings,
-    sky::{SkyImage, sun_direction},
+    sky_map::{SkyImage, sun_direction},
     surfaces::{Pictures, Stack},
     weapons::Weapon,
 };

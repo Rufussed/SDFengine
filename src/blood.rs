@@ -3,7 +3,7 @@
 use crate::{
     city::{self, SceneObject, Simulation},
     settings::Settings,
-    sky::{SkyImage, sun_direction},
+    sky_map::{SkyImage, sun_direction},
     water_view::to_mesh,
 };
 use bevy::{

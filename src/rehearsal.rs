@@ -9,7 +9,7 @@ use crate::{
     city::{self, ICE_CREAM, OnScreen, SceneLook, SceneObject, Simulation},
     debris,
     render::{DrawnAs, Look, Mirrors, PieceMaterial, Variant, blank_grid},
-    sky::{SkyImage, sun_direction},
+    sky_map::{SkyImage, sun_direction},
 };
 use bevy::{
     camera::visibility::NoFrustumCulling, light::NotShadowCaster, platform::collections::HashSet,

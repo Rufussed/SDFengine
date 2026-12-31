@@ -8,7 +8,7 @@ use crate::{
         DrawnAs, Look, MAX_MIRRORED, MirroredBox, Mirrors, PieceMaterial, grid_image, mesh_of,
         skin_image,
     },
-    sky::{SkyImage, sun_direction},
+    sky_map::{SkyImage, sun_direction},
     surfaces::SurfaceUniform,
 };
 use bevy::{
