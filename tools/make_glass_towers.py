@@ -8,6 +8,7 @@ That loses whatever was changed in Blender. It needs only Python.
 import math
 from building import NOISE_INSIDE
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -51,4 +52,5 @@ for name, x, z, width, height, depth, turn, tint in TOWERS:
 x, y, z = START
 scene.camera("start", START, (x, y + math.sin(TILT), z - math.cos(TILT)))
 scene.save(OUTPUT)
+put_on_platform(OUTPUT, 120)
 print(f"{OUTPUT.name}: {len(TOWERS)} towers")

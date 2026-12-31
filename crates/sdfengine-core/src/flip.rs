@@ -57,6 +57,8 @@ pub const PER_CELL: f32 = (PER_SIDE * PER_SIDE * PER_SIDE) as f32;
 /// is less room at the sides, but at least as much as upwards.
 const MARGIN: f32 = 24.0;
 const HEADROOM: f32 = 8.0;
+/// How far down the grid goes where the ground ends within it, in cells, so that water can be seen to pour over the edge.
+const DROP: f32 = 16.0;
 /// Water runs off along an uneven line, which is up to this far inside the edge of the grid.
 const SHORE: f32 = 6.0;
 /// The room at the sides stops here in number of cells, unless the scene itself takes more...
@@ -102,6 +104,26 @@ fn find_room((lo, hi): (Vec3, Vec3), cell: f32) -> Option<(Vec3, Vec3)> {
         areas.find(|(_, size)| size.element_product() <= limit)
     };
     fits(ENOUGH_CELLS).or_else(|| fits(MAX_CELLS))
+}
+
+/// The box around a scene, and further down if it stands on a platform with an edge that water gets to.
+fn with_drop((lo, hi): (Vec3, Vec3), world: &World, cell: f32) -> (Vec3, Vec3) {
+    let middle = (lo + hi) * 0.5;
+    let floors = world.solids.iter().filter_map(|solid| {
+        let slab = solid.slab()?;
+        (slab.spans(middle) && slab.top <= lo.y + 1.5 * cell).then_some((slab.top, solid))
+    });
+    let Some((top, floor)) = floors.max_by(|a, b| a.0.total_cmp(&b.0)) else {
+        return (lo, hi);
+    };
+    // Where water runs off otherwise.
+    let far = (MARGIN - SHORE) * cell;
+    let ends = floor.min.x > lo.x - far
+        || floor.min.z > lo.z - far
+        || floor.max.x < hi.x + far
+        || floor.max.z < hi.z + far;
+    let down = if ends { top - DROP * cell } else { lo.y };
+    (lo.with_y(lo.y.min(down)), hi)
 }
 
 /// A cell of the grid.
@@ -181,6 +203,7 @@ impl Flip {
         };
         let all = around(&mut bodies.chain(wet.iter().copied()))
             .ok_or("There is nowhere to put the water")?;
+        let all = with_drop(all, world, cell);
         let mut room = find_room(all, cell);
         if let (None, false, Some(least)) = (room, sources.is_empty(), around(&mut wet.into_iter()))
         {
@@ -691,7 +714,7 @@ pub mod tests {
     use super::*;
     use crate::{
         piece::Piece,
-        solid::tests::box_triangles,
+        solid::tests::{box_triangles, hexagon},
         structure::tests::{from_glb, run, shoot},
     };
     use glam::Quat;
@@ -724,6 +747,30 @@ pub mod tests {
         let inside = |p: &&Vec3| (left..right).contains(&(p.x + flip.origin.x));
         let count = flip.positions.iter().filter(inside).count();
         (count, count as f32 / PER_CELL / ((right - left) * 16.0))
+    }
+
+    #[test]
+    fn water_pours_over_the_edge_of_a_platform() {
+        let mut world = World::default();
+        world.ground = false;
+        world.solids = vec![Solid::from_triangles(&hexagon(12.0, 3.0)).unwrap()];
+        let block = box_triangles(Vec3::new(-6.0, 0.0, -6.0), Vec3::new(6.0, 5.0, 6.0));
+        let block = Solid::from_triangles(&block).unwrap();
+        let mut flip = Flip::new(&[block], &world, 1.0).unwrap();
+        let mut furthest = 0.0_f32;
+        for _ in 0..12 {
+            flow(&mut world, &mut flip, 0.25);
+            for &p in &flip.positions {
+                let at = flip.to_world(p);
+                furthest = furthest.min(at.y);
+                // It falls past the platform and not through it.
+                assert!(
+                    at.y > -0.5 || at.y < -2.5 || at.with_y(0.0).length() > 10.0,
+                    "{at}"
+                );
+            }
+        }
+        assert!(furthest < -14.0, "seen to fall to {furthest}");
     }
 
     #[test]

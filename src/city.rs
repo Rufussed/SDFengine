@@ -5,8 +5,8 @@ use crate::{
     fires::{Uploads, burn_image},
     patches::Growing,
     render::{
-        DrawnAs, Look, MAX_MIRRORED, MirroredBox, Mirrors, PieceMaterial, grid_image, mesh_of,
-        skin_image,
+        DrawnAs, Look, MAX_MIRRORED, MirroredBox, MirroredGround, Mirrors, PieceMaterial,
+        grid_image, mesh_of, skin_image,
     },
     sky::{SkyImage, sun_direction},
     surfaces::SurfaceUniform,
@@ -105,6 +105,8 @@ pub struct SceneLook {
     pub makeups: Vec<Option<Makeup>>,
     /// Indestructible boxes that show up in reflections.
     pub mirrored: Vec<MirroredBox>,
+    /// The ground, which they show too.
+    pub ground: MirroredGround,
 }
 
 impl SceneLook {
@@ -459,6 +461,6 @@ pub fn draw_pieces(
             .chain(pieces)
             .take(MAX_MIRRORED)
             .collect();
-        mirrors.show(&boxes, &queue);
+        mirrors.show(&boxes, look.ground, &queue);
     }
 }
