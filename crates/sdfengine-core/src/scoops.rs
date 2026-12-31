@@ -164,7 +164,7 @@ impl World {
 
     /// Turns a scoop into a body, stuck to whatever it is in.
     fn add_scoop(&mut self, ball: Ball, position: Vec3, velocity: Vec3) {
-        let scoops = self.bodies.iter().filter(|b| b.is_scoop());
+        let scoops = (self.bodies.iter()).filter(|b| b.is_scoop() && !b.unbreakable);
         let ids: Vec<u32> = scoops.map(|b| b.id).collect();
         if ids.len() >= MAX_SCOOPS
             && let Some(&oldest) = ids.iter().min()

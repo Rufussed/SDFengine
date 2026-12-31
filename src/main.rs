@@ -1,6 +1,7 @@
 //! Glass towers you can shoot holes in, on the web. See the README for how it fits together.
 
 mod arms;
+mod attached;
 mod beam;
 mod blood;
 mod camera;
@@ -80,7 +81,7 @@ fn main() {
         render::PieceRenderPlugin,
         ground::GroundPlugin,
         camera::CameraPlugin,
-        city::CityPlugin,
+        (attached::AttachedPlugin, city::CityPlugin),
         scenes::ScenesPlugin,
         weapons::WeaponsPlugin,
         shots::ShotsPlugin,

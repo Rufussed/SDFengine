@@ -16,7 +16,7 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-snow` | `garden-snow` | as snow | no | by feet and bodies |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
-`-colvis` and `-col` objects never move, except for [doors](#doors), and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
+`-colvis` and `-col` objects never move, except for [doors](#doors) and `-colvis` objects that are [parented to something carvable](#parented-objects), and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
 
 ## Buildings
 
@@ -36,6 +36,22 @@ To keep two touching objects apart, switch off a side of either with the [custom
 - **An object that goes right through another**, such as a pillar through a floor, touches it with all sides that the other sticks out of. Switch all of those off to part them.
 - **Every other object stays joined.** A wall without a bond to the wall beside it can still be held by the floor.
 - **Weight on a side that isn't joined isn't counted** when the game works out whether the building below can still stand.
+
+## Parented objects
+
+Parent an object to a carvable one (Ctrl+P > Object), and it stays attached to that. It moves along when that falls, topples or swings. This works for two kinds:
+
+- **Ordinary objects** (no ending), such as leaves on a branch. They are only drawn, so they need no closed mesh.
+- **`-colvis` objects**, such as a lamp on a wall. They stay solid and can't be destroyed. The mesh has to be closed, or the game says so and only draws it.
+
+Some details:
+
+- **If the carvable object breaks,** each child stays with the fragment that it touches, or the nearest one if it touches none. One child is never split, so make a separate object of whatever should be able to go another way, such as the leaves of each twig.
+- **If the material right there is shot away,** an ordinary child disappears with it. A `-colvis` comes loose and falls.
+- **The nearest carvable parent counts,** with any ordinary objects or empties between the two.
+- **`-col` children stay where they are,** and so does anything whose parents aren't carvable.
+- **Carvable children** aren't affected: they are joined to what they touch, whatever they are parented to. See [Buildings](#buildings).
+- **A `-colvis` holds up nothing** and stops shots. It has weight, that of concrete unless its material or `density` says otherwise. If it's thin, give it a small `cell_size` so that its collider has the right shape.
 
 ## Planted in the ground
 

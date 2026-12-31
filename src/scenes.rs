@@ -1,6 +1,7 @@
 //! The scenes, and going from one to the next.
 
 use crate::{
+    attached::{Attachments, VisualMaterial},
     blood::Spilt,
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
@@ -21,6 +22,7 @@ use bevy::{
     prelude::*,
 };
 use sdfengine_core::{
+    attached::Attached,
     chunks::Makeup,
     fade::FadeRule,
     flip::Flip,
@@ -302,7 +304,7 @@ fn change_scene(
     mut simulation: ResMut<Simulation>,
     mut look: ResMut<SceneLook>,
     mut on_screen: ResMut<OnScreen>,
-    (mut flood, mut spilt): (ResMut<Flood>, ResMut<Spilt>),
+    (mut flood, mut spilt, mut attachments): (ResMut<Flood>, ResMut<Spilt>, ResMut<Attachments>),
     camera: Single<(Entity, &mut Pov)>,
     mut lab: ResMut<lab::LabState>,
     shine: Res<SkyShine>,
@@ -357,26 +359,33 @@ fn change_scene(
     if shiny {
         commands.entity(camera).insert(shine.light());
     }
+    // In a scene with something shiny, the sky shows a little in everything.
+    let mut material_of = |visual: &Visual| {
+        let matte = MatteMaterial::of(&visual.surface).filter(|_| !shiny);
+        if let Some(matte) = matte {
+            VisualMaterial::Matte(mattes.add(matte))
+        } else {
+            let material = pictures.material(&visual.surface, &mut images);
+            VisualMaterial::Standard(materials.add(material))
+        }
+    };
+    let hanging = level.take_attached();
+    let hanging_materials: Vec<_> = hanging.iter().map(&mut material_of).collect();
     let ground = ground::ground_among(&level.visuals);
     for (n, visual) in level.visuals.iter().enumerate() {
         let mut entity = commands.spawn((Mesh3d(meshes.add(visual_mesh(visual))), SceneObject));
-        // In a scene with something shiny, the sky shows a little in everything.
-        let matte = MatteMaterial::of(&visual.surface).filter(|_| !shiny);
-        if let Some(matte) = matte {
-            entity.insert(MeshMaterial3d(mattes.add(matte)));
-            if ground == Some(n) {
-                entity.insert(Ground);
-            }
-        } else {
-            let material = pictures.material(&visual.surface, &mut images);
-            entity.insert(MeshMaterial3d(materials.add(material)));
+        let material = material_of(visual);
+        material.put_on(&mut entity);
+        if ground == Some(n) && matches!(material, VisualMaterial::Matte(_)) {
+            entity.insert(Ground);
         }
     }
     info!(
-        "{title}: {} carvable, {} solid, {} drawn as modelled",
+        "{title}: {} carvable, {} solid, {} drawn as modelled, {} attached",
         level.carvables.len(),
         level.solids.len(),
         level.visuals.len(),
+        hanging.len(),
     );
     problems.clone_from(&level.problems);
     if let Some((position, ahead)) = level.start
@@ -390,6 +399,8 @@ fn change_scene(
     let (simple, water_cell) = (level.simple_water, level.water_cell);
     let own_cell = level.own_cell;
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
+    let attached = Attached::new(hanging, &simulation.0);
+    *attachments = Attachments::new(attached, hanging_materials, &mut commands, &mut meshes);
     let number = match scene {
         Choice::Listed(number) => Some(number),
         Choice::Opened(_) => None,
@@ -518,7 +529,7 @@ fn mirrors(surface: &Surface) -> bool {
     surface.metallic > 0.0 || surface.roughness < 0.4
 }
 
-fn visual_mesh(visual: &Visual) -> Mesh {
+pub fn visual_mesh(visual: &Visual) -> Mesh {
     let mesh = plain_mesh(visual);
     if visual.uvs.is_empty() {
         return mesh;
@@ -580,6 +591,7 @@ mod tests {
             uvs: vec![Vec2::Y, Vec2::ONE, Vec2::ZERO],
             surface: Surface::default(),
             mirrored: None,
+            attached_to: None,
         };
         assert_eq!(tangents(&visual), [[1.0, 0.0, 0.0, 1.0]; 3]);
         // Mirrored.

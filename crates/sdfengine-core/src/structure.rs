@@ -95,7 +95,8 @@ pub enum Part {
     Column,
     Slab,
     Cladding,
-    /// Ice cream, which sticks to anything and holds up nothing. See `scoops.rs`.
+    /// Ice cream, which sticks to anything and holds up nothing. See `scoops.rs`. So do indestructible things that
+    /// are attached to something.
     Scoop,
 }
 
@@ -129,6 +130,8 @@ pub struct Block {
     pub hinge: Option<Hanging>,
     /// Whether nothing can cut or break it.
     pub unbreakable: bool,
+    /// The number of the block that this one is attached to. Then it is joined to that and to nothing else.
+    pub attached_to: Option<usize>,
 }
 
 /// Two bodies that hold on to each other.
@@ -220,6 +223,7 @@ impl World {
             inset: carvable.inset,
             hinge: carvable.hinge,
             unbreakable: carvable.unbreakable,
+            attached_to: carvable.attached_to,
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
@@ -264,8 +268,12 @@ impl World {
             // The segments of a big object always are.
             std::ptr::eq(a, b) || are_bonded((&a.shape, &a.bonds), (&b.shape, &b.bonds))
         };
+        let is_attached = |i: usize| blocks[towers[i]].attached_to.is_some();
         for a in 0..self.bodies.len() {
             for b in a + 1..self.bodies.len() {
+                if is_attached(a) || is_attached(b) {
+                    continue;
+                }
                 let apart = (bounds[a].0 - 0.1).cmpgt(bounds[b].1).any()
                     || (bounds[b].0 - 0.1).cmpgt(bounds[a].1).any();
                 let laid = self.bodies[a].is_laid() || self.bodies[b].is_laid();
@@ -308,6 +316,7 @@ impl World {
                 body.founded = planted || (grounded && part != Part::Cladding);
             }
         }
+        self.attach(blocks);
         self.regroup();
         // Whatever isn't fused to something that stands may lie on it.
         for body in self.bodies.iter_mut().filter(|b| !b.anchored) {
@@ -318,6 +327,48 @@ impl World {
         self.measure_blocks();
         self.lay_blocks();
         self.hang_doors(blocks);
+    }
+
+    /// Joins what is attached to something to that, even if the two don't quite touch. It sticks to it as ice cream
+    /// does, and like that it holds up nothing. So a block or a crate stays what it is.
+    fn attach(&mut self, blocks: &[Block]) {
+        for (tower, block) in blocks.iter().enumerate() {
+            let Some(to) = block.attached_to else {
+                continue;
+            };
+            let of = |tower: usize| {
+                self.bodies
+                    .iter()
+                    .filter(move |b| b.tower as usize == tower)
+            };
+            let mut welds = Vec::new();
+            for one in of(tower) {
+                let touching = of(to).filter_map(|other| weld_inset(one, other));
+                let before = welds.len();
+                welds.extend(touching);
+                if welds.len() > before {
+                    continue;
+                }
+                let gap = |body: &Body, p: Vec3| body.piece.distance(body.to_local(p)).abs();
+                let points = of(to).flat_map(|other| {
+                    let shell = other.piece.shell.iter();
+                    shell.map(move |&q| (other, q, gap(one, other.to_world(q))))
+                });
+                if let Some((other, q, _)) = points.min_by(|a, b| a.2.total_cmp(&b.2)) {
+                    let p = one.to_local(other.to_world(q));
+                    let area = one.piece.cell.powi(2);
+                    welds.push(Weld {
+                        share: area,
+                        ..Weld::new([one.id, other.id], vec![[p, q]])
+                    });
+                }
+            }
+            self.welds.extend(welds);
+            for body in self.bodies.iter_mut().filter(|b| b.tower as usize == tower) {
+                body.part = Some(Part::Scoop);
+                body.founded = false;
+            }
+        }
     }
 
     /// Hangs up what has a `hinge`. What finds nothing to hang on is an ordinary body.
@@ -1179,7 +1230,7 @@ fn join_walls(blocks: &[Block]) -> Vec<Block> {
     let mut joined = blocks.to_vec();
     for block in joined
         .iter_mut()
-        .filter(|b| b.inset && b.friction.is_none() && b.hinge.is_none())
+        .filter(|b| b.inset && b.friction.is_none() && b.hinge.is_none() && b.attached_to.is_none())
     {
         let reach = |shape: &BoxShape| Mat3::from_quat(shape.rotation).abs() * (shape.size * 0.5);
         let around = blocks.iter().filter(|other| {
@@ -1575,6 +1626,7 @@ pub mod tests {
             style: SurfaceStyles::default(),
             hinge: None,
             unbreakable: false,
+            attached_to: None,
             cell: if inset { 0.1 } else { 0.25 },
             strength: None,
             crumble: None,
@@ -1678,6 +1730,7 @@ pub mod tests {
             style: SurfaceStyles::default(),
             hinge: None,
             unbreakable: false,
+            attached_to: None,
             strength: None,
             crumble: None,
             friction: None,
@@ -1757,6 +1810,7 @@ pub mod tests {
                 style: SurfaceStyles::default(),
                 hinge: None,
                 unbreakable: false,
+                attached_to: None,
                 cell: 0.5,
                 strength: None,
                 crumble: None,

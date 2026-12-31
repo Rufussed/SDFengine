@@ -138,6 +138,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/blood.rs`, `src/blood/` | What ragdolls give off where they are cut: finding the wounds, drops that fly, flow and spread, and the fine grid of distances (1 cm) that they are drawn from. |
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/mesh.rs` | Turns any closed mesh into a grid of distances, so that it can be carved. |
+| `src/attached.rs` | Ordinary meshes that are parented to something carvable, and go wherever that goes. |
 | `src/structure.rs` | Buildings made of several pieces: what holds up what, and how they come apart. |
 | `src/frame.rs` | Whether the columns and walls left in a damaged building can still carry it. |
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
@@ -181,6 +182,7 @@ The game, at the top of the repository:
 | `src/files.rs` | Reading the GLB files while the game runs: from the disk in the Linux app, and by download on the web. |
 | `src/facades.rs` | Which side of a pane faces out of its building. |
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
+| `src/attached.rs` | Drawing what is parented to something carvable. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
 | `src/blood.rs`, `src/blood.wesl` | Drawing the blood. |
 | `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |

@@ -203,6 +203,9 @@ pub struct Carvable {
     pub hinge: Option<Hanging>,
     /// Whether nothing can cut or break it.
     pub unbreakable: bool,
+    /// What it is attached to, by its number in the same list, if it is a `-colvis` that is parented to something
+    /// carvable. It moves along with that.
+    pub attached_to: Option<usize>,
 }
 
 impl Carvable {
@@ -253,6 +256,9 @@ pub struct Visual {
     pub surface: Surface,
     /// Set if the mesh is a plain box that belongs in the reflections on the glass.
     pub mirrored: Option<BoxShape>,
+    /// The carvable object that it is parented to, directly or through others, by its number in
+    /// [`Level::carvables`]. It goes wherever that goes. See `attached.rs`.
+    pub attached_to: Option<usize>,
 }
 
 /// The triangles of one mesh that share a material. Every three corners make a triangle.
@@ -309,7 +315,7 @@ impl Level {
         level.problems.append(&mut problems);
         let mut copies = Copies::default();
         for node in scene.nodes() {
-            level.add_node(&node, Mat4::IDENTITY, &blob, &mut copies);
+            level.add_node(&node, Mat4::IDENTITY, None, &blob, &mut copies);
         }
         let scene_water_cell = read_scene_water_cell(scene.extras()).unwrap_or_else(|problem| {
             level.report("The scene", &problem);
@@ -329,8 +335,16 @@ impl Level {
         Ok(level)
     }
 
-    /// Adds an object and everything parented to it.
-    fn add_node(&mut self, node: &gltf::Node, parent: Mat4, blob: &[u8], copies: &mut Copies) {
+    /// Adds an object and everything parented to it. `held_by` is the nearest carvable object that it is parented to.
+    fn add_node(
+        &mut self,
+        node: &gltf::Node,
+        parent: Mat4,
+        held_by: Option<usize>,
+        blob: &[u8],
+        copies: &mut Copies,
+    ) {
+        let mut holder = held_by;
         let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         if let Some(mesh) = node.mesh() {
             let name = node.name().unwrap_or("an object without a name");
@@ -355,7 +369,20 @@ impl Level {
             let parts = read_parts(&mesh, blob);
             let source = read_source(name, matrix, &parts, &properties);
             let before = self.carvables.len();
-            self.add_object(name, matrix, parts, properties, copies);
+            let (visuals, solids) = (self.visuals.len(), self.solids.len());
+            self.add_object(name, matrix, parts, properties, held_by, copies);
+            if self.carvables.len() > before {
+                holder = Some(before);
+            }
+            // Colliders never move, and neither does what they look like.
+            if held_by.is_some() && self.solids.len() == solids {
+                for visual in &mut self.visuals[visuals..] {
+                    // A `-colvis` is on its own collider, which is attached in turn.
+                    visual.attached_to = holder;
+                    // Reflections only know where it was at first.
+                    visual.mirrored = None;
+                }
+            }
             self.sources.extend(source.map(|source| Source {
                 carvable: self.carvables.len() > before,
                 ..source
@@ -369,8 +396,16 @@ impl Level {
             self.start = Some((matrix.w_axis.truncate(), ahead));
         }
         for child in node.children() {
-            self.add_node(&child, matrix, blob, copies);
+            self.add_node(&child, matrix, holder, blob, copies);
         }
+    }
+
+    /// Takes out what is drawn as it was modelled, but moves along with something carvable.
+    pub fn take_attached(&mut self) -> Vec<Visual> {
+        let visuals = std::mem::take(&mut self.visuals);
+        let (attached, fixed) = (visuals.into_iter()).partition(|v| v.attached_to.is_some());
+        self.visuals = fixed;
+        attached
     }
 
     fn report(&mut self, name: &str, problem: &str) {
@@ -472,6 +507,7 @@ impl Level {
         matrix: Mat4,
         parts: Vec<Part>,
         properties: Properties,
+        held_by: Option<usize>,
         copies: &mut Copies,
     ) {
         // Something carvable has one material on the outside, so take the one that covers most of it.
@@ -498,11 +534,15 @@ impl Level {
         let mut role = role(name);
         // A collider that can't move is a list of triangles. One that hangs on a hinge moves, so it is a
         // grid like anything carvable, except that nothing carves it.
-        let unbreakable = matches!(role, Ok(Role::Collider { .. })) && properties.hinge.is_some();
+        // So does one that is parented to something carvable. That still looks as it was modelled.
+        let hinged = matches!(role, Ok(Role::Collider { .. })) && properties.hinge.is_some();
+        let attached_to =
+            held_by.filter(|_| !hinged && role == Ok(Role::Collider { visible: true }));
+        let unbreakable = hinged || attached_to.is_some();
         if let (true, Ok(Role::Collider { visible })) = (unbreakable, &role) {
             role = Ok(Role::Carvable {
                 shape: Shape::Mesh,
-                visible: *visible,
+                visible: *visible && hinged,
                 inset: true,
             });
         }
@@ -552,6 +592,7 @@ impl Level {
                         inset,
                         hinge: properties.hinge,
                         unbreakable,
+                        attached_to: None,
                         shape: *shape,
                         mesh: None,
                         visible,
@@ -595,13 +636,17 @@ impl Level {
                 return;
             }
             Ok(Role::Carvable { .. }) => {
-                let cell = self.choose_cell(name, bounds_volume(&local, matrix), &properties);
+                let cell = if attached_to.is_some() {
+                    collider_cell(&local, matrix, properties.cell_size.unwrap_or(self.cell))
+                } else {
+                    self.choose_cell(name, bounds_volume(&local, matrix), &properties)
+                };
                 match solidify(&local, &normals, matrix, cell, copies) {
                     Ok(made) => {
                         if made.has_gaps {
                             self.report(name, GAPS);
                         }
-                        return self.carvables.push(Carvable {
+                        self.carvables.push(Carvable {
                             style: properties.style,
                             cell,
                             breaks_like: properties.breaks_like,
@@ -613,6 +658,7 @@ impl Level {
                             inset,
                             hinge: properties.hinge,
                             unbreakable,
+                            attached_to,
                             shape: made.shape,
                             mesh: Some(made.piece),
                             visible,
@@ -621,13 +667,21 @@ impl Level {
                             surface,
                             inside,
                         });
+                        if attached_to.is_none() {
+                            return;
+                        }
                     }
                     Err(problem) => {
-                        self.report(name, &format!("can't be carved, because it {problem}"));
+                        let cant = if attached_to.is_some() {
+                            "can't be solid and move along with what it is on"
+                        } else {
+                            "can't be carved"
+                        };
+                        self.report(name, &format!("{cant}, because it {problem}"));
                         // Few meshes would do as colliders, so there's no point in trying.
-                        Role::Visual
                     }
                 }
+                Role::Visual
             }
             Ok(Role::Fluid { simple }) => {
                 match Solid::from_triangles(&triangles(&local, matrix)) {
@@ -758,6 +812,17 @@ fn triangles(local: &[Vec3], matrix: Mat4) -> Vec<[Vec3; 3]> {
         .collect()
 }
 
+/// The cell size for a collider that moves: no more than the scene has, and fine enough for thin ones.
+fn collider_cell(local: &[Vec3], matrix: Mat4, usual: f32) -> f32 {
+    let (scale, _, _) = matrix.to_scale_rotation_translation();
+    let (lo, hi) = (local.iter()).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| {
+        (lo.min(p), hi.max(p))
+    });
+    let size = (hi - lo) * scale.abs();
+    let finest = (size.element_product() / MAX_NODES).cbrt().max(0.01);
+    (size.min_element() / 4.0).min(usual).max(finest)
+}
+
 /// The volume of the box around a mesh in cubic metres, along the object's own axes.
 fn bounds_volume(local: &[Vec3], matrix: Mat4) -> f32 {
     let axes = Mat3::from_mat4(matrix);
@@ -837,6 +902,7 @@ fn place(part: Part, matrix: Mat4, mirrored: Option<BoxShape>) -> Visual {
         uvs,
         surface: part.surface,
         mirrored,
+        attached_to: None,
     }
 }
 
@@ -932,6 +998,7 @@ mod tests {
             matrix,
             vec![part(positions)],
             Properties::default(),
+            None,
             &mut Copies::default(),
         );
         [
@@ -972,7 +1039,14 @@ mod tests {
         };
         let door = vec![part(unit_box())];
         let copies = &mut Copies::default();
-        level.add_object("door-colvis", Mat4::IDENTITY, door, properties, copies);
+        level.add_object(
+            "door-colvis",
+            Mat4::IDENTITY,
+            door,
+            properties,
+            None,
+            copies,
+        );
         assert!(level.solids.is_empty() && level.visuals.is_empty());
         assert!(level.carvables[0].unbreakable && level.carvables[0].inset);
     }
@@ -998,6 +1072,7 @@ mod tests {
                 Mat4::IDENTITY,
                 box_of_it,
                 properties,
+                None,
                 &mut Copies::default(),
             );
             (level.fluid, level.problems.len())
@@ -1030,6 +1105,7 @@ mod tests {
                 Mat4::IDENTITY,
                 parts,
                 properties,
+                None,
                 &mut Copies::default(),
             );
         }
@@ -1067,6 +1143,7 @@ mod tests {
                 Mat4::IDENTITY,
                 vec![part(unit_box())],
                 properties,
+                None,
                 &mut Copies::default(),
             );
             (level.simple_water, level.problems.len())
@@ -1086,6 +1163,7 @@ mod tests {
                 Mat4::IDENTITY,
                 vec![part(unit_box())],
                 Properties::default(),
+                None,
                 &mut Copies::default(),
             );
             assert_eq!(level.carvables[0].visible, visible, "{name}");
@@ -1148,6 +1226,7 @@ mod tests {
             matrix,
             vec![part(ring)],
             properties,
+            None,
             &mut Copies::default(),
         );
         assert_eq!(level.problems, Vec::<String>::new());
@@ -1246,7 +1325,14 @@ mod tests {
         let properties = Properties::from_json(&all).unwrap();
         let matrix = Mat4::from_scale(Vec3::splat(8.0));
         let copies = &mut Copies::default();
-        level.add_object("a-cuboid-sdf", matrix, vec![glass], properties, copies);
+        level.add_object(
+            "a-cuboid-sdf",
+            matrix,
+            vec![glass],
+            properties,
+            None,
+            copies,
+        );
         let made = &level.carvables[0];
         assert_eq!(
             (made.finish, made.substance()),

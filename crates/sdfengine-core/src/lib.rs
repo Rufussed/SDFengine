@@ -85,6 +85,7 @@ pub mod water_simple;
 pub mod water_surface;
 
 // Levels from Blender.
+pub mod attached;
 pub mod fluid;
 pub mod level;
 pub mod mesh;
