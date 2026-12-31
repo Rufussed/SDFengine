@@ -8,6 +8,7 @@ The game puts the player and the crates in it, see `furnish_jelly` in the engine
 """
 
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -46,4 +47,5 @@ scene.box("beam-colvis", (wide + thick, thick, thick * 1.4), (x, high - thick / 
 
 scene.camera("start", (0, 2.6, 9.0), (0, 1.0, 0))
 scene.save(OUTPUT)
+put_on_platform(OUTPUT, 24)
 print(f"wrote {OUTPUT}")
