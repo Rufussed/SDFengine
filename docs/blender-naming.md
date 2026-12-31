@@ -162,6 +162,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
+| `flammable` | carvable objects, visual objects parented to them | Float | How fast it [burns](#fire), from 0 to 20. 1 for wood and 0 for everything else if left out, and 0 never burns. |
 | `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
 | `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood` or `iron`. |
 | `substance` | carvable objects | String | The name of a [substance](#substances), which has all of these at once. |
@@ -186,6 +187,16 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
+### Fire
+
+Fireballs set fire to anything with a `flammable` above 0. It spreads over the surface, then inwards, until nothing is left.
+
+- **Wood** has 1. An object at 2 burns twice as fast, and one at 0.5 half as fast.
+- **Leaves** that are [parented to something carvable](#parented-objects) burn as a whole, together with what they hang on or by themselves. If `flammable` is left out, the name of their material decides: 0.5 for `leaf`, `leaves`, `foliage` and `needles`, 1 for `wood` and `bark`.
+- **On a substance** it works like the other properties: `{"straw": {"breaks_like": "wood", "flammable": 4}}`.
+- **Unbreakable things** never burn.
+- **Smaller cells** each burn away sooner, but there are more of them, so the whole object takes longer.
+
 ### Which cell size counts
 
 For a carvable object, the first of these that is set:
@@ -209,7 +220,7 @@ You can define as many as you like, and many objects can share one. [SDFify](../
                   "inside_surface": "jagged", "inside_material": "caramel", "inside_color": [0.5, 0.2, 0.05]}}
 
 - **An object** has a custom property `substance` with one of those names. Capitals don't matter.
-- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `friction`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
+- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `flammable`, `friction`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
 - **What an object says itself** counts for more than its substance.
 - **`breaks_like` decides what no number does:** the shape of cuts, and whether it can carry a building. Glass can't, unless it is very thick. It also fills in the numbers you leave out. If it is left out, the name of the material decides.
 - **`material`** is the name of the material outside. The game takes that from the object's faces, so this is only a note for SDFify.

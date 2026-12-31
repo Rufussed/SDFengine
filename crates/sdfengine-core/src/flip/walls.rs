@@ -45,6 +45,9 @@ pub struct Walls {
     near: Vec<bool>,
     /// Cells in which water is taken away.
     drains: Vec<bool>,
+    /// Cells that only do so for one step, now and in the next one. See [`Self::sip`].
+    sipped: Vec<usize>,
+    to_sip: Vec<usize>,
     /// How fast the solid in or next to a cell moves, and the cells where it does.
     pub motion: Vec<Vec3>,
     moving: Vec<usize>,
@@ -75,6 +78,8 @@ impl Walls {
             room: vec![1.0; count],
             near: vec![false; count],
             drains: vec![false; count],
+            sipped: Vec::new(),
+            to_sip: Vec::new(),
             motion: vec![Vec3::ZERO; count],
             moving: Vec::new(),
             moving_tiles: Set::new(tiling),
@@ -100,6 +105,29 @@ impl Walls {
                 }
             }
         }
+    }
+
+    /// Takes away the water in a cell during the next step.
+    pub fn sip(&mut self, i: usize) {
+        if !self.drains[i] && !self.to_sip.contains(&i) {
+            self.to_sip.push(i);
+        }
+    }
+
+    /// Call it at the start of each step. Returns whether there is anything to take away.
+    pub fn start_sipping(&mut self) -> bool {
+        let now = std::mem::take(&mut self.to_sip);
+        for (cells, drains) in [
+            (std::mem::take(&mut self.sipped), false),
+            (now.clone(), true),
+        ] {
+            for i in cells {
+                self.drains[i] = drains;
+                self.changes.insert(self.tiling.tile_of(self.place(i)));
+            }
+        }
+        self.sipped = now;
+        !self.sipped.is_empty()
     }
 
     /// Whether water is taken away in the cell with this index.

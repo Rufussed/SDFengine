@@ -1,7 +1,7 @@
 //! The materials that come with a GLB file: colours, numbers and images. Nothing here unpacks the images,
 //! which is up to the renderer.
 
-use crate::level::Finish;
+use crate::{fire, level::Finish};
 use glam::{Mat4, Vec2, Vec3};
 use gltf::{image::Source, material::AlphaMode, texture::TextureTransform};
 
@@ -26,6 +26,8 @@ pub struct Surface {
     pub cutout: Option<f32>,
     /// What the material's name mentions, or glass if it lets most light through.
     pub finish: Finish,
+    /// How fast something with it burns, if its name says so. See `fire.rs`.
+    pub flammable: Option<f32>,
     pub maps: Maps,
     /// How the images lie on what can't be carved.
     pub mapping: Mapping,
@@ -93,6 +95,7 @@ impl Default for Surface {
             double_sided: false,
             cutout: None,
             finish: Finish::Plain,
+            flammable: None,
             maps: Maps::default(),
             mapping: Mapping::default(),
             image_size: IMAGE_SIZE,
@@ -130,6 +133,7 @@ impl Surface {
             cutout: (material.alpha_mode() == AlphaMode::Mask)
                 .then(|| material.alpha_cutoff().unwrap_or(0.5)),
             finish,
+            flammable: fire::named(material.name().unwrap_or_default()),
             mapping: first
                 .and_then(|info| info.texture_transform())
                 .map(Mapping::from)

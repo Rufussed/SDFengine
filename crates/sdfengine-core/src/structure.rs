@@ -123,6 +123,8 @@ pub struct Block {
     /// What it can carry and how it breaks, if that isn't up to its substance.
     pub strength: Option<f32>,
     pub crumble: Option<f32>,
+    /// How fast it burns, where wood has 1. See `fire.rs`.
+    pub flammable: f32,
     /// How much it resists sliding, if it is laid on others and not fused to them. See `masonry.rs`.
     pub friction: Option<f32>,
     /// Which of its sides are fused to what they touch.
@@ -231,6 +233,7 @@ impl World {
             cell: carvable.cell,
             strength: carvable.strength,
             crumble: carvable.crumble,
+            flammable: carvable.flammable,
             friction: carvable.friction,
             bonds: carvable.bonds,
             inset: carvable.inset,
@@ -557,6 +560,7 @@ impl World {
                         body.tower = tower;
                         body.strength = block.strength;
                         body.crumble = block.crumble;
+                        body.flammable = block.flammable;
                         body.unbreakable = block.unbreakable;
                         body.has_opening = has_opening;
                         if block.friction.is_some() {
@@ -1716,6 +1720,7 @@ pub mod tests {
             cell: if inset { 0.1 } else { 0.25 },
             strength: None,
             crumble: None,
+            flammable: 0.0,
             friction: None,
             bonds: Bonds::default(),
             inset,
@@ -1820,6 +1825,7 @@ pub mod tests {
             attached_to: None,
             strength: None,
             crumble: None,
+            flammable: 0.0,
             friction: None,
             bonds,
             inset: false,
@@ -1902,6 +1908,7 @@ pub mod tests {
                 cell: 0.5,
                 strength: None,
                 crumble: None,
+                flammable: 0.0,
                 friction: None,
                 bonds,
                 inset: false,

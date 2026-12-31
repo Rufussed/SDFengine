@@ -1,5 +1,6 @@
 //! Which weapon a tap fires. The weapons themselves are in `shots.rs`, `rifle.rs`,
-//! `lobber.rs`, `trebuchet.rs`, `patches.rs`, `lab.rs`, `saber.rs` and `beam.rs`.
+//! `lobber.rs`, `trebuchet.rs`, `patches.rs`, `lab.rs`, `saber.rs`, `beam.rs` and
+//! `fireball.rs`.
 
 use crate::{controls, patches, rifle, scenes::ctrl_held, settings::Settings};
 use bevy::prelude::*;
@@ -24,11 +25,12 @@ pub enum Weapon {
     RagdollThrower,
     Lightsaber,
     LaserBeam,
+    Fireball,
 }
 
 impl Weapon {
     /// All of them, in the order in which they are swapped.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::SingularityLauncher,
         Self::AutoRifle,
         Self::IcecreamLobber,
@@ -38,6 +40,7 @@ impl Weapon {
         Self::RagdollThrower,
         Self::Lightsaber,
         Self::LaserBeam,
+        Self::Fireball,
     ];
 
     /// What its button says.
@@ -52,6 +55,7 @@ impl Weapon {
             Self::RagdollThrower => "ragdollThrower",
             Self::Lightsaber => "lightsaber",
             Self::LaserBeam => "laserBeam",
+            Self::Fireball => "fireball",
         }
     }
 
@@ -67,6 +71,7 @@ impl Weapon {
             Self::CrateThrower => settings.cube.side * 0.5,
             // Half of a ragdoll, which starts upright.
             Self::RagdollThrower => 1.0,
+            Self::Fireball => settings.fireball.radius,
             Self::Lightsaber | Self::LaserBeam => 0.0,
         }
     }

@@ -162,6 +162,8 @@ pub type Variant = (PieceKey, bool);
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PieceKey {
     drawn: DrawnAs,
+    /// Whether there is or was a fire on it.
+    burnt: bool,
     /// Whether any of its materials come from a file. Everything else is drawn faster without those.
     own: bool,
     /// Whether its surface is smooth or faceted.
@@ -172,6 +174,7 @@ impl From<&PieceMaterial> for PieceKey {
     fn from(material: &PieceMaterial) -> Self {
         Self {
             drawn: material.drawn,
+            burnt: material.burnt,
             own: material.surfaces().iter().any(SurfaceUniform::is_own),
             style: material.style,
         }
@@ -199,6 +202,10 @@ pub struct PieceMaterial {
     /// See [`Mirrors`].
     #[storage(8, read_only, buffer, visibility(fragment))]
     mirrored: Buffer,
+    /// What a fire did to it, or any other image if there was none. See `fires.rs`.
+    #[texture(9, dimension = "3d")]
+    burn: Handle<Image>,
+    burnt: bool,
     drawn: DrawnAs,
     style: SurfaceStyles,
 }
@@ -276,6 +283,8 @@ impl PieceMaterial {
                 within: look.within,
             },
             skin: skin.unwrap_or_else(|| grid.clone()),
+            burn: grid.clone(),
+            burnt: false,
             grid,
             sky,
             images: look.images,
@@ -313,6 +322,8 @@ impl PieceMaterial {
                 within: look.within,
             },
             skin: blank.clone(),
+            burn: blank.clone(),
+            burnt: false,
             grid: blank,
             sky,
             images: look.images,
@@ -326,6 +337,15 @@ impl PieceMaterial {
     pub fn drawn_as(&self, drawn: DrawnAs) -> Self {
         Self {
             drawn,
+            ..self.clone()
+        }
+    }
+
+    /// The same with what a fire did to it.
+    pub fn burnt(&self, burn: Handle<Image>) -> Self {
+        Self {
+            burn,
+            burnt: true,
             ..self.clone()
         }
     }
@@ -397,6 +417,11 @@ impl Material for PieceMaterial {
             && let Some(fragment) = &mut descriptor.fragment
         {
             fragment.shader_defs.push("OWN_LOOK".into());
+        }
+        if key.bind_group_data.burnt
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("BURNT".into());
         }
         let drawn = key.bind_group_data.drawn;
         if drawn == DrawnAs::Loose {

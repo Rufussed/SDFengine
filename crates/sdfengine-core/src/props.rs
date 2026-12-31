@@ -389,6 +389,10 @@ impl World {
         let index = self.place(piece, at, turn, false);
         let body = &mut self.bodies[index];
         (body.tower, body.velocity) = (tower, velocity);
+        // Limbs count as wood when they are cut, but nobody is set on fire.
+        if tower == CRATE {
+            body.flammable = body.piece.substance.flammable();
+        }
         body.id
     }
 

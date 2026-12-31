@@ -1050,6 +1050,7 @@ mod tests {
             cell: 0.2,
             strength: None,
             crumble: None,
+            flammable: 0.0,
             friction: Some(friction),
             bonds: Bonds::default(),
             inset: false,

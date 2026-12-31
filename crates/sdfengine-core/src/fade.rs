@@ -135,7 +135,9 @@ impl World {
             .filter(|&i| {
                 let body = &self.bodies[i];
                 let buried = self.limbs.get(&body.id).is_some_and(|part| part.fades);
-                buried && !body.anchored || body.is_debris() && rule.covers(&body.piece)
+                // What is on fire burns down instead, unless it had started to fade.
+                let burns = body.is_burning() && !body.is_fading();
+                buried && !body.anchored || !burns && body.is_debris() && rule.covers(&body.piece)
             })
             .collect();
         let mut gone = Vec::new();

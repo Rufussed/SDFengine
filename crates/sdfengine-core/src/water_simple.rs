@@ -775,6 +775,28 @@ impl Water {
         }
     }
 
+    /// Takes away some of the water at a point in the world. Returns whether there was any. What burns does this,
+    /// see `fire.rs`.
+    pub fn use_up(&mut self, p: Vec3) -> bool {
+        /// In cubic metres. A whole cell would be a lot more than what burns needs.
+        const SIP: f32 = 0.02;
+        /// How close a drop has to be, in metres.
+        const HITS: f32 = 0.5;
+        if let Some(i) = (self.drops.iter()).position(|drop| drop.position.distance(p) < HITS) {
+            self.drops.swap_remove(i);
+            return true;
+        }
+        if !self.covers(p) {
+            return false;
+        }
+        let i = self.index((p - self.origin).as_uvec3());
+        self.amount[i] = (self.amount[i] - SIP).max(0.0);
+        self.wake(i);
+        self.wake_around(i);
+        self.touch(i);
+        true
+    }
+
     #[cfg(test)]
     pub fn volume(&self) -> f32 {
         let flying = self.drops.iter().map(|d| &d.volume);
@@ -850,6 +872,15 @@ pub mod tests {
         let mut sum = 0.0;
         water.for_cells(lo, hi, |water, i| sum += water.amount[i]);
         sum
+    }
+
+    #[test]
+    fn a_fire_uses_up_a_little_water() {
+        let (_, mut water) = scene();
+        let before = water.volume();
+        assert!(water.use_up(TANK) && !water.use_up(TANK + Vec3::Y * 20.0));
+        let used = before - water.volume();
+        assert!((0.005..0.05).contains(&used), "{used}");
     }
 
     #[test]

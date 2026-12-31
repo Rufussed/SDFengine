@@ -1,0 +1,176 @@
+//! The fireball: the weapon, and the ball while it flies. What it does to what it hits is in the engine's `fire.rs`.
+
+use crate::{
+    cast::{self, Fire},
+    city::{self, SceneObject, Simulation},
+    effects::Trails,
+    rehearsal,
+    settings::Settings,
+    water_view::Flood,
+    weapons::Weapon,
+};
+use bevy::{
+    asset::embedded_asset, light::NotShadowCaster, prelude::*,
+    render::render_resource::AsBindGroup, shader::ShaderRef,
+};
+use sdfengine_core::{fire::Fireball, physics::Effect};
+
+const SHADER: &str = "embedded://sdfengine/fireball.wesl";
+/// How far a ball gets before it goes out, in metres.
+const RANGE: f32 = 400.0;
+/// Flames lick out of the ball by this much, as a share of its radius. As in the shader.
+const FLAMES: f32 = 1.5;
+/// How far apart the bits of the tail are, as a share of the ball's radius, and the most of them in a frame.
+const TRAIL: f32 = 0.9;
+const MOST_TRAIL: f32 = 8.0;
+
+pub struct FireballPlugin;
+
+impl Plugin for FireballPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "fireball.wesl");
+        app.add_plugins(MaterialPlugin::<FlameMaterial>::default())
+            .add_systems(Startup, prepare_look)
+            .add_systems(FixedUpdate, advance.before(city::step))
+            .add_systems(Update, (fire, draw_balls).chain().after(cast::cast));
+    }
+}
+
+/// How big and how fast fireballs are, in metres and metres per second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FireballSize {
+    pub radius: f32,
+    pub speed: f32,
+}
+
+impl Default for FireballSize {
+    fn default() -> Self {
+        Self {
+            radius: 0.4,
+            speed: 35.0,
+        }
+    }
+}
+
+#[derive(Component)]
+struct Ball(Fireball);
+
+/// A ball of flames that lets some of what is behind it through. The shader does it all.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+struct FlameMaterial {}
+
+impl Material for FlameMaterial {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+
+/// The mesh and material that all balls share. The mesh has a radius of 1.
+#[derive(Resource)]
+struct BallLook(Handle<Mesh>, Handle<FlameMaterial>);
+
+fn prepare_look(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FlameMaterial>>,
+) {
+    let look = BallLook(
+        meshes.add(Sphere::new(1.0)),
+        materials.add(FlameMaterial {}),
+    );
+    commands.spawn(rehearsal::of(look.0.clone(), look.1.clone()));
+    commands.insert_resource(look);
+}
+
+fn fire(
+    mut fires: MessageReader<Fire>,
+    mut commands: Commands,
+    look: Res<BallLook>,
+    weapon: Res<Weapon>,
+    settings: Res<Settings>,
+) {
+    if *weapon != Weapon::Fireball {
+        fires.clear();
+        return;
+    }
+    let FireballSize { radius, speed } = settings.fireball;
+    for Fire { from, dir } in fires.read() {
+        commands.spawn((
+            Mesh3d(look.0.clone()),
+            MeshMaterial3d(look.1.clone()),
+            // The flames stream back from the way it flies.
+            Transform::from_translation(*from)
+                .looking_to(**dir, Vec3::Y)
+                .with_scale(Vec3::splat(radius * FLAMES)),
+            Ball(Fireball {
+                position: *from,
+                dir: **dir,
+                radius,
+                speed,
+                range: RANGE,
+            }),
+            NotShadowCaster,
+            SceneObject,
+        ));
+    }
+}
+
+/// Moves the balls until they hit something or fall into water.
+fn advance(
+    mut simulation: ResMut<Simulation>,
+    mut flood: ResMut<Flood>,
+    mut balls: Query<(Entity, &mut Ball)>,
+    mut commands: Commands,
+    time: Res<Time>,
+) {
+    for (entity, mut ball) in &mut balls {
+        let world = &mut simulation.0;
+        let is_wet = flood.use_up(ball.0.position);
+        if is_wet {
+            for _ in 0..6 {
+                world.effects.push(Effect::Steam {
+                    point: ball.0.position,
+                    out: Vec3::Y,
+                });
+            }
+        }
+        if is_wet || !world.advance_fireball(&mut ball.0, time.delta_secs()) {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// Places the balls, a little ahead of the simulation so that they move smoothly at any frame rate.
+fn draw_balls(
+    mut balls: Query<(&Ball, &mut Transform)>,
+    mut trails: ResMut<Trails>,
+    mut waited: Local<f32>,
+    fixed: Res<Time<Fixed>>,
+    time: Res<Time>,
+) {
+    for (Ball(ball), mut transform) in &mut balls {
+        let velocity = ball.dir * ball.speed;
+        let at = ball.position + velocity * fixed.overstep().as_secs_f32();
+        *waited += ball.speed * time.delta_secs() / (TRAIL * ball.radius);
+        let count = waited.floor().min(MOST_TRAIL);
+        *waited = waited.fract();
+        for n in 0..count as u32 {
+            // All along the way since the last frame.
+            let back = velocity * time.delta_secs() * n as f32 / count;
+            trails.0.push((at - back, velocity, ball.radius));
+        }
+        transform.translation = at;
+    }
+}

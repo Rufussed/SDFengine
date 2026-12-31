@@ -46,6 +46,8 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **trebuchet** throws a 2 m ball along the same arc, twice as heavy as stone of that size. It hands its momentum to what it hits, and bounces back a little. In glass and concrete it leaves the pattern of a bullet in thick glass: two planes that cross on the line of the shot, 10 m wide, and a ring of 4 m radius, all 5 m deep. Anything thinner is knocked out within the ring, and anything thicker only cracks at first: the next hit on the same spot leaves a crater. Made for the castle of the seventh scene.
 - **patchGun** repairs holes. It fires a small white cube, lined up with the axes of the world, that stays where it hits something and grows from there until it fills the hole, up to 6 m across and 2.2 m deep. Bigger holes take several shots, and a scene from Blender can have [its own limits](docs/blender-naming.md). It only grows where there is something solid on two opposite sides, so it stops at the face of a wall and never grows into the sky. There it bulges out by 10%, as far as that depth allows. Aimed right through a hole, it stops halfway through the wall. The patch is stone: it holds up what is above it, and can be broken again. If there is nothing solid on two opposite sides of where it hits, as on open ground or a bare wall, the cube pops.
 
+- **fireball** fires a ball of flames that you can see through. It breaks nothing, but sets fire to whatever burns where it lands, see [Fire](#fire). Water puts it out.
+
 **Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens the seventh at once. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
 To play a GLB file of your own, drop it on the page, or start the Linux app with it: `cargo run --release -- my-level.glb`. The Linux app loads the file again whenever it is saved, and leaves you where you are. So with the game and Blender side by side, exporting is all it takes to see a change. Nothing is compiled.
@@ -57,7 +59,7 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 In every scene, **P** or the button at the top of the panel drops somebody to walk around as from where the camera is. The
 third scene starts out with them, and has crates and ragdolls to play with. So does scene 14, a garden under 20 cm of soft
 snow (add `?scene=14` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape. Scene 15 has three
-flights of stairs, 20, 26 and 40 cm high, to walk up and down (press - in the first scene). `tools/make_scene15.py` made it.
+flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=15`). `tools/make_scene15.py` made it.
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
@@ -115,6 +117,28 @@ engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --fea
 plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
 `--example blade -- assets/scenes/scene9.glb` measures what it costs that the lightsaber cuts all the time.
 
+## Fire
+
+Wood and leaves burn. A fire spreads over the surface cell by cell, then eats its way inwards until nothing is left. What loses its hold on the way breaks off and falls, still burning. Scene 16 has a wooden hut, a fence and a tree to set fire to, and a tank of water to put it out (press - in the first scene, or add `?scene=16` to the address). `tools/make_scene16.py` made it.
+
+Each cell goes through these stages:
+
+| Stage | What it looks like |
+| --- | --- |
+| 0 | Not burning. |
+| 1 | Black, with a little smoke. |
+| 2 | Smouldering: orange cracks and more smoke. |
+| 3 | Burning. From here on, the cells next to it on the surface catch fire. |
+| 4 | Bigger flames. |
+| 5 | As 3. |
+| 6 | As 2: the flames die down. |
+| 7 | Grey ash. |
+| 8 | Gone. The cells behind it catch fire. |
+
+How fast depends on `flammable`, which is 1 for wood, 0.5 for leaves and 0 for concrete, glass and iron. Any object or substance [can have its own](docs/blender-naming.md#fire). Water that touches a burning cell is used up, and the cell stops burning but stays black. It can catch fire again. The panel (C) has a slider that makes all fires faster or slower.
+
+The numbers are at the top of `crates/sdfengine-core/src/fire.rs`.
+
 ## If it is slow
 
 Adding `?timings` to the address, or `&timings` after `?scene=3`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water. The last line counts what the game asks of the browser per frame. New buffers and bind groups should stay low however much breaks, as they can take the browser longer than the drawing itself, and no other line shows that.
@@ -144,6 +168,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
 | `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
 | `src/fade.rs` | The fade rule: which debris shrinks away, and how fast. |
+| `src/fire.rs` | Fire: the stages, how it spreads from cell to cell and between things, how water puts it out, and what a fireball hits. |
 | `src/refine.rs` | Finer grids for small pieces that a blade cuts. |
 | `src/rubble.rs` | The lumps that crushed columns leave. |
 | `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |
@@ -193,6 +218,8 @@ The game, at the top of the repository:
 | `src/lobber.rs` | The icecreamLobber: firing and drawing its scoops. |
 | `src/trebuchet.rs` | The trebuchet: firing and drawing its stones. |
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
+| `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
+| `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/haze.wesl` | The haze while the camera is under water. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |

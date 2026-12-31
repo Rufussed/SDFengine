@@ -1,16 +1,26 @@
 //! Ordinary meshes that are parented to something carvable, like leaves to a branch. They go wherever that goes.
 //! Nothing collides with them and nothing cuts them. When what they are on breaks up, each stays with the
 //! fragment that it is on, and if the material there is gone, so is the mesh.
+//!
+//! They can burn too, all of a mesh at once, through the same stages as in `fire.rs`. At the end they are gone.
 
 use crate::{
     collections::HashMap,
+    fire::{self, Ember, Heat},
     level::Visual,
-    physics::{Body, World},
+    physics::{Body, Effect, World},
 };
 use glam::{Quat, Vec3};
 
 /// How far from what is left of the material something can be and still be on it, in grid cells.
 const HOLDS: f32 = 1.5;
+/// Fires look at this many points of each mesh at most.
+const SPOTS: usize = 12;
+/// How close to those heat has to come to light it, and how far that of the mesh itself reaches, in metres.
+const CATCHES: f32 = 0.15;
+const REACHES: f32 = 0.3;
+/// How big a bit of a burning mesh is for the flames it gives off, in metres.
+const TUFT: f32 = 0.15;
 
 /// Where a mesh is: scaled first, then turned, then moved.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +61,11 @@ pub struct Attachment {
     /// Where it holds on, in the same space as the mesh, and the body that this is part of now.
     anchor: Vec3,
     on: u32,
+    /// The middles of some of its triangles, all over it.
+    spots: Vec<Vec3>,
+    /// How far it has burnt, as for the nodes in `fire.rs`, and whether it ever was on fire.
+    pub stage: f32,
+    pub is_black: bool,
 }
 
 impl Attachment {
@@ -64,12 +79,55 @@ impl Attachment {
             visual.normals.iter_mut().for_each(|n| *n = back * *n);
         }
         let anchor = find_anchor(&visual.positions, &bodies);
+        let triangles = visual.positions.chunks_exact(3);
+        let every = triangles.len().div_ceil(SPOTS).max(1);
+        let middle = |corners: &[Vec3]| corners.iter().sum::<Vec3>() / 3.0;
+        let spots = triangles.step_by(every).map(middle).collect();
         Self {
             visual,
             pose,
             tower,
             anchor,
             on: find_holder(anchor, &bodies).unwrap_or(u32::MAX),
+            spots,
+            stage: 0.0,
+            is_black: false,
+        }
+    }
+
+    /// Its spots in the world.
+    fn spots(&self) -> impl Iterator<Item = Vec3> + use<'_> {
+        let pose = self.pose;
+        let spots = self.spots.iter();
+        spots.filter_map(move |&p| Some(pose?.apply(p)))
+    }
+
+    /// Lets it burn for one step.
+    fn burn(&mut self, heats: &[Heat], speed: f32, lit: &mut Vec<Heat>) {
+        if self.stage == 0.0 {
+            let is_hot = |p: Vec3| {
+                let near = |heat: &Heat| p.distance(heat.at) < heat.radius + CATCHES;
+                heats.iter().any(near)
+            };
+            if self.spots().any(is_hot) {
+                self.stage = fire::BLACK;
+                self.is_black = true;
+            }
+            return;
+        }
+        let before = self.stage;
+        // No two go at the same pace.
+        let luck = 0.7 + 0.6 * fire::chance(self.anchor * 50.0);
+        self.stage += fire::leaf_pace(self.visual.flammable) * luck * speed * fire::TICK;
+        if self.stage >= fire::GONE {
+            self.pose = None;
+        } else if (fire::BURNS..fire::DIES_DOWN).contains(&self.stage)
+            && self.stage.floor() > before.floor()
+        {
+            lit.extend(self.spots().map(|at| Heat {
+                at,
+                radius: REACHES,
+            }));
         }
     }
 }
@@ -80,6 +138,8 @@ pub struct Attached {
     pub all: Vec<Attachment>,
     /// The bodies that are left of each tower with something on it, with their versions.
     seen: HashMap<u32, Vec<(u32, u32)>>,
+    /// The step of the world's fires that these have last burnt in.
+    burnt: u32,
 }
 
 impl Attached {
@@ -90,7 +150,47 @@ impl Attached {
         Self {
             all: all.collect(),
             seen: HashMap::default(),
+            burnt: 0,
         }
+    }
+
+    /// Lets everything that is flammable catch fire from what burns in the world, and the other way round. `is_wet` is
+    /// as for [`World::douse`]. Call it after every [`World::step`].
+    pub fn burn(&mut self, world: &mut World, mut is_wet: impl FnMut(Vec3, Vec3, f32) -> bool) {
+        if self.burnt == world.fires.ticks {
+            return;
+        }
+        self.burnt = world.fires.ticks;
+        for one in &mut self.all {
+            if one.visual.flammable <= 0.0 || one.pose.is_none_or(|pose| pose.scale < 1.0) {
+                continue;
+            }
+            let fires = &mut world.fires;
+            one.burn(&fires.heats, fires.speed, &mut fires.lit);
+            if one.stage == 0.0 {
+                continue;
+            }
+            let wet = one.spots().find(|p| is_wet(*p, Vec3::Y, TUFT));
+            if let Some(point) = wet {
+                one.stage = 0.0;
+                let out = Vec3::Y;
+                world.effects.push(Effect::Steam { point, out });
+            }
+        }
+    }
+
+    /// Bits of everything here that is on fire, for [`Particles::burn`](crate::particles::Particles::burn).
+    pub fn embers(&self) -> Vec<Ember> {
+        let burning = self.all.iter().filter(|one| one.stage > 0.0);
+        let embers = burning.flat_map(|one| {
+            one.spots().map(|at| Ember {
+                at,
+                out: Vec3::Y,
+                stage: one.stage,
+                size: TUFT,
+            })
+        });
+        embers.collect()
     }
 
     /// Moves everything to where the bodies are now.
@@ -257,6 +357,38 @@ mod tests {
         }
         let after = middles(&mut attached, &world);
         assert!(after[0].is_some() && after[1].is_none(), "{after:?}");
+    }
+
+    #[test]
+    fn leaves_burn_as_a_whole_and_are_gone_then() {
+        let (mut world, mut attached) = scene(false);
+        // The post, which is stone, doesn't.
+        attached.all[0].visual.flammable = 0.5;
+        world.ignite(PLACES[0], 0.4);
+        let mut stages = Vec::new();
+        // Nine stages of 3.4 seconds.
+        for _ in 0..60 * 40 {
+            world.step(1.0 / 60.0);
+            attached.burn(&mut world, |_, _, _| false);
+            stages.push(attached.all[0].stage);
+        }
+        assert!(stages.is_sorted() && stages.iter().any(|s| (3.0..4.0).contains(s)));
+        let after = middles(&mut attached, &world);
+        assert!(after[0].is_none() && after[1..].iter().all(Option::is_some));
+        assert!(!world.is_on_fire() && attached.all[1..].iter().all(|one| !one.is_black));
+    }
+
+    #[test]
+    fn water_puts_leaves_out() {
+        let (mut world, mut attached) = scene(false);
+        attached.all[0].visual.flammable = 0.5;
+        world.ignite(PLACES[0], 0.4);
+        run(&mut world, 0.15);
+        attached.burn(&mut world, |_, _, _| false);
+        assert!(attached.all[0].stage > 0.0 && !attached.embers().is_empty());
+        run(&mut world, 0.15);
+        attached.burn(&mut world, |_, _, _| true);
+        assert!(attached.all[0].stage == 0.0 && attached.all[0].is_black);
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::{
     blocks::Blocks,
     chunks,
     fade::FadeRule,
+    fire::{Burn, Fires},
     hinges::{Hinge, HingeRow},
     masonry::Masonry,
     movers::{self, Mover},
@@ -122,6 +123,10 @@ pub struct Body {
     pub friction: Option<f32>,
     /// Whether nothing can cut or break it. It can still be pushed about, like an iron door.
     pub unbreakable: bool,
+    /// How fast it burns, where wood has 1. It can't at 0. See `fire.rs`.
+    pub flammable: f32,
+    /// The fire on it, or what one left behind.
+    pub burn: Option<Box<Burn>>,
     /// The highest load that it was found to bear in its present shape. See `strain.rs`.
     pub borne: f32,
     /// What `strain.rs` needs to know about its shape, once that has asked for it.
@@ -169,7 +174,13 @@ impl Body {
     }
 
     /// How far a ball gets before it touches this body, and which way that faces there.
-    fn stops_ball(&self, origin: Vec3, dir: Vec3, radius: f32, range: f32) -> Option<(f32, Vec3)> {
+    pub(crate) fn stops_ball(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        radius: f32,
+        range: f32,
+    ) -> Option<(f32, Vec3)> {
         /// Counts as touching, in metres.
         const CLOSE: f32 = 0.02;
         let mut gone = 0.0;
@@ -326,7 +337,7 @@ impl Body {
 
     /// Where a ball of the given radius, flying from `origin` along `dir`, touches this body's box:
     /// the distances along the path at which contact starts and ends.
-    fn path_overlap(&self, origin: Vec3, dir: Vec3, radius: f32) -> Option<(f32, f32)> {
+    pub(crate) fn path_overlap(&self, origin: Vec3, dir: Vec3, radius: f32) -> Option<(f32, f32)> {
         let o = self.to_local(origin) - self.piece.box_centre();
         let d = self.rotation.inverse() * dir;
         let half = self.piece.size() * 0.5 + radius;
@@ -436,6 +447,10 @@ pub enum Effect {
         /// Direction the sparks fly.
         out: Vec3,
     },
+    /// A fireball hit something, and spreads out over it.
+    Blaze { point: Vec3, out: Vec3, radius: f32 },
+    /// Water put out a fire.
+    Steam { point: Vec3, out: Vec3 },
 }
 
 impl Effect {
@@ -446,7 +461,9 @@ impl Effect {
                 Some(tower)
             }
             Self::Chip { tower, .. } | Self::Spark { tower, .. } => tower,
-            Self::Thud { .. } | Self::Spray { .. } => None,
+            Self::Thud { .. } | Self::Spray { .. } | Self::Blaze { .. } | Self::Steam { .. } => {
+                None
+            }
         }
     }
 }
@@ -609,6 +626,8 @@ pub struct World {
     pub fade_rule: FadeRule,
     /// How big patches can get. See `patch_gun.rs`.
     pub patch_limits: PatchLimits,
+    /// What sets things on fire. See `fire.rs`.
+    pub fires: Fires,
     next_id: u32,
     /// Moves the bodies, if we don't do that ourselves. See `rapier.rs`.
     #[cfg(feature = "rapier")]
@@ -642,6 +661,7 @@ impl Default for World {
             crack_cost: 0.0,
             fade_rule: FadeRule::default(),
             patch_limits: patch_gun::USUAL_LIMITS,
+            fires: Fires::default(),
             next_id: 0,
             #[cfg(feature = "rapier")]
             engine: None,
@@ -684,6 +704,8 @@ impl World {
             crumble: None,
             friction: None,
             unbreakable: false,
+            flammable: 0.0,
+            burn: None,
             borne: 0.0,
             blocks: OnceLock::new(),
             has_opening: false,
@@ -916,6 +938,10 @@ impl World {
         let mut placed = Vec::with_capacity(chunks.len());
         for (n, (piece, com)) in chunks.into_iter().enumerate() {
             let offset = old.rotation * com;
+            let burn = old
+                .burn
+                .as_ref()
+                .map(|burn| Box::new(burn.passed_on(&piece)));
             let mut body = Body {
                 id: old.id,
                 version: old.version + 1,
@@ -935,6 +961,8 @@ impl World {
                 crumble: old.crumble,
                 friction: old.friction,
                 unbreakable: old.unbreakable,
+                flammable: old.flammable,
+                burn,
                 borne: 0.0,
                 blocks: OnceLock::new(),
                 has_opening: old.has_opening,
@@ -1066,6 +1094,7 @@ impl World {
     pub fn step(&mut self, dt: f32) {
         self.bodies.retain(|body| body.position.y > ABYSS);
         self.fade_debris(dt);
+        self.step_fires(dt);
         self.crack_cost = (self.crack_cost - CRACK_BUDGET).max(0.0);
         if self.needs_regrouping() {
             self.regroup();

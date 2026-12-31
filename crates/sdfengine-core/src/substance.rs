@@ -92,6 +92,14 @@ impl Substance {
         }
     }
 
+    /// How fast it burns, or 0 if it doesn't. Objects can have their own. See `fire.rs`.
+    pub fn flammable(self) -> f32 {
+        match self {
+            Self::Wood => 1.0,
+            Self::Concrete | Self::Glass | Self::Iron => 0.0,
+        }
+    }
+
     /// How far past its radius a hole can break out, in metres. Small holes stay round: there is
     /// less to break off, and a grid with cells of the usual size is too coarse to show it.
     pub fn roughness(self, radius: f32, cell: f32) -> f32 {

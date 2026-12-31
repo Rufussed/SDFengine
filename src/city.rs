@@ -2,6 +2,7 @@
 
 use crate::{
     camera, figure,
+    fires::{Uploads, burn_image},
     patches::Growing,
     render::{
         DrawnAs, Look, MAX_MIRRORED, MirroredBox, Mirrors, PieceMaterial, grid_image, mesh_of,
@@ -209,6 +210,8 @@ pub struct Drawn {
     /// The same for the grid it had at first, if it remembers that. All that is left of a piece shares
     /// these.
     skin: Option<(Arc<Skin>, Handle<Image>)>,
+    /// What a fire did to it, with the size and the version of that.
+    burn: Option<(Handle<Image>, UVec3, u32)>,
 }
 
 /// When a collapse is too much for a phone, it plays in slow motion instead of stuttering ever more.
@@ -235,6 +238,7 @@ pub fn draw_pieces(
     mut materials: ResMut<Assets<PieceMaterial>>,
     mut mirrors: ResMut<Mirrors>,
     queue: Res<RenderQueue>,
+    uploads: Res<Uploads>,
 ) {
     let bodies = &simulation.0.bodies;
     let drawn = &mut on_screen.0;
@@ -262,7 +266,15 @@ pub fn draw_pieces(
         if let Some(drawn) = drawn.get_mut(&body.id)
             && drawn.version == body.version
             && drawn.filled == filled
+            && drawn.burn.is_some() == body.burn.is_some()
         {
+            if let (Some((image, dims, version)), Some(burn)) = (&mut drawn.burn, &body.burn)
+                && *version != burn.version
+                && *dims == burn.dims
+            {
+                *version = burn.version;
+                uploads.push(image, burn, &body.piece);
+            }
             // Debris that fades is drawn from the same grid, only smaller.
             transform.scale = Vec3::splat(body.piece.cell / drawn.cell);
             growing.shrink(body, &mut transform);
@@ -315,7 +327,10 @@ pub fn draw_pieces(
             _ => false,
         };
         let twin = drawn.values().find(|drawn| {
-            Arc::ptr_eq(&drawn.grid, &piece.grid)
+            // No two things burn alike.
+            body.burn.is_none()
+                && drawn.burn.is_none()
+                && Arc::ptr_eq(&drawn.grid, &piece.grid)
                 && drawn.cell == piece.cell
                 && same_skin(&drawn.skin)
                 && drawn.drawn_as == drawn_as
@@ -323,6 +338,17 @@ pub fn draw_pieces(
                 && drawn.style == piece.style
                 && drawn.surfaces == surfaces
                 && (drawn.tube, drawn.outward, drawn.corner) == (tube, outward, corner)
+        });
+        let old_burn = drawn.get(&body.id).and_then(|drawn| drawn.burn.as_ref());
+        let burn = body.burn.as_ref().map(|burn| {
+            let image = match old_burn {
+                Some((image, dims, _)) if *dims == burn.dims => {
+                    uploads.push(image, burn, &piece);
+                    image.clone()
+                }
+                _ => images.add(burn_image(burn, &piece)),
+            };
+            (image, burn.dims, burn.version)
         });
         let (mesh, material) = twin.map_or_else(
             || {
@@ -350,6 +376,9 @@ pub fn draw_pieces(
                     || surfaces.iter().any(SurfaceUniform::is_shiny)
                 {
                     material = material.with_mirrors();
+                }
+                if let Some((image, ..)) = &burn {
+                    material = material.burnt(image.clone());
                 }
                 let mesh = mesh_of(&piece, drawn_as);
                 (meshes.add(mesh), materials.add(material))
@@ -393,6 +422,7 @@ pub fn draw_pieces(
                 image,
                 grid: piece.grid.clone(),
                 skin,
+                burn,
             },
         );
     }
