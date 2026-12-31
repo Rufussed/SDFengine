@@ -13,7 +13,8 @@
 //
 // OWN_LOOK is for pieces with a material that comes from a file.
 //
-// BURNT is for pieces that are on fire, or were.
+// BURNT is for pieces that are on fire, or were. BURNT_WHOLE comes on top of that for leaves, which burn as a whole and
+// have no texture that says where. How far each has burnt is in its tag, see `leaf_tag` in render.rs.
 //
 // OUTSIDE_FLAT lights each cell of the grid as if its surface were flat. OUTSIDE_FACETED draws flat triangles
 // instead of a smooth surface. Both are for the surface that a piece had at first. INSIDE_FLAT and INSIDE_FACETED
@@ -100,7 +101,7 @@ struct Piece {
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var<storage, read> mirrored_boxes: MirroredBoxes;
 
 // What a fire did to it. See `burnt_at`.
-@if(BURNT)
+@if(BURNT && !BURNT_WHOLE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var burn: texture_3d<f32>;
 
 // Rays that run along a wall take many short steps. Few others take more than 20.
@@ -892,10 +893,22 @@ fn chunk_turn(rotation: vec4<f32>) -> mat4x4<f32> {
 }
 
 // The stage of the fire at a point, as in the engine's `fire.rs`, and how black it is there, from 0 to 1.
-@if(BURNT && !PREPASS_PIPELINE)
+@if(BURNT && !BURNT_WHOLE && !PREPASS_PIPELINE)
 fn burnt_at(p: vec3<f32>) -> vec2<f32> {
     let node = (p + piece.half_size) / piece.cell;
     return textureSampleLevel(burn, grid_sampler, (node + 0.5) / piece.dims, 0.0).rg * vec2(9.0, 1.0);
+}
+
+// The same for a leaf with this tag. Some parts of it are ahead of others.
+@if(BURNT_WHOLE && !PREPASS_PIPELINE)
+fn leaf_burnt_at(pattern: vec3<f32>, tag: u32) -> vec2<f32> {
+    let stage = f32(tag & 0xffu) / 8.0;
+    if stage == 0.0 {
+        // It was put out.
+        return vec2(0.0, 1.0);
+    }
+    let own = stage + (noise(pattern * 2.6) - 0.5) * 1.4;
+    return vec2(own, smoothstep(0.9, 1.9, own));
 }
 
 // What a colour turns into where there is or was a fire: black, with glowing cracks, under flames, or ash. `light` is
@@ -1089,13 +1102,29 @@ fn fragment(in: VertexOutput) -> ColorOutput {
     }
 
     @if(BURNT && !LOOSE) {
+        @if(BURNT_WHOLE)
+        let tag = mesh_functions::get_tag(in.instance_index);
+        // No two leaves look the same, though they share their shapes.
+        @if(BURNT_WHOLE)
+        let own_pattern = pattern + f32(tag >> 8u) * 1.37;
+        @if(BURNT_WHOLE)
+        let burnt = leaf_burnt_at(own_pattern, tag);
+        @if(!BURNT_WHOLE)
+        let own_pattern = pattern;
+        @if(!BURNT_WHOLE)
         let burnt = burnt_at(p);
+        @if(BURNT_WHOLE) {
+            // At last it falls to pieces.
+            if noise(own_pattern * 11.0) < (burnt.x - 7.4) / 1.3 {
+                discard;
+            }
+        }
         if burnt.y > 0.01 {
             let normal = (m * vec4(select(hit.face_normal, carved_normal(p), hit.carved), 0.0)).xyz;
             let direct = max(dot(normal, to_sun()), 0.0) * sunlight(world_p, normal, in.position.xy);
             let lamps = lamps_at(world_p, normal, normal, -ray, 1.0, in.position.xy);
             let light = ambient_light(normal) + (sun_color(vec3(1.0, 0.95, 0.85)) * direct + lamps.matte / USUAL) * 1.5;
-            color = scorched(color, light, pattern, world_p, burnt);
+            color = scorched(color, light, own_pattern, world_p, burnt);
         }
     }
 

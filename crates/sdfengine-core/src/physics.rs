@@ -10,6 +10,7 @@ use crate::{
     elastic::{Elastic, Pusher},
     fade::FadeRule,
     fire::{Burn, Fires},
+    foliage::Foliage,
     hinges::{Hinge, HingeRow},
     masonry::Masonry,
     movers::{self, Mover},
@@ -130,6 +131,8 @@ pub struct Body {
     pub flammable: f32,
     /// The fire on it, or what one left behind.
     pub burn: Option<Box<Burn>>,
+    /// The same for a leaf, which has this instead.
+    pub foliage: Option<Foliage>,
     /// The highest load that it was found to bear in its present shape. See `strain.rs`.
     pub borne: f32,
     /// What `strain.rs` needs to know about its shape, once that has asked for it.
@@ -714,6 +717,7 @@ impl World {
             friction: None,
             unbreakable: false,
             flammable: 0.0,
+            foliage: None,
             burn: None,
             borne: 0.0,
             blocks: OnceLock::new(),
@@ -983,6 +987,7 @@ impl World {
                 friction: old.friction,
                 unbreakable: old.unbreakable,
                 flammable: old.flammable,
+                foliage: old.foliage,
                 burn,
                 borne: 0.0,
                 blocks: OnceLock::new(),

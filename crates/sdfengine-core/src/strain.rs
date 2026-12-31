@@ -415,10 +415,13 @@ impl World {
         }
     }
 
-    /// Divides bodies into lumps, and finds everything that links those.
+    /// Divides bodies into lumps, and finds everything that links those. Leaves aren't in it: they weigh next to
+    /// nothing and hold nothing up, but a tree can have thousands, with many more points where they touch.
     fn lattice(&self, members: &[usize], stands: bool) -> Lattice {
         let mut lattice = Lattice::default();
-        for &i in members {
+        let firm = members.iter().copied();
+        let members: Vec<usize> = firm.filter(|&i| self.bodies[i].foliage.is_none()).collect();
+        for &i in &members {
             let body = &self.bodies[i];
             let blocks = body.measured();
             let turn = Mat3::from_quat(body.rotation);
@@ -506,7 +509,10 @@ impl World {
         let Some(block) = blocks.block_at(&body.piece, body.to_local(load.point)) else {
             return;
         };
-        let lump = lattice.first[&load.body] + block;
+        let Some(first) = lattice.first.get(&load.body) else {
+            return;
+        };
+        let lump = first + block;
         lattice.lumps[lump].add(load.force, load.point);
     }
 
@@ -1174,6 +1180,7 @@ mod tests {
             hinge: None,
             unbreakable: false,
             flammable: 0.0,
+            is_leafy: false,
             attached_to: None,
             elastic: None,
             cell: 0.5,

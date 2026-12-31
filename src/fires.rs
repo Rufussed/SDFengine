@@ -4,6 +4,7 @@
 use crate::{
     attached::Attachments,
     city::{self, Simulation},
+    render::grid_texels,
     water_view::{self, Flood},
 };
 use bevy::{
@@ -71,14 +72,35 @@ pub struct Uploads(Arc<Mutex<HashMap<AssetId<Image>, Upload>>>);
 struct Upload {
     texels: Vec<u8>,
     size: Extent3d,
+    /// How many more frames it waits for its texture to be made.
+    patience: u8,
 }
 
+/// How long that is at first.
+const PATIENCE: u8 = 30;
+
 impl Uploads {
+    /// What a fire did to a piece.
     pub fn push(&self, image: &Handle<Image>, burn: &Burn, piece: &Piece) {
         let upload = Upload {
             texels: burn.texels(piece),
-            size: size_of(burn),
+            size: size_of(burn.dims),
+            patience: PATIENCE,
         };
+        self.add(image, upload);
+    }
+
+    /// The shape of a piece that was cut, but still has a grid of the same size. Nothing else may use the texture.
+    pub fn push_grid(&self, image: &Handle<Image>, piece: &Piece) {
+        let upload = Upload {
+            texels: grid_texels(&piece.grid),
+            size: size_of(piece.dims),
+            patience: PATIENCE,
+        };
+        self.add(image, upload);
+    }
+
+    fn add(&self, image: &Handle<Image>, upload: Upload) {
         let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         waiting.insert(image.id(), upload);
     }
@@ -86,35 +108,40 @@ impl Uploads {
 
 fn upload(uploads: Res<Uploads>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>) {
     let mut waiting = uploads.0.lock().unwrap_or_else(PoisonError::into_inner);
-    for (id, Upload { texels, size }) in waiting.drain() {
-        // Otherwise it was only just made or is gone, and there will be more soon.
+    waiting.retain(|&id, upload| {
+        // Otherwise it was only just made or is gone.
         let Some(image) = images.get(id) else {
-            continue;
+            upload.patience -= 1;
+            return upload.patience > 0;
         };
+        let size = upload.size;
         if image.texture.size() != size {
-            continue;
+            return false;
         }
+        // Both kinds take two bytes.
         let layout = TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(size.width * 2),
             rows_per_image: Some(size.height),
         };
-        queue.write_texture(image.texture.as_image_copy(), &texels, layout, size);
-    }
+        let to = image.texture.as_image_copy();
+        queue.write_texture(to, &upload.texels, layout, size);
+        false
+    });
 }
 
-fn size_of(burn: &Burn) -> Extent3d {
+fn size_of(dims: UVec3) -> Extent3d {
     Extent3d {
-        width: burn.dims.x,
-        height: burn.dims.y,
-        depth_or_array_layers: burn.dims.z,
+        width: dims.x,
+        height: dims.y,
+        depth_or_array_layers: dims.z,
     }
 }
 
 /// The texture that holds what a fire did to a piece.
 pub fn burn_image(burn: &Burn, piece: &Piece) -> Image {
     let mut image = Image::new(
-        size_of(burn),
+        size_of(burn.dims),
         TextureDimension::D3,
         burn.texels(piece),
         TextureFormat::Rg8Unorm,

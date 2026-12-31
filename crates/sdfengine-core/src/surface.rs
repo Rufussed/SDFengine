@@ -28,6 +28,8 @@ pub struct Surface {
     pub finish: Finish,
     /// How fast something with it burns, if its name says so. See `fire.rs`.
     pub flammable: Option<f32>,
+    /// Whether its name says that it is for leaves.
+    pub is_leafy: bool,
     pub maps: Maps,
     /// How the images lie on what can't be carved.
     pub mapping: Mapping,
@@ -96,6 +98,7 @@ impl Default for Surface {
             cutout: None,
             finish: Finish::Plain,
             flammable: None,
+            is_leafy: false,
             maps: Maps::default(),
             mapping: Mapping::default(),
             image_size: IMAGE_SIZE,
@@ -134,6 +137,7 @@ impl Surface {
                 .then(|| material.alpha_cutoff().unwrap_or(0.5)),
             finish,
             flammable: fire::named(material.name().unwrap_or_default()),
+            is_leafy: fire::is_leafy(material.name().unwrap_or_default()),
             mapping: first
                 .and_then(|info| info.texture_transform())
                 .map(Mapping::from)

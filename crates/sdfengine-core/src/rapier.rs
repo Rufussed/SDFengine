@@ -43,6 +43,10 @@ const TYPICAL_SIZE: f32 = 1.0;
 const SUBSTEPS: usize = 8;
 /// Speeds and places that differ by less than this are the same.
 const SAME: f32 = 1e-5;
+/// Groups of at least this many bodies are kept when some of them change, if their mass stays the same but for
+/// this share of it.
+const MANY: usize = 16;
+const SAME_MASS: f32 = 0.02;
 /// How quickly the limbs of ragdolls stop turning, as a share of their spin per second.
 const LIMB_DAMPING: f32 = 0.5;
 
@@ -66,6 +70,9 @@ struct Group {
     handle: RigidBodyHandle,
     /// Not light, as in `push.rs`.
     is_heavy: bool,
+    /// Whether any of it isn't a leaf. See [`collides`].
+    is_firm: bool,
+    mass: f32,
     members: Vec<Member>,
     /// How Rapier left it, to notice when something else changes that.
     velocity: Vec3,
@@ -147,10 +154,10 @@ impl Engine {
                 group.members.len() == mover.members.len()
                     && group.members.iter().zip(&mover.members).all(same)
             };
-            let group = if old.get(&cluster).is_some_and(is_same) {
-                old.remove(&cluster)
-            } else {
-                None
+            let group = match old.remove(&cluster) {
+                Some(group) if is_same(&group) => Some(group),
+                Some(group) => self.renew(group, mover, bodies),
+                None => None,
             };
             let group = group.unwrap_or_else(|| self.add_group(mover, bodies));
             let group = self.update(group, mover, bodies, dt);
@@ -214,6 +221,54 @@ impl Engine {
         self.solids = solids.len() + usize::from(ground);
     }
 
+    /// Swaps the colliders of the few members of a big group that changed. Making them all anew takes long for a tree
+    /// with thousands of leaves, and a fire changes some of it all the time. Removes the group if it isn't like that.
+    fn renew(&mut self, mut group: Group, mover: &Mover, bodies: &[Body]) -> Option<Group> {
+        let held = mover.inv_mass == 0.0;
+        let was_held = !self.rapier.bodies[group.handle].is_dynamic();
+        let mass = mass_of(mover, bodies);
+        let mut known: HashMap<u32, Member> = group.members.drain(..).map(|m| (m.id, m)).collect();
+        let is_known = |i: &&usize| {
+            let member = known.get(&bodies[**i].id);
+            member.is_some_and(|m| m.version == bodies[**i].version)
+        };
+        let same = mover.members.iter().filter(is_known).count();
+        let most = known.len().max(mover.members.len());
+        // Rapier begins with the pushes of the last step, which are only right for something as heavy as it was.
+        let is_as_heavy = held || (mass - group.mass).abs() < SAME_MASS * group.mass;
+        let is_alike = held == was_held
+            && is_as_heavy
+            && most >= MANY
+            && same * 8 >= most * 7
+            && group.is_heavy == is_heavy(mover)
+            && group.is_firm == is_firm(mover, bodies);
+        let anchor = mover.members.iter().find(is_known).filter(|_| is_alike);
+        let Some(&anchor) = anchor else {
+            self.rapier.remove_body_with_colliders(group.handle, true);
+            return None;
+        };
+        let pose = pose_of(&bodies[anchor]) * known[&bodies[anchor].id].place.inverse();
+        let members = mover.members.iter().map(|&i| {
+            let body = &bodies[i];
+            match known.remove(&body.id) {
+                Some(member) if member.version == body.version => member,
+                old => {
+                    if let Some(old) = old {
+                        self.rapier.remove_collider(old.collider);
+                    }
+                    self.add_member(group.handle, pose, body, group.is_heavy, group.is_firm)
+                }
+            }
+        });
+        group.members = members.collect();
+        for gone in known.into_values() {
+            self.rapier.remove_collider(gone.collider);
+        }
+        // Makes `update` set the mass.
+        (group.mass, group.friction) = (mass, f32::NAN);
+        Some(group)
+    }
+
     fn add_group(&mut self, mover: &Mover, bodies: &[Body]) -> Group {
         let first = &bodies[mover.members[0]];
         // A group of several starts out unturned.
@@ -226,13 +281,37 @@ impl Engine {
             .can_sleep(false)
             .angular_damping(if first.is_limb() { LIMB_DAMPING } else { 0.0 });
         let handle = self.rapier.bodies.insert(builder);
-        let is_heavy = mover.inv_mass * push::LIGHT <= 1.0;
-        let members = mover.members.iter().map(|&i| {
-            let body = &bodies[i];
-            let place = pose.inv_mul(&pose_of(body));
-            let shape = shape_of(body);
+        let (is_heavy, is_firm) = (is_heavy(mover), is_firm(mover, bodies));
+        let members = mover.members.iter();
+        let members =
+            members.map(|&i| self.add_member(handle, pose, &bodies[i], is_heavy, is_firm));
+        let members = members.collect();
+        // Not a number, so that `update` sets everything.
+        Group {
+            handle,
+            is_heavy,
+            is_firm,
+            mass: mass_of(mover, bodies),
+            members,
+            velocity: Vec3::NAN,
+            spin: Vec3::NAN,
+            friction: f32::NAN,
+        }
+    }
+
+    /// Gives a body its place in a group, and a collider if it needs one. `pose` is that of the group.
+    fn add_member(
+        &mut self,
+        handle: RigidBodyHandle,
+        pose: Pose,
+        body: &Body,
+        is_heavy: bool,
+        is_firm: bool,
+    ) -> Member {
+        let place = pose.inv_mul(&pose_of(body));
+        let collider = if collides(body, is_firm) {
             let (friction, bounce) = (body.friction(), body.is_stone());
-            let collider = ColliderBuilder::new(shape)
+            let collider = ColliderBuilder::new(shape_of(body))
                 .position(place)
                 .density(0.0)
                 .friction(friction)
@@ -242,23 +321,16 @@ impl Engine {
                 .collision_groups(not_hulls())
                 .solver_groups(push::groups_of(is_heavy))
                 .user_data(BODY | u128::from(body.id));
-            Member {
-                id: body.id,
-                version: body.version,
-                cell: body.piece.cell,
-                collider: self.rapier.insert_collider(collider, Some(handle)),
-                place,
-            }
-        });
-        let members = members.collect();
-        // Not a number, so that `update` sets everything.
-        Group {
-            handle,
-            is_heavy,
-            members,
-            velocity: Vec3::NAN,
-            spin: Vec3::NAN,
-            friction: f32::NAN,
+            self.rapier.insert_collider(collider, Some(handle))
+        } else {
+            ColliderHandle::invalid()
+        };
+        Member {
+            id: body.id,
+            version: body.version,
+            cell: body.piece.cell,
+            collider,
+            place,
         }
     }
 
@@ -420,6 +492,25 @@ const HULLS: rapier3d::geometry::Group = rapier3d::geometry::Group::GROUP_6;
 fn not_hulls() -> InteractionGroups {
     let all = rapier3d::geometry::Group::ALL;
     InteractionGroups::new(all, !HULLS, InteractionTestMode::And)
+}
+
+fn is_heavy(mover: &Mover) -> bool {
+    mover.inv_mass * push::LIGHT <= 1.0
+}
+
+fn is_firm(mover: &Mover, bodies: &[Body]) -> bool {
+    let mut members = mover.members.iter();
+    members.any(|&i| bodies[i].foliage.is_none())
+}
+
+fn mass_of(mover: &Mover, bodies: &[Body]) -> f32 {
+    mover.members.iter().map(|&i| bodies[i].piece.mass).sum()
+}
+
+/// Whether a body bumps into things. Leaves that hang on a branch give way to everything, and a tree can have
+/// thousands. Once they are loose they do, or they would fall through the ground.
+fn collides(body: &Body, is_firm: bool) -> bool {
+    body.foliage.is_none() || !is_firm
 }
 
 fn shape_of(body: &Body) -> SharedShape {

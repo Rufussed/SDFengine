@@ -139,7 +139,9 @@ Each cell goes through these stages:
 
 How fast depends on `flammable`, which is 1 for wood, 0.5 for leaves and 0 for concrete, glass and iron. Any object or substance [can have its own](docs/blender-naming.md#fire). Water that touches a burning cell is used up, and the cell stops burning but stays black. It can catch fire again. The panel (C) has a slider that makes all fires faster or slower.
 
-The numbers are at the top of `crates/sdfengine-core/src/fire.rs`.
+A thin leaf goes through the same stages as a whole, instead of cell by cell. Its grid is never cut by fire, so thousands can burn at once: they go on sharing a few meshes, and the shader makes each of them char, burn and crumble in its own way. Leaves that hang on a branch don't get in the way of anything. Once they come loose, they do.
+
+The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.rs`.
 
 ## If it is slow
 
@@ -171,6 +173,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
 | `src/fade.rs` | The fade rule: which debris shrinks away, and how fast. |
 | `src/fire.rs` | Fire: the stages, how it spreads from cell to cell and between things, how water puts it out, and what a fireball hits. |
+| `src/foliage.rs` | Carvable leaves, which burn as a whole. |
 | `src/refine.rs` | Finer grids for small pieces that a blade cuts. |
 | `src/rubble.rs` | The lumps that crushed columns leave. |
 | `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |

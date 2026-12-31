@@ -56,6 +56,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let q = at * 1.7 + seed * 17.0;
     let cloud = 0.65 * noise(q) + 0.35 * noise(q * 2.7);
     let alpha = in.color.a * smoothstep(1.0, 0.1, radius + (0.5 - cloud) * 0.9);
+    if alpha < 0.004 {
+        discard;
+    }
     let right = normalize(view.world_from_view[0].xyz);
     let up = normalize(view.world_from_view[1].xyz);
     let back = normalize(view.world_from_view[2].xyz);

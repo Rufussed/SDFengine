@@ -6,6 +6,7 @@
 //! well, but the bits of one that was smashed are ordinary rubble, see `scoops.rs`.
 
 use crate::{
+    collections::HashMap,
     physics::{Body, Contact, World},
     piece::Piece,
 };
@@ -131,9 +132,17 @@ impl World {
     /// Shrinks all debris that the fade rule covers by one step, and removes what has become too small.
     pub(crate) fn fade_debris(&mut self, dt: f32) {
         let rule = self.fade_rule;
+        // Those that are part of something bigger stay, which is quicker to find out than how big they are.
+        let mut sizes: HashMap<u32, u32> = HashMap::default();
+        for body in &self.bodies {
+            *sizes.entry(body.cluster).or_default() += 1;
+        }
         let small: Vec<usize> = (0..self.bodies.len())
             .filter(|&i| {
                 let body = &self.bodies[i];
+                if sizes[&body.cluster] > 1 {
+                    return false;
+                }
                 let buried = self.limbs.get(&body.id).is_some_and(|part| part.fades);
                 // What is on fire burns down instead, unless it had started to fade.
                 let burns = body.is_burning() && !body.is_fading();
@@ -142,10 +151,9 @@ impl World {
             .collect();
         let mut gone = Vec::new();
         for i in small {
-            let (id, cluster) = (self.bodies[i].id, self.bodies[i].cluster);
-            let is_joined = (self.bodies.iter()).any(|b| b.id != id && b.cluster == cluster);
+            let id = self.bodies[i].id;
             let hangs = self.hinges.iter().any(|h| h.involves(id)) || self.is_linked(id);
-            if is_joined || hangs {
+            if hangs {
                 continue;
             }
             if !self.bodies[i].is_fading() {

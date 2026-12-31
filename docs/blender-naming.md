@@ -198,6 +198,7 @@ With an `elastic` above 0, an object is not rigid: it sags, wobbles, bulges unde
 - **What holds it:** any part of it that is inside something unbreakable (`-col` or `-colvis`) stays there. That is how to hang something up. It isn't joined to anything else.
 - **Weight:** as heavy as water if `density` is left out.
 - **Cell size:** `cell_size` sets how fine the cuts are, and 1/40 of its size is good. It gets coarser cells if that would make more than 150,000 of them.
+- **Carvable leaves** burn as a whole too, if their material has one of those names for leaves and they are at most 2 cells thick. That is much faster than cell by cell. As long as they hang on something, nothing bumps into them.
 - **On a substance** it works like the other properties: `{"jelly": {"elastic": 60, "tears_at": 2.2, "cell_size": 0.05}}`.
 - **Not yet:** water, snow, fire and the patchGun do nothing to it, and `strength`, `crumble`, `friction` and `hinge` have no effect. It looks like jelly in the Base Color of its material, whatever else that has. Each one of 1,000 lattice cells takes about 2 ms of a step while it moves, so about four can wobble at a time. Those that lie still cost nothing.
 

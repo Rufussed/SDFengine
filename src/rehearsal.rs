@@ -91,7 +91,14 @@ fn rehearse_pieces(
         .chain(crates)
         .map(|m| m.burnt(blank.clone()))
         .collect();
+    // Leaves burn in a way of their own.
+    let leaves = (simulation.0.bodies.iter()).filter(|body| body.foliage.is_some());
+    let leaves = leaves.filter_map(|body| on_screen.0.get(&body.id));
+    let leaves = leaves.filter_map(|drawn| materials.get(&drawn.material));
+    let leaves = leaves.flat_map(|m| [m.clone(), m.drawn_as(DrawnAs::Grid)]);
+    let leaves: Vec<_> = leaves.map(|m| m.burnt_whole()).collect();
     cut.extend(burnt);
+    cut.extend(leaves);
 
     let towers: HashSet<u32> = simulation.0.bodies.iter().map(|body| body.tower).collect();
     let looks = towers
