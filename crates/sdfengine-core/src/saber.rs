@@ -102,13 +102,48 @@ impl Slash {
 
     /// How wide the slot is in a body.
     fn width(&self, body: &Body) -> f32 {
+        self.width_in(body, body.piece.cell)
+    }
+
+    /// The same if its grid had nodes this far apart.
+    fn width_in(&self, body: &Body, cell: f32) -> f32 {
         let spare = if self.is_stab() { STAB_SPARE } else { SPARE };
         let thickness = if body.is_limb() {
             self.to.in_limbs
         } else {
             self.to.thickness
         };
-        thickness.max(body.piece.cell * spare)
+        thickness.max(cell * spare)
+    }
+
+    /// Cuts the slot out of a body. Something small gets a finer grid first, or not much would be left of it. Debris that
+    /// fades is cut at its full size, and the caller has to shrink what is left again. Returns whether it removed
+    /// anything.
+    fn cut(&self, body: &mut Body) -> bool {
+        let (position, rotation, scale) = (body.position, body.rotation, body.scale);
+        let to_blade = |p: Vec3| self.distance(position + rotation * p);
+        let parts = body.piece.parts_for_blade();
+        if parts == 1 && !body.is_fading() {
+            let half = self.width(body) * 0.5;
+            let removed = body.piece.carve_near(|p| to_blade(p) - half);
+            body.version += u32::from(removed);
+            return removed;
+        }
+        let reach = self.width(body) * 0.5 + body.piece.cell;
+        if !(body.piece.solid_balls()).any(|(p, radius)| to_blade(p) < reach + radius) {
+            return false;
+        }
+        let mut piece = body.full_size().into_owned();
+        if parts > 1 {
+            piece = piece.refined(parts);
+        }
+        let half = self.width_in(body, piece.cell * scale) * 0.5;
+        let removed = piece.carve_near(|p| (to_blade(p * scale) - half) / scale);
+        if removed {
+            (body.piece, body.scale) = (piece, 1.0);
+            body.version += 1;
+        }
+        removed
     }
 
     /// How far along the blade a ball can be that it goes through: from here to there, or `None` if it is out
@@ -209,17 +244,21 @@ impl World {
                 continue;
             };
             let body = &self.bodies[index];
-            let (half, tower, wound) = (slash.width(body) * 0.5, body.tower, body.wound());
+            let (tower, wound) = (body.tower, body.wound());
+            let (scale, middle, velocity) = (body.scale, body.position, body.velocity);
             let mut ids = vec![id];
-            let cut = self.carve(index, area, &mut ids, |body| {
-                let (position, rotation) = (body.position, body.rotation);
-                let removed =
-                    (body.piece).carve_near(|p| slash.distance(position + rotation * p) - half);
-                body.version += u32::from(removed);
-                removed
-            });
-            if !cut {
+            if !self.carve(index, area, &mut ids, |body| slash.cut(body)) {
                 continue;
+            }
+            if scale < 1.0 {
+                // It was cut at its full size, and goes on fading from where it was.
+                for body in self.bodies.iter_mut().filter(|b| ids.contains(&b.id)) {
+                    let offset = (body.position - middle) * scale;
+                    body.position = middle + offset;
+                    body.velocity = velocity + body.spin.cross(offset);
+                    body.piece.shrink(scale);
+                    body.scale = scale;
+                }
             }
             cut_any = true;
             // How far the blade moved in there, and not at its tip.
@@ -349,6 +388,43 @@ mod tests {
             let lost = 30.0 - volumes.iter().sum::<f32>();
             assert!((0.5..5.0).contains(&lost), "cut {n} lost {lost}");
         }
+    }
+
+    /// The leg of a bench is only 3 cells wide, and so are the bits of it.
+    #[test]
+    fn it_cuts_small_things_in_two_again_and_again() {
+        let mut world = World::default();
+        let leg = Piece::with_cell(Vec3::new(0.3, 0.5, 0.5), 0.1);
+        world.place(leg, Vec3::new(0.0, 0.25, -1.4), Quat::IDENTITY, false);
+        swing(&mut world, Vec3::Y * 0.25, 0.0);
+        let volumes: Vec<f32> = world.bodies.iter().map(|b| b.piece.mass).collect();
+        assert_eq!(volumes.len(), 2);
+        assert!(
+            volumes.iter().all(|v| (0.025..0.033).contains(v)),
+            "{volumes:?}"
+        );
+        // Now they fade, and go on doing that from where they were once they are cut again.
+        for _ in 0..30 {
+            world.step(1.0 / 60.0);
+        }
+        let scale = world.bodies[0].scale;
+        assert!(scale < 0.95 && world.bodies[1].scale == scale);
+        let middles: Vec<Vec3> = world.bodies.iter().map(|b| b.position).collect();
+        let blade = |x: f32| saber(Vec3::new(x, 0.6, -1.4), Vec3::NEG_Y);
+        for n in -5..5 {
+            let (from, to) = (blade(n as f32 * 0.1), blade((n + 1) as f32 * 0.1));
+            world.slash(&Slash { from, to });
+        }
+        assert_eq!(world.bodies.len(), 4);
+        for body in &world.bodies {
+            assert_eq!(body.scale, scale);
+            assert!((body.piece.cell - 0.025 * scale).abs() < 1e-5);
+            assert!(middles.iter().any(|p| p.distance(body.position) < 0.15));
+        }
+        for _ in 0..360 {
+            world.step(1.0 / 60.0);
+        }
+        assert!(world.bodies.is_empty());
     }
 
     #[test]

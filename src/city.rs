@@ -183,7 +183,7 @@ pub struct OnScreen(pub HashMap<u32, Drawn>);
 pub struct Drawn {
     entity: Entity,
     version: u32,
-    /// The distance between grid nodes when it was uploaded. Fading debris has less than that by now.
+    /// The distance between grid nodes at its full size. Fading debris has less than that by now.
     cell: f32,
     drawn_as: DrawnAs,
     style: SurfaceStyles,
@@ -275,29 +275,29 @@ pub fn draw_pieces(
         }
 
         changed = true;
+        // Debris that is cut while it fades is uploaded at its full size.
+        let piece = body.full_size();
+        transform.scale = Vec3::splat(body.scale);
         growing.shrink(body, &mut transform);
         let same = drawn
             .values()
-            .find(|drawn| Arc::ptr_eq(&drawn.grid, &body.piece.grid));
-        let whole = body.piece.is_whole();
-        let image = same.map_or_else(
-            || images.add(grid_image(&body.piece)),
-            |same| same.image.clone(),
-        );
-        let skin = body.piece.skin.as_ref().map(|skin| {
+            .find(|drawn| Arc::ptr_eq(&drawn.grid, &piece.grid));
+        let whole = piece.is_whole();
+        let image = same.map_or_else(|| images.add(grid_image(&piece)), |same| same.image.clone());
+        let skin = piece.skin.as_ref().map(|skin| {
             let mut known = drawn.values().filter_map(|drawn| drawn.skin.as_ref());
             let same = known.find(|(other, _)| Arc::ptr_eq(&other.grid, &skin.grid));
             let skin_image = match same {
                 Some((_, image)) => image.clone(),
                 // Nothing was cut from it yet.
-                None if Arc::ptr_eq(&skin.grid, &body.piece.grid) => image.clone(),
+                None if Arc::ptr_eq(&skin.grid, &piece.grid) => image.clone(),
                 None => images.add(skin_image(skin)),
             };
             (skin.clone(), skin_image)
         });
         let drawn_as = if filled || whole {
             DrawnAs::Box
-        } else if body.piece.model().is_some() {
+        } else if piece.model().is_some() {
             DrawnAs::Model
         } else {
             DrawnAs::Grid
@@ -308,26 +308,26 @@ pub fn draw_pieces(
         let inside = look.inside(body.tower);
         let outward = look.outward.get(body.tower as usize).copied();
         let outward = outward.unwrap_or(Vec3::ZERO);
-        let corner = body.piece.tower_corner;
-        let same_skin = |other: &Option<(Arc<Skin>, _)>| match (other, &body.piece.skin) {
+        let corner = piece.tower_corner;
+        let same_skin = |other: &Option<(Arc<Skin>, _)>| match (other, &piece.skin) {
             (Some((a, _)), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
         let twin = drawn.values().find(|drawn| {
-            Arc::ptr_eq(&drawn.grid, &body.piece.grid)
-                && drawn.cell == body.piece.cell
+            Arc::ptr_eq(&drawn.grid, &piece.grid)
+                && drawn.cell == piece.cell
                 && same_skin(&drawn.skin)
                 && drawn.drawn_as == drawn_as
                 && (drawn.tint, drawn.inside) == (tint, inside)
-                && drawn.style == body.piece.style
+                && drawn.style == piece.style
                 && drawn.surfaces == surfaces
                 && (drawn.tube, drawn.outward, drawn.corner) == (tube, outward, corner)
         });
         let (mesh, material) = twin.map_or_else(
             || {
                 let mut material = PieceMaterial::new(
-                    &body.piece,
+                    &piece,
                     image.clone(),
                     sky.0.clone(),
                     skin.as_ref().map(|(_, image)| image.clone()),
@@ -345,13 +345,13 @@ pub fn draw_pieces(
                     &mirrors,
                 );
                 // Something can look like glass without breaking like it.
-                if body.piece.substance == Substance::Glass
+                if piece.substance == Substance::Glass
                     || tint.alpha() == 1.0
                     || surfaces.iter().any(SurfaceUniform::is_shiny)
                 {
                     material = material.with_mirrors();
                 }
-                let mesh = mesh_of(&body.piece, drawn_as);
+                let mesh = mesh_of(&piece, drawn_as);
                 (meshes.add(mesh), materials.add(material))
             },
             |twin| (twin.mesh.clone(), twin.material.clone()),
@@ -377,13 +377,13 @@ pub fn draw_pieces(
             Drawn {
                 entity,
                 version: body.version,
-                cell: body.piece.cell,
+                cell: piece.cell,
                 drawn_as,
                 filled,
                 corner,
                 tube,
                 outward,
-                style: body.piece.style,
+                style: piece.style,
                 tint,
                 surfaces,
                 inside,
@@ -391,7 +391,7 @@ pub fn draw_pieces(
                 mesh,
                 material,
                 image,
-                grid: body.piece.grid.clone(),
+                grid: piece.grid.clone(),
                 skin,
             },
         );

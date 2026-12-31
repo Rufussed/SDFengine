@@ -124,7 +124,7 @@ pub struct Skin {
 }
 
 /// The value of a grid between its nodes. Points outside get that of the nearest side.
-fn interpolate(grid: &[f32], dims: UVec3, node: Vec3) -> f32 {
+pub(crate) fn interpolate(grid: &[f32], dims: UVec3, node: Vec3) -> f32 {
     let g = node.clamp(Vec3::ZERO, (dims - 1).as_vec3());
     let base = g.as_uvec3().min(dims - 2);
     let f = g - base.as_vec3();

@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn an_object_has_the_properties_of_its_substance() {
         let (known, problems) = read(
-            r#"{"substances": {"Jelly": {"breaks_like": "wood", "strength": 40, "density": 1,
+            r#"{"substances": {"Jelly": {"breaks_like": "wood", "strength": 40, "density": 1, "cell_size": 0.2,
                 "surface": "jagged", "inside_material": "jam", "inside_color": [1, 0, 0]}}}"#,
         );
         assert!(problems.is_empty(), "{problems:?}");
@@ -120,6 +120,11 @@ mod tests {
         assert_eq!((jelly.strength, jelly.crumble), (Some(40.0), Some(0.9)));
         assert!((jelly.density.unwrap() - 0.42).abs() < 1e-6);
         assert_eq!(jelly.inside.unwrap().material, "jam");
+        // The level uses that of the scene for whatever has none after this.
+        assert_eq!(jelly.cell_size, Some(0.2));
+        let (fine, _) = of(r#"{"substance": "jelly", "cell_size": 0.05}"#);
+        assert_eq!(fine.cell_size, Some(0.05));
+        assert_eq!(of(r#"{"substance": "wood"}"#).0.cell_size, None);
         // What the object says itself counts for more.
         let (own, _) = of(r#"{"substance": "Jelly", "strength": 7, "inside_material": "ice"}"#);
         assert_eq!(own.strength, Some(7.0));
