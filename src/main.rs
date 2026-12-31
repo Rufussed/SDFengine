@@ -20,6 +20,7 @@ mod fires;
 mod glow;
 mod ground;
 mod lab;
+mod lamps;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
@@ -80,7 +81,7 @@ fn main() {
                 meta_check: AssetMetaCheck::Never,
                 ..default()
             }),
-        sky::SkyPlugin,
+        (sky::SkyPlugin, lamps::LampsPlugin),
         render::PieceRenderPlugin,
         ground::GroundPlugin,
         camera::CameraPlugin,

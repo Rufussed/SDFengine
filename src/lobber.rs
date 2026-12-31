@@ -7,7 +7,7 @@ use crate::{
     city::{self, ICE_CREAM, SceneObject, Simulation},
     render::{DrawnAs, Look, Mirrors, PieceMaterial, grid_image},
     settings::Settings,
-    sky::{SkyImage, sun_direction},
+    sky::SkyImage,
     surfaces::{Pictures, Stack},
     weapons::Weapon,
 };
@@ -65,7 +65,6 @@ fn fire(
                 sky.0.clone(),
                 None,
                 Look::of(ICE_CREAM, images.add(Stack::new(&Pictures::none()).image())),
-                sun_direction(),
                 DrawnAs::Grid,
                 &mirrors,
             )),

@@ -1,5 +1,5 @@
 // Draws matte things of one colour, which is mostly the ground. It comes to the same picture as Bevy's own
-// shader for those, by the same sums, but leaves out all that the game has no use for: images, decals, lamps
+// shader for those, by the same sums, but leaves out all that the game has no use for: images, decals
 // and so on. The ground fills more of the screen than anything else, so that is worth a lot.
 
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -8,6 +8,7 @@ import bevy_pbr::render::pbr_lighting::{F_AB, LAYER_BASE, LightingInput, directi
 import bevy_pbr::render::pbr_ambient::ambient_light;
 import bevy_pbr::render::pbr_functions::{calculate_F0_dielectric, apply_fog};
 import bevy_pbr::render::shadows::fetch_directional_shadow;
+import sdfengine::light::lamps_at;
 
 struct Matte {
     // Linear, with the roughness as the last part.
@@ -57,7 +58,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     input.F0_metallic = color;
     input.F_ab = F_AB(roughness, facing);
 
-    // The sun is the only lamp in the game.
     let sun = lights.directional_lights[0].direction_to_light.xyz;
     var light = vec3(0.0);
     if dot(normal, sun) > 0.0 {
@@ -67,6 +67,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             light *= fetch_directional_shadow(0u, p, normal, depth, in.position.xy);
         }
     }
+    let lamps = lamps_at(p.xyz, normal, normal, to_eye, roughness, in.position.xy);
+    light += (lamps.matte * color + lamps.gleam * shine) / 3.14159;
     light += ambient_light(p, normal, to_eye, facing, color, shine, roughness, vec3(1.0));
     return apply_fog(fog, vec4(view.exposure * light, 1.0), p.xyz, view.world_position, in.position.xy);
 }

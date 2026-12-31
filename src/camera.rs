@@ -4,13 +4,14 @@ use crate::{
     city::Simulation,
     controls,
     lab::LabState,
+    lamps,
     sky::{HAZE, SkyImage, SkyMaterial},
 };
 use bevy::{
     camera::Exposure,
     core_pipeline::tonemapping::Tonemapping,
     input::{mouse::AccumulatedMouseMotion, touch::Touches},
-    light::cluster::{ClusterConfig, GlobalClusterSettings},
+    light::cluster::GlobalClusterSettings,
     prelude::*,
     window::PrimaryWindow,
 };
@@ -37,7 +38,7 @@ impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Tap>()
             .init_resource::<Held>()
-            .add_systems(Startup, (spawn_camera, dont_sort_lamps))
+            .add_systems(Startup, (spawn_camera, sort_lamps_on_processor))
             .add_systems(Update, (follow_touch, follow_mouse, fly).chain());
     }
 }
@@ -130,10 +131,10 @@ struct Press {
     is_long: bool,
 }
 
-/// Bevy sorts lamps into thousands of small parts of the view, so that each pixel only looks at those near it. The
-/// game has just the sun. Doing that on the graphics chip took half a megabyte of new buffers per frame, which a
-/// browser only takes back now and then.
-fn dont_sort_lamps(mut settings: ResMut<GlobalClusterSettings>) {
+/// Bevy sorts lamps into thousands of small parts of the view, so that each pixel only looks at those near it. Doing
+/// that on the graphics chip took half a megabyte of new buffers per frame, which a browser only takes back now and
+/// then. So the processor does it, and only in scenes with lamps: see `lamps.rs`.
+fn sort_lamps_on_processor(mut settings: ResMut<GlobalClusterSettings>) {
     settings.gpu_clustering = None;
 }
 
@@ -167,8 +168,7 @@ fn spawn_camera(
         Tonemapping::None,
         Exposure { ev100: 0.0 },
         Msaa::Off,
-        // There are no lamps to sort, see `dont_sort_lamps`.
-        ClusterConfig::Single,
+        lamps::sorting(0),
         haze_in_air(),
         pov.transform(),
         pov,

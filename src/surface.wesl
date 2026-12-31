@@ -111,16 +111,3 @@ fn reflected(color: vec3<f32>, metallic: f32, roughness: f32, facing: f32) -> ve
     let share = vec2(-1.04, 1.04) * a + r.zw;
     return straight * share.x + share.y;
 }
-
-// The highlight of the sun: how bright it is, compared to a white matte surface that faces the sun.
-fn highlight(normal: vec3<f32>, to_eye: vec3<f32>, to_sun: vec3<f32>, roughness: f32) -> f32 {
-    let half_way = normalize(to_eye + to_sun);
-    let n_h = max(dot(normal, half_way), 0.0);
-    let n_v = max(dot(normal, to_eye), 0.05);
-    let n_l = max(dot(normal, to_sun), 0.0);
-    let a = max(roughness * roughness, 0.02);
-    let spread = n_h * n_h * (a * a - 1.0) + 1.0;
-    let k = a * 0.5;
-    let shadowing = (n_v * (1.0 - k) + k) * (n_l * (1.0 - k) + k);
-    return a * a / (spread * spread) * n_l / (4.0 * shadowing);
-}

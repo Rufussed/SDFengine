@@ -262,6 +262,25 @@ Some settings belong to the scene itself and not to an object. The [SDFify addon
 
 The game has a bigger `fade_volume` of its own for its castles and skyscrapers. Those count for as long as a scene doesn't set one.
 
+## Lights
+
+Blender's lights shine in the game too, with the same colour and strength. They need no ending in their names. SDFify's **Export for SDFengine** takes them along. With Blender's own glTF export, tick Punctual Lights under Include.
+
+| Blender | In the game |
+| --- | --- |
+| Sun | Takes the place of the game's own sun: colour, strength and direction. Only its rotation counts, not where it is. A scene can have one. |
+| Point | A lamp that shines in all directions |
+| Spot | A lamp that shines in a cone, with its size and blend |
+| Area | Doesn't work. A GLB can't hold it, so use a point or a spot instead |
+
+- **A scene without a sun** keeps the game's own, which has a strength of about 2.7 in Blender's numbers. For a night, add a sun with a strength of 0.
+- **The sky stays as it is,** and so does the soft light that comes from it. Blender's World settings aren't in the GLB.
+- **Shadows** cost a lot, above all those of point lights. So only the four strongest lamps throw any, and the light of all others goes through walls. The custom property `shadows` on a light decides otherwise: tick it to have them, untick it to have none.
+- **How far a lamp reaches** follows from its strength. Set a Custom Distance to make it stop sooner, which saves time.
+- **Glass** doesn't mirror lamps.
+- **A lamp stays where it is,** also if it is parented to something that falls.
+- **Something that glows** (Emission) doesn't light up anything. Put a light beside it for that.
+
 ## Where the player starts
 
 If the scene has a camera, the player starts there, looking the same way. Tick Cameras under Include when you export. If a file has several, the first one counts, which SDFify makes the active one.
@@ -313,7 +332,7 @@ The game draws the materials that Blender puts in the GLB, on every object. It r
 | Base Color | |
 | Metallic and Roughness | Smooth metal mirrors the sky and other buildings |
 | Normal | Through a Normal Map node, with its strength |
-| Emission | It glows, but doesn't light up other things |
+| Emission | It glows, but doesn't light up other things. [Lights](#lights) do |
 | Alpha | Makes the object see-through. On ordinary objects, it can also cut holes in leaves and fences |
 | Transmission | Counts as see-through too, and as glass |
 

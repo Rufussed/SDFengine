@@ -231,7 +231,8 @@ The game, at the top of the repository:
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
-| `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph and the sunlight. |
+| `src/sky.rs`, `src/sky.wesl`, `src/background.wesl` | The sky photograph. |
+| `src/lamps.rs`, `src/light.wesl` | The sun, and the [lights from Blender](docs/blender-naming.md#lights). |
 | `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
 | `src/main.rs` | Puts the parts together. |
 | `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |

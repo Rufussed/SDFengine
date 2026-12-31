@@ -1,12 +1,9 @@
-//! The sky photograph and the sunlight that matches it. Mirrors and water reflect the same sky.
+//! The sky photograph. `lamps.rs` has the sunlight that matches it. Mirrors and water reflect the same sky.
 
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
-    light::{
-        CascadeShadowConfigBuilder, DirectionalLightShadowMap, EnvironmentMapLight,
-        GlobalAmbientLight,
-    },
+    light::{DirectionalLightShadowMap, EnvironmentMapLight, GlobalAmbientLight},
     mesh::MeshVertexBufferLayoutRef,
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
@@ -24,7 +21,7 @@ use zune_jpeg::{
 /// Average colour of the photograph along the horizon.
 pub const HAZE: Color = Color::srgb(0.782, 0.799, 0.838);
 /// The sun in the photograph is in this direction, once turned as in `sky.wesl`.
-const SUN_POSITION: Vec3 = Vec3::new(60.0, 110.0, 80.0);
+pub const SUN_POSITION: Vec3 = Vec3::new(60.0, 110.0, 80.0);
 /// How wide each of the sun's shadow maps is. `sharpness.rs` halves it where that is too much.
 pub const SHADOW_PIXELS: usize = 2048;
 const SKY_SHADER: &str = "embedded://sdfengine/background.wesl";
@@ -57,8 +54,7 @@ impl Plugin for SkyPlugin {
                 color: Color::srgb(0.75, 0.85, 1.0),
                 brightness: 0.45,
                 ..default()
-            })
-            .add_systems(Startup, spawn_sun);
+            });
     }
 }
 
@@ -84,34 +80,6 @@ impl SkyShine {
             ..default()
         }
     }
-}
-
-pub fn sun_direction() -> Vec3 {
-    SUN_POSITION.normalize()
-}
-
-fn spawn_sun(mut commands: Commands) {
-    commands.spawn((
-        DirectionalLight {
-            color: Color::srgb(1.0, 0.95, 0.85),
-            illuminance: 3.2,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        // Four shadow maps, each for a stretch of about four times the distance of the one before. Close to
-        // the camera, one of their pixels is under 2 cm wide, so that even thin arms have a shadow. A single
-        // map for everything has pixels of 70 cm.
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            minimum_distance: 0.1,
-            first_cascade_far_bound: 15.0,
-            maximum_distance: 600.0,
-            // Where two of them overlap, both are read, which takes time.
-            overlap_proportion: 0.1,
-        }
-        .build(),
-        Transform::from_translation(SUN_POSITION).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
 }
 
 /// The background. Put it on a box around the camera.

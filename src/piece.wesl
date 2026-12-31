@@ -27,7 +27,9 @@ import bevy_pbr::render::mesh_view_bindings::globals;
 import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
 import sdfengine::haze::under_water;
 import sdfengine::noise::{hash, noise};
-import sdfengine::surface::{Surface, sample_surface, reflected, highlight};
+import sdfengine::surface::{Surface, sample_surface, reflected};
+@if(!PREPASS_PIPELINE)
+import sdfengine::light::{USUAL, highlight, lamps_at, sun_color, to_sun};
 
 
 @if(PREPASS_PIPELINE)
@@ -64,7 +66,6 @@ struct Piece {
     // Radii of a round tower, outside and inside, and the height of its floor. Zero if it isn't round.
     // For stone blocks, the size they were cut to.
     tube: vec3<f32>,
-    sun: vec3<f32>,
     // The colour where it is cut or broken, with the last part as above. Negative there if that is up
     // to the outside.
     inside: vec4<f32>,
@@ -464,14 +465,17 @@ fn fragment(in: VertexOutput) -> ShadowOutput {
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     let scale = scale_of(world_from_local);
     let m = unscaled(world_from_local);
-    // The sun's view is orthographic: every ray runs along its forward axis.
-    let ray = -normalize(view.world_from_view[2].xyz);
-    let origin = to_local_dir(m, in.world_position.xyz - m[3].xyz) / scale;
-    let hit = trace(origin, to_local_dir(m, ray), -1e5);
+    // The sun's view is orthographic: every ray runs along its forward axis. Those of a lamp start where it is.
+    let is_sun = view.clip_from_view[3][3] == 1.0;
+    let lamp = view.world_from_view[3].xyz;
+    let ray = select(normalize(in.world_position.xyz - lamp), -normalize(view.world_from_view[2].xyz), is_sun);
+    let start = select(lamp, in.world_position.xyz, is_sun);
+    let origin = to_local_dir(m, start - m[3].xyz) / scale;
+    let hit = trace(origin, to_local_dir(m, ray), select(0.0, -1e5, is_sun));
     if !hit.found {
         discard;
     }
-    let clip = view.clip_from_world * vec4(in.world_position.xyz + ray * hit.t * scale, 1.0);
+    let clip = view.clip_from_world * vec4(start + ray * hit.t * scale, 1.0);
     var out: ShadowOutput;
     out.depth = clip.z / clip.w;
     return out;
@@ -552,8 +556,8 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
             nearest = enter;
             let normal = -sign(safe_d) * step(vec3(enter), near);
             if other.color.a < 0.5 {
-                let direct = max(dot(rotate(other.rotation, normal), piece.sun), 0.0);
-                color = other.color.rgb * (0.45 + direct);
+                let direct = max(dot(rotate(other.rotation, normal), to_sun()), 0.0);
+                color = other.color.rgb * (0.45 + direct * sun_color(vec3(1.0)));
                 continue;
             }
             let bounced = rotate(other.rotation, reflect(d, normal));
@@ -679,7 +683,7 @@ fn ambient_light(world_normal: vec3<f32>) -> vec3<f32> {
 // How much of the sun gets to a surface, from 0 to 1.
 @if(!PREPASS_PIPELINE)
 fn sunlight(world_p: vec3<f32>, world_normal: vec3<f32>, pixel_at: vec2<f32>) -> f32 {
-    if dot(world_normal, piece.sun) <= 0.0 {
+    if dot(world_normal, to_sun()) <= 0.0 {
         return 0.0;
     }
     let at = vec4(world_p, 1.0);
@@ -694,10 +698,11 @@ fn own_look(surface: Surface, m: mat4x4<f32>, world_p: vec3<f32>, ray: vec3<f32>
     let color = found.color * rough;
     let smooth_normal = (m * vec4(normal, 0.0)).xyz;
     let world_normal = normalize((m * vec4(found.normal, 0.0)).xyz);
-    let sun = vec3(1.0, 0.95, 0.85) * 2.4 * sunlight(world_p, smooth_normal, pixel_at);
+    let sun = sun_color(vec3(1.0, 0.95, 0.85)) * 2.4 * sunlight(world_p, smooth_normal, pixel_at);
     let facing = max(-dot(ray, world_normal), 0.02);
 
-    let matte = color * (1.0 - found.metallic) * (ambient_light(world_normal) * 1.6 + sun * max(dot(world_normal, piece.sun), 0.0));
+    let lamps = lamps_at(world_p, smooth_normal, world_normal, -ray, found.roughness, pixel_at);
+    let matte = color * (1.0 - found.metallic) * (ambient_light(world_normal) * 1.6 + sun * max(dot(world_normal, to_sun()), 0.0) + lamps.matte * 2.4 / USUAL);
     let shine = reflected(color, found.metallic, found.roughness, facing);
     // Rough surfaces mirror a blur of everything around them, which isn't worth a look at the sky.
     let mirrored = reflect(ray, world_normal);
@@ -706,7 +711,7 @@ fn own_look(surface: Surface, m: mat4x4<f32>, world_p: vec3<f32>, ray: vec3<f32>
     if sharp > 0.0 {
         around = mix(around, surroundings(world_p + smooth_normal * 0.05, mirrored, pixel), sharp);
     }
-    let gleam = sun * highlight(world_normal, -ray, piece.sun, found.roughness);
+    let gleam = sun * highlight(world_normal, -ray, to_sun(), found.roughness) + lamps.gleam * 2.4 / USUAL;
     let light = matte + shine * (around + gleam) + found.glow;
     // What is mirrored doesn't fade along with the rest.
     let opacity = clamp(mix(found.opacity, 1.0, max(shine.r, max(shine.g, shine.b))), 0.0, 1.0);
@@ -767,11 +772,11 @@ fn iron(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, b
     return metal * mix(shade, 2.2, rivet * near);
 }
 
-// Coarse spots from nearly black to pale, lit by the sun and the sky. An alpha of 0.3 stands for it. `p` is
+// Coarse spots from nearly black to pale, lit by the sun, the sky and `lamps`. An alpha of 0.3 stands for it. `p` is
 // relative to the centre of the box, and `m` is where the piece is.
 @if(!PREPASS_PIPELINE)
-fn coarse_noise(color: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
-    let sun = to_local_dir(m, piece.sun);
+fn coarse_noise(color: vec3<f32>, lamps: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let sun = to_local_dir(m, to_sun());
     let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
     // Narrow spaces are darker, and the rest of the piece can block the sun.
     var open = 1.0;
@@ -785,7 +790,7 @@ fn coarse_noise(color: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>, pattern: vec3<f3
     let grain = 0.6 * noise(pattern) + 0.4 * noise(pattern * 3.0 + 17.0);
     let spots = color * mix(0.2, 1.8, smoothstep(0.2, 0.8, grain));
     let ambient = mix(0.22, 0.45, 0.5 + 0.5 * dot(normal, up)) * open;
-    return spots * (direct * 0.9 + ambient);
+    return spots * ((direct * sun_color(vec3(1.0)) + lamps / USUAL) * 0.9 + ambient);
 }
 
 // What ragdolls are made of inside: blood red, with white fat and gristle in blotches and thin streaks. An alpha of
@@ -817,8 +822,8 @@ fn glass_edge(color: vec3<f32>, ray: vec3<f32>, normal: vec3<f32>) -> vec3<f32> 
     let above = sky(normalize(vec3(mirrored.x, max(mirrored.y, 0.1), mirrored.z)));
     let around = mix(GROUND * 0.7, above, lift);
     let glancing = pow(1.0 - max(-dot(ray, normal), 0.0), 3.0);
-    let glint = pow(max(dot(mirrored, piece.sun), 0.0), 16.0);
-    return tint * (0.25 * ambient_light(normal) + around * mix(0.45, 1.6, glancing)) + vec3(1.0, 0.95, 0.85) * 0.6 * glint;
+    let glint = pow(max(dot(mirrored, to_sun()), 0.0), 16.0);
+    return tint * (0.25 * ambient_light(normal) + around * mix(0.45, 1.6, glancing)) + sun_color(vec3(1.0, 0.95, 0.85)) * 0.6 * glint;
 }
 
 // The point of the mesh that is being drawn, `t` away from the eye.
@@ -978,7 +983,9 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         // Drawn already.
     } else if look.a > 0.275 && look.a < 0.325 {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
-        color = coarse_noise(look.rgb, m, p, pattern, normal);
+        let world_normal = (m * vec4(normal, 0.0)).xyz;
+        let lamps = lamps_at(world_p, world_normal, world_normal, -ray, 1.0, in.position.xy);
+        color = coarse_noise(look.rgb, lamps.matte, m, p, pattern, normal);
     } else if look.a >= 0.5 && fresh {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         color = to_screen(glass_edge(look.rgb, ray, (m * vec4(normal, 0.0)).xyz));
@@ -986,8 +993,9 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let normal = select(hit.face_normal, carved_normal(p), hit.carved);
         let world_normal = (m * vec4(normal, 0.0)).xyz;
         let blur = hit.t * pixel / max(-dot(dir, normal), 0.05);
-        let direct = max(dot(world_normal, piece.sun), 0.0) * sunlight(world_p, world_normal, in.position.xy);
-        let light = ambient_light(world_normal) + vec3(1.0, 0.95, 0.85) * direct * 1.5;
+        let direct = max(dot(world_normal, to_sun()), 0.0) * sunlight(world_p, world_normal, in.position.xy);
+        let lamps = lamps_at(world_p, world_normal, world_normal, -ray, 0.3, in.position.xy);
+        let light = ambient_light(world_normal) + (sun_color(vec3(1.0, 0.95, 0.85)) * direct + lamps.matte / USUAL) * 1.5;
         var surface = look.rgb;
         if look.a > 0.02 && look.a < 0.1 {
             surface = stone(look.rgb, pattern, normal, fresh, blur);
@@ -1011,9 +1019,9 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         var lit = surface * light * 1.6;
         if look.a > 0.325 {
             // It is wet.
-            let gleam = pow(max(dot(reflect(ray, world_normal), piece.sun), 0.0), 40.0);
+            let gleam = pow(max(dot(reflect(ray, world_normal), to_sun()), 0.0), 40.0);
             let glancing = 0.04 + 0.4 * pow(1.0 - max(-dot(ray, world_normal), 0.0), 5.0);
-            lit += gleam * 0.8 * step(0.01, direct) + glancing * ambient_light(world_normal);
+            lit += gleam * 0.8 * step(0.01, direct) * sun_color(vec3(1.0)) + lamps.gleam * 0.04 + glancing * ambient_light(world_normal);
         }
         color = to_screen(lit);
     } else {
@@ -1051,8 +1059,9 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         let burnt = burnt_at(p);
         if burnt.y > 0.01 {
             let normal = (m * vec4(select(hit.face_normal, carved_normal(p), hit.carved), 0.0)).xyz;
-            let direct = max(dot(normal, piece.sun), 0.0) * sunlight(world_p, normal, in.position.xy);
-            let light = ambient_light(normal) + vec3(1.0, 0.95, 0.85) * direct * 1.5;
+            let direct = max(dot(normal, to_sun()), 0.0) * sunlight(world_p, normal, in.position.xy);
+            let lamps = lamps_at(world_p, normal, normal, -ray, 1.0, in.position.xy);
+            let light = ambient_light(normal) + (sun_color(vec3(1.0, 0.95, 0.85)) * direct + lamps.matte / USUAL) * 1.5;
             color = scorched(color, light, pattern, world_p, burnt);
         }
     }

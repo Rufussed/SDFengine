@@ -5,12 +5,12 @@
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 import sdfengine::haze::under_water;
+import sdfengine::light::{USUAL, lamps_at, sun_color, to_sun};
 import sdfengine::noise::noise;
 import sdfengine::sky::{sky_uv, unpack_sky, to_screen};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var sky_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var sky_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> sun: vec4<f32>;
 
 // The colour of clear water, and that of foam.
 const TINT: vec3<f32> = vec3<f32>(0.030, 0.215, 0.245);
@@ -112,8 +112,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     var dir = reflect(look, normal);
     dir.y = abs(dir.y);
     let sky = unpack_sky(textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb, dir);
-    let glint = pow(max(dot(dir, sun.xyz), 0.0), 220.0) * 5.0;
-    let lit = 0.55 + 0.6 * max(dot(normal, sun.xyz), 0.0);
+    let lamps = lamps_at(p, normal, normal, -look, 0.2, in.position.xy);
+    let glint = pow(max(dot(dir, to_sun()), 0.0), 220.0) * 5.0 * sun_color(vec3(1.0)) + lamps.gleam * 0.04;
+    let lit = 0.55 + 0.6 * (max(dot(normal, to_sun()), 0.0) * sun_color(vec3(1.0)) + lamps.matte / USUAL);
 
     // Looking across the water, there is more of it in the way.
     let passed = depth / max(facing, 0.35);
@@ -129,7 +130,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     alpha = mix(alpha, 1.0, fresnel);
     let added = lines * lit + glint;
     light += FOAM * lines * lit + glint;
-    alpha = max(alpha, min(added, 1.0));
+    alpha = max(alpha, min(max(added.r, max(added.g, added.b)), 1.0));
     light = mix(light, FOAM * (0.45 + 0.6 * lit), white);
     alpha = mix(alpha, 1.0, white);
     // `light` already has its share, and blending would take that off again.

@@ -10,6 +10,7 @@ publish = false
 glam = { version = "0.33", default-features = false, features = ["std", "i32", "u32"] }
 gltf = { version = "1.4", default-features = false, features = [
     "extras",
+    "KHR_lights_punctual",
     "KHR_materials_emissive_strength",
     "KHR_materials_transmission",
     "KHR_texture_transform",
