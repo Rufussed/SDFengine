@@ -15,6 +15,12 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 3. Read the box at the top of the tab. It tells how many cells there are and warns about gaps and thin parts, and says if the material will be baked. **Check** looks again after you changed something.
 4. **Export for SDFengine** saves the scene as a GLB with the right options. Blender's own glTF export works too. Both leave out the preview and save the original shape, which the game converts itself.
 
+## Parent and child objects
+
+Select the root of a tree or a single branch and use **SDFify Hierarchy**. It walks the active object and its visible descendants. Closed meshes become carvable, with a cell size chosen per part and Preview off. Open meshes such as leaf cards stay visual. Existing SDF settings, ordinary colliders, water and collection instances are left alone. Check for accidental openings if a branch stays visual.
+
+Parent each leaf cluster to the branch that carries it. **Export for SDFengine** keeps these links in the GLB. With **Selected Objects Only**, **Include Children of Selected Objects** includes visible, selectable descendants during baking and export. Turn it off to export only the selection. How a leaf follows a cut is up to the engine.
+
 ## Opening a level
 
 **Open SDFengine Level** adds what is in a GLB file to the scene, ready to edit and to export again. The game's own scenes are in [assets/scenes](../../assets/scenes). Blender's own glTF import and dropping the file on the window do the same, but only the button clears away the cube, camera and light that Blender starts with.

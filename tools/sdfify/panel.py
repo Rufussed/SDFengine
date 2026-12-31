@@ -5,7 +5,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
 from . import (
-    add_castle, add_skyscraper, bake, checks, components, holes, names, nodes, opening, scene_settings, settings, substances)
+    add_castle, add_skyscraper, bake, checks, components, hierarchy, holes, names, nodes, opening, scene_settings, settings, substances)
 from .baking import models
 
 # What the last check found, by the name of the object.
@@ -319,6 +319,9 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
     filename_ext = ".glb"
     filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
     selected: BoolProperty(name="Selected Objects Only")
+    children: BoolProperty(
+        name="Include Children of Selected Objects", default=True,
+        description="With Selected Objects Only, include visible selectable descendants, including visual leaves")
     bake: BoolProperty(
         name="Bake Materials", default=True,
         description="Turn materials that a GLB can't carry into images. Your own materials stay as they are")
@@ -339,6 +342,10 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
             for thing in bpy.data.objects)
 
     def execute(self, context):
+        with hierarchy.include_children(context, self.selected and self.children):
+            return self.export(context)
+
+    def export(self, context):
         if not self.bake:
             return self.save()
         things = context.selected_objects if self.selected else context.scene.objects
@@ -354,7 +361,7 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
             filepath=self.filepath, export_format="GLB", export_extras=True, export_cameras=True,
             export_apply=self.needs_applying(), export_yup=True, export_animations=False,
             export_materials="EXPORT", export_image_format="AUTO", export_texcoords=True,
-            use_selection=self.selected)
+            use_selection=self.selected, export_hierarchy_flatten_objs=False)
 
 
 class SDFIFY_PT_main(bpy.types.Panel):
@@ -369,6 +376,10 @@ class SDFIFY_PT_main(bpy.types.Panel):
         thing = active(context)
         one = settings.modifier(thing) if thing else None
         self.draw_component(layout, context, thing)
+        if context.object and context.object.children:
+            layout.operator(hierarchy.SDFIFY_OT_hierarchy.bl_idname, icon="OUTLINER")
+        if thing and thing.type == "MESH" and not one and thing.parent and settings.is_carvable(thing.parent):
+            layout.label(text=f"Parent: {thing.parent.name}", icon="LINKED")
         if not one:
             if thing and substances.is_door(thing):
                 layout.label(text="A door that nothing breaks", icon="INFO")
@@ -579,7 +590,7 @@ class SDFIFY_PT_export(bpy.types.Panel):
 CLASSES = (
     SDFIFY_OT_add, SDFIFY_OT_use, SDFIFY_OT_separate, SDFIFY_OT_component, SDFIFY_OT_own, SDFIFY_OT_remove, SDFIFY_OT_apply, SDFIFY_OT_snap,
     SDFIFY_OT_follow, SDFIFY_OT_check,
-    SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
+    hierarchy.SDFIFY_OT_hierarchy, SDFIFY_OT_export, SDFIFY_PT_main, SDFIFY_PT_breaking, SDFIFY_PT_bonds,
     SDFIFY_PT_generate, SDFIFY_PT_export,
 )
 

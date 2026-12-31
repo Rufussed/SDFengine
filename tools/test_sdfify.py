@@ -1029,6 +1029,52 @@ if (SCENES / "scene6.glb").exists():
     bpy.ops.export_scene.sdfengine(filepath=third)
     assert set(nodes_in(third)) == {node["name"] for node in contents(SCENES / "scene6.glb")["nodes"]}
 
+# Selecting a root exports the hierarchy, including visual cards, without selecting siblings.
+start_again()
+scene = bpy.context.scene
+scene["cell_size"] = 0.5
+bpy.ops.object.empty_add(location=(4, 5, 6))
+root = bpy.context.object
+root.name = "Tree"
+bpy.ops.mesh.primitive_cube_add(size=2)
+trunk = bpy.context.object
+trunk.parent = root
+trunk.name = "Trunk"
+bpy.ops.mesh.primitive_cube_add(size=0.4, location=(0, 0, 1))
+branch = bpy.context.object
+branch.name = "Branch"
+branch.parent = trunk
+branch.rotation_euler.y = 0.45
+bpy.ops.mesh.primitive_plane_add(size=0.2, location=(0, 0, 0.2))
+leaf = bpy.context.object
+leaf.name = "Leaves"
+leaf.parent = branch
+bpy.context.view_layer.update()
+spot = leaf.matrix_world.translation.copy()
+assert "object.sdfify_hierarchy" in draw(root)
+bpy.ops.object.sdfify_hierarchy()
+assert cells(trunk, branch) == [0.05, 0.01]
+assert not settings.modifier(leaf) and leaf.name == "Leaves"
+assert leaf.parent == branch and branch.parent == trunk and trunk.parent == root
+assert "Parent: " + branch.name in draw(leaf)
+select(root)
+path = str(FOLDER / "tree.glb")
+bpy.ops.export_scene.sdfengine(filepath=path, selected=True)
+assert bpy.context.selected_objects == [root] and bpy.context.object == root
+tree = contents(path)["nodes"]
+assert len(tree) == 4
+assert {(p["name"], tree[i]["name"]) for p in tree for i in p.get("children", [])} == {
+    (root.name, trunk.name), (trunk.name, branch.name), (branch.name, leaf.name)}
+select(trunk)
+bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "trunk.glb"), selected=True, children=False)
+assert "Leaves" not in nodes_in(FOLDER / "trunk.glb")
+start_again()
+bpy.ops.import_scene.gltf(filepath=path)
+leaf = bpy.data.objects["Leaves"]
+assert leaf.parent.parent.parent.name == "Tree" and not settings.modifier(leaf)
+assert settings.modifier(leaf.parent) and settings.modifier(leaf.parent.parent)
+assert near(leaf.matrix_world.translation, spot, 0.0001)
+
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:
     pack("sdfify", sys.argv[1])
