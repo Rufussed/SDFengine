@@ -2,11 +2,7 @@
 //! ordinary materials know about them. `light.wesl` is for the game's own materials.
 
 use crate::city::SceneObject;
-use bevy::{
-    light::{CascadeShadowConfigBuilder, cluster::ClusterConfig},
-    prelude::*,
-    shader::load_shader_library,
-};
+use bevy::{light::CascadeShadowConfigBuilder, prelude::*, shader::load_shader_library};
 use sdfengine_core::lights::{Light, LightKind};
 
 /// Where the light comes from until the sky has its say.
@@ -104,16 +100,6 @@ pub fn spawn(lamp: &Light, commands: &mut Commands) {
                 ..default()
             });
         }
-    }
-}
-
-/// How the camera sorts this many lamps by the part of the view that they reach. With a few, looking at all of them
-/// everywhere is quicker.
-pub fn sorting(lamps: usize) -> ClusterConfig {
-    if lamps <= 4 {
-        ClusterConfig::Single
-    } else {
-        ClusterConfig::default()
     }
 }
 

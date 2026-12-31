@@ -393,9 +393,6 @@ fn change_scene(
     for lamp in &level.lights {
         lamps::spawn(lamp, &mut commands);
     }
-    commands
-        .entity(camera)
-        .insert(lamps::sorting(level.lights.len()));
     let hanging = level.take_attached();
     let hanging_materials: Vec<_> = hanging.iter().map(&mut material_of).collect();
     let ground = ground::ground_among(&level.visuals);
