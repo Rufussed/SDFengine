@@ -54,6 +54,11 @@ const TURNS_FOR: f32 = 3.0;
 /// She turns away if this many feet find nothing to stand on.
 const AT_EDGE: usize = 3;
 
+/// Slower than this share of her speed she is stuck. After so many seconds of that she backs out, for this long.
+const STUCK: f32 = 0.2;
+const GIVES_UP: f32 = 0.6;
+const BACKS_OUT: f32 = 1.5;
+
 /// All of them in a level.
 #[derive(Default)]
 pub struct Spiders {
@@ -76,6 +81,9 @@ struct Spider {
     turns: (f32, f32),
     /// Whether she walks, and for how many more seconds.
     walks: (bool, f32),
+    /// For how long she has been stuck, and for how many more seconds she backs out of there, in seconds.
+    stuck: f32,
+    backs_out: f32,
 }
 
 /// How one of them is doing.
@@ -329,6 +337,8 @@ impl Spider {
             random: Random::default(),
             turns: (0.0, 1.0),
             walks: (true, 2.0),
+            stuck: 0.0,
+            backs_out: 0.0,
             rig,
         })
     }
@@ -423,6 +433,22 @@ impl Spider {
         }
         if !self.walks.0 {
             return Wish::default();
+        }
+        // Wedged in somewhere, she backs out and goes another way.
+        let is_stuck = self.gait.pace() < STUCK * speed;
+        self.stuck = if is_stuck { self.stuck + dt } else { 0.0 };
+        if self.stuck > GIVES_UP && self.backs_out <= 0.0 {
+            self.backs_out = BACKS_OUT;
+            let side = if self.random.range(-1.0, 1.0) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            self.turns = (side, 2.0 * BACKS_OUT);
+        }
+        if self.backs_out > 0.0 {
+            self.backs_out -= dt;
+            (turn, speed) = (self.turns.0, -0.6 * speed);
         }
         Wish {
             speed,
@@ -703,6 +729,48 @@ mod tests {
         println!("{sides:?} slipped {slipped}");
         assert!(sides[0] > 60 && sides[1] > 60, "{sides:?}");
         assert!(slipped < 60, "{slipped}");
+    }
+
+    #[test]
+    fn her_steps_are_sure_and_her_feet_unfold_on_the_way() {
+        let mut scene = Scene::room();
+        let rules = SpiderRules {
+            strays: 11.0,
+            ..RULES
+        };
+        let mut was = scene.spiders.all[0].gait.feet.clone();
+        let mut landed = [0; 8];
+        let (mut steps, mut again) = (0, 0);
+        // How far the last joints curl in, in the middle and at the end of a step.
+        let mut curls = [(0.0, 0.0); 2];
+        for step in 0..60 * 120 {
+            scene.spiders.step(&mut scene.world, &rules, DT);
+            scene.world.step(DT);
+            let gait = &scene.spiders.all[0].gait;
+            for n in 0..8 {
+                let stands = |foot: gait::Foot| matches!(foot, gait::Foot::On(_));
+                if let gait::Foot::Steps { share, .. } = gait.feet[n] {
+                    if stands(was[n]) {
+                        steps += 1;
+                        // Not in a new round, but right after the last one: it didn't trust that.
+                        again += i32::from(step - landed[n] < 15);
+                    }
+                    if share > 0.45 {
+                        let sum = &mut curls[usize::from(share > 0.65)];
+                        if !(0.65..0.9).contains(&share) {
+                            *sum = (sum.0 + gait.curls[n], sum.1 + 1.0);
+                        }
+                    }
+                } else if !stands(was[n]) {
+                    landed[n] = step;
+                }
+            }
+            was = gait.feet.clone();
+        }
+        let [middle, end] = curls.map(|(sum, count)| sum / count);
+        println!("{steps} steps, {again} again, curls {middle} {end}");
+        assert!(steps > 700 && again * 20 < steps, "{again} of {steps}");
+        assert!(middle < 0.3 && end > 0.7, "{middle} {end}");
     }
 
     #[test]

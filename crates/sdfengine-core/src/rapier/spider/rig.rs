@@ -18,6 +18,8 @@ const STRETCH: f32 = 0.995;
 const CURLS: [f32; 2] = [-0.25, 2.1];
 /// How much it matters to a foot that it curls like when she stands, next to pointing the right way.
 const EASE: f32 = 0.15;
+/// The tip stays this much further from the second joint than where the knee would be folded all the way.
+const FOLDED: f32 = 1.1;
 /// A leg turns to the side as if its foot was at least this far out from the hip, in metres.
 const OUTWARD: f32 = 0.25;
 
@@ -190,10 +192,11 @@ impl Leg {
     }
 
     /// Moves the tip out to where the leg can bend that much, if it is too close to the hip. A foot goes around the hip
-    /// like that, and never through it.
-    pub fn around(&self, foot: Vec3, curl: f32) -> Vec3 {
+    /// like that, and never through it. The straighter its last joint is to be, from 0 to 1, the further out that is.
+    pub fn around(&self, foot: Vec3, straight: f32) -> Vec3 {
         let [_, one, two, ..] = self.joints;
-        let least = 1.15 * (one.distance(two) - self.lower(curl).0).abs();
+        let curl = CURLS[1] * (1.0 - straight);
+        let least = FOLDED * 1.05 * (one.distance(two) - self.lower(curl).0).abs();
         let way = foot - one;
         let out = way.dot(self.out);
         let aside = way - self.out * out;
@@ -254,13 +257,16 @@ impl Leg {
             .unwrap_or(self.curl)
     }
 
-    /// The same curl, or less of it if the leg has to be longer to get its tip there.
-    pub fn stretched(&self, foot: Vec3, curl: f32) -> f32 {
-        let far = foot.distance(self.first(foot).0) / STRETCH;
+    /// The same curl, or less of it if the leg has to be longer to get its tip there, or more if it has to be shorter.
+    pub fn fitting(&self, foot: Vec3, curl: f32) -> f32 {
+        let far = foot.distance(self.first(foot).0);
         let upper = self.joints[1].distance(self.joints[2]);
         let mut curl = curl;
-        while curl > 0.0 && upper + self.lower(curl).0 < far {
-            curl -= 0.03;
+        while curl > 0.0 && (upper + self.lower(curl).0) * STRETCH < far {
+            curl -= 0.02;
+        }
+        while curl < CURLS[1] && (upper - self.lower(curl).0).abs() * FOLDED > far {
+            curl += 0.02;
         }
         curl
     }
@@ -352,6 +358,6 @@ pub(super) mod tests {
         assert!(grips > leg.curl + 0.4, "{grips}");
         // Far out it has to be straight.
         let far = leg.joints[1] + Vec3::new(0.7, -0.7, 0.0).normalize() * (leg.reach() - 0.5);
-        assert!(leg.stretched(far, 1.5) < 0.6);
+        assert!(leg.fitting(far, 1.5) < 0.6);
     }
 }
