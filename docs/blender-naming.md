@@ -157,7 +157,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 
 | Property | On | Type | Means |
 | --- | --- | --- | --- |
-| `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. If left out, that of [the scene](#settings-of-the-whole-scene), or else 0.5. |
+| `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. If left out, see [the order below](#which-cell-size-counts). |
 | `cell_size` | snow | Float | Distance between the points of its grid, in metres. 0.025 if left out. |
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
@@ -186,6 +186,17 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
 
+### Which cell size counts
+
+For a carvable object, the first of these that is set:
+
+1. `cell_size` of the object itself.
+2. `cell_size` of its [substance](#substances).
+3. `cell_size` of [the scene](#settings-of-the-whole-scene).
+4. 0.5 m.
+
+**Small pieces get finer cells when a blade cuts them,** whatever their cell size is. The lightsaber and the laser beam can't cut a slot narrower than a cell, and tiny bits turn to dust. So a piece that is less than 8 cells across at its thinnest first gets cells of 1/2, 1/4 or 1/8 the size. They never get smaller than 0.025 m that way, and pieces that would need more than 12,000 grid points stay as they are.
+
 ### Substances
 
 A **material** is what something looks like. A **substance** is how it behaves: how strong and heavy it is, how it breaks, and which materials it has outside and inside. Without one, an object behaves as the [name of its material](#concrete-stone-wood-iron-and-glass) says.
@@ -198,7 +209,7 @@ You can define as many as you like, and many objects can share one. [SDFify](../
                   "inside_surface": "jagged", "inside_material": "caramel", "inside_color": [0.5, 0.2, 0.05]}}
 
 - **An object** has a custom property `substance` with one of those names. Capitals don't matter.
-- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `friction`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
+- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `friction`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
 - **What an object says itself** counts for more than its substance.
 - **`breaks_like` decides what no number does:** the shape of cuts, and whether it can carry a building. Glass can't, unless it is very thick. It also fills in the numbers you leave out. If it is left out, the name of the material decides.
 - **`material`** is the name of the material outside. The game takes that from the object's faces, so this is only a note for SDFify.
@@ -232,7 +243,7 @@ Some settings belong to the scene itself and not to an object. The [SDFify addon
 
 | Property | Type | Means |
 | --- | --- | --- |
-| `cell_size` | Float | Distance between the points of the carving grid, in metres, for every carvable object without its own `cell_size`. From 0.01 to 2, and 0.5 if left out. Water doesn't use it. |
+| `cell_size` | Float | Distance between the points of the carving grid, in metres, for every carvable object that has no `cell_size` of its own or from its [substance](#which-cell-size-counts). From 0.01 to 2, and 0.5 if left out. Water doesn't use it. |
 | `fade_volume` | Float | Loose bits that broke off something and have less material than this shrink to nothing, in cubic metres. 2 if left out, and 0 keeps them all. |
 | `fade_seconds` | Float | How long that takes, from 0.1 to 3600. 6 if left out. |
 | `patch_radius` | Float | How far a patch of the patchGun spreads across a hole, in metres, from 0.5 to 20. 3 if left out, so patches are at most 6 m wide. Bigger holes take several shots. |

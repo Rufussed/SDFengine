@@ -10,7 +10,7 @@ use crate::{
     piece::Piece,
 };
 use glam::Vec3;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 /// Which debris fades, and how fast. All limits count together, and those that are infinite never matter.
 /// Every world has its own, see [`World::fade_rule`].
@@ -115,6 +115,16 @@ impl Body {
     pub fn is_fading(&self) -> bool {
         self.scale < 1.0
     }
+
+    /// Its piece as it was before it started to fade.
+    pub fn full_size(&self) -> Cow<'_, Piece> {
+        if !self.is_fading() {
+            return Cow::Borrowed(&self.piece);
+        }
+        let mut piece = self.piece.clone();
+        piece.shrink(1.0 / self.scale);
+        Cow::Owned(piece)
+    }
 }
 
 impl World {
@@ -191,8 +201,8 @@ impl Piece {
     }
 
     /// Scales it about its centre of mass. The pattern on its surface and its skin are not scaled, so it
-    /// can't be cut any more after this.
-    fn shrink(&mut self, factor: f32) {
+    /// has to be scaled back before it can be cut or drawn, see [`Body::full_size`].
+    pub(crate) fn shrink(&mut self, factor: f32) {
         self.cell *= factor;
         self.min *= factor;
         for d in Arc::make_mut(&mut self.grid) {

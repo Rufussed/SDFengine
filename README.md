@@ -144,6 +144,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
 | `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
 | `src/fade.rs` | The fade rule: which debris shrinks away, and how fast. |
+| `src/refine.rs` | Finer grids for small pieces that a blade cuts. |
 | `src/rubble.rs` | The lumps that crushed columns leave. |
 | `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |
 | `src/touch.rs` | Where exactly a trebuchet stone touches a cut or odd shape. |
@@ -210,7 +211,7 @@ The game, at the top of the repository:
 
 The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. The panes of a building mirror more seen from outside (`MIRROR_OUTSIDE` in `src/piece.wesl`) than from inside. Glass reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken, its edge is dark green with a dull metallic sheen. Nothing shows through that and it mirrors only the sky, which is cheap to draw. Concrete is coarse there. The simple towers of the first, second and fourth scene are different: their glass is only on the outside, and inside they are coarse grey noise.
 
-Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`, which can also be set for a whole scene. Rendering and collision both read it, so what you see is what things bump into.
+Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`, which can also be set for a substance or a whole scene. A small piece gets a finer one when the lightsaber cuts it, so that both halves stay, see [Which cell size counts](docs/blender-naming.md#which-cell-size-counts). Rendering and collision both read it, so what you see is what things bump into.
 
 Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
 

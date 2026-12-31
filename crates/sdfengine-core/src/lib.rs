@@ -47,6 +47,7 @@ mod movers;
 pub mod physics;
 #[cfg(feature = "rapier")]
 pub mod rapier;
+mod refine;
 mod rubble;
 pub mod solid;
 mod strain;
