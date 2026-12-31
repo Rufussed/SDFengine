@@ -6,17 +6,21 @@ use super::{
     arms::{self, Arm, Forearms},
     enemies::Enemies,
     push::{self, Strength},
+    strides::{self, Footing, Strides},
 };
 use crate::{
     physics::World,
     props::{DOLL, FALLEN_PLAYER, HEAD, SPINE2},
+    snow::Foot,
 };
 use glam::{Quat, Vec2, Vec3};
-use rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
+use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
+use std::f32::consts::PI;
 
 /// The walker, in metres and metres a second.
 const RADIUS: f32 = 0.35;
-const HALF_HEIGHT: f32 = 0.65;
+/// How high their middle is while they stand.
+const MIDDLE: f32 = 1.0;
 pub(super) const WALK_SPEED: f32 = 7.0;
 /// How many times faster running is than walking.
 pub const RUNNING: f32 = 2.0;
@@ -25,10 +29,6 @@ pub const RUNNING: f32 = 2.0;
 const JUMP: f32 = 2.0;
 const AIR_JUMP: f32 = 3.0;
 const FALLS: f32 = 9.81;
-/// The space that is left between the walker and everything else, and how far down they follow the ground
-/// without falling, in metres.
-pub(super) const GAP: f32 = 0.03;
-pub(super) const STEP_DOWN: f32 = 0.4;
 /// Only something as level as this can be stood on, as the height of its normal.
 const LEVEL: f32 = 0.5;
 /// Seconds after leaving the ground in which a jump still counts as one from there.
@@ -39,6 +39,8 @@ const SHOULDERS: f32 = 0.4;
 const KNOCK_SPEED: f32 = 4.0;
 const KNOCK_MASS: f32 = 0.05;
 const DOWN_FOR: f32 = 4.0;
+/// How far above the ground the chest of somebody is who lies there, in metres.
+const LIES_AT: f32 = 0.17;
 
 /// What the walker is able to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,16 +69,16 @@ impl Default for Abilities {
 
 /// Somebody who walks about, or lies on the ground for a while.
 pub struct Walker {
+    /// The torso, which is all of them that walls stop.
     body: RigidBodyHandle,
     collider: ColliderHandle,
     forearms: Forearms,
-    /// Where its middle was last.
-    at: Vec3,
-    fall: f32,
+    shins: Shins,
+    strides: Strides,
+    /// Where they face, as an angle about y from +z.
+    faces: f32,
     /// What is left for the arms once the body has pushed.
     strength: Strength,
-    /// Seconds since there was ground under the feet. See [`Walker::is_grounded`].
-    in_air: f32,
     /// How fast it walks, in metres a second.
     speed: f32,
     /// While it lies on the ground, the limbs of the ragdoll in its place and the seconds left.
@@ -86,12 +88,16 @@ pub struct Walker {
 /// What there is to draw about the walker.
 #[derive(Clone, Copy, Debug)]
 pub struct Stance {
-    /// The middle of the body, 1 m above the feet.
+    /// The middle of the body: 1 m above the ground, and a little less while the legs are spread.
     pub at: Vec3,
     /// Whether they are on their feet. If not, a ragdoll lies in their place.
     pub upright: bool,
     pub grounded: bool,
     pub speed: f32,
+    /// The right and the left leg.
+    pub legs: [Footing; 2],
+    /// How far each leg is through its two steps, in turns: it is right ahead and comes down at 0.
+    pub turns: [f32; 2],
 }
 
 #[derive(Default)]
@@ -133,30 +139,42 @@ impl Lab {
         }
     }
 
+    /// Puts a walker in front of the three flights of stairs of scene 15, and two ragdolls that run up two of them.
+    pub fn furnish_stairs(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 7.0));
+        for x in [-5.5, 5.5] {
+            let turn = Quat::from_rotation_x(-1.2);
+            world.add_doll(Vec3::new(x, 0.6, 3.5), turn, DOLL, Vec3::ZERO);
+        }
+    }
+
     /// Puts somebody at `feet` who can be told where to go. If there is somebody already, they go there. Only
     /// with Rapier.
     pub fn add_walker(&mut self, world: &mut World, feet: Vec3) {
         let Some(engine) = &mut world.engine else {
             return;
         };
-        let at = feet + Vec3::Y * (RADIUS + HALF_HEIGHT + 0.05);
         if let Some(walker) = &mut self.walker {
-            walker.at = at;
-            engine.rapier.bodies[walker.body].set_position(Pose::from_translation(at), true);
+            walker.strides = Strides::new(feet, 1.0, walker.faces);
+            let place = Pose::from_translation(walker.torso());
+            engine.rapier.bodies[walker.body].set_position(place, true);
             return;
         }
-        let body = RigidBodyBuilder::kinematic_position_based().translation(at);
+        let strides = Strides::new(feet, 1.0, PI);
+        let (shape, middle) = strides::torso(1.0);
+        let body =
+            RigidBodyBuilder::kinematic_position_based().translation(feet + Vec3::Y * middle);
         let body = engine.rapier.insert_body(body);
-        let shape = ColliderBuilder::capsule_y(HALF_HEIGHT, RADIUS).solver_groups(push::gentle());
+        let shape = ColliderBuilder::new(SharedShape::new(shape)).solver_groups(push::gentle());
         let collider = engine.rapier.insert_collider(shape, Some(body));
         self.walker = Some(Walker {
             body,
             collider,
             forearms: Forearms::new(engine),
-            at,
-            fall: 0.0,
+            shins: Shins::new(engine),
+            strides,
+            faces: PI,
             strength: Strength::default(),
-            in_air: 1.0,
             speed: 0.0,
             down: None,
         });
@@ -171,10 +189,12 @@ impl Lab {
     pub fn stance(&self) -> Option<Stance> {
         let walker = self.walker.as_ref()?;
         Some(Stance {
-            at: walker.at,
+            at: walker.strides.middle(),
             upright: walker.down.is_none(),
             grounded: walker.is_grounded(),
             speed: walker.speed,
+            legs: walker.strides.footing(),
+            turns: walker.strides.turns(),
         })
     }
 
@@ -182,7 +202,9 @@ impl Lab {
     /// from the player to the world. Returns how far the arms get, unless the walker lies on the ground.
     pub fn hold(&mut self, world: &mut World, facing: Quat, hands: [Vec3; 2]) -> Option<[Arm; 2]> {
         let walker = self.walker.as_mut()?;
-        let feet = walker.at - Vec3::Y * (HALF_HEIGHT + RADIUS);
+        let front = facing * Vec3::NEG_Z;
+        walker.faces = front.x.atan2(front.z);
+        let feet = walker.strides.middle() - Vec3::Y * MIDDLE;
         let arms = walker.down.is_none().then(|| {
             let sides = [(-1.0, hands[0]), (1.0, hands[1])];
             sides.map(|(side, hand)| {
@@ -216,7 +238,7 @@ impl Lab {
         if let Some((limbs, left)) = &mut walker.down {
             *left -= dt;
             if let Some(chest) = world.bodies.iter().find(|b| b.id == limbs[SPINE2]) {
-                walker.at = chest.position;
+                walker.strides.at = chest.position - Vec3::Y * LIES_AT;
             }
             if *left <= 0.0 {
                 for limb in std::mem::take(limbs) {
@@ -226,11 +248,15 @@ impl Lab {
             }
         } else if let Some(blow) = blow(&engine, walker) {
             engine.rapier.bodies[walker.body].set_enabled(false);
-            let feet = walker.at - Vec3::Y * (HALF_HEIGHT + RADIUS);
+            walker.shins.follow(&mut engine, None);
+            let feet = walker.strides.at + Vec3::Y * 0.03;
             let limbs = world.add_doll(feet, Quat::IDENTITY, FALLEN_PLAYER, blow * 0.5);
             walker.down = Some((limbs, DOWN_FOR));
         } else {
             bumped = step_walker(&mut engine, walker, &self.abilities, go, jump, dt);
+            for (n, leg) in walker.strides.footing().iter().enumerate() {
+                world.snow.tread(Foot::Player(n), leg.boot());
+            }
         }
         world.engine = Some(engine);
         for id in bumped {
@@ -259,25 +285,85 @@ pub fn stack_crates(world: &mut World, foot: Vec3, rows: usize) {
 impl Walker {
     /// This lasts for a moment, as somebody who runs over rubble is in the air all the time.
     fn is_grounded(&self) -> bool {
-        self.in_air < GROUNDED_FOR
+        self.strides.in_air < GROUNDED_FOR
+    }
+
+    /// Where the middle of the torso is.
+    fn torso(&self) -> Vec3 {
+        self.strides.at + Vec3::Y * strides::torso(1.0).1
     }
 
     /// Stands up where the ragdoll in its place was.
     fn get_up(&mut self, engine: &mut Engine) {
-        self.at += Vec3::Y * HALF_HEIGHT;
+        self.strides = Strides::new(self.strides.at, 1.0, self.faces);
+        let place = Pose::from_translation(self.torso());
         let body = &mut engine.rapier.bodies[self.body];
         body.set_enabled(true);
-        body.set_position(Pose::from_translation(self.at), true);
-        (self.fall, self.down) = (0.0, None);
+        body.set_position(place, true);
+        self.down = None;
+    }
+}
+
+/// The colliders of the shins. They kick light things about, and feel what rolls against them.
+struct Shins {
+    bodies: [RigidBodyHandle; 2],
+    colliders: [ColliderHandle; 2],
+}
+
+impl Shins {
+    const RADIUS: f32 = 0.06;
+    /// Half the length of the straight part.
+    const HALF: f32 = 0.15;
+
+    fn new(engine: &mut Engine) -> Self {
+        let made = [(); 2].map(|()| {
+            let body = RigidBodyBuilder::kinematic_position_based().enabled(false);
+            let body = engine.rapier.insert_body(body);
+            // Like the arms, they don't stop the walker.
+            let groups = InteractionGroups::new(arms::ARMS, Group::ALL, InteractionTestMode::And);
+            let shape = ColliderBuilder::capsule_y(Self::HALF, Self::RADIUS)
+                .collision_groups(groups)
+                .solver_groups(push::gentle());
+            (body, engine.rapier.insert_collider(shape, Some(body)))
+        });
+        Self {
+            bodies: made.map(|(body, _)| body),
+            colliders: made.map(|(_, collider)| collider),
+        }
+    }
+
+    /// Moves them along with the legs, or takes them away while there are none.
+    fn follow(&self, engine: &mut Engine, legs: Option<&[Footing; 2]>) {
+        for (n, handle) in self.bodies.iter().enumerate() {
+            let body = &mut engine.rapier.bodies[*handle];
+            let Some(leg) = legs.map(|legs| legs[n]) else {
+                body.set_enabled(false);
+                continue;
+            };
+            let way = (leg.knee - leg.ankle).normalize_or(Vec3::Y);
+            let turn = Quat::from_rotation_arc(Vec3::Y, way);
+            let place = Pose::from_parts((leg.knee + leg.ankle) * 0.5, turn);
+            if body.is_enabled() {
+                body.set_next_kinematic_position(place);
+            } else {
+                body.set_enabled(true);
+                body.set_position(place, true);
+            }
+        }
     }
 }
 
 /// How fast something goes that hits the walker hard enough to knock them over.
 fn blow(engine: &Engine, walker: &Walker) -> Option<Vec3> {
     let rapier = &engine.rapier;
-    let pairs = rapier.narrow_phase.contact_pairs_with(walker.collider);
-    let blows = pairs.filter_map(|pair| {
-        let is_first = pair.collider1 == walker.collider;
+    let [right, left] = walker.shins.colliders;
+    let own = [walker.collider, right, left];
+    let pairs = own.into_iter().flat_map(|collider| {
+        let pairs = rapier.narrow_phase.contact_pairs_with(collider);
+        pairs.map(move |pair| (collider, pair))
+    });
+    let blows = pairs.filter_map(|(collider, pair)| {
+        let is_first = pair.collider1 == collider;
         let other = if is_first {
             pair.collider2
         } else {
@@ -307,22 +393,6 @@ pub(super) fn ground_below(
     (hit.normal1.y > LEVEL).then_some(hit.time_of_impact)
 }
 
-/// How somebody on foot gets over and along things, who is this many times bigger than the player.
-pub(super) fn controller(size: f32) -> KinematicCharacterController {
-    KinematicCharacterController {
-        offset: CharacterLength::Absolute(GAP),
-        autostep: Some(CharacterAutostep {
-            max_height: CharacterLength::Absolute(0.6 * size),
-            min_width: CharacterLength::Absolute(0.25),
-            include_dynamic_bodies: false,
-        }),
-        max_slope_climb_angle: 0.9,
-        min_slope_slide_angle: 1.0,
-        snap_to_ground: None,
-        ..Default::default()
-    }
-}
-
 /// Returns the ids of the bodies that the walker bumps into.
 fn step_walker(
     engine: &mut Engine,
@@ -332,7 +402,6 @@ fn step_walker(
     jump: bool,
     dt: f32,
 ) -> Vec<u32> {
-    let rapier = &mut engine.rapier;
     if jump {
         let height = if walker.is_grounded() {
             able.jump
@@ -340,46 +409,27 @@ fn step_walker(
             able.air_jump
         };
         // The second part makes up for the length of the steps.
-        walker.fall = (2.0 * FALLS * height).sqrt() - 0.5 * FALLS * dt;
-        walker.in_air = GROUNDED_FOR;
-    } else if walker.in_air == 0.0 {
-        walker.fall = -0.5;
-    } else {
-        walker.fall = (walker.fall - FALLS * dt).max(-50.0);
+        walker
+            .strides
+            .jump((2.0 * FALLS * height).sqrt() + 0.5 * FALLS * dt);
+        walker.strides.in_air = GROUNDED_FOR;
     }
-    let controller = controller(1.0);
-    let shape = rapier.colliders[walker.collider].shared_shape().clone();
-    let pose = *rapier.bodies[walker.body].position();
     let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(able.running);
-    let wish = (ahead * able.walk_speed + Vec3::Y * walker.fall) * dt;
-    let not_arms = InteractionGroups::new(Group::ALL, !arms::ARMS, InteractionTestMode::And);
+    let not_limbs = InteractionGroups::new(Group::ALL, !arms::ARMS, InteractionTestMode::And);
     let filter = (QueryFilter::new())
         .exclude_rigid_body(walker.body)
-        .groups(not_arms);
+        .groups(not_limbs);
     let mut hits = Vec::new();
-    let queries = rapier.query_pipeline_with_filter(filter);
-    let moved = controller.move_shape(dt, &queries, &*shape, &pose, wish, |hit| hits.push(hit));
-    let mut to = pose.translation + moved.translation;
-    // Rapier's own test for this doesn't know our shapes. Somebody who was on the ground follows it down.
-    let reach = if walker.in_air == 0.0 {
-        STEP_DOWN
-    } else {
-        2.0 * GAP
-    };
-    let below = ground_below(&queries, &*shape, to, reach).filter(|_| walker.fall <= 0.0);
-    if let Some(gap) = below {
-        to.y -= (gap - GAP).max(0.0);
-        walker.in_air = 0.0;
-    } else {
-        walker.in_air += dt;
-    }
-    if moved.translation.y < 0.5 * wish.y && wish.y > 0.0 {
-        // Bumped their head.
-        walker.fall = 0.0;
-    }
+    let from = walker.strides.at;
+    let queries = engine.rapier.query_pipeline_with_filter(filter);
+    let wish = ahead * able.walk_speed;
+    (walker.strides).go(&queries, wish, Vec3::ZERO, walker.faces, dt, &mut hits);
+    let legs = walker.strides.footing();
+    walker.shins.follow(engine, Some(&legs));
+    let rapier = &mut engine.rapier;
     walker.strength = Strength::fresh(able.push, dt);
     if let Some(dir) = ahead.try_normalize() {
-        let shoulders = pose.translation + Vec3::Y * SHOULDERS + dir * RADIUS;
+        let shoulders = from + Vec3::Y * (MIDDLE + SHOULDERS) + dir * RADIUS;
         let speed = ahead.length() * able.walk_speed;
         // Not what they stand on.
         for hit in hits.iter().filter(|hit| hit.hit.normal1.y.abs() < LEVEL) {
@@ -391,8 +441,8 @@ fn step_walker(
             }
         }
     }
-    rapier.bodies[walker.body].set_next_kinematic_translation(to);
-    (walker.at, walker.speed) = (to, moved.translation.with_y(0.0).length() / dt);
+    rapier.bodies[walker.body].set_next_kinematic_translation(walker.torso());
+    walker.speed = (walker.strides.at - from).with_y(0.0).length() / dt;
     let owners = (hits.iter())
         .filter_map(|hit| rapier.colliders.get(hit.handle))
         .filter(|c| c.user_data & !0xFFFF_FFFF == BODY);
@@ -604,8 +654,8 @@ mod tests {
     #[test]
     fn the_walker_pushes_with_2000_newtons() {
         // Wood weighs 480 kg per cubic metre, and rubs with 0.6 of its weight: it takes 2800 N to push a cube
-        // of 1 m, and 1400 N for half of one.
-        let (heavy, light) = (pushed(Vec3::ONE), pushed(Vec3::new(1.0, 1.0, 0.5)));
+        // of 1 m, and 1450 N for one of 0.8 m.
+        let (heavy, light) = (pushed(Vec3::ONE), pushed(Vec3::splat(0.8)));
         assert!(heavy.abs() < 0.1, "a big crate moved by {heavy}");
         assert!(light > 1.0, "a small one only by {light}");
     }

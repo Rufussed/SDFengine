@@ -45,7 +45,8 @@ const RIM_SHARE: f32 = 0.2;
 /// The rim is uneven, over this distance, in metres.
 const CRUMBS: f32 = 0.045;
 /// A boot has landed if its sole is this close to what is under the snow, in metres for the usual size.
-const LANDED: f32 = 0.07;
+/// Toes that dip while the heel rolls up are higher than this.
+const LANDED: f32 = 0.04;
 /// It makes another print once it was lifted this high, moved this far or turned by this angle.
 const LIFTED: f32 = 0.05;
 const SHUFFLED: f32 = 0.16;

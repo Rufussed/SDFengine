@@ -56,9 +56,15 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 
 In every scene, **P** or the button at the top of the panel drops somebody to walk around as from where the camera is. The
 third scene starts out with them, and has crates and ragdolls to play with. So does scene 14, a garden under 20 cm of soft
-snow (press - in the first scene, or add `?scene=14` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape.
+snow (add `?scene=14` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape. Scene 15 has three
+flights of stairs, 20, 26 and 40 cm high, to walk up and down (press - in the first scene). `tools/make_scene15.py` made it.
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
+- The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
+  then the body rises to that height. So stairs work by themselves, up to 55 cm for one step. Good ones are 20 to 26 cm
+  high and 30 cm deep, which is as long as a boot. At walking speed they take two stairs of 20 cm at once, and the body
+  slows down to what the feet manage. Only the torso, from 60 cm above the ground, is a capsule that walls stop.
+  Ragdolls that run away walk in the same way. It's all in the engine's `rapier/strides.rs`.
 - Tab goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and

@@ -16,6 +16,7 @@ pub mod lab;
 mod pose;
 mod push;
 pub mod shape;
+pub mod strides;
 
 use crate::{
     collections::HashMap,
