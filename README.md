@@ -47,6 +47,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **patchGun** repairs holes. It fires a small white cube, lined up with the axes of the world, that stays where it hits something and grows from there until it fills the hole, up to 6 m across and 2.2 m deep. Bigger holes take several shots, and a scene from Blender can have [its own limits](docs/blender-naming.md). It only grows where there is something solid on two opposite sides, so it stops at the face of a wall and never grows into the sky. There it bulges out by 10%, as far as that depth allows. Aimed right through a hole, it stops halfway through the wall. The patch is stone: it holds up what is above it, and can be broken again. If there is nothing solid on two opposite sides of where it hits, as on open ground or a bare wall, the cube pops.
 
 - **fireball** fires a ball of flames that you can see through. It breaks nothing, but sets fire to whatever burns where it lands, see [Fire](#fire). Water puts it out.
+- **waterStrike** throws a ball of water, 1.5 m across, in a flat arc. Where it hits something it turns into real, simulated water, in any scene: it splashes out to the sides, shoves what isn't too heavy, runs down walls and puts out fires. It dries up after 8 seconds, and what falls into the water of the scene stays there.
 
 **Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens the seventh at once. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -180,6 +181,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/water_simple.rs`, `src/water_simple/` | Simple water: how it flows, falls and comes to rest, its jets, and how connected waters push each other up until they are level. |
 | `src/springs.rs` | Water sources: where water comes out of them, and how fast. `src/flip/sources.rs` adds it to the simulation. |
 | `src/flip.rs`, `src/flip/` | Complex water: a simulation with particles and a grid (FLIP). |
+| `src/splashes.rs`, `src/flip/pool.rs` | The waterStrike's balls: how they fly, and the small simulation that each turns into where it bursts. The processor does those. |
 | `src/flip/gpu.rs`, `src/flip/gpu/`, `src/flip/water.wgsl` | That simulation on the graphics chip, with wgpu. Only built with the `gpu` feature, which the game switches on. |
 | `src/water_jets.rs` | The mesh of water that flies through the air. |
 | `src/water_surface.rs` | Turning the water into a mesh. |
@@ -219,6 +221,7 @@ The game, at the top of the repository:
 | `src/trebuchet.rs` | The trebuchet: firing and drawing its stones. |
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
+| `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
 | `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/haze.wesl` | The haze while the camera is under water. |

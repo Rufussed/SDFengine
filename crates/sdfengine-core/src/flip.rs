@@ -10,12 +10,14 @@
 //! In here, all lengths are in cells and all speeds in cells per second, unless something says
 //! otherwise.
 //!
-//! Water can also come in while it runs, and be taken out again. See `flip/sources.rs`.
+//! Water can also come in while it runs, and be taken out again. See `flip/sources.rs`. `flip/pool.rs` has
+//! small simulations for water that isn't part of the scene, such as balls of it that burst.
 //!
 //! `flip/walls.rs` knows where the solid things are, and `flip/pressure.rs` works on the grid.
 
 mod gpu;
 mod grid;
+mod pool;
 mod pressure;
 mod sources;
 mod tiles;
@@ -32,6 +34,7 @@ use glam::{IVec3, UVec3, Vec2, Vec3};
 pub use gpu::Chip;
 use gpu::{Gpu, State};
 use grid::{Face, corners};
+pub use pool::Pool;
 use pressure::{EVEN, SPREAD_OUT};
 use sources::Sources;
 use tiles::{Busy, Set};
@@ -140,6 +143,12 @@ pub struct Flip {
     gpu: Option<Gpu>,
     /// Where water keeps coming in.
     sources: Sources,
+    /// Water that was added, and waits for the next step: where it is, and how fast.
+    arrivals: Vec<(Vec3, Vec3)>,
+    /// What was added but is less than a particle, in cubic metres.
+    spare: f32,
+    /// What only a pool keeps track of.
+    pool: Option<pool::Edges>,
 }
 
 impl Flip {
@@ -184,8 +193,22 @@ impl Flip {
         }
         let (lowest, size) = room.ok_or("The scene is too big to simulate its water")?;
         let (origin, dims) = (lowest * cell, size.as_uvec3());
+        let mut flip = Self::empty(origin, dims, cell, world, sources);
+        flip.walls.add_drains(removers);
+        for space in spaces {
+            flip.fill(space, world);
+        }
+        flip.set_limit();
+        flip.sort_into_cells();
+        flip.walls.refresh(world, &flip.busy.near);
+        flip.sort_into_cells();
+        Ok(flip)
+    }
+
+    /// A grid without any water in it.
+    fn empty(origin: Vec3, dims: UVec3, cell: f32, world: &World, sources: Sources) -> Self {
         let count = dims.element_product() as usize;
-        let mut flip = Self {
+        Self {
             cell,
             origin,
             dims,
@@ -203,16 +226,10 @@ impl Flip {
             still_for: 0,
             gpu: None,
             sources,
-        };
-        flip.walls.add_drains(removers);
-        for space in spaces {
-            flip.fill(space, world);
+            arrivals: Vec::new(),
+            spare: 0.0,
+            pool: None,
         }
-        flip.set_limit();
-        flip.sort_into_cells();
-        flip.walls.refresh(world, &flip.busy.near);
-        flip.sort_into_cells();
-        Ok(flip)
     }
 
     fn fill(&mut self, space: &Solid, world: &World) {
@@ -344,7 +361,10 @@ impl Flip {
     }
 
     /// Passes on what the pressure does to the bodies.
-    fn push(&self, world: &mut World) {
+    fn push(&mut self, world: &mut World) {
+        if self.pool.is_some() {
+            return self.push_from_pool(world);
+        }
         for body in &mut world.bodies {
             let down = self.pushes.get(&body.id).map_or(0.0, |push| -push.0.y);
             let load = (down / (GRAVITY * DT)).max(0.0);
@@ -381,13 +401,24 @@ impl Flip {
                         let normal = self.walls.away(p);
                         let towards = (*velocity - self.walls.motion(p)).dot(normal);
                         *velocity -= normal * towards.min(0.0);
+                        if let Some(pool) = &mut self.pool {
+                            *velocity += pool.hit(&self.walls, p, normal * towards.min(0.0));
+                        }
                         p += normal * (GAP - distance);
                         p = p.clamp(Vec3::ONE, hi);
                     }
                 }
             }
             // Beyond the grid or in a remover, it is gone.
-            if gone || self.is_past_shore(p) {
+            let is_past = match &mut self.pool {
+                Some(pool) if gone && !self.walls.drains(self.walls.cell(p.as_uvec3())) => {
+                    pool.left.push((p, self.velocities[n]));
+                    true
+                }
+                Some(_) => gone,
+                None => gone || self.is_past_shore(p),
+            };
+            if is_past {
                 self.positions.swap_remove(n);
                 self.velocities.swap_remove(n);
                 continue;
@@ -693,6 +724,21 @@ pub mod tests {
         let inside = |p: &&Vec3| (left..right).contains(&(p.x + flip.origin.x));
         let count = flip.positions.iter().filter(inside).count();
         (count, count as f32 / PER_CELL / ((right - left) * 16.0))
+    }
+
+    #[test]
+    fn added_water_raises_what_is_there_and_wakes_it() {
+        let (mut world, mut flip) = scene();
+        flow(&mut world, &mut flip, 6.0);
+        assert!(flip.is_asleep());
+        let before = flip.positions.len();
+        // In small parts, as when drops fall in.
+        for _ in 0..100 {
+            flip.add(Vec3::new(-14.0, 15.0, 0.0), Vec3::NEG_Y * 40.0, 0.1);
+        }
+        flow(&mut world, &mut flip, 1.0);
+        let added = flip.positions.len() - before;
+        assert!((76..=80).contains(&added), "{added}");
     }
 
     #[test]

@@ -13,6 +13,11 @@ use glam::{UVec3, Vec3};
 const MOST: usize = 150_000;
 /// Sources also wait where the water in front of them is this dense, compared to a full cell.
 const CROWDED: f32 = 1.5;
+/// Particles that [`Flip::add`] can add to a scene without sources.
+const MOST_ADDED: usize = 8192;
+/// Water that is added is no faster than this, in metres per second. The graphics chip has to know in advance
+/// how far it can get.
+const ADDED_SPEED: f32 = 12.0;
 
 /// All the sources of a scene.
 #[derive(Default)]
@@ -50,8 +55,31 @@ impl Sources {
 impl Flip {
     /// Makes room for the water of the sources, once the water from the start is there.
     pub(super) fn set_limit(&mut self) {
-        if !self.sources.is_empty() {
-            self.sources.limit = self.positions.len() + MOST;
+        let more = if self.sources.is_empty() {
+            MOST_ADDED
+        } else {
+            MOST
+        };
+        self.sources.limit = self.positions.len() + more;
+    }
+
+    /// Adds some water at a place in the world, with a speed in metres per second and a volume in cubic metres.
+    /// It is there from the next step on.
+    pub fn add(&mut self, at: Vec3, velocity: Vec3, volume: f32) {
+        let particle = self.cell.powi(3) / PER_CELL;
+        self.spare += volume;
+        let count = (self.spare / particle).floor();
+        self.spare -= count * particle;
+        let velocity = velocity.clamp_length_max(ADDED_SPEED) / self.cell;
+        let count = (count as usize).min(MAX_NEW.saturating_sub(self.arrivals.len()));
+        for n in 0..count {
+            // Those that come together spread out over a cell.
+            let spread = Vec3::new(0.755, 0.570, 0.438) * n as f32;
+            let place = (at - self.origin) / self.cell + spread - spread.round();
+            self.arrivals.push((place, velocity));
+        }
+        if count > 0 {
+            self.still_for = 0;
         }
     }
 
@@ -65,6 +93,8 @@ impl Flip {
     pub(super) fn outlet_cells(&self) -> Vec<UVec3> {
         let places = self.sources.springs.iter().flat_map(Spring::places);
         let places = places.map(|p| (p - self.origin) / self.cell);
+        let added = self.arrivals.iter().map(|&(place, _)| place);
+        let places = places.chain(added);
         places
             .filter(|p| p.cmpge(Vec3::ONE).all() && p.cmplt(self.dims.as_vec3() - 1.0).all())
             .map(|p| p.as_uvec3())
@@ -74,7 +104,7 @@ impl Flip {
     /// The water that comes out of the sources in this step: where it is in the grid, and how fast. `count` is
     /// how many particles there are already.
     pub(super) fn pour(&mut self, world: &World, count: usize) -> Vec<(Vec3, Vec3)> {
-        if self.sources.is_empty() {
+        if self.sources.is_empty() && self.arrivals.is_empty() {
             return Vec::new();
         }
         let mut springs = std::mem::take(&mut self.sources.springs);
@@ -85,9 +115,13 @@ impl Flip {
         springs.retain(|spring| !spring.is_dry());
 
         let room = (self.sources.limit.saturating_sub(count)).min(MAX_NEW);
-        let mut new = Vec::new();
-        let to_grid = |p: Vec3| (p - self.origin) / self.cell;
         let hi = self.dims.as_vec3() - 1.01;
+        let mut new = std::mem::take(&mut self.arrivals);
+        new.retain(|&(p, _)| {
+            let is_inside = p.cmpgt(Vec3::ONE).all() && p.cmplt(hi).all();
+            is_inside && self.walls.distance(p) > GAP
+        });
+        let to_grid = |p: Vec3| (p - self.origin) / self.cell;
         let free = |p: Vec3| {
             let p = to_grid(p);
             p.cmpgt(Vec3::ONE).all()
