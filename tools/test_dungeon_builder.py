@@ -16,6 +16,9 @@ os.environ["BLENDER_USER_RESOURCES"] = str(FOLDER / "blender")
 
 import bpy  # noqa: E402  It reads the line above when it starts.
 
+import bmesh  # noqa: E402
+from mathutils import Matrix, Vector  # noqa: E402
+from mathutils.bvhtree import BVHTree  # noqa: E402
 from pack_addons import TOOLS, pack  # noqa: E402
 
 pack("sdfify", FOLDER / "sdfify.zip")
@@ -166,6 +169,166 @@ build()
 assert "colvis" not in s.floor.name and len(s.floor.data.vertices) > 100 and tones() < rim + .02
 s.ground = True
 build()
+
+# An enemy: closed parts that the game can carve, hung on each other at their joints.
+scene.cursor.location = (4, 5, 6)
+assert bpy.ops.dungeon.enemy() == {"FINISHED"}
+root = bpy.context.object
+assert root.dungeon_enemy.style == "FLOWING" and "neck-5" in {
+    part["dungeon_enemy_part"] for part in root.children_recursive}
+
+
+def deepest(one, other):
+    """How far the corners and the middles of the edges of one part are inside another, in metres."""
+    tree = BVHTree.FromPolygons([other.matrix_world @ v.co for v in other.data.vertices],
+                                [tuple(face.vertices) for face in other.data.polygons])
+    points = [one.matrix_world @ v.co for v in one.data.vertices]
+    points += [(points[a] + points[b])/2 for a, b in (edge.vertices for edge in one.data.edges)]
+
+    def is_inside(p, way):
+        hits, at = 0, p
+        while True:
+            hit, *_ = tree.ray_cast(at, way)
+            if hit is None:
+                return hits % 2
+            hits, at = hits + 1, hit + way*1e-5
+
+    # A ray can slip through an edge, but hardly three of them.
+    ways = [Vector(way).normalized() for way in ((.123, .456, .881), (-.7, .31, -.2), (.35, -.9, .13))]
+    deep = 0
+    for p in points:
+        if all(is_inside(p, way) for way in ways):
+            deep = max(deep, tree.find_nearest(p)[3])
+    return deep
+
+
+# Joints are balls in sockets, so that neighbours hardly overlap. The first piece of the neck stands in the body.
+for style, facets in (("CARVED", True), ("FLOWING", True), ("FLOWING", False)):
+    root.dungeon_enemy.style, root.dungeon_enemy.faceted_legs = style, facets
+    dungeon_builder.update_enemies()
+    bpy.context.view_layer.update()
+    overlaps = {}
+    for part in root.children_recursive:
+        key = part["dungeon_enemy_part"]
+        if key.startswith(("femur", "tibia", "foot", "fang", "neck", "coxa", "jaw")) and key != "neck-1":
+            overlaps[key] = max(deepest(part, part.parent), deepest(part.parent, part))
+    print("OVERLAPS mm", style, facets, sorted(((round(1000*deep, 1), key) for key, deep in overlaps.items()), reverse=True)[:12])
+    assert max(overlaps.values()) < .03, overlaps
+# A flowing joint bends by 50 degrees either way.
+for key in ("tibia-L1", "foot-L1", "neck-4"):
+    part = next(one for one in root.children_recursive if one["dungeon_enemy_part"] == key)
+    straight = part.matrix_basis.copy()
+    for angle in (-50, 50):
+        part.matrix_basis = straight @ Matrix.Rotation(math.radians(angle), 4, "X")
+        bpy.context.view_layer.update()
+        deep = max(deepest(part, part.parent), deepest(part.parent, part))
+        print("BENT mm", key, angle, round(1000*deep, 1))
+        assert deep < .03
+    part.matrix_basis = straight
+root.dungeon_enemy.faceted_legs = True
+bpy.context.view_layer.update()
+parts = {part["dungeon_enemy_part"]: part for part in root.children_recursive}
+assert len(parts) == 61 and sum(key.startswith("eye") for key in parts) == 8
+assert all("-mesh-sdf" in part.name and part["cell_size"] > 0 for part in parts.values())
+# The upper lip wraps the tops of the fangs, which hang almost straight down in front of the lower lip and the chin.
+assert all(parts[key].parent == parts["head"] for key in ("lip-upper", "lip-lower", "mouth-inset", "bite-L", "bite-R"))
+fang = parts["bite-L"].copy()
+fang.data = fang.data.copy()
+shape = bmesh.new()
+shape.from_mesh(fang.data)
+top, tip = max(v.co.z for v in shape.verts), min(v.co.z for v in shape.verts)
+assert max(abs(v.co.y) for v in shape.verts) < .2*(top - tip)
+bmesh.ops.delete(shape, geom=[v for v in shape.verts if v.co.z > top - .4*(top - tip)], context="VERTS")
+shape.to_mesh(fang.data)
+shape.free()
+print("BITE mm", *(round(1000*deepest(fang, parts[key]), 1) for key in ("lip-upper", "lip-lower", "head")))
+# The game would cut the lower lip apart there.
+touch = max(deepest(parts["bite-L"], parts["lip-lower"]), deepest(parts["lip-lower"], parts["bite-L"]))
+print("LIP mm", round(1000*touch, 1))
+assert touch < .006
+assert deepest(fang, parts["head"]) == 0
+bpy.data.objects.remove(fang)
+assert parts["foot-L1"].parent == parts["tibia-L1"] and parts["head"].parent == parts["neck-5"]
+
+
+def lowest():
+    return min((part.matrix_world @ corner.co).z for part in parts.values() for corner in part.data.vertices)
+
+
+assert math.isclose(lowest(), 6, abs_tol=.02), lowest()
+for part in parts.values():
+    shape = bmesh.new()
+    shape.from_mesh(part.data)
+    assert all(len(edge.link_faces) == 2 for edge in shape.edges) and shape.calc_volume() > 0, part.name
+    shape.free()
+# Live Update reshapes what is there, keeps its materials, and doesn't bring back what somebody deleted.
+other = bpy.data.materials.new("other")
+parts["head"].data.materials[0] = other
+gone = parts.pop("fang-L")
+bpy.data.objects.remove(gone)
+wide = parts["abdomen"].dimensions.x
+root.dungeon_enemy.size *= 2
+dungeon_builder.update_enemies()
+bpy.context.view_layer.update()
+assert math.isclose(parts["abdomen"].dimensions.x, 2*wide, rel_tol=1e-3) and math.isclose(lowest(), 6, abs_tol=.04)
+assert parts["head"].data.materials[0] == other and len(root.children_recursive) == 60
+# The neck fades from the black of the body to the skin of the head, without a step from one part to the next.
+
+
+def shades(part, share):
+    """The colour a bit above the joint at the bottom of a part, or at the one at its top."""
+    image = next(node.image for node in part.data.materials[0].node_tree.nodes
+                 if node.type == "TEX_IMAGE" and not node.image.colorspace_settings.is_data)
+    uvs = part.data.uv_layers[0].uv
+    heights = {loop.vertex_index: uvs[loop.index].vector.y for loop in part.data.loops}
+    assert 0 <= min(heights.values()) and max(heights.values()) <= 1, "it would repeat in the game"
+    ring = 24
+    n = (8 if share == 0 else 8 + 13) * ring
+    at = sum(heights[i] for i in range(n, n + ring))/ring
+    return image.pixels[int(at*image.size[1])*image.size[0]*4]
+
+
+def neck_parts():
+    return [part for part in root.children_recursive if part.get("dungeon_enemy_part", "").startswith("neck")]
+
+
+neck = [parts[f"neck-{n}"] for n in range(1, 6)]
+assert len({part.data.materials[0].name for part in neck}) == 5
+found = [shades(part, end) for part in neck for end in (0, 1)]
+assert found[0] < .13 and found[-1] > .78 and all(b > a - .01 for a, b in zip(found, found[1:])), found
+# There is half a ball between where one ends and the next starts.
+assert all(abs(a - b) < .15 for a, b in zip(found[1::2], found[2::2])), found
+# A segmented neck out of stone, and back. The head stays on it, and what was deleted stays away.
+e = root.dungeon_enemy
+e.style, e.neck_pieces, e.substance, e.faceted, e.head = "CARVED", 8, "STONE", True, 1.4
+dungeon_builder.update_enemies()
+bpy.context.view_layer.update()
+assert len(neck_parts()) == 8 and parts["head"].parent["dungeon_enemy_part"] == "neck-8"
+assert len(root.children_recursive) == 63 and math.isclose(lowest(), 6, abs_tol=.04)
+assert parts["abdomen"]["breaks_like"] == "stone" and "inside_material" not in parts["abdomen"]
+assert parts["abdomen"].data.materials[0].name == "spider basalt" and parts["head"].data.materials[0] == other
+for part in root.children_recursive:
+    shape = bmesh.new()
+    shape.from_mesh(part.data)
+    assert all(len(edge.link_faces) == 2 for edge in shape.edges) and shape.calc_volume() > 0, part.name
+    shape.free()
+e.style, e.neck_pieces, e.substance, e.faceted, e.head = "FLOWING", 5, "FLESH", False, 1
+dungeon_builder.update_enemies()
+bpy.context.view_layer.update()
+assert len(neck_parts()) == 5 and len(root.children_recursive) == 60
+assert parts["head"].parent["dungeon_enemy_part"] == "neck-5" and parts["abdomen"]["density"] == 1
+# On its own in a file, it stands at the origin and is an ordinary model.
+alone = str(FOLDER / "enemy.glb")
+assert bpy.ops.dungeon.export_enemy(filepath=alone) == {"FINISHED"}
+assert tuple(root.location) == (4, 5, 6) and "dungeon_enemy_kind" in root
+before = set(bpy.data.objects)
+bpy.ops.import_scene.gltf(filepath=alone)
+new = set(bpy.data.objects) - before
+assert len(new) == 61 and not any("dungeon_enemy_part" in thing for thing in new)
+assert all("cell_size" in thing for thing in new if thing.type == "MESH")
+assert all(thing.location.length < 1e-4 for thing in new if not thing.parent)
+for thing in new | set(parts.values()) | {root}:
+    bpy.data.objects.remove(thing)
 
 master.name = "Pillar-mesh-sdf"
 settings.setting(one, "Outside Surface").value = "Flat Shaded"
