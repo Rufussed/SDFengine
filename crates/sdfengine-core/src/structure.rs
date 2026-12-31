@@ -579,16 +579,20 @@ impl World {
     /// comes with its position relative to the old centre of mass. Also needed when it only lost
     /// some material and is its own single chunk.
     pub fn pass_on_welds(&mut self, old: u32, chunks: &[(u32, Vec3)]) {
-        let mut kept = Vec::with_capacity(self.welds.len());
-        for weld in std::mem::take(&mut self.welds) {
+        let chunk = |&(id, shift): &(u32, Vec3)| {
+            let body = self.bodies.iter().find(|b| b.id == id);
+            body.map(|body| (body, shift))
+        };
+        let found: Vec<(&Body, Vec3)> = chunks.iter().filter_map(chunk).collect();
+        // From the last to the first, so that the places of the others stay the same. The rest isn't touched, as
+        // there can be many thousands.
+        for n in (0..self.welds.len()).rev() {
+            let weld = &self.welds[n];
             let Some(side) = weld.ids.iter().position(|&id| id == old) else {
-                kept.push(weld);
                 continue;
             };
-            for &(id, shift) in chunks {
-                let Some(chunk) = self.bodies.iter().find(|b| b.id == id) else {
-                    continue;
-                };
+            let mut kept = Vec::with_capacity(1);
+            for &(chunk, shift) in &found {
                 let points: Vec<_> = weld
                     .points
                     .iter()
@@ -600,16 +604,25 @@ impl World {
                     .collect();
                 if !points.is_empty() {
                     let mut ids = weld.ids;
-                    ids[side] = id;
+                    ids[side] = chunk.id;
                     kept.push(Weld {
                         ids,
                         points,
-                        ..weld
+                        ..*weld
                     });
                 }
             }
+            if kept.len() < 2 {
+                // Nearly always. Those without points go below, all at once.
+                match kept.pop() {
+                    Some(weld) => self.welds[n] = weld,
+                    None => self.welds[n].points.clear(),
+                }
+            } else {
+                self.welds.splice(n..=n, kept);
+            }
         }
-        self.welds = kept;
+        self.welds.retain(|weld| !weld.points.is_empty());
         // Something changed even if there are no chunks left.
         self.disturbed.push(old);
         self.disturbed.extend(chunks.iter().map(|&(id, _)| id));
