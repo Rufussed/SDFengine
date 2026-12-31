@@ -20,7 +20,9 @@ use sdfengine_core::{
     physics::World as Physics,
     props::{self, Cube},
     rapier::{enemies::EnemyRules, lab::Abilities},
-    scoops, trebuchet,
+    scoops,
+    splashes::WaterBall,
+    trebuchet,
 };
 
 /// The mass of a cubic metre of concrete, which is what the engine measures masses in, in kilograms.
@@ -115,6 +117,7 @@ pub struct Settings {
     pub saber: SaberSize,
     pub beam: BeamSize,
     pub fireball: FireballSize,
+    pub water_ball: WaterBall,
     /// How many times as fast as usual fires burn.
     pub burning: f32,
 }
@@ -145,6 +148,7 @@ impl Default for Settings {
             saber: SaberSize::default(),
             beam: BeamSize::default(),
             fireball: FireballSize::default(),
+            water_ball: WaterBall::default(),
             burning: 1.0,
         }
     }
@@ -750,6 +754,36 @@ pub const GROUPS: &[Group] = &[
             )
             .wide()
             .note("How fast fire spreads and burns through things. Water puts it out"),
+        ],
+    },
+    Group {
+        about: About::Weapon(Weapon::WaterStrike),
+        settings: &[
+            setting(
+                "water_diameter",
+                "Diameter",
+                METRES,
+                (0.5, 5.0, 0.1),
+                |s| s.water_ball.radius * 2.0,
+                |s, to| s.water_ball.radius = to * 0.5,
+            ),
+            setting(
+                "water_speed",
+                "Launch speed",
+                SPEED,
+                (5.0, 100.0, 1.0),
+                |s| s.water_ball.speed,
+                |s, to| s.water_ball.speed = to,
+            ),
+            setting(
+                "water_lasts",
+                "Water dries up after",
+                "s",
+                (1.0, 60.0, 1.0),
+                |s| s.water_ball.lasts,
+                |s, to| s.water_ball.lasts = to,
+            )
+            .wide(),
         ],
     },
 ];

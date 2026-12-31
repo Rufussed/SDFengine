@@ -82,6 +82,7 @@ pub mod blood;
 
 // The two kinds of water, and the meshes to draw them with.
 pub mod flip;
+pub mod splashes;
 mod springs;
 pub mod water_jets;
 pub mod water_simple;

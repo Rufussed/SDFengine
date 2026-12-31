@@ -40,6 +40,7 @@ mod sky;
 mod snow;
 mod surfaces;
 mod trebuchet;
+mod water_strike;
 mod water_view;
 mod weapons;
 
@@ -98,6 +99,7 @@ fn main() {
                 saber::SaberPlugin,
                 beam::BeamPlugin,
                 fireball::FireballPlugin,
+                water_strike::WaterStrikePlugin,
                 cast::CastPlugin,
             ),
             settings::SettingsPlugin,

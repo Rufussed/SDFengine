@@ -488,6 +488,13 @@ impl Walls {
         (owner != NOBODY).then(|| (owner, point.as_vec3() / FINE as f32))
     }
 
+    /// The body that is nearest to a point, if it is one that can be moved.
+    pub fn owner_at(&self, p: Vec3) -> Option<u32> {
+        let point = (p * FINE as f32).round().max(Vec3::ZERO).as_uvec3();
+        let owner = self.owner[self.point(point.min(self.points - 1))];
+        (owner != NOBODY).then_some(owner)
+    }
+
     pub fn room(&self, cell: usize) -> f32 {
         self.room[cell]
     }

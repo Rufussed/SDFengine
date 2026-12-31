@@ -54,18 +54,11 @@ fn burn(
         return;
     }
     *ticks = world.fires.ticks;
-    let size = flood.cell_size();
-    let mut is_wet = |at: Vec3, out: Vec3, cell: f32| {
-        // The cells of water next to a wall can be too full of that to count, so this looks a little further out as
-        // well.
-        size.is_some_and(|size| {
-            [0.3, 0.9, 1.4]
-                .iter()
-                .any(|far| flood.use_up(at + out * (0.5 * cell + far * size)))
-        })
-    };
+    let any = flood.is_wet();
+    let mut is_wet =
+        |at: Vec3, out: Vec3, cell: f32| any && flood.use_up_beside(at, out, 0.5 * cell);
     attachments.burn(world, &mut is_wet);
-    if size.is_some() {
+    if any {
         world.douse(is_wet);
     }
 }

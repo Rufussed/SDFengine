@@ -22,6 +22,8 @@ use bevy::{
 };
 use sdfengine_core::{
     flip::{self, Chip, Flip},
+    physics::World,
+    splashes::{Flight, Spill, Splashes},
     water_jets::{self, Drop},
     water_simple::{self, Water},
     water_surface::{self, CHUNK, Surface},
@@ -39,9 +41,15 @@ impl Plugin for WaterPlugin {
             .add_systems(Startup, (prepare_look, prepare_chip))
             .add_systems(
                 FixedUpdate,
-                (flow_simple, flow_complex).in_set(Flows).after(city::step),
+                (flow_splashes, flow_simple, flow_complex)
+                    .chain()
+                    .in_set(Flows)
+                    .after(city::step),
             )
-            .add_systems(Update, (draw_simple, draw_complex).after(city::draw_pieces))
+            .add_systems(
+                Update,
+                (draw_simple, draw_complex, draw_splashes).after(city::draw_pieces),
+            )
             .add_systems(PostUpdate, show_haze);
     }
 }
@@ -73,13 +81,60 @@ pub struct Flood {
     rested: Option<Instant>,
     /// Where something was cut in that time.
     changed: Vec<(Vec3, Vec3)>,
+    /// Water that balls brought along, in any scene.
+    pub splashes: Splashes,
+    splash: SplashPicture,
+}
+
+/// What is on screen of the water that balls brought along, and when that moves.
+#[derive(Default)]
+struct SplashPicture {
+    /// The entities that show the chunks of each pool, by its number.
+    pools: HashMap<u32, HashMap<usize, Entity>>,
+    jets: Option<Entity>,
+    /// These are as in [`Flood`].
+    moved: bool,
+    waited: f32,
+    rested: Option<Instant>,
+    changed: Vec<(Vec3, Vec3)>,
 }
 
 impl Flood {
-    /// How wide a cell of the water is, in metres, or `None` if there is no water.
-    pub fn cell_size(&self) -> Option<f32> {
+    /// Whether there is any water at all.
+    pub fn is_wet(&self) -> bool {
+        self.simple.is_some() || self.complex.is_some() || !self.splashes.is_empty()
+    }
+
+    /// Moves a ball of water through the air, until it bursts or falls into the water of the scene.
+    pub fn advance(&mut self, world: &World, flight: &mut Flight, dt: f32) {
+        let (simple, complex) = (&self.simple, &self.complex);
+        let is_water = |p| is_water(simple, complex, p);
+        if let Some(spill) = self.splashes.advance(world, flight, dt, is_water) {
+            self.spill(spill);
+        }
+    }
+
+    /// Adds some water to that of the scene.
+    fn spill(&mut self, (at, velocity, volume): Spill) {
+        if let Some(water) = &mut self.complex {
+            water.add(at, velocity, volume);
+        } else if let Some(water) = &mut self.simple {
+            water.add(at, volume);
+        }
+    }
+
+    /// Takes away a little of the water next to a place on the surface of something. `out` is the way out of that,
+    /// and `far` how far that way the water is at least. Returns whether there was any.
+    pub fn use_up_beside(&mut self, at: Vec3, out: Vec3, far: f32) -> bool {
         let complex = self.complex.as_ref().map(|water| water.cell);
-        complex.or(self.simple.as_ref().map(|_| 0.5))
+        let size = complex.or(self.simple.as_ref().map(|_| 0.5));
+        // The cells of water next to a wall can be too full of that to count, so this looks a little further out as
+        // well.
+        let is_wet = size.is_some_and(|size| {
+            let mut looks = [0.3, 0.9, 1.4].iter();
+            looks.any(|cells| self.use_up(at + out * (far + cells * size)))
+        });
+        is_wet || self.splashes.use_up(at, out, far)
     }
 
     /// Takes away a little of the water at a point in the world. Returns whether there was any.
@@ -103,12 +158,14 @@ struct Clock {
 const REST: f32 = 1.5;
 /// Chunks of simple water whose mesh is rebuilt per frame, at most. The others wait for the next frame.
 const MAX_REBUILDS: usize = 14;
+/// How long the streaks of drops from a burst ball are, compared to those of other water.
+const SPLASH_STREAKS: f32 = 0.35;
 /// Loose particles that are drawn, at most.
 const MAX_LOOSE: usize = 1500;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(WaterKey)]
-struct WaterMaterial {
+pub struct WaterMaterial {
     #[texture(0)]
     #[sampler(1)]
     sky: Handle<Image>,
@@ -122,7 +179,7 @@ struct WaterMaterial {
 /// What makes a difference to how water is drawn, and not just to its colours.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct WaterKey {
+pub struct WaterKey {
     from_below: bool,
 }
 
@@ -169,9 +226,9 @@ impl Material for WaterMaterial {
 }
 
 #[derive(Resource)]
-struct WaterLook {
+pub struct WaterLook {
     surface: Handle<WaterMaterial>,
-    drops: Handle<WaterMaterial>,
+    pub drops: Handle<WaterMaterial>,
 }
 
 fn prepare_look(
@@ -400,7 +457,7 @@ fn flow_complex(
     }
 }
 
-/// Rebuilds the meshes of complex water: one surface for each chunk, and streaks for what flies.
+/// Shows complex water, and what flies out of it.
 fn draw_complex(
     mut flood: ResMut<Flood>,
     look: Res<WaterLook>,
@@ -411,13 +468,34 @@ fn draw_complex(
     let Some(water) = &flood.complex else {
         return;
     };
-    let mut set = |commands: &mut Commands, entity: Entity, surface: Surface| {
-        let mesh = Mesh3d(meshes.add(to_mesh(surface)));
-        commands.entity(entity).insert(mesh);
+    let mut brush = Brush {
+        look: &look,
+        commands: &mut commands,
+        meshes: &mut meshes,
     };
-
     if flood.moved || flood.drawn.is_empty() {
         flood.moved = false;
+        brush.draw_surface(water, &mut flood.drawn);
+    }
+    let ahead = if water.is_asleep() { 0.0 } else { flood.waited };
+    brush.draw_drops(&loose_drops(water), ahead, &mut flood.jets);
+}
+
+/// What it takes to put water on screen.
+struct Brush<'a, 'w, 's> {
+    look: &'a WaterLook,
+    commands: &'a mut Commands<'w, 's>,
+    meshes: &'a mut Assets<Mesh>,
+}
+
+impl Brush<'_, '_, '_> {
+    fn set(&mut self, entity: Entity, surface: Surface) {
+        let mesh = Mesh3d(self.meshes.add(to_mesh(surface)));
+        self.commands.entity(entity).insert(mesh);
+    }
+
+    /// Rebuilds the surface of complex water, one mesh for each chunk.
+    fn draw_surface(&mut self, water: &Flip, drawn: &mut HashMap<usize, Entity>) {
         let chunks = water.dims.map(|d| d.div_ceil(CHUNK));
         for n in 0..chunks.element_product() {
             let chunk = UVec3::new(
@@ -433,34 +511,118 @@ fn draw_complex(
                 .filter(|surface| !surface.positions.is_empty());
             let n = n as usize;
             if let Some(surface) = surface {
-                let entity = flood.drawn.entry(n);
-                let entity = *entity.or_insert_with(|| show(&mut commands, &look.surface));
-                set(&mut commands, entity, surface);
-            } else if let Some(entity) = flood.drawn.remove(&n) {
-                commands.entity(entity).despawn();
+                let entity = drawn.entry(n);
+                let entity = *entity.or_insert_with(|| show(self.commands, &self.look.surface));
+                self.set(entity, surface);
+            } else if let Some(entity) = drawn.remove(&n) {
+                self.commands.entity(entity).despawn();
             }
         }
     }
 
-    let count = water.loose().count();
-    if count > 0 {
-        let every = count.div_ceil(MAX_LOOSE);
-        let drops: Vec<Drop> = water
-            .loose()
-            .step_by(every)
-            .map(|(position, velocity)| Drop {
-                position,
-                velocity,
-                volume: every as f32 / flip::PER_CELL * water.cell.powi(3),
-                age: 0.3,
-            })
-            .collect();
-        let ahead = if water.is_asleep() { 0.0 } else { flood.waited };
-        let entity = *flood
-            .jets
-            .get_or_insert_with(|| show(&mut commands, &look.drops));
-        set(&mut commands, entity, water_jets::build(&drops, ahead));
-    } else if let Some(entity) = flood.jets.take() {
-        commands.entity(entity).despawn();
+    /// Draws drops as streaks, `ahead` seconds from their last step.
+    fn draw_drops(&mut self, drops: &[Drop], ahead: f32, jets: &mut Option<Entity>) {
+        if !drops.is_empty() {
+            let entity = *jets.get_or_insert_with(|| show(self.commands, &self.look.drops));
+            self.set(entity, water_jets::build(drops, ahead));
+        } else if let Some(entity) = jets.take() {
+            self.commands.entity(entity).despawn();
+        }
     }
+}
+
+/// The particles of complex water that fly on their own, or some of them that stand for the rest.
+fn loose_drops(water: &Flip) -> Vec<Drop> {
+    let every = water.loose().count().div_ceil(MAX_LOOSE).max(1);
+    let loose = water.loose().step_by(every);
+    loose
+        .map(|(position, velocity)| Drop {
+            position,
+            velocity,
+            volume: every as f32 / flip::PER_CELL * water.cell.powi(3),
+            age: 0.3,
+        })
+        .collect()
+}
+
+/// Moves the water of balls that burst. This goes before the water of the scene, which takes in what was cut.
+fn flow_splashes(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+    let flood = &mut *flood;
+    let world = &mut simulation.0;
+    if flood.simple.is_none() && flood.complex.is_none() {
+        // Nobody else will.
+        flood.splash.changed.append(&mut world.changed);
+    } else {
+        flood.splash.changed.extend_from_slice(&world.changed);
+    }
+    if flood.splashes.is_empty() {
+        flood.splash.changed.clear();
+        flood.splash.waited = 0.0;
+        return;
+    }
+    let step = 1.0 / flip::RATE;
+    flood.splash.waited += time.delta_secs();
+    let resting = (flood.splash.rested).is_some_and(|end| Instant::now() < end);
+    if flood.splash.waited < step - 1e-3 || resting {
+        return;
+    }
+    flood.splash.waited = (flood.splash.waited - step).clamp(0.0, step);
+    let start = Instant::now();
+    let changed = std::mem::take(&mut flood.splash.changed);
+    let (simple, complex) = (&flood.simple, &flood.complex);
+    let spilt = (flood.splashes).step(world, &changed, |p| is_water(simple, complex, p));
+    flood.splash.rested = Some(start + start.elapsed().mul_f32(1.0 + REST));
+    flood.splash.moved = true;
+    for spill in spilt {
+        flood.spill(spill);
+    }
+}
+
+fn is_water(simple: &Option<Water>, complex: &Option<Flip>, p: Vec3) -> bool {
+    simple.as_ref().is_some_and(|water| water.covers(p))
+        || complex.as_ref().is_some_and(|water| water.covers(p))
+}
+
+/// Shows the water of balls that burst.
+fn draw_splashes(
+    mut flood: ResMut<Flood>,
+    look: Res<WaterLook>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let flood = &mut *flood;
+    let (splashes, picture) = (&flood.splashes, &mut flood.splash);
+    if splashes.is_empty() && picture.pools.is_empty() && picture.jets.is_none() {
+        return;
+    }
+    let mut brush = Brush {
+        look: &look,
+        commands: &mut commands,
+        meshes: &mut meshes,
+    };
+    picture.pools.retain(|id, drawn| {
+        let is_there = splashes.pools.iter().any(|(other, _)| other == id);
+        if !is_there {
+            for entity in drawn.values() {
+                brush.commands.entity(*entity).despawn();
+            }
+        }
+        is_there
+    });
+    if std::mem::take(&mut picture.moved) {
+        for (id, pool) in &splashes.pools {
+            brush.draw_surface(&pool.flip, picture.pools.entry(*id).or_default());
+        }
+    }
+    let loose = splashes.pools.iter();
+    let mut drops: Vec<Drop> = loose
+        .flat_map(|(_, pool)| loose_drops(&pool.flip))
+        .collect();
+    drops.extend(splashes.drops.iter().map(|drop| Drop { ..*drop }));
+    // These are faster than most water, and would look like needles if their streaks were as long.
+    for drop in &mut drops {
+        drop.position += drop.velocity * picture.waited;
+        drop.velocity *= SPLASH_STREAKS;
+    }
+    brush.draw_drops(&drops, 0.0, &mut picture.jets);
 }

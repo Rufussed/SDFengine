@@ -775,6 +775,16 @@ impl Water {
         }
     }
 
+    /// Adds some water at a place in the world that is under water, in cubic metres. It comes in from right above.
+    pub fn add(&mut self, at: Vec3, volume: f32) {
+        self.drops.push(Drop {
+            position: at,
+            velocity: Vec3::NEG_Y,
+            volume,
+            age: 0.0,
+        });
+    }
+
     /// Takes away some of the water at a point in the world. Returns whether there was any. What burns does this,
     /// see `fire.rs`.
     pub fn use_up(&mut self, p: Vec3) -> bool {
