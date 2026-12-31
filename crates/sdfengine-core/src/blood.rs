@@ -1,4 +1,4 @@
-//! Blood. Every surface that a cut lays open in a ragdoll gives off a litre of it, over 15 seconds. It drips down,
+//! Blood. Every surface that a cut lays open in a ragdoll gives off a litre and a half, over 15 seconds. It drips down,
 //! runs along whatever it lands on, and spreads into puddles a few millimetres deep.
 //!
 //! The simulated water has cells of half a metre, so a litre would be lost in it. This is a simulation of its own:
@@ -10,7 +10,7 @@ mod wounds;
 
 use crate::{
     collections::{HashMap, HashSet},
-    physics::{GRAVITY, World},
+    physics::{Body, GRAVITY, World},
     solid::Solid,
     substance,
 };
@@ -53,6 +53,10 @@ const OVERHANG: f32 = -0.4;
 const SLOW: f32 = 0.004;
 const PATIENCE: f32 = 0.4;
 const WAKE: f32 = 0.012;
+/// Bodies that moved less than this, in metres, keep the drops on them where they are until it adds up to more.
+const STILL: f32 = 2e-4;
+/// What lies on something and moves faster than this, in metres a second, is drawn anew as soon as what flies.
+const RUSHES: f32 = 0.1;
 /// Drops that flew for longer than this, in seconds, fell off the level.
 const LOST: f32 = 15.0;
 /// Bodies are looked up in boxes of this size, in metres.
@@ -69,7 +73,7 @@ pub struct BloodRule {
 impl Default for BloodRule {
     fn default() -> Self {
         Self {
-            litres: 1.0,
+            litres: 1.5,
             seconds: 15.0,
         }
     }
@@ -99,12 +103,35 @@ struct Drop {
     asleep: bool,
 }
 
-/// Where a body was when the drops on it last moved.
+/// Where a body was when the drops on it last moved along.
 #[derive(Clone, Copy, PartialEq)]
 struct Pose {
     position: Vec3,
     rotation: Quat,
+    /// It gets smaller when it fades.
+    scale: f32,
     version: u32,
+}
+
+impl Pose {
+    fn of(body: &Body) -> Self {
+        Self {
+            position: body.position,
+            rotation: body.rotation,
+            scale: body.scale,
+            version: body.version,
+        }
+    }
+
+    /// Whether the body is still as good as there. If not, any part of it may have moved.
+    fn is_still(&self, body: &Body) -> bool {
+        let new = Self::of(body);
+        let (lo, hi) = body.bounds();
+        let turned = 2.0 * (new.rotation * self.rotation.inverse()).xyz().length();
+        let grown = (new.scale / self.scale - 1.0).abs();
+        let moved = new.position.distance(self.position) + (turned + grown) * (hi - lo).length();
+        new.version == self.version && moved < STILL
+    }
 }
 
 /// All blood in a scene.
@@ -228,46 +255,39 @@ impl Blood {
 
     /// Carries drops along with the bodies that they lie on, and wakes those whose body was cut or is gone.
     fn ride_along(&mut self, world: &World) {
-        let now: HashMap<u32, Pose> = (world.bodies.iter())
-            .map(|b| {
-                let (position, rotation, version) = (b.position, b.rotation, b.version);
-                let pose = Pose {
-                    position,
-                    rotation,
-                    version,
-                };
-                (b.id, pose)
-            })
-            .collect();
+        let bodies: HashMap<u32, &Body> = world.bodies.iter().map(|b| (b.id, b)).collect();
         let mut held = HashMap::default();
         for drop in &mut self.drops {
             let Some(id) = drop.footing.and_then(|footing| footing.body) else {
                 continue;
             };
-            let Some(new) = now.get(&id) else {
+            let Some(body) = bodies.get(&id) else {
+                self.film.note_moving(drop);
                 (drop.footing, drop.asleep, drop.waited) = (None, false, 0.0);
                 continue;
             };
-            held.insert(id, *new);
-            let Some(old) = self.poses.get(&id).filter(|old| *old != new) else {
+            let old = self.poses.get(&id);
+            let new = *held.entry(id).or_insert_with(|| match old {
+                // Slow movements have to add up, or the body would creep away from under its drops.
+                Some(old) if old.is_still(body) => *old,
+                _ => Pose::of(body),
+            });
+            let Some(old) = old.filter(|old| **old != new) else {
                 continue;
             };
+            drop.asleep = false;
             if old.version != new.version {
                 // Its middle is elsewhere now, but it hardly moved.
-                drop.asleep = false;
                 continue;
             }
+            self.film.note_moving(drop);
             let turn = new.rotation * old.rotation.inverse();
-            let at = new.position + turn * (drop.at - old.position);
-            if at.distance(drop.at) > 2e-4 {
-                self.film.note(drop);
-                drop.asleep = false;
-                drop.at = at;
-                if let Some(footing) = &mut drop.footing {
-                    footing.normal = turn * footing.normal;
-                }
-                self.film.note(drop);
+            let from_middle = (drop.at - old.position) * (new.scale / old.scale);
+            drop.at = new.position + turn * from_middle;
+            if let Some(footing) = &mut drop.footing {
+                footing.normal = turn * footing.normal;
             }
+            self.film.note_moving(drop);
         }
         self.poses = held;
     }
@@ -383,8 +403,12 @@ impl Blood {
                 0.0
             };
             drop.asleep = footing.is_some() && drop.waited > PATIENCE;
-            let moved = before.at.distance(drop.at) > 1e-4;
-            if moved || holds != footing.is_some() {
+            let moved = before.at.distance(drop.at);
+            if holds && (footing.is_none() || moved > RUSHES * dt) {
+                // Nothing of it may be left where it was.
+                self.film.note_moving(&before);
+                self.film.note_moving(drop);
+            } else if moved > 1e-4 || holds != footing.is_some() {
                 self.film.note(&before);
                 self.film.note(drop);
             }

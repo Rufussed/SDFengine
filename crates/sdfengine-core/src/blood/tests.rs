@@ -49,7 +49,7 @@ fn all_surfaces(blood: &mut Blood) -> Vec<Surface> {
 }
 
 #[test]
-fn each_side_of_a_cut_gives_off_a_litre_in_15_seconds() {
+fn each_side_of_a_cut_gives_off_a_litre_and_a_half_in_15_seconds() {
     let mut world = World::default();
     doll(&mut world);
     let mut blood = Blood::default();
@@ -58,11 +58,11 @@ fn each_side_of_a_cut_gives_off_a_litre_in_15_seconds() {
     assert_eq!(world.bodies.len(), 14);
     assert_eq!(blood.wounds.all.len(), 2);
     wait(&mut world, &mut blood, 7.0);
-    assert!((0.8..1.2).contains(&blood.litres()), "{}", blood.litres());
+    assert!((1.2..1.8).contains(&blood.litres()), "{}", blood.litres());
     wait(&mut world, &mut blood, 9.0);
-    assert!((blood.litres() - 2.0).abs() < 0.02, "{}", blood.litres());
+    assert!((blood.litres() - 3.0).abs() < 0.02, "{}", blood.litres());
     wait(&mut world, &mut blood, 20.0);
-    assert!((blood.litres() - 2.0).abs() < 0.02, "{}", blood.litres());
+    assert!((blood.litres() - 3.0).abs() < 0.02, "{}", blood.litres());
     let (count, awake) = blood.count();
     assert!(awake * 20 < count, "{awake} of {count} still move");
 }
@@ -212,4 +212,112 @@ fn the_blood_of_a_buried_ragdoll_dries_up() {
     fade(&mut blood);
     assert_eq!(blood.drops.len(), 1);
     assert!(world.bodies.iter().all(|b| !b.is_limb()), "it is gone too");
+}
+
+#[test]
+fn it_stays_on_a_body_that_creeps_away() {
+    let mut world = World::default();
+    let table = Piece::cuboid(Vec3::ONE);
+    let index = world.place(table, Vec3::new(0.0, 0.5, 0.0), Quat::IDENTITY, true);
+    let mut blood = Blood::default();
+    blood.drops.push(Drop {
+        at: Vec3::new(0.0, 1.01, 0.0),
+        velocity: Vec3::ZERO,
+        doll: None,
+        volume: DROP,
+        footing: None,
+        depth: 0.0,
+        waited: 0.0,
+        asleep: false,
+    });
+    wait(&mut world, &mut blood, 2.0);
+    assert!(blood.drops[0].asleep);
+    // So slowly that it hardly shows from one step to the next.
+    for _ in 0..600 {
+        world.bodies[index].position.y -= 1e-4;
+        blood.step(&mut world, DT);
+    }
+    let above = blood.drops[0].at.y - (world.bodies[index].position.y + 0.5);
+    assert!((above - HOVER).abs() < 1e-3, "{above}");
+}
+
+/// An enemy runs away with a bleeding stump. What is drawn must keep up with that.
+#[cfg(feature = "rapier")]
+#[test]
+fn none_of_it_is_left_hanging_in_the_air() {
+    use crate::{
+        props::FORE_ARMS,
+        rapier::enemies::{Enemies, EnemyRules},
+    };
+    // The drops are looked up in boxes of this size, in metres.
+    const NEAR: f32 = 0.08;
+    let rules = EnemyRules {
+        flee_distance: 30.0,
+        run_factor: 1.5,
+        walk_speed: 7.0,
+        lie_for: 3.0,
+        look_every: 6.0,
+        look_for: 1.2,
+        cornered_for: 4.0,
+        jump_chance: 0.0,
+        jump: 2.0,
+        dash_for: 2.0,
+        kneel_for: 5.0,
+        sway: 0.2,
+        lame_for: 10.0,
+        dead_for: 30.0,
+    };
+    let mut world = World::default();
+    world.use_rapier();
+    world.add_doll(Vec3::Y, Quat::IDENTITY, DOLL, Vec3::ZERO);
+    let mut enemies = Enemies::default();
+    for _ in 0..330 {
+        enemies.step(&mut world, None, &rules, DT);
+        world.step(DT);
+    }
+    let is_arm = |b: &&crate::physics::Body| {
+        (world.limbs.get(&b.id)).is_some_and(|part| part.limb == FORE_ARMS[0])
+    };
+    let at = world.bodies.iter().find(is_arm).unwrap().position;
+    let blade = |n: i32| Blade {
+        hilt: at + Vec3::new(n as f32 * 0.02, 0.0, -1.0),
+        dir: Vec3::Z,
+        length: 2.0,
+        thickness: 0.1,
+        in_limbs: 0.05,
+    };
+    for n in -8..8 {
+        world.slash(&Slash {
+            from: blade(n),
+            to: blade(n + 1),
+        });
+    }
+
+    let mut blood = Blood::default();
+    let mut shown: HashMap<BlockId, Surface> = HashMap::default();
+    // Since which step a block shows blood where there is none.
+    let mut hangs: HashMap<BlockId, usize> = HashMap::default();
+    let threat = Some(Vec3::new(0.0, 1.0, 10.0));
+    let key = |p: Vec3| (p / NEAR).floor().as_ivec3();
+    let mut highest = 0.0f32;
+    for step in 0..300 {
+        enemies.step(&mut world, threat, &rules, DT);
+        world.step(DT);
+        blood.step(&mut world, DT);
+        shown.extend(blood.take_changes());
+        let near: HashSet<IVec3> = (blood.drops.iter())
+            .flat_map(|drop| around(key(drop.at)))
+            .collect();
+        for (block, surface) in &shown {
+            let mut corners = surface.positions.iter().map(|p| Vec3::from(*p));
+            highest = corners.clone().map(|p| p.y).fold(highest, f32::max);
+            if corners.all(|p| near.contains(&key(p))) {
+                hangs.remove(block);
+                continue;
+            }
+            let since = *hangs.entry(*block).or_insert(step);
+            assert!(step - since < 12, "{block} hangs since step {since}");
+        }
+    }
+    assert!(highest > 0.7 && blood.count().0 > 500);
 }
