@@ -366,7 +366,8 @@ mod tests {
         attached.all[0].visual.flammable = 0.5;
         world.ignite(PLACES[0], 0.4);
         let mut stages = Vec::new();
-        for _ in 0..60 * 30 {
+        // Nine stages of 3.4 seconds.
+        for _ in 0..60 * 40 {
             world.step(1.0 / 60.0);
             attached.burn(&mut world, |_, _, _| false);
             stages.push(attached.all[0].stage);
