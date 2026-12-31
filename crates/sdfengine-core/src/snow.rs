@@ -385,11 +385,12 @@ impl Snow {
     }
 
     /// Tells where a boot of somebody on their feet is now. This has to be called again and again while they walk. It leaves
-    /// a print each time the boot comes down.
-    pub fn tread(&mut self, foot: Foot, boot: Boot) {
+    /// a print each time the boot comes down, and returns whether it did so now.
+    pub fn tread(&mut self, foot: Foot, boot: Boot) -> bool {
         if self.layers.is_empty() {
-            return;
+            return false;
         }
+        let mut prints = false;
         let size = boot.size;
         let old = self.treads.get(&foot).copied();
         // Nobody knows where a new one was before, so it leaves a print where it is.
@@ -403,8 +404,10 @@ impl Snow {
         let sinks = old.boot.lowest().y - boot.lowest().y > 1e-3 * size;
         now.falls |= sinks;
         if boot.lowest().y - old.boot.lowest().y > LIFTED * size * 0.2 {
-            // It is on its way up.
-            (now.falls, now.slides) = (false, false);
+            // It is on its way up. If it came down until just now, it still leaves its print below: with few steps a
+            // second, a fast foot is up again in the very next one.
+            now.falls &= !now.slides;
+            now.slides = false;
         }
         if let Some(print) = now.printed {
             let lifted = boot.lowest().y - print.lowest().y > LIFTED * size;
@@ -427,10 +430,12 @@ impl Snow {
             now.falls = false;
             if self.has_landed(&lowest) {
                 self.print(&lowest);
+                prints = true;
                 now.printed = Some(lowest);
             }
         }
         self.treads.insert(foot, now);
+        prints
     }
 
     /// Whether a boot stands on what is under the snow.

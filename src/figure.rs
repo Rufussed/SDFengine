@@ -220,3 +220,51 @@ fn spawn(
     commands.entity(root).add_children(&parts);
     (on_screen.root, on_screen.limbs, on_screen.blade) = (Some(root), limbs, blade);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdfengine_core::{level::BoxShape, snow::Snow};
+
+    /// How many prints somebody leaves on their way through 20 m of snow.
+    fn prints(speed: f32, pictures_a_second: f32) -> usize {
+        let mut snow = Snow::default();
+        let shape = BoxShape {
+            centre: Vec3::Y * 0.1,
+            size: Vec3::new(4.0, 0.2, 24.0),
+            rotation: Quat::IDENTITY,
+            round: false,
+        };
+        snow.add_layer(&shape, 0.05, Vec3::ONE);
+        let dt = 1.0 / pictures_a_second;
+        let mut count = 0;
+        for n in 0..(20.0 / speed / dt) as usize {
+            let far = n as f32 * dt * speed;
+            // As the walker floats a little above the ground.
+            let place = Transform::from_xyz(0.0, 0.03, 10.0 - far);
+            for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
+                let phase = (far / STRIDE).fract() + 0.5 * n as f32;
+                let boot = place * leg(side, phase, (speed / BRISK).min(1.0))[2];
+                let boot = Boot {
+                    ankle: boot.translation,
+                    turn: boot.rotation,
+                    size: 1.0,
+                };
+                count += usize::from(snow.tread(Foot::Player(1 - n), boot));
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn walking_and_running_leave_a_print_for_each_step() {
+        // One for each 1.6 m, and those that they start with.
+        for (speed, pictures) in [(7.0, 60.0), (7.0, 30.0), (14.0, 60.0), (14.0, 30.0)] {
+            let count = prints(speed, pictures);
+            assert!(
+                (11..=16).contains(&count),
+                "{count} at {speed} m/s and {pictures} pictures a second"
+            );
+        }
+    }
+}
