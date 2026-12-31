@@ -61,9 +61,11 @@ flights of stairs, 20, 26 and 40 cm high, to walk up and down (press - in the fi
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
-  then the body rises to that height. So stairs work by themselves, up to 55 cm for one step. Good ones are 20 to 26 cm
-  high and 30 cm deep, which is as long as a boot. At walking speed they take two stairs of 20 cm at once, and the body
-  slows down to what the feet manage. Only the torso, from 60 cm above the ground, is a capsule that walls stop.
+  then the body rises to that height. The body stays between the feet. So speeds are only the most they do: of
+  7 m/s, a step of 1.1 m leaves about 5.5. The feet look for edges ahead, so stairs work by themselves, up to 55 cm for
+  one step: one at a time walking, two running. Good ones are 20 to 26 cm high and 30 cm deep. To the side, the hips
+  turn by up to 45 degrees and the torso doesn't. The panel (C) has the stride, the step height and the lean.
+  Only the torso, from 60 cm above the ground, is a capsule that walls stop.
   Ragdolls that run away walk in the same way. It's all in the engine's `rapier/strides.rs`.
 - Tab goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with

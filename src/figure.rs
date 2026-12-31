@@ -15,7 +15,8 @@ use crate::{
 use bevy::prelude::*;
 use sdfengine_core::{
     boot,
-    props::{ARMS, FEET, FORE_ARMS, HEAD, LEGS, LIMBS, UP_LEGS},
+    props::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, LEGS, LIMBS, SPINE2, UP_LEGS},
+    rapier::strides::Strides,
 };
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
@@ -138,6 +139,19 @@ fn draw(
         set(LEGS[n], hangs(LEGS[n], KNEE, knee, ankle));
         let boot = Transform::from_translation(ankle).with_rotation(back * leg.turn);
         set(FEET[n], boot);
+    }
+    // The hips turn to where the legs go, and the torso leans that way but keeps facing ahead.
+    let hips = back * Quat::from_rotation_y(stance.hips) * Quat::from_rotation_z(LIMBS[HIPS].lies);
+    set(
+        HIPS,
+        Transform::from_translation(LIMBS[HIPS].at).with_rotation(hips),
+    );
+    let lean = back * stance.lean * place.rotation;
+    for (limb, share) in [(SPINE2, 1.0), (HEAD, 0.4)] {
+        // The head stays more upright.
+        let at = Strides::leaned(lean, LIMBS[limb].at);
+        let turn = Quat::IDENTITY.slerp(lean, share);
+        set(limb, Transform::from_translation(at).with_rotation(turn));
     }
     let holds = *weapon == Weapon::Lightsaber;
     let Some((now, dir)) = arms.seen(share_of_step) else {

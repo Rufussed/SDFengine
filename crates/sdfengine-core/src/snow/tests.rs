@@ -201,7 +201,7 @@ fn enemies_leave_prints_and_no_trench() {
     let belly = world.bodies[HIPS].position;
     assert!(belly.z < 0.0, "{belly}");
     // One for each half of 4.4 m.
-    assert!((3..14).contains(&prints), "{prints} prints");
+    assert!((3..20).contains(&prints), "{prints} prints");
     // Somewhere along the way there are prints, and snow between them.
     let along: Vec<f32> = (0..300)
         .map(|n| {

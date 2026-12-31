@@ -361,6 +361,32 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.player.running = to,
             ),
             setting(
+                "stride",
+                "Stride length",
+                METRES,
+                (0.3, 2.5, 0.05),
+                |s| s.player.style.stride,
+                |s, to| s.player.style.stride = to,
+            )
+            .wide()
+            .note("At 7 m/s, longer when running. Shorter steps also slow the player down"),
+            setting(
+                "lift",
+                "Step height",
+                METRES,
+                (0.05, 0.6, 0.05),
+                |s| s.player.style.lift,
+                |s, to| s.player.style.lift = to,
+            ),
+            setting(
+                "lean",
+                "Body lean",
+                "x",
+                (0.0, 5.0, 0.1),
+                |s| s.player.style.lean,
+                |s, to| s.player.style.lean = to,
+            ),
+            setting(
                 "jump",
                 "Jump height",
                 METRES,

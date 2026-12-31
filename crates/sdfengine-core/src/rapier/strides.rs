@@ -2,9 +2,13 @@
 //! ground, and then the body rises or sinks to that height. Nothing else holds the body up, so stairs, rubble and
 //! holes in the floor need no rules of their own.
 //!
+//! The feet lead and the body follows: it is always drawn to the middle between them, also while one or both are in the
+//! air. How far a foot steps depends on the speed that is wanted, and on what is ahead: this looks along its way
+//! for the edges of stairs, and picks the next one, or the one after that for somebody who runs. As a foot can
+//! only swing so fast, short steps slow the body down. So the speed that is asked for is only the most they do.
+//!
 //! What keeps the body out of walls is a capsule from above the knees to the top of the head. It never touches what
-//! a foot can step on. Before a foot comes down, this looks along its way for a place where it can stand. If
-//! that is closer than a whole step, as on stairs, the step gets shorter, and the body waits for its feet.
+//! a foot can step on.
 //!
 //! The player and the ragdolls that run away share this. All lengths, speeds and accelerations here are for
 //! somebody who is 2 m tall, and grow with them. Whoever's `yaw` is 0 faces +z.
@@ -13,7 +17,7 @@ use super::Pose;
 use crate::boot::{self, Boot};
 use glam::{Quat, Vec3};
 use rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 /// The capsule: the ends of its straight part above the ground, and its radius, in metres.
 const LOW: f32 = 0.95;
@@ -23,16 +27,15 @@ const RADIUS: f32 = 0.35;
 const GAP: f32 = 0.03;
 /// The highest and the deepest step that is possible at all, in metres.
 pub const HIGHEST_STEP: f32 = 0.55;
-/// The highest that is taken gladly: this for somebody who walks slowly, and so much more for each metre a
-/// second, up to the last one. That is one stair at a time, or two in a hurry.
-const EASY_STEP: [f32; 3] = [0.2, 0.05, 0.42];
-/// How far a foot is lifted above everything on its way, and never higher than this above the ground that
-/// they stand on, in metres.
-const LIFT: f32 = 0.3;
+/// Whoever wants to go at least this fast runs, and takes two stairs at a time, in metres a second.
+const RUNS: f32 = 9.0;
+/// A foot is never lifted higher than this above the ground that they stand on, in metres.
 const HIGHEST_LIFT: f32 = 0.68;
 /// The hips are this high and this far to each side, in metres. The feet come down a little closer together.
 const HIP: [f32; 2] = [0.12, 1.02];
 const TRACK: f32 = 0.09;
+/// So much further apart if they go to the side of where the hips face, so that the legs don't get in each other's way.
+const WIDER: f32 = 0.06;
 /// From the hip to the knee and from there to the ankle, and how high that is above the sole, in metres.
 const THIGH: f32 = 0.5;
 const SHIN: f32 = 0.42;
@@ -41,25 +44,54 @@ pub const ANKLE: f32 = boot::ANKLE.y;
 const TOES: f32 = 0.18;
 /// How much of its length a leg can use, so that a knee is never quite straight.
 const STRETCH: f32 = 0.995;
-/// The body moves this far over a foot that stands, at most, in metres.
-const TRAVEL: f32 = 0.84;
+/// A foot that stands is this far from the hips at most, in metres. With longer steps, both feet are in the air for
+/// a moment.
+const REACH: f32 = 0.38;
+/// The longest share of the time that a foot stands.
+const STANDS: f32 = 0.52;
+/// A foot is down so much of two steps before it is due, as its plan leaves it some time to find the ground. So it is
+/// also lifted that much earlier, and stands as far ahead of the body as behind it.
+const EARLY: f32 = 0.07;
 /// A foot that stands is lifted when the body is this far from it, in metres.
-const TOO_FAR: f32 = 0.56;
-/// The length of a step is this times the root of the speed: 1.6 m at 7 m/s.
-const STEP: f32 = 0.6;
-/// How quickly one step can follow another, in seconds: when standing still, and so much less for each metre a
-/// second, down to the last one.
-const QUICKEST: [f32; 3] = [0.23, 0.0057, 0.15];
+const TOO_FAR: f32 = 0.65;
+/// The speed that [`Style::stride`] is for, in metres a second.
+const BRISK: f32 = 7.0;
+/// If there is a stair to step on, a step can be so many times longer than on level ground, or this long in any case,
+/// in metres.
+const LONGER: f32 = 1.15;
+const LONG_ENOUGH: f32 = 0.45;
+/// One step takes at least this long, in seconds: for somebody who walks at 7 m/s or less, and who runs at 14.
+const QUICKEST: [f32; 2] = [0.2, 0.18];
+/// And at most.
+const SLOWEST: f32 = 0.6;
 /// How long a foot takes that is just put back under the body, in seconds, and from how far away it is, in metres.
 const SETTLES_IN: f32 = 0.28;
 const SETTLES_FROM: f32 = 0.12;
-/// The ground is looked at with a ball of this radius, about so far apart, in metres.
+/// Somebody who stops moves on as far as they did in this time, in seconds.
+const COASTS: f32 = 0.1;
+/// The ground is looked at with a ball of this radius, so far apart, in metres. Where its height changes by more than
+/// this from one to the next, there is an edge.
 const TOE: f32 = 0.05;
-const LOOKS_EVERY: f32 = 0.15;
-/// The body goes at least this fast however short its steps are, in metres a second, and changes its speed this
-/// quickly for its feet, in metres per second squared.
-const CREEP: f32 = 0.8;
-const WAITS: f32 = 160.0;
+const LOOKS_EVERY: f32 = 0.075;
+const EDGE: f32 = 0.08;
+/// A foot comes down this far from an edge if there is room, in metres. Nobody steps on what is narrower than this.
+const INSET: f32 = 0.2;
+const NARROW: f32 = 0.14;
+/// A plan is made anew after so many steps of time.
+const PLAN_LASTS: u32 = 4;
+/// How closely the body follows the middle between its feet: it is most of the way there after this share of a step.
+/// Feet move in jerks, and this smooths them.
+const FOLLOWS: f32 = 0.45;
+/// The feet make up for it if the body is further than this from their middle, in metres, as something holds it back.
+const DRIFT: f32 = 0.15;
+/// How far the torso leans to where they go, in radians for each metre a second, and at most. And how quickly.
+const LEANS: f32 = 0.025;
+const LEANS_MOST: f32 = 0.3;
+const LEANS_IN: f32 = 7.0;
+/// The hips turn this far from where they look to where they go, in radians. The torso doesn't turn with them.
+const TWIST: f32 = FRAC_PI_4;
+/// How high the torso bends, in metres.
+const WAIST: f32 = 1.11;
 /// How quickly the body goes to the height of its feet, without a jolt at either end: it is most of the way there after
 /// four times one over this, in seconds.
 const RISES: f32 = 20.0;
@@ -69,6 +101,39 @@ const BEHIND: f32 = 0.2;
 const LEVEL: f32 = 0.5;
 const FALLS: f32 = 9.81;
 const FASTEST_FALL: f32 = 50.0;
+
+/// What can be changed about the way somebody walks. For the usual size, like everything here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    /// The length of a step on level ground at 7 m/s, in metres. It grows with the root of the speed.
+    pub stride: f32,
+    /// How far a foot is lifted above everything on its way, in metres.
+    pub lift: f32,
+    /// How many times as far as usual the torso leans to where they go.
+    pub lean: f32,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            stride: 1.1,
+            lift: 0.3,
+            lean: 1.0,
+        }
+    }
+}
+
+impl Style {
+    /// How long the steps are that somebody takes at this speed on level ground, in metres.
+    fn step(&self, speed: f32) -> f32 {
+        self.stride * (speed / BRISK).sqrt()
+    }
+
+    /// How fast somebody really is on level ground who wants to go at this speed, in metres a second.
+    pub fn pace(&self, speed: f32) -> f32 {
+        speed.min(self.step(speed) / quickest(speed))
+    }
+}
 
 /// A foot, for drawing it and for the marks that it leaves.
 #[derive(Clone, Copy, Debug, Default)]
@@ -125,10 +190,8 @@ struct Plan {
     holds: bool,
     /// The highest ground on the way there.
     top: f32,
-    /// How long the step is, if something made it shorter than they wanted.
-    short: Option<f32>,
-    /// Whether the body has to wait for that. In front of a wall it doesn't, as that stops it anyway.
-    waits: bool,
+    /// How long the step is, from where the other foot stands.
+    length: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -137,6 +200,19 @@ struct Swing {
     plan: Plan,
     /// How far it is through its way, from 0 to 1.
     share: f32,
+    /// The step that the plan was made for, and how many steps of time ago.
+    wanted: Vec3,
+    age: u32,
+}
+
+/// A stretch of ground on the way of a foot without an edge in it, in metres from where the other foot stands.
+#[derive(Clone, Copy)]
+struct Tread {
+    from: f32,
+    to: f32,
+    /// The height at its end, and the highest ground up to there.
+    y: f32,
+    top: f32,
 }
 
 /// Its place is where the sole is, below the ankle.
@@ -152,6 +228,7 @@ struct Foot {
 pub struct Strides {
     /// How many times bigger than 2 m they are.
     pub size: f32,
+    pub style: Style,
     /// Where they are, at the height of the ground that they stand on.
     pub at: Vec3,
     /// How fast they go up, while in the air.
@@ -162,6 +239,8 @@ pub struct Strides {
     rise: f32,
     /// Where the hips face.
     yaw: f32,
+    /// How the torso leans: its way over the ground, as long as the angle in radians.
+    lean: Vec3,
     /// How much lower than upright the body is, as the legs are spread.
     crouch: f32,
     /// The right and the left one, as in [`crate::props::LEGS`].
@@ -173,9 +252,9 @@ pub struct Strides {
     phase: f32,
     step_lasts: f32,
     stands_for: f32,
-    /// The body can't be faster than this without leaving its feet behind.
-    pace: f32,
-    /// How much of its speed the body kept in the last step, and which way it went.
+    /// How fast the body goes, without what others push it.
+    speed: Vec3,
+    /// How much of the speed that they want the things around them leave them, and which way they go with that.
     kept: f32,
     way: Vec3,
 }
@@ -208,9 +287,10 @@ pub fn torso(size: f32) -> (Capsule, f32) {
     (shape, (HIGH + LOW) * 0.5 * size)
 }
 
-/// How long the steps are that somebody takes at this speed, in metres.
-fn step_length(speed: f32) -> f32 {
-    STEP * speed.sqrt()
+/// How long one step takes at least at this speed, in seconds.
+fn quickest(speed: f32) -> f32 {
+    let [walks, runs] = QUICKEST;
+    walks + (runs - walks) * ((speed - BRISK) / BRISK).clamp(0.0, 1.0)
 }
 
 /// Where the knee and the ankle are of a leg that reaches from the hip towards `sole`, with its knee to the front.
@@ -238,18 +318,20 @@ impl Strides {
         });
         Self {
             size,
+            style: Style::default(),
             at,
             fall: 0.0,
             in_air: 1.0,
             rise: 0.0,
             yaw,
+            lean: Vec3::ZERO,
             crouch: 0.0,
             feet,
             ground: at.y,
             phase: 0.0,
             step_lasts: SETTLES_IN,
             stands_for: 0.5,
-            pace: f32::INFINITY,
+            speed: Vec3::ZERO,
             kept: 1.0,
             way: Vec3::ZERO,
         }
@@ -257,7 +339,7 @@ impl Strides {
 
     /// How far each leg is through its two steps, in turns: at 0 it is right ahead and comes down.
     pub fn turns(&self) -> [f32; 2] {
-        [0.0, 0.5].map(|half| (self.phase + self.stands_for + half).fract())
+        [0.0, 0.5].map(|half| (self.phase + half).fract())
     }
 
     /// How much lower the body is than that of somebody who stands upright, in metres.
@@ -265,12 +347,30 @@ impl Strides {
         self.crouch * self.size
     }
 
-    /// The part of the speed in the last step that they chose themselves, in metres a second.
+    /// Where the hips face, as an angle about y from +z. The torso faces where they look.
+    pub fn hips(&self) -> f32 {
+        self.yaw
+    }
+
+    /// How the torso is turned from upright, as it leans to where they go.
+    pub fn lean(&self) -> Quat {
+        Quat::from_scaled_axis(Vec3::Y.cross(self.lean))
+    }
+
+    /// Where a part of the torso is that would be at `part` if it didn't lean, both from between the feet of somebody
+    /// of the usual size.
+    pub fn leaned(lean: Quat, part: Vec3) -> Vec3 {
+        let waist = Vec3::Y * WAIST;
+        waist + lean * (part - waist)
+    }
+
+    /// Where they go, and how fast they could if they didn't have to wait for their feet, in metres a second.
     pub fn way(&self) -> Vec3 {
         self.way
     }
 
-    /// How much of their speed the things in their way left them, from 0 to 1. Waiting for their feet doesn't count.
+    /// How much of their speed the things in their way left them, from 0 to 1. Waiting for their feet doesn't
+    /// count.
     pub fn kept(&self) -> f32 {
         self.kept
     }
@@ -313,28 +413,45 @@ impl Strides {
         hits: &mut Vec<CharacterCollision>,
     ) {
         let held = self.is_held();
-        let speed = if held {
-            wish.length().min(self.pace * self.size)
+        self.turn_hips(wish, yaw, dt);
+        for foot in &mut self.feet {
+            foot.landed = false;
+        }
+        if held {
+            // How far they would get in this step, as nobody walks into a wall.
+            self.way = self.slide(queries, wish * dt, dt, hits) / dt;
+            self.kept = (self.way.length() / wish.length().max(1e-3)).min(1.0);
+            let was = self.between();
+            self.tread(queries, wish, dt);
+            self.follow(queries, was, aside, dt);
+            self.bend_knees(dt);
         } else {
-            wish.length()
-        };
-        let wanted = wish.normalize_or_zero() * speed + aside;
-        let up = if held {
-            // A spring that never swings back.
-            let mut height = self.height();
-            if let Below::Ground(y) = self.below(queries, self.at) {
-                height = height.max(y - BEHIND * self.size);
-            }
-            let gap = self.at.y - height;
-            let pull = self.rise + RISES * gap;
-            let left = (-RISES * dt).exp();
-            self.rise = (self.rise - RISES * pull * dt) * left;
-            (gap + pull * dt) * left - gap
-        } else {
-            self.rise = 0.0;
-            self.fall = (self.fall - FALLS * dt).max(-FASTEST_FALL);
-            self.fall * dt
-        };
+            self.fly(queries, wish, aside, dt, hits);
+            self.hang(queries, dt);
+        }
+        let lean = self.speed / self.size * (LEANS * self.style.lean);
+        self.lean += (lean.clamp_length_max(LEANS_MOST * self.style.lean.max(1.0)) - self.lean)
+            * (LEANS_IN * dt).min(1.0);
+    }
+
+    /// The middle between the feet, at the height of the body.
+    fn between(&self) -> Vec3 {
+        let [right, left] = self.soles();
+        ((right + left) * 0.5).with_y(self.at.y)
+    }
+
+    /// How far the torso gets along `step`.
+    fn slide(
+        &self,
+        queries: &QueryPipeline,
+        step: Vec3,
+        dt: f32,
+        hits: &mut Vec<CharacterCollision>,
+    ) -> Vec3 {
+        // If there is nowhere to go, Rapier pushes them out of things, which it does wrong for our shapes.
+        if step.length() <= 1e-4 {
+            return Vec3::ZERO;
+        }
         let (shape, middle) = torso(self.size);
         let place = Pose::from_translation(self.at + Vec3::Y * middle);
         let controller = KinematicCharacterController {
@@ -345,39 +462,76 @@ impl Strides {
             min_slope_slide_angle: 1.0,
             ..Default::default()
         };
-        let step = wanted * dt + Vec3::Y * up;
-        // If there is nowhere to go, Rapier pushes them out of things, which it does wrong for our shapes.
-        let moved = if step.length() > 1e-4 {
-            let moved = controller.move_shape(dt, queries, &shape, &place, step, |h| hits.push(h));
-            moved.translation
+        let moved = controller.move_shape(dt, queries, &shape, &place, step, |h| hits.push(h));
+        if step.y == 0.0 {
+            moved.translation.with_y(0.0)
         } else {
-            Vec3::ZERO
-        };
-        if !held && self.fall > 0.0 && moved.y < 0.5 * up {
+            moved.translation
+        }
+    }
+
+    /// Moves the body to the middle between its feet, which was at `was`, and to their height.
+    fn follow(&mut self, queries: &QueryPipeline, was: Vec3, aside: Vec3, dt: f32) {
+        // Both are springs that never swing back.
+        let mut height = self.height();
+        if let Below::Ground(y) = self.below(queries, self.at) {
+            height = height.max(y - BEHIND * self.size);
+        }
+        let gap = self.at.y - height;
+        let pull = self.rise + RISES * gap;
+        let left = (-RISES * dt).exp();
+        self.rise = (self.rise - RISES * pull * dt) * left;
+        let up = (gap + pull * dt) * left - gap;
+
+        let between = self.between();
+        let gap = self.at.with_y(0.0) - between.with_y(0.0);
+        let feet = (between - was).with_y(0.0) / dt;
+        let follows = 1.0 / (FOLLOWS * self.step_lasts);
+        let pull = self.speed - feet + follows * gap;
+        let left = (-follows * dt).exp();
+        let step = feet * dt + (gap + pull * dt) * left - gap;
+        let moved = self.slide(
+            queries,
+            step + aside * dt + Vec3::Y * up,
+            dt,
+            &mut Vec::new(),
+        );
+        self.at += moved;
+        // What stops the body takes its speed away.
+        let free = feet + (pull - follows * (gap + pull * dt)) * left;
+        let own = moved.with_y(0.0) - aside * dt;
+        let share = own.dot(step) / step.length_squared().max(1e-9);
+        self.speed = free * share.clamp(0.0, 1.0);
+    }
+
+    /// Moves the body while nothing holds it up.
+    fn fly(
+        &mut self,
+        queries: &QueryPipeline,
+        wish: Vec3,
+        aside: Vec3,
+        dt: f32,
+        hits: &mut Vec<CharacterCollision>,
+    ) {
+        self.rise = 0.0;
+        self.fall = (self.fall - FALLS * dt).max(-FASTEST_FALL);
+        let up = self.fall * dt;
+        // Not faster than on the ground.
+        let speed = self.style.pace(wish.length() / self.size) * self.size;
+        let wanted = wish.normalize_or_zero() * speed + aside;
+        let moved = self.slide(queries, wanted * dt + Vec3::Y * up, dt, hits);
+        if self.fall > 0.0 && moved.y < 0.5 * up {
             // Bumped their head.
             self.fall = 0.0;
         }
         self.at += moved;
-        let level = moved.with_y(0.0) / dt;
-        let own = level - aside;
-        self.kept = if speed > 0.0 {
-            (own.length() / speed).min(1.0)
-        } else {
-            1.0
-        };
-        self.way = own;
-        self.turn_hips(wish, yaw, dt);
-        for foot in &mut self.feet {
-            foot.landed = false;
-        }
-        if held {
-            self.tread(queries, wish, dt);
-        } else {
-            self.hang(queries, dt);
-        }
+        self.speed = moved.with_y(0.0) / dt - aside;
+        self.way = self.speed;
+        self.kept = (self.speed.length() / speed.max(1e-3)).min(1.0);
     }
 
-    /// Turns the hips where they go, or straight away from there if they go backwards.
+    /// Turns the hips where they go, or straight away from there if they go backwards, but only so far from where they
+    /// look.
     fn turn_hips(&mut self, wish: Vec3, yaw: f32, dt: f32) {
         const TURNS: f32 = 12.0;
         let mut to = yaw;
@@ -386,7 +540,7 @@ impl Strides {
             if aside.abs() > FRAC_PI_2 + 0.2 {
                 aside -= PI * aside.signum();
             }
-            to += aside.clamp(-1.2, 1.2);
+            to += aside.clamp(-TWIST, TWIST);
         }
         self.yaw += turn_between(self.yaw, to) * (TURNS * dt).min(1.0);
     }
@@ -452,16 +606,53 @@ impl Strides {
         to
     }
 
-    /// Finds a place for a foot of somebody who stands still: below its hip, or closer to the middle.
-    fn settle(&self, queries: &QueryPipeline, n: usize) -> Plan {
-        let home = side(self.yaw, n) * (TRACK * self.size);
+    /// How far to its side a foot stands, from the middle between both.
+    fn track(&self, n: usize) -> Vec3 {
+        let aside = self.way.normalize_or_zero().dot(side(self.yaw, 1)).abs();
+        side(self.yaw, n) * ((TRACK + WIDER * aside) * self.size)
+    }
+
+    /// How much further the feet have to go because the body isn't between them, as something holds it back.
+    fn drift(&self) -> Vec3 {
+        let gap = (self.at - self.between()).with_y(0.0);
+        let far = gap.length();
+        gap * (1.0 - DRIFT * self.size / far.max(DRIFT * self.size))
+    }
+
+    /// Where the middle of somebody is who stands on the other foot, or will do so soon.
+    fn beside(&self, n: usize) -> Vec3 {
+        let other = &self.feet[1 - n];
+        let at = match (&other.swing, &self.feet[n].swing) {
+            // While both are in the air, the one that was lifted first comes down first.
+            (Some(theirs), Some(own)) if theirs.share > own.share => theirs.plan.to,
+            (Some(theirs), _) => theirs.from,
+            (None, _) => other.at,
+        };
+        at - self.track(1 - n) + self.drift()
+    }
+
+    /// Finds a place for a foot of somebody who stops: beside the other one, or further ahead if the body won't come to
+    /// rest there yet. Then the other one follows.
+    fn stop(&self, queries: &QueryPipeline, n: usize) -> Plan {
+        let mut middle = self.beside(n);
+        if let Some(way) = self.speed.try_normalize() {
+            let rests = self.at + self.speed * COASTS;
+            let ahead = (rests - middle).dot(way);
+            middle += way * ahead.clamp(0.0, 2.0 * REACH * self.size);
+        }
+        self.settle(queries, n, middle)
+    }
+
+    /// Finds a place for a foot of somebody who stands still with their middle here.
+    fn settle(&self, queries: &QueryPipeline, n: usize, middle: Vec3) -> Plan {
+        let home = self.track(n);
         // The body may still be on its way up to where the feet are.
         let level = if self.is_held() {
             self.at.y.max(self.ground - 0.5 * HIGHEST_STEP * self.size)
         } else {
             self.at.y
         };
-        let places = [1.0, 0.4, -0.4, -1.0].map(|share| (self.at + home * share).with_y(level));
+        let places = [1.0, 0.4, -0.4, -1.0].map(|share| (middle + home * share).with_y(level));
         let found = places
             .into_iter()
             .find_map(|to| match self.below(queries, to) {
@@ -473,125 +664,128 @@ impl Strides {
             to,
             holds: found.is_some(),
             top: to.y,
-            short: None,
-            waits: false,
+            length: 0.0,
         }
     }
 
-    /// Finds a place for a foot that comes down in `left` seconds, one step ahead of the other foot.
-    fn look_ahead(&self, queries: &QueryPipeline, n: usize, going: Vec3, left: f32) -> Plan {
+    /// Finds a place for a foot one step ahead of the other foot. `step` is how far that would be on level ground. An
+    /// edge on the way there is a stair, and whoever walks takes the next one, however long the step is then.
+    fn look_ahead(&self, queries: &QueryPipeline, n: usize, step: Vec3, runs: bool) -> Plan {
         let size = self.size;
-        let speed = going.length();
-        let dir = going / speed;
-        let track = |n: usize| side(self.yaw, n) * (TRACK * size);
-        let other = &self.feet[1 - n];
-        let other_at = match (&other.swing, &self.feet[n].swing) {
-            // While both are in the air, the one that was lifted first comes down first.
-            (Some(theirs), Some(own)) if theirs.share > own.share => theirs.plan.to,
-            (Some(theirs), _) => theirs.from,
-            (None, _) => other.at,
-        };
-        let from = other_at - track(1 - n) + track(n);
-        let reach = 0.5 * self.travel(speed) * size;
-        let way = (self.at + track(n) + dir * (speed * left + reach) - from).with_y(0.0);
-        let far = way.length().min(1.2 * step_length(speed / size) * size);
-        if way.dot(dir) <= 0.1 * size {
-            return self.settle(queries, n);
-        }
-        let way = way.normalize();
-        let [least, more, most] = EASY_STEP;
-        let easy = (least + more * speed / size).min(most) * size;
-        let highest = HIGHEST_STEP * size;
+        let far = step.length();
+        let dir = step / far;
+        let from = self.beside(n) + self.track(n);
+        let longest = (far * LONGER).max(LONG_ENOUGH * size);
+        let stairs = if runs { 2 } else { 1 };
+        let every = LOOKS_EVERY * size;
 
-        let count = (far / (LOOKS_EVERY * size)).ceil().max(1.0) as usize;
-        let mut top = from.y;
-        // The furthest places with an easy step and with any step at all, and the highest ground before each.
-        let mut best: [Option<(f32, Vec3, f32)>; 2] = [None; 2];
-        let (mut end, mut blocked) = (Below::Nothing, false);
-        for i in 1..=count {
-            let distance = far * i as f32 / count as f32;
-            let to = from + way * distance;
-            end = self.below(queries, to);
-            match end {
+        // The ground between here and there, from edge to edge.
+        let first = Tread {
+            from: 0.0,
+            to: 0.0,
+            y: from.y,
+            top: from.y,
+        };
+        let (mut treads, mut count) = ([first; 6], 1);
+        let (mut in_hole, mut ends, mut blocked) = (false, false, false);
+        // One more, as the last one has to have room for the foot.
+        let looks = ((longest + INSET * size) / every).ceil() as usize;
+        for i in 1..=looks {
+            let distance = every * i as f32;
+            let last = treads[count - 1];
+            match self.below(queries, from + dir * distance) {
+                Below::Ground(y) if !in_hole && (y - last.y).abs() < EDGE * size => {
+                    let tread = &mut treads[count - 1];
+                    (tread.to, tread.y, tread.top) = (distance, y, last.top.max(y));
+                }
                 Below::Ground(y) => {
-                    top = top.max(y);
-                    let place = Some((distance, to.with_y(y), top));
-                    if (y - from.y).abs() <= easy {
-                        best[0] = place;
+                    in_hole = false;
+                    if count > stairs || count == treads.len() {
+                        ends = true;
+                        break;
                     }
-                    if (y - from.y).abs() <= highest {
-                        best[1] = place;
+                    treads[count] = Tread {
+                        from: distance,
+                        to: distance,
+                        y,
+                        top: last.top.max(y),
+                    };
+                    // What is too narrow to stand on isn't a stair.
+                    let is_narrow = last.to - last.from + every < NARROW * size;
+                    if count > 1 && is_narrow {
+                        treads[count - 1] = treads[count];
+                    } else {
+                        count += 1;
                     }
                 }
                 Below::Wall => {
                     blocked = true;
                     break;
                 }
-                Below::Steep | Below::Nothing => {}
+                Below::Steep | Below::Nothing => in_hole = true,
             }
         }
-        let is_whole = |place: &(f32, Vec3, f32)| place.0 >= far - 1e-3;
-        let plan = |(distance, to, top): (f32, Vec3, f32)| Plan {
-            to: self.fit(queries, to),
-            holds: true,
-            top,
-            short: (distance < 0.95 * far).then_some(distance),
-            waits: !blocked || (to.y - from.y).abs() > 0.05 * size,
-        };
-        if let Some(place) = best[0].filter(is_whole) {
-            return plan(place);
-        }
-        if end == Below::Nothing && !blocked {
-            // Stairs go down there, or the ground just ends. Nobody slows down for that.
-            let is_lower = |(_, to, _): &(f32, Vec3, f32)| to.y < from.y - 0.05 * size;
-            let down = best.into_iter().flatten().find(is_lower);
-            return match down {
-                Some(place) => plan(place),
-                None => Plan {
-                    to: from + way * far,
-                    holds: false,
-                    top,
-                    short: None,
-                    waits: false,
-                },
+        // The foot is a little ahead of the ankle.
+        let toes = dir.dot(ahead(self.yaw)) * 0.05 * size;
+        let place = |n: usize| {
+            let tread = treads[n];
+            // The edges are somewhere between two looks.
+            let (start, end) = (tread.from - 0.5 * every, tread.to + 0.5 * every);
+            let is_open = n + 1 == count && !ends && !in_hole && !blocked;
+            let inset = (INSET * size).min(0.5 * (end - start));
+            let least = if n == 0 { 0.0 } else { start + inset - toes };
+            let most = if is_open {
+                f32::MAX
+            } else {
+                end - inset - toes
             };
+            far.clamp(least, most.max(least))
+        };
+        let highest = HIGHEST_STEP * size;
+        let next = (1..count).rev().find(|&n| {
+            let rise = (treads[n].y - from.y).abs();
+            rise <= highest && place(n) <= longest
+        });
+        let Some(on) = next.or((!in_hole || treads[0].to >= far).then_some(0)) else {
+            // The ground just ends there. Nobody slows down for that.
+            return Plan {
+                to: from + dir * far,
+                holds: false,
+                top: treads[count - 1].top,
+                length: far,
+            };
+        };
+        let length = place(on);
+        let to = from + dir * length;
+        let y = match self.below(queries, to) {
+            Below::Ground(y) => y,
+            _ => treads[on].y,
+        };
+        Plan {
+            to: self.fit(queries, to.with_y(y)),
+            holds: true,
+            top: treads[on].top,
+            length,
         }
-        // Not a tiny step just because the next one is high.
-        let easy = best[0].filter(|place| place.0 >= (0.4 * size).min(0.7 * far));
-        let any = best[1].filter(|place| place.0 >= 0.2 * size);
-        match easy.or(any).or(best[0]) {
-            Some(place) => plan(place),
-            None => Plan {
-                short: Some(0.0),
-                ..self.settle(queries, n)
-            },
-        }
-    }
-
-    /// How far the body moves over a foot that stands, for the usual size.
-    fn travel(&self, speed: f32) -> f32 {
-        let step = step_length(speed / self.size).min(self.pace.max(CREEP) * self.step_lasts);
-        TRAVEL.min(1.1 * step)
     }
 
     /// Lifts the feet and puts them down.
     fn tread(&mut self, queries: &QueryPipeline, wish: Vec3, dt: f32) {
         let size = self.size;
         // A wall takes away some of the speed that they want, but waiting for their feet doesn't.
-        let going = self.way.normalize_or_zero() * wish.length() * self.kept;
+        let going = self.way;
         let speed = going.length() / size;
         let is_idle = speed < 0.1 || wish.length() < 0.1 * size;
+        let step = going.normalize_or_zero() * (self.style.step(speed) * size);
         if is_idle {
-            self.step_lasts = SETTLES_IN;
-            self.stands_for = 0.5;
+            self.step_lasts = QUICKEST[0];
+            self.stands_for = STANDS - EARLY;
             // The next step starts at once.
             let first = self.trailing(wish);
-            self.phase = 0.5 * first as f32;
+            self.phase = (self.stands_for + 0.5 * first as f32).fract();
         } else {
             self.phase = (self.phase + dt / (2.0 * self.step_lasts)).fract();
         }
-        let mut shortest: Option<f32> = None;
-        let mut pace: Option<f32> = None;
         for n in 0..2 {
             // A foot comes down at 0.
             let turn = self.turns()[n];
@@ -611,20 +805,27 @@ impl Strides {
                     _ => false,
                 };
                 let other_stands = self.feet[1 - n].swing.is_none();
+                // The first step begins with both side by side, so the other foot is due early.
+                let trails = -gap.dot(going.normalize_or_zero()) > REACH * size;
+                let is_due = !is_idle && other_stands && trails && turn < self.stands_for;
+                if is_due {
+                    self.phase = (self.phase + self.stands_for - turn).fract();
+                }
                 let lifts = if is_idle {
-                    let home = self.at + side(self.yaw, n) * (TRACK * size);
+                    let home = self.beside(n) + self.track(n);
                     let off = (foot.at - home).with_y(0.0).length();
                     let twisted = turn_between(foot.yaw, self.yaw).abs() > 0.6;
                     other_stands && (off > SETTLES_FROM * size || twisted)
                 } else {
-                    (self.stands_for..0.5 + 0.5 * self.stands_for).contains(&turn)
+                    is_due || (self.stands_for..0.5 + 0.5 * self.stands_for).contains(&turn)
                 };
                 if beyond || !held || lifts {
-                    let plan = self.settle(queries, n);
                     self.feet[n].swing = Some(Swing {
                         from: foot.at,
-                        plan,
+                        plan: self.settle(queries, n, self.at),
                         share: 0.0,
+                        wanted: Vec3::ZERO,
+                        age: PLAN_LASTS,
                     });
                 }
                 continue;
@@ -643,35 +844,25 @@ impl Strides {
                 ((1.0 - turn) * 2.0 * self.step_lasts).max(0.4 * (1.0 - swing.share) * whole)
             };
             // It can change its mind until it comes down.
-            if swing.share < 0.65 || !swing.plan.holds {
+            swing.age += 1;
+            let is_new = swing.age >= PLAN_LASTS || swing.wanted.distance(step) > 0.05 * size;
+            if (swing.share < 0.65 && (is_new || is_idle)) || !swing.plan.holds {
+                (swing.age, swing.wanted) = (0, step);
                 swing.plan = if is_idle {
-                    self.settle(queries, n)
+                    self.stop(queries, n)
                 } else {
-                    self.look_ahead(queries, n, going, left)
+                    self.look_ahead(queries, n, step, speed > RUNS)
                 };
             }
-            if let Some(step) = swing.plan.short.filter(|_| !is_idle) {
-                shortest = Some(shortest.map_or(step, |least| least.min(step)));
-                if swing.plan.waits {
-                    let dir = going.normalize_or_zero();
-                    let to_go = (swing.plan.to - self.at).dot(dir) / size
-                        - 0.5 * self.travel(going.length());
-                    let needs = (to_go / left.max(0.04)).max(CREEP);
-                    pace = Some(pace.map_or(needs, |least| least.min(needs)));
-                }
+            if !is_idle {
+                let length = swing.plan.length / size;
+                self.step_lasts = (length / speed).clamp(quickest(speed), SLOWEST);
+                self.stands_for = (REACH / length.max(0.1)).min(STANDS) - EARLY;
             }
+            let was = swing.share;
             swing.share += (1.0 - swing.share) * (dt / left.max(dt)).min(1.0);
-            self.swing(queries, n, swing, is_idle, dt);
+            self.swing(queries, n, swing, was, is_idle, dt);
         }
-        self.keep_pace(speed, shortest, pace, dt);
-        let spread = if is_idle {
-            0.0
-        } else {
-            0.5 * self.travel(going.length())
-        };
-        let leg = THIGH + SHIN;
-        let crouch = leg - (leg * leg - spread * spread).sqrt() + 0.05 * spread;
-        self.crouch += (crouch - self.crouch) * (10.0 * dt).min(1.0);
         let holds = |foot: &Foot| foot.swing.is_none_or(|swing| swing.plan.holds);
         if self.feet.iter().any(holds) {
             (self.in_air, self.fall) = (0.0, 0.0);
@@ -687,45 +878,53 @@ impl Strides {
         usize::from(along(1) < along(0))
     }
 
-    /// Works out how long steps take now, and how fast the body can go with that.
-    fn keep_pace(&mut self, speed: f32, shortest: Option<f32>, pace: Option<f32>, dt: f32) {
-        if speed < 0.1 {
-            self.pace = f32::INFINITY;
-            return;
-        }
-        let swings = self.feet.iter().any(|foot| foot.swing.is_some());
-        if !swings {
-            // Both stand, so nothing new is known.
-            return;
-        }
-        let whole = step_length(speed);
-        let step = shortest.map_or(whole, |short| (short / self.size).max(0.25).min(whole));
-        let [slow, less, least] = QUICKEST;
-        let quickest = (slow - less * speed).max(least);
-        self.step_lasts = (step / speed).clamp(quickest, 0.6);
-        self.stands_for = (TRAVEL / (2.0 * step)).min(0.55);
-        let now = self.way.length() / self.size;
-        let wanted = pace.unwrap_or(f32::INFINITY);
-        let change = WAITS * dt;
-        self.pace = if wanted.is_infinite() && now + change >= speed {
-            f32::INFINITY
-        } else {
-            now + (wanted.min(speed) - now).clamp(-change, change)
-        };
+    /// Lowers the body as far as the feet that stand need it to, as legs are only so long. So it goes up and down a
+    /// little with each step, and a leg that is left behind on a stair holds it back until it is lifted.
+    fn bend_knees(&mut self, dt: f32) {
+        let leg = (THIGH + SHIN) * STRETCH;
+        let standing = (0..2).filter(|&n| self.feet[n].swing.is_none());
+        let needs = standing.map(|n| {
+            let hip = self.at + side(self.yaw, n) * (HIP[0] * self.size);
+            let gap = (self.feet[n].at - hip) / self.size;
+            let far = gap.with_y(0.0).length().min(0.9 * leg);
+            HIP[1] - gap.y - ANKLE - (leg * leg - far * far).sqrt()
+        });
+        let needs = needs.fold(0.0, f32::max).min(0.3);
+        self.crouch += (needs - self.crouch) * (10.0 * dt).min(1.0);
+        self.crouch = self.crouch.max(needs);
     }
 
     /// Moves a foot through the air, and puts it down where it meets the ground.
-    fn swing(&mut self, queries: &QueryPipeline, n: usize, swing: Swing, is_idle: bool, dt: f32) {
+    fn swing(
+        &mut self,
+        queries: &QueryPipeline,
+        n: usize,
+        swing: Swing,
+        was: f32,
+        is_idle: bool,
+        dt: f32,
+    ) {
         let size = self.size;
-        let Swing { from, plan, share } = swing;
+        let Swing {
+            from, plan, share, ..
+        } = swing;
         let mut foot = self.feet[n];
-        let across = ease((share - 0.05) / 0.85);
-        let level = from.lerp(plan.to, across);
-        let lift = if is_idle { 0.4 * LIFT } else { LIFT } * size;
+        // Along the ground, it goes on from where it is, as its plan may have changed.
+        let across = |share: f32| {
+            let share = (share / 0.92).min(1.0);
+            0.7 * share + 0.3 * ease(share)
+        };
+        let left = 1.0 - across(was);
+        let level = if left > 1e-3 {
+            foot.at.lerp(plan.to, (across(share) - across(was)) / left)
+        } else {
+            plan.to
+        };
+        let lift = if is_idle { 0.4 } else { 1.0 } * self.style.lift * size;
         let top = (plan.top.max(from.y).max(plan.to.y) + lift)
             .min(self.at.y + HIGHEST_LIFT * size)
             .max(plan.to.y + 0.05 * size);
-        let raised = from.y + (top - from.y) * ease(share / 0.4);
+        let raised = from.y + (top - from.y) * (share * PI * 1.25).min(FRAC_PI_2).sin();
         let mut y = raised + (plan.to.y - raised) * ease((share - 0.5) / 0.5);
         if share >= 1.0 {
             // Further down than it thought, if there is nothing yet.
@@ -757,7 +956,6 @@ impl Strides {
     fn hang(&mut self, queries: &QueryPipeline, dt: f32) {
         let size = self.size;
         self.in_air += dt;
-        self.pace = f32::INFINITY;
         self.crouch -= self.crouch * (10.0 * dt).min(1.0);
         for n in 0..2 {
             // One leg ahead of the other.
@@ -784,7 +982,7 @@ impl Strides {
         self.ground = ground.y;
         (self.in_air, self.fall) = (0.0, 0.0);
         for n in 0..2 {
-            let plan = self.settle(queries, n);
+            let plan = self.settle(queries, n, self.at);
             let foot = &mut self.feet[n];
             foot.at = if plan.holds { plan.to } else { ground };
             foot.landed = true;
@@ -844,7 +1042,7 @@ impl Strides {
         let Some(swing) = foot.swing else { return 0.0 };
         // Only as far as there is room for the toes.
         let above = (foot.at.y - swing.from.y).max(0.0) / self.size;
-        let down = 0.8 * (above / 0.2).min(1.0) * (1.0 - ease(swing.share / 0.6));
+        let down = 0.55 * (above / 0.2).min(1.0) * (1.0 - ease(swing.share / 0.6));
         down - 0.2 * (swing.share * TAU * 0.5).sin() * ease((swing.share - 0.4) / 0.3)
     }
 }

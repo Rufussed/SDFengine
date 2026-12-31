@@ -155,6 +155,22 @@ fn stairs_of_all_kinds_are_walked_up_and_down_step_by_step() {
             });
             stop(&world, &mut strides);
             assert!(strides.at.y.abs() < 0.01, "{}", strides.at);
+            // Treads that are not as deep as a step are taken one at a time, or two by somebody who runs.
+            if rise < 0.25 && depth < 0.35 && speed > 5.0 {
+                let stairs = if speed > RUNS { 2.0 } else { 1.0 };
+                for walk in [&up, &down] {
+                    let rises: Vec<f32> = (walk.landings.windows(2))
+                        .map(|two| ((two[1] - two[0]) / rise).abs().round())
+                        .filter(|rise| *rise > 0.0)
+                        .collect();
+                    let right = rises.iter().filter(|n| **n == stairs).count();
+                    println!("{rises:?}");
+                    assert!(
+                        right * 10 >= rises.len() * 8,
+                        "{rise} {depth} {speed} {rises:?}"
+                    );
+                }
+            }
             for walk in [&up, &down] {
                 let highest = (walk.landings.windows(2))
                     .map(|two| (two[1] - two[0]).abs())
@@ -196,11 +212,12 @@ fn feet_are_lifted_high_and_stay_where_they_came_down() {
             );
             let length = 20.0 / walk.landings.len() as f32;
             assert!(
-                (walk.seconds * speed / (20.0 * size) - 1.0).abs() < 0.05,
-                "not slowed down"
+                (walk.seconds * Style::default().pace(speed / size) / 20.0 - 1.0).abs() < 0.12,
+                "{} s at {speed}",
+                walk.seconds
             );
             assert!(
-                (length / step_length(speed / size) - 1.0).abs() < 0.25,
+                (length / Style::default().step(speed / size) - 1.0).abs() < 0.25,
                 "{length}"
             );
             // Higher than half a shin.
@@ -246,7 +263,7 @@ fn walls_stop_the_body_and_the_ground_can_end() {
         assert!(sole.z < 2.55, "in the wall at {sole}");
     }
     // Off the edge at -4, backwards.
-    go(&mut strides, Vec3::NEG_Z * 7.0, 90);
+    go(&mut strides, Vec3::NEG_Z * 7.0, 120);
     assert!(!strides.is_held() && strides.at.y < -0.5, "{}", strides.at);
 }
 
@@ -282,5 +299,56 @@ fn walking_and_running_leave_a_print_in_snow_for_each_step() {
             prints.abs_diff(steps + 2) <= 1,
             "{prints} prints of {steps} steps at {speed} m/s"
         );
+    }
+}
+
+#[test]
+fn the_body_stays_between_the_feet_and_the_hips_turn_to_the_side() {
+    let mut world = World::default();
+    world.use_rapier();
+    world.step(DT);
+    let engine = world.engine.as_ref().unwrap();
+    for speed in [1.5, 7.0, 10.5, 14.0] {
+        for angle in [0.0_f32, 0.8, 1.57, -1.57, 2.4, 3.14] {
+            let mut strides = stand(&world, 1.0);
+            let wish = Vec3::new(angle.sin(), 0.0, angle.cos()) * speed;
+            let (mut furthest, mut slowest, mut fastest) = (0.0_f32, f32::MAX, 0.0_f32);
+            let mut closest = f32::MAX;
+            let (mut lowest, mut low, mut high) = (0.0_f32, 0.0_f32, 1.0_f32);
+            for n in 0..240 {
+                let queries = engine.rapier.query_pipeline();
+                let from = strides.at;
+                strides.go(&queries, wish, Vec3::ZERO, 0.0, DT, &mut Vec::new());
+                let [right, left] = strides.soles();
+                let gap = ((right + left) * 0.5 - strides.at).with_y(0.0).length();
+                // The first step may take the body a little by surprise.
+                assert!(gap < 0.35, "{gap} at {speed} m/s to {angle}");
+                lowest = lowest.max(strides.crouch());
+                if n > 60 {
+                    (low, high) = (low.max(strides.crouch()), high.min(strides.crouch()));
+                    furthest = furthest.max(gap);
+                    let now = strides.at.distance(from) / DT;
+                    (slowest, fastest) = (slowest.min(now), fastest.max(now));
+                    // How far apart the feet pass each other.
+                    let across = wish.normalize().cross(Vec3::Y);
+                    closest = closest.min((left - right).dot(across).abs());
+                }
+            }
+            println!(
+                "{speed} m/s at {angle}: {furthest:.3} off, {slowest:.1} to {fastest:.1} m/s, {closest:.2} apart, hips {:.2}, lean {:.2}, crouch {lowest:.2} at first, {high:.2} to {low:.2}",
+                strides.hips(),
+                strides.lean().to_axis_angle().1,
+            );
+            assert!(furthest < 0.25, "{furthest} at {speed} m/s to {angle}");
+            let twist = if angle.abs() == 1.57 {
+                FRAC_PI_4 * angle.signum()
+            } else {
+                strides.hips()
+            };
+            assert!((strides.hips() - twist).abs() < 0.02);
+            // It leans to where it goes.
+            let top = strides.lean() * Vec3::Y;
+            assert!(top.dot(wish) > 0.0 && top.y > 0.9, "{top}");
+        }
     }
 }

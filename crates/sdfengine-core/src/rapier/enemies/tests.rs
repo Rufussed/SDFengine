@@ -1,4 +1,5 @@
 use super::*;
+use crate::rapier::strides::Style;
 use crate::{
     bullets::Hole,
     piece::Piece,
@@ -78,7 +79,7 @@ impl Scene {
     /// Whether the head is above the belly and that above the ground, as in somebody who stands.
     fn stands(&self) -> bool {
         let (head, belly) = (self.limb(HEAD).position, self.limb(HIPS).position);
-        head.y - belly.y > 0.6 && (0.85..1.3).contains(&belly.y)
+        head.y - belly.y > 0.6 && (0.8..1.3).contains(&belly.y)
     }
 }
 
@@ -98,16 +99,20 @@ fn it_gets_up_and_runs_until_it_is_far_enough_away() {
         assert_eq!(scene.up(), 1, "gets up");
         assert!(scene.stands(), "{:?}", scene.limb(HEAD).position);
         let from = scene.limb(SPINE2).position;
-        let mut fastest = 0.0_f32;
-        for _ in 0..180 {
+        let mut speed = 0.0;
+        for n in 0..180 {
             scene.run(PLAYER, DT);
             assert_eq!(scene.up(), 1, "stays up");
             let (head, belly) = (scene.limb(HEAD).position, scene.limb(HIPS).position);
             assert!(scene.stands(), "{head} {belly}");
-            fastest = fastest.max(scene.limb(HIPS).velocity.with_y(0.0).length());
+            // Once it is under way, and before it is far enough.
+            if (30..130).contains(&n) {
+                speed += scene.limb(HIPS).velocity.with_y(0.0).length() / 100.0;
+            }
         }
-        let wanted = 1.5 * lab::WALK_SPEED;
-        assert!((fastest - wanted).abs() < 1.0, "{fastest} m/s");
+        // Its feet are not fast enough for more.
+        let wanted = Style::default().pace(1.5 * lab::WALK_SPEED);
+        assert!((speed - wanted).abs() < 1.0, "{speed} and not {wanted} m/s");
         scene.run(PLAYER, 2.0);
         let at = scene.limb(SPINE2).position;
         let distance = at.distance(PLAYER.unwrap());
@@ -296,7 +301,7 @@ fn giants_run_faster_and_jump_higher() {
         let mut scene = Scene::with_height(Quat::IDENTITY, height);
         scene.rules.flee_distance = 100.0;
         scene.run(PLAYER, 5.5);
-        let mut fastest = 0.0_f32;
+        let mut speed = 0.0;
         for _ in 0..120 {
             scene.run(PLAYER, DT);
             assert_eq!(scene.up(), 1);
@@ -305,10 +310,13 @@ fn giants_run_faster_and_jump_higher() {
                 head.y > 0.8 * height && belly.y > 0.4 * height,
                 "{head} {belly}"
             );
-            fastest = fastest.max(scene.limb(HIPS).velocity.with_y(0.0).length());
+            speed += scene.limb(HIPS).velocity.with_y(0.0).length() / 120.0;
         }
-        let wanted = 1.5 * lab::WALK_SPEED * size;
-        assert!((fastest - wanted).abs() < 1.5 * size, "{fastest} m/s");
+        let wanted = Style::default().pace(1.5 * lab::WALK_SPEED) * size;
+        assert!(
+            (speed - wanted).abs() < size,
+            "{speed} and not {wanted} m/s"
+        );
     }
 
     // It tries to jump out of a dead end whose walls are too high.

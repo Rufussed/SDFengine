@@ -6,7 +6,10 @@ use crate::{
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::rapier::arms::{Arm, BONE, SHOULDER};
+use sdfengine_core::rapier::{
+    arms::{Arm, BONE, SHOULDER},
+    strides::Strides,
+};
 use std::f32::consts::TAU;
 
 /// How far the arms swing at a normal walk, in radians, and how much they are bent while they hang.
@@ -54,12 +57,11 @@ pub fn stand(lab: &LabState, pov: &Pov) -> Option<(Vec3, Quat)> {
     Some((stance.at - Vec3::Y, turn))
 }
 
-/// Where a hand is that hangs down and swings against the leg on its side.
-fn hanging(side: f32, (phase, share): (f32, f32)) -> Vec3 {
+/// Where a hand is that hangs down from this shoulder and swings against the leg on its side.
+fn hanging(side: f32, shoulder: Vec3, (phase, share): (f32, f32)) -> Vec3 {
     let phase = phase + if side > 0.0 { 0.5 } else { 0.0 };
     let angle = -(phase * TAU).sin() * SWING * share;
     let down = |angle: f32| Vec3::new(side * 0.06, -angle.cos(), -angle.sin()) * BONE;
-    let shoulder = SHOULDER * Vec3::new(side, 1.0, 1.0);
     shoulder + down(angle) + down(angle + BEND + 0.5 * share)
 }
 
@@ -88,10 +90,14 @@ pub fn hold(
         lab.hold(&mut simulation.0, Quat::IDENTITY, [Vec3::ZERO; 2]);
         return;
     };
+    let lean = lab.stance().map_or(Quat::IDENTITY, |stance| stance.lean);
+    // As the player sees it.
+    let lean = turn.inverse() * lean * turn;
     let pitch = pov.ahead().y.asin();
     arms.blade = saber.grip(pitch).dir;
     let hands = [-1.0, 1.0].map(|side| {
-        let hangs = hanging(side, arms.gait);
+        let shoulder = SHOULDER * Vec3::new(side, 1.0, 1.0);
+        let hangs = hanging(side, Strides::leaned(lean, shoulder), arms.gait);
         let hand = match *weapon {
             Weapon::Lightsaber if side > 0.0 => saber.grip(pitch).hand,
             Weapon::Lightsaber => hangs,

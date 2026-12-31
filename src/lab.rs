@@ -21,7 +21,10 @@ use sdfengine_core::{
         rapier3d::prelude::{QueryFilter, Ray},
     },
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    f32::consts::{PI, TAU},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 /// The number of the scene with the crates and the walker: the skyscraper, which is 50 m wide.
 const SKYSCRAPER: usize = 3;
@@ -147,7 +150,14 @@ impl LabState {
         };
         let legs = [0, 1].map(|n| was.legs[n].towards(&stance.legs[n], share));
         let at = was.at.lerp(stance.at, share);
-        Some(Stance { at, legs, ..stance })
+        let turn = (stance.hips - was.hips + PI).rem_euclid(TAU) - PI;
+        Some(Stance {
+            at,
+            legs,
+            hips: was.hips + turn * share,
+            lean: was.lean.slerp(stance.lean, share),
+            ..stance
+        })
     }
 
     /// The head of the ragdoll that the player is while they are knocked over.
