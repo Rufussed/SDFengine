@@ -1,5 +1,5 @@
-//! What the player looks like: the simple shape of a ragdoll, with a crude walk. What the arms
-//! do is up to `arms.rs`. Only for looks, the physics sees a capsule.
+//! What the player looks like: the simple shape of a ragdoll. Where the legs go is up to the engine's
+//! `rapier/strides.rs`, and what the arms do to `arms.rs`.
 
 use crate::{
     arms::Arms,
@@ -13,19 +13,15 @@ use crate::{
 };
 use bevy::prelude::*;
 use sdfengine_core::props::{ARMS, FORE_ARMS, HEAD, LEGS, LIMBS, UP_LEGS};
-use std::f32::consts::PI;
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
 /// From the soles to the middle, in metres.
 const MIDDLE: f32 = 1.0;
-/// How far the legs swing, in radians, and how many metres two steps cover, at a normal walk.
-const SWING: f32 = 0.75;
-const STRIDE: f32 = 3.2;
+/// The arms swing all the way from this speed on, in metres a second.
 const BRISK: f32 = 5.0;
-/// The right hip.
-const HIP: Vec3 = Vec3::new(0.12, 1.02, 0.0);
-/// From one joint of a leg to the next.
-const LEG: f32 = 0.5;
+/// How high the hips and knees of a ragdoll are that stands, in metres.
+const HIP: f32 = 1.02;
+const KNEE: f32 = 0.52;
 
 pub struct FigurePlugin;
 
@@ -47,8 +43,6 @@ struct OnScreen {
     blade: Vec<(Entity, Layer)>,
     /// What the blade was drawn for.
     size: SaberSize,
-    /// How far through its two steps it is, in turns.
-    stride: f32,
 }
 
 /// Places a limb, which is a capsule along its y axis, between two joints.
@@ -57,17 +51,12 @@ fn between(a: Vec3, b: Vec3) -> Transform {
     Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, way))
 }
 
-/// The leg on one side: thigh and shin. `phase` is in turns.
-fn leg(side: f32, phase: f32, share: f32) -> [Transform; 2] {
-    let angle = phase * 2.0 * PI;
-    let down = |forward: f32| Vec3::new(0.0, -forward.cos(), -forward.sin());
-    let swing = angle.sin() * SWING * share;
-    // The knee bends while the leg comes forward.
-    let bend = angle.cos().max(0.0) * 1.2 * share + 0.05;
-    let hip = HIP * Vec3::new(side, 1.0, 1.0);
-    let knee = hip + down(swing) * LEG;
-    let foot = knee + down(swing - bend) * LEG;
-    [between(hip, knee), between(knee, foot)]
+/// Places a limb that hangs from a joint and points to the next one. `high` is how high that joint is in a ragdoll
+/// that stands.
+fn hangs(limb: usize, high: f32, from: Vec3, to: Vec3) -> Transform {
+    let way = (to - from).normalize_or(Vec3::NEG_Y);
+    Transform::from_translation(from + way * (high - LIMBS[limb].at.y))
+        .with_rotation(Quat::from_rotation_arc(Vec3::NEG_Y, way))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -82,7 +71,6 @@ fn draw(
     size: Res<SaberSize>,
     mut arms: ResMut<Arms>,
     pov: Single<&Pov>,
-    time: Res<Time>,
     steps: Res<Time<Fixed>>,
 ) {
     if on_screen.scene != lab.scene() {
@@ -128,21 +116,22 @@ fn draw(
         .with_rotation(Quat::from_rotation_y(yaw));
     commands.entity(root).insert((place, shown(stance.upright)));
 
-    on_screen.stride = (on_screen.stride + stance.speed * time.delta_secs() / STRIDE).fract();
-    let (phase, share) = if stance.grounded {
-        (on_screen.stride, (stance.speed / BRISK).min(1.0))
+    arms.gait = if stance.grounded {
+        // The left leg is furthest ahead after a quarter of a turn, as the arms see it.
+        let phase = (stance.turns[1] + 0.25).fract();
+        (phase, (stance.speed / BRISK).min(1.0))
     } else {
-        // One leg ahead of the other in the air.
         (0.1, 0.8)
     };
-    arms.gait = (phase, share);
     let mut set = |limb: usize, at: Transform| {
         commands.entity(on_screen.limbs[limb]).insert(at);
     };
-    for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
-        let [thigh, shin] = leg(side, phase + 0.5 * n as f32, share);
-        set(UP_LEGS[n], thigh);
-        set(LEGS[n], shin);
+    let back = place.rotation.inverse();
+    for (n, leg) in stance.legs.iter().enumerate() {
+        let [hip, knee, ankle] =
+            [leg.hip, leg.knee, leg.ankle].map(|p| back * (p - place.translation));
+        set(UP_LEGS[n], hangs(UP_LEGS[n], HIP, hip, knee));
+        set(LEGS[n], hangs(LEGS[n], KNEE, knee, ankle));
     }
     let holds = *weapon == Weapon::Lightsaber;
     let Some((now, dir)) = arms.seen(share_of_step) else {

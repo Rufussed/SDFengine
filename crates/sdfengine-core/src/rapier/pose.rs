@@ -1,6 +1,7 @@
 //! How a ragdoll that is on its feet holds its limbs. A pose says how each limb is turned, and the joints say
 //! where that puts them, so nothing ever comes apart, not even halfway between two poses.
 
+use super::strides::{ANKLE, Strides, bend};
 use crate::props::{ARMS, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS};
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
@@ -8,8 +9,10 @@ use std::f32::consts::TAU;
 const COUNT: usize = LIMBS.len();
 /// The space between the lower foot and the ground, in metres.
 const SOLE: f32 = 0.02;
-/// The middle of the belly never gets lower than this while running, in metres.
-const CROUCH: f32 = 0.98;
+/// How far a thigh goes back and forward from the belly, and how far a knee bends, in radians. A little less than
+/// the joints allow.
+const THIGHS: [f32; 2] = [-1.78, 0.39];
+const KNEES: [f32; 2] = [0.02, 2.15];
 /// How far the arms hang down from being stretched out, in radians. Close to what the shoulders allow.
 const HANG: f32 = 1.3;
 
@@ -52,9 +55,9 @@ impl Pose {
         Self { root, size, turns }
     }
 
-    /// Somebody who runs or stands. `feet` is the point on the ground between their feet, and `yaw` the way
-    /// they face.
-    pub fn running(feet: Vec3, size: f32, yaw: f32, gait: Gait) -> Self {
+    /// Somebody who runs or stands on these feet. `yaw` is the way they face.
+    pub fn running(strides: &Strides, yaw: f32, gait: Gait) -> Self {
+        let size = strides.size;
         let Gait {
             phase,
             share,
@@ -69,19 +72,50 @@ impl Pose {
         turns[HEAD] = turns[SPINE2] * look[1] * tilt(-0.18 * share * (1.0 - looks.abs()));
         for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
             let angle = (phase + 0.5 * n as f32) * TAU;
-            let forward = share * (0.4 + 0.7 * angle.sin());
-            // The knee bends most while the leg comes forward.
-            let bend = 0.05 + share * (0.3 + 1.2 * angle.cos().max(0.0));
-            turns[UP_LEGS[n]] = faces * tilt(-forward);
-            turns[LEGS[n]] = faces * tilt(bend - forward);
             // The arms go the other way.
             let arm = turns[SPINE2] * tilt(share * 0.9 * angle.sin());
             turns[ARMS[n]] = arm * Quat::from_rotation_z(-side * HANG);
             let elbow = Quat::from_rotation_y(-side * (0.15 + 1.3 * share));
             turns[FORE_ARMS[n]] = turns[ARMS[n]] * elbow;
         }
-        // In the middle of a step both feet are in the air.
-        Self::on_ground(feet, size, turns, CROUCH)
+        let lift = LIMBS[HIPS].at.y * size - strides.crouch();
+        let mut pose = Self {
+            root: strides.at + Vec3::Y * (lift + SOLE),
+            size,
+            turns,
+        };
+        let soles = strides.soles();
+        for (n, sole) in soles.into_iter().enumerate() {
+            pose.put_foot(
+                n,
+                sole + Vec3::Y * (ANKLE * size + SOLE),
+                faces,
+                0.1 * share,
+            );
+        }
+        pose
+    }
+
+    /// Bends a leg so that its ankle gets to this place. `leans` is how far the belly is tilted forward.
+    fn put_foot(&mut self, n: usize, ankle: Vec3, faces: Quat, leans: f32) {
+        let joint = JOINTS
+            .iter()
+            .find(|joint| joint.limbs == [HIPS, UP_LEGS[n]]);
+        let at = joint.map_or(Vec3::ZERO, |joint| Vec3::from_array(joint.at));
+        let hip = self.root + self.turns[HIPS] * (at - LIMBS[HIPS].at) * self.size;
+        let (knee, ankle) = bend(hip, ankle, faces * Vec3::Z, self.size);
+        let way = faces.inverse() * (ankle - hip);
+        // The leg leans to the side as a whole, and bends in that plane.
+        let [least, most] = if n == 0 { [-0.45, 0.18] } else { [-0.18, 0.45] };
+        let aside = Quat::from_rotation_z(way.x.atan2(-way.y).clamp(least, most));
+        let tilt = |part: Vec3| {
+            let part = aside.inverse() * (faces.inverse() * part);
+            -part.z.atan2(-part.y)
+        };
+        let thigh = (tilt(knee - hip) - leans).clamp(THIGHS[0], THIGHS[1]) + leans;
+        let shin = thigh + (tilt(ankle - knee) - thigh).clamp(KNEES[0], KNEES[1]);
+        self.turns[UP_LEGS[n]] = faces * aside * Quat::from_rotation_x(thigh);
+        self.turns[LEGS[n]] = faces * aside * Quat::from_rotation_x(shin);
     }
 
     /// Somebody on their knees whose arms hang down. `sway` is how far they lean over to their left and forward,
@@ -105,12 +139,11 @@ impl Pose {
             turns[ARMS[n]] = turns[SPINE2] * Quat::from_rotation_z(-side * HANG);
             turns[FORE_ARMS[n]] = turns[ARMS[n]] * Quat::from_rotation_y(-side * 0.25);
         }
-        Self::on_ground(feet, size, turns, 0.0)
+        Self::on_ground(feet, size, turns)
     }
 
-    /// Puts the lowest point of the legs on the ground, but the belly at least as high as `least` for somebody of
-    /// the usual size.
-    fn on_ground(feet: Vec3, size: f32, turns: [Quat; COUNT], least: f32) -> Self {
+    /// Puts the lowest point of the legs on the ground.
+    fn on_ground(feet: Vec3, size: f32, turns: [Quat; COUNT]) -> Self {
         let mut pose = Self {
             root: feet,
             size,
@@ -123,8 +156,7 @@ impl Pose {
             at.y - (half + LIMBS[shin].radius) * size
         });
         // `feet` was taken for the height of the belly so far.
-        let height = feet.y + SOLE - lowest[0].min(lowest[1]);
-        pose.root.y += height.max(least * size);
+        pose.root.y += feet.y + SOLE - lowest[0].min(lowest[1]);
         pose
     }
 
@@ -154,7 +186,7 @@ impl Pose {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -168,7 +200,7 @@ mod tests {
     }
 
     /// Or the joints would pull against what the muscles do.
-    fn assert_joints_hold(pose: &Pose, what: &str) {
+    pub(in crate::rapier) fn assert_joints_hold(pose: &Pose, what: &str) {
         for joint in &JOINTS {
             let [one, two] = joint.limbs.map(|n| pose.turns[n]);
             let bent = one.inverse() * two;
@@ -201,7 +233,7 @@ mod tests {
                     share,
                     looks,
                 };
-                let pose = Pose::running(Vec3::ZERO, 1.0, 2.0, gait);
+                let pose = Pose::running(&Strides::new(Vec3::ZERO, 1.0, 2.0), 2.0, gait);
                 assert_joints_hold(&pose, &format!("{gait:?}"));
             }
             let (sin, cos) = (phase * TAU).sin_cos();
@@ -218,7 +250,7 @@ mod tests {
                 share: 1.0,
                 looks,
             };
-            let head = Pose::running(Vec3::ZERO, 1.0, 0.0, gait).turns[HEAD];
+            let head = Pose::running(&Strides::new(Vec3::ZERO, 1.0, 0.0), 0.0, gait).turns[HEAD];
             let sees = head * Vec3::Z;
             assert!(sees.z < -0.9 && sees.x * looks > 0.0, "{sees}");
         }
@@ -228,27 +260,5 @@ mod tests {
             assert!((0.5..0.75).contains(&belly), "{belly}");
             assert!((places[HEAD].0.y - 1.0) / size > belly + 0.6);
         }
-    }
-
-    #[test]
-    fn the_feet_run_on_the_ground() {
-        let mut steps = 0;
-        for step in 0..20 {
-            let gait = Gait {
-                phase: step as f32 / 20.0,
-                share: 1.0,
-                looks: 0.0,
-            };
-            let pose = Pose::running(Vec3::Y * 3.0, 1.0, 1.0, gait);
-            let height = |shin: usize| {
-                let (at, turn) = pose.places()[shin];
-                at.y - (turn * Vec3::Y).y * LIMBS[shin].half - LIMBS[shin].radius
-            };
-            let lowest = height(LEGS[0]).min(height(LEGS[1]));
-            assert!((SOLE - 1e-4..0.2).contains(&(lowest - 3.0)), "{lowest}");
-            assert!((CROUCH..1.2).contains(&(pose.root.y - 3.0 + 1e-4)));
-            steps += u32::from(lowest < 3.0 + SOLE + 1e-3);
-        }
-        assert!(steps > 8, "{steps}");
     }
 }

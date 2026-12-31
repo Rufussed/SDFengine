@@ -3,7 +3,7 @@
 //! or dashes off to somewhere else. While it runs it looks back over its shoulder now and then.
 //!
 //! Its limbs stay ordinary bodies all the time, so it can be cut, shot and pushed like before. While it is up, an
-//! invisible capsule moves about like the one of the player, `pose.rs` says how the limbs are held around that,
+//! invisible torso moves about on its feet like the one of the player, see `strides.rs`, `pose.rs` says how the limbs are held around that,
 //! and each limb is pulled to its place with a limited strength. A blow that is too much for that knocks it over,
 //! and then it starts again from the ground.
 //!
@@ -20,6 +20,7 @@ use super::{
     BODY, Engine, Pose as Place, arms, lab,
     pose::{Gait, Pose},
     push,
+    strides::{self, Strides},
 };
 use crate::{
     collections::{HashMap, HashSet},
@@ -63,7 +64,7 @@ pub struct EnemyRules {
     pub dead_for: f32,
 }
 
-/// The capsule that moves about, in metres. Its height is that of the ragdoll. Like every length, speed and
+/// The room that it needs to get up: a capsule as tall as the ragdoll, in metres. Like every length, speed and
 /// acceleration below, this is for the usual size.
 const RADIUS: f32 = 0.3;
 const HALF_HEIGHT: f32 = 0.7;
@@ -89,8 +90,7 @@ const HURRY: f32 = 25.0;
 const TURNS: f32 = 9.0;
 /// Once it stopped, the player has to come this much closer before it runs again, in metres.
 const CALM: f32 = 2.0;
-/// How many metres two steps cover, and the speed from which the limbs swing all the way, in metres a second.
-const STRIDE: f32 = 4.4;
+/// The speed from which the arms swing all the way, in metres a second.
 const BRISK: f32 = 8.0;
 /// One that falls faster than this loses its footing, in metres a second. That is after about 2 m.
 const TUMBLES: f32 = 6.5;
@@ -99,11 +99,11 @@ const LANDS: f32 = 1.15;
 /// They keep this far from each other, in metres, and move apart this fast, in metres a second.
 const ELBOW_ROOM: f32 = 0.9;
 const MAKES_ROOM: f32 = 3.0;
-/// For each metre that its body lags behind, the capsule goes back this fast, in metres a second.
+/// For each metre that its body lags behind, its feet go back this fast, in metres a second.
 const WAITS: f32 = 10.0;
 /// One whose chest or belly is this far from where it should be was knocked over, in metres. While it gets up,
 /// it may still be stuck somewhere.
-const OFF_BALANCE: f32 = 0.35;
+const OFF_BALANCE: f32 = 0.3;
 const STUCK: f32 = 0.9;
 /// How quickly a limb goes back to its place: this much of the way in a second.
 const EAGER: f32 = 20.0;
@@ -112,6 +112,8 @@ const TORSO: (f32, f32) = (90.0, 300.0);
 const REST: (f32, f32) = (300.0, 2000.0);
 /// It takes this long to stand still, in seconds. Its limbs sleep after that, until something happens.
 const STANDS_STILL: f32 = 1.0;
+/// A limb that is this far from its place was pushed, in metres.
+const MOVED: f32 = 0.05;
 /// It needs its lower half to stand, and at least this share of each part.
 const NEEDS: [usize; 5] = [HIPS, UP_LEGS[0], UP_LEGS[1], LEGS[0], LEGS[1]];
 const LEAST: f32 = 0.5;
@@ -162,11 +164,9 @@ impl State {
 struct Runner {
     /// How many times bigger than usual it is.
     size: f32,
-    /// The middle of its capsule.
-    at: Vec3,
+    /// Its body and its steps.
+    strides: Strides,
     velocity: Vec3,
-    fall: f32,
-    grounded: bool,
     flees: bool,
     yaw: f32,
     gait: Gait,
@@ -255,7 +255,7 @@ impl Enemies {
         let bellies = bellies(world, &index);
         let others: Vec<(u32, Vec3, f32)> = (self.known.iter())
             .filter_map(|enemy| match &enemy.state {
-                State::Up(runner) => Some((enemy.doll, runner.at, runner.size)),
+                State::Up(runner) => Some((enemy.doll, runner.at(), runner.size)),
                 _ => None,
             })
             .collect();
@@ -457,7 +457,7 @@ fn ease(share: f32) -> f32 {
     share * share * (3.0 - 2.0 * share)
 }
 
-/// Where the middle of somebody can be who gets up from `belly`: above it, or a little to the side if a wall is
+/// Where the feet of somebody can be who gets up from `belly`: above it, or a little to the side if a wall is
 /// too close.
 fn find_room(queries: &QueryPipeline, belly: Vec3, size: f32) -> Option<Vec3> {
     const LIFTS: [f32; 2] = [MIDDLE, MIDDLE + 0.4];
@@ -476,7 +476,7 @@ fn find_room(queries: &QueryPipeline, belly: Vec3, size: f32) -> Option<Vec3> {
             let place = Place::from_translation(at);
             if free && queries.intersect_shape(place, &shape).next().is_none() {
                 let down = lab::ground_below(queries, &shape, at, size)?;
-                return Some(at - Vec3::Y * (down - lab::GAP).max(0.0));
+                return Some(at - Vec3::Y * (down + MIDDLE * size));
             }
         }
     }
@@ -504,14 +504,15 @@ impl Runner {
         let front = chest * Vec3::Z;
         let up = chest * Vec3::Y;
         let faces = if front.y > 0.5 { -up } else { front + up };
+        let yaw = faces.x.atan2(faces.z);
+        let mut strides = Strides::new(at, size, yaw);
+        strides.in_air = 0.0;
         Some(Self {
             size,
-            at,
+            strides,
             velocity: Vec3::ZERO,
-            fall: 0.0,
-            grounded: true,
             flees: false,
-            yaw: faces.x.atan2(faces.z),
+            yaw,
             gait: Gait::default(),
             pose: lay,
             changes: Some((lay, 0.0, RISES_FOR)),
@@ -523,6 +524,11 @@ impl Runner {
             dash: None,
             kneels: None,
         })
+    }
+
+    /// Where its middle is.
+    fn at(&self) -> Vec3 {
+        self.strides.at + Vec3::Y * (MIDDLE * self.size)
     }
 
     /// Whether it is still getting up from the ground.
@@ -555,24 +561,29 @@ impl Runner {
         } else {
             OFF_BALANCE
         } * size;
-        let is_off = |&(i, part): &Held| {
+        let off = |&(i, part): &Held| {
             let body = &world.bodies[i];
             let middle = body.position - body.rotation * part.shift;
-            matches!(part.limb, SPINE2 | HIPS)
-                && middle.distance(self.places[part.limb].0) > allowed
+            middle.distance(self.places[part.limb].0)
         };
+        let is_off = |held: &Held| matches!(held.1.limb, SPINE2 | HIPS) && off(held) > allowed;
+        if held.iter().any(|held| off(held) > MOVED * size) {
+            // Something pushed it while it stood still.
+            self.still_for = 0.0;
+        }
         let tumbles = (TUMBLES * size.sqrt()).max(jump_speed(rules.jump * size) * LANDS);
-        if held.iter().any(is_off) || self.fall < -tumbles {
+        if held.iter().any(is_off) || self.strides.fall < -tumbles {
             return false;
         }
-        // Something may hold back its body, and the capsule can't go on without that.
+        // Something may hold back its body, and its feet can't go on without that.
         let lags = held.iter().find(|(_, part)| part.limb == HIPS);
         let lag = lags.map_or(Vec3::ZERO, |&(i, part)| {
             let body = &world.bodies[i];
             body.position - body.rotation * part.shift - self.places[HIPS].0
         });
         let lag = lag.with_y(0.0);
-        let distance = threat.map_or(f32::INFINITY, |threat| threat.distance(self.at));
+        let at = self.at();
+        let distance = threat.map_or(f32::INFINITY, |threat| threat.distance(at));
         // It slows down in time.
         let brakes = self.velocity.length_squared() / (2.0 * HURRY * size);
         let early = if self.flees { brakes } else { CALM };
@@ -584,7 +595,7 @@ impl Runner {
         }
         if !self.rises() {
             let ahead = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos());
-            let away = threat.map_or(Vec3::ZERO, |threat| (self.at - threat).with_y(0.0));
+            let away = threat.map_or(Vec3::ZERO, |threat| (at - threat).with_y(0.0));
             let fastest = rules.run_factor * rules.walk_speed * size;
             self.try_something_else(around, &world.bodies, fastest, random, dt);
             let wish = match self.dash {
@@ -595,11 +606,11 @@ impl Runner {
             self.velocity += (wish - self.velocity).clamp_length_max(HURRY * size * dt);
             let mut aside = lag * WAITS;
             for &(_, other, its) in around.others.iter().filter(|(other, ..)| *other != doll) {
-                let gap = (self.at - other).with_y(0.0);
+                let gap = (at - other).with_y(0.0);
                 let (out, gap) = (gap.normalize_or(ahead), gap.length());
                 let both = 0.5 * (size + its);
                 let room = ELBOW_ROOM * both;
-                if gap < room && (self.at - other).y.abs() < 2.0 * MIDDLE * both {
+                if gap < room && (at - other).y.abs() < 2.0 * MIDDLE * both {
                     aside += out * (1.0 - gap / room) * MAKES_ROOM * both;
                     // It doesn't run into them either.
                     self.velocity -= out * self.velocity.dot(out).min(0.0);
@@ -610,14 +621,15 @@ impl Runner {
             });
         }
         // What follows sees them as if they had the usual size.
-        let speed = self.velocity.length() / size;
+        let speed = self.strides.way().length() / size;
         if speed > 0.5 {
             let to = self.velocity.x.atan2(self.velocity.z) - self.yaw;
             let to = to.sin().atan2(to.cos());
             self.yaw += to.clamp(-TURNS * dt, TURNS * dt);
         }
-        self.gait.phase = (self.gait.phase + speed * dt / STRIDE).fract();
-        let share = if self.grounded {
+        // The right leg is furthest ahead when it comes down, which is a quarter through its swing.
+        self.gait.phase = (self.strides.turns()[0] + 0.25).fract();
+        let share = if self.strides.is_held() {
             (speed / BRISK).min(1.0)
         } else {
             0.6
@@ -629,7 +641,7 @@ impl Runner {
         let still = speed < 0.05
             && self.gait.share < 0.01
             && self.gait.looks == 0.0
-            && self.grounded
+            && self.strides.stands()
             && self.changes.is_none()
             && self.kneels.is_none();
         self.still_for = if still { self.still_for + dt } else { 0.0 };
@@ -649,13 +661,13 @@ impl Runner {
 
     /// Works out how it holds itself now.
     fn hold_pose(&mut self, rules: &EnemyRules, dt: f32) {
-        let feet = self.at - Vec3::Y * (MIDDLE * self.size + lab::GAP);
+        let feet = self.strides.at;
         self.pose = if let Some(time) = &mut self.kneels {
             *time += dt;
             let sway = SWAYS.map(|speed| rules.sway.min(0.25) * (speed * *time).sin());
             Pose::kneeling(feet, self.size, self.yaw, sway)
         } else {
-            Pose::running(feet, self.size, self.yaw, self.gait)
+            Pose::running(&self.strides, self.yaw, self.gait)
         };
         if let Some((from, time, lasts)) = &mut self.changes {
             *time += dt;
@@ -675,7 +687,7 @@ impl Runner {
         dt: f32,
     ) {
         // Also while something is in its way.
-        let runs = self.flees && self.grounded;
+        let runs = self.flees && self.strides.is_held();
         let lasts = rules.look_for + 2.0 * TURNS_HEAD_IN;
         let starts = (rules.look_every - lasts).max(0.0);
         let looks = self.ran_for >= starts;
@@ -685,7 +697,10 @@ impl Runner {
         if self.ran_for >= starts && !looks {
             let left = Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
             let side = threat.map_or(0.0, |threat| {
-                (threat - self.at).with_y(0.0).normalize_or_zero().dot(left)
+                (threat - self.strides.at)
+                    .with_y(0.0)
+                    .normalize_or_zero()
+                    .dot(left)
             });
             // If the pursuer is right behind it, either shoulder will do.
             let side = side + random.range(-0.1, 0.1);
@@ -715,7 +730,8 @@ impl Runner {
             }
             return;
         }
-        let is_stuck = self.flees && self.grounded && self.velocity.length() < SLOW * fastest;
+        let is_stuck =
+            self.flees && self.strides.is_held() && self.velocity.length() < SLOW * fastest;
         self.stuck_for = if is_stuck {
             self.stuck_for + dt
         } else {
@@ -727,12 +743,11 @@ impl Runner {
         }
         self.stuck_for = 0.0;
         if random.range(0.0, 1.0) < around.rules.jump_chance {
-            self.fall = jump_speed(around.rules.jump * self.size);
-            self.grounded = false;
+            (self.strides).jump(jump_speed(around.rules.jump * self.size));
             return;
         }
-        let shape = capsule(self.size);
-        let place = Place::from_translation(self.at + Vec3::Y * lab::GAP);
+        let (shape, middle) = strides::torso(self.size);
+        let place = Place::from_translation(self.strides.at + Vec3::Y * middle);
         let way = with_obstacles(around.engine, bodies, |queries| {
             let mut way = Vec3::ZERO;
             for _ in 0..DASH_TRIES {
@@ -748,37 +763,12 @@ impl Runner {
         self.dash = Some((way, around.rules.dash_for));
     }
 
-    /// Moves the capsule by one step, along whatever is in its way.
+    /// Moves it by one step, along whatever is in its way.
     fn glide(&mut self, queries: &QueryPipeline, aside: Vec3, dt: f32) {
-        self.fall = if self.grounded {
-            -0.5
-        } else {
-            self.fall + GRAVITY.y * dt
-        };
-        let shape = capsule(self.size);
-        let place = Place::from_translation(self.at);
-        let wish = (self.velocity + aside + Vec3::Y * self.fall) * dt;
-        let moved =
-            lab::controller(self.size).move_shape(dt, queries, &shape, &place, wish, |_| {});
-        let mut to = self.at + moved.translation;
-        if self.fall > 0.0 && moved.translation.y < 0.5 * self.fall * dt {
-            // There is a ceiling.
-            self.fall = 0.0;
-        }
-        let reach = if self.grounded {
-            lab::STEP_DOWN * self.size
-        } else {
-            2.0 * lab::GAP
-        };
-        let below = lab::ground_below(queries, &shape, to, reach).filter(|_| self.fall <= 0.0);
-        if let Some(gap) = below {
-            to.y -= (gap - lab::GAP).max(0.0);
-        }
-        self.grounded = below.is_some();
+        (self.strides).go(queries, self.velocity, aside, self.yaw, dt, &mut Vec::new());
         // What a wall took from its speed is gone.
-        let gone = ((to - self.at) / dt).with_y(0.0) - aside;
-        self.velocity = gone.clamp_length_max(self.velocity.length());
-        self.at = to;
+        let left = self.velocity.length() * self.strides.kept();
+        self.velocity = self.strides.way().normalize_or_zero() * left;
     }
 }
 

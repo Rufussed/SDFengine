@@ -58,8 +58,11 @@ impl Plugin for LabPlugin {
 #[derive(Resource, Default)]
 pub struct LabState {
     lab: Lab,
-    /// Where the walker was one step ago.
-    was_at: Vec3,
+    /// How the walker stood one step ago.
+    was: Option<Stance>,
+    /// How far the camera lags behind the ups and downs of their steps, in metres, and how high they were last.
+    bump: f32,
+    was_seen_at: f32,
     walks: bool,
     jumps: bool,
     /// Where the camera flew before it went behind the walker.
@@ -132,8 +135,12 @@ impl LabState {
     /// so this is between the last two steps. `share` is how far, from 0 to 1.
     pub fn seen(&self, share: f32) -> Option<Stance> {
         let stance = self.lab.stance()?;
-        let at = between_steps(self.was_at, stance.at, share);
-        Some(Stance { at, ..stance })
+        let Some(was) = self.was.filter(|was| was.at.distance(stance.at) < JUMPED) else {
+            return Some(stance);
+        };
+        let legs = [0, 1].map(|n| was.legs[n].towards(&stance.legs[n], share));
+        let at = was.at.lerp(stance.at, share);
+        Some(Stance { at, legs, ..stance })
     }
 
     /// The head of the ragdoll that the player is while they are knocked over.
@@ -160,15 +167,10 @@ impl LabState {
     }
 }
 
-/// A place between those of the last two steps, unless something was moved there at once.
-fn between_steps(before: Vec3, now: Vec3, share: f32) -> Vec3 {
-    const JUMPED: f32 = 2.0;
-    if before.distance(now) < JUMPED {
-        before.lerp(now, share)
-    } else {
-        now
-    }
-}
+/// Whoever moves this far in one step, in metres, was put there.
+const JUMPED: f32 = 2.0;
+/// How quickly the camera makes up for a step that the walker went up or down: this much of the way in a second.
+const FOLLOWS: f32 = 7.0;
 
 /// P or V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is.
 /// Space jumps, and B shoots at the foot of the building.
@@ -217,9 +219,7 @@ pub fn walk(
             go *= settings.player.running;
         }
     }
-    if let Some(stance) = state.stance() {
-        state.was_at = stance.at;
-    }
+    state.was = state.stance();
     state.lab.abilities = settings.player;
     (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
 }
@@ -230,6 +230,7 @@ fn follow_walker(
     simulation: Res<Simulation>,
     steps: Res<Time<Fixed>>,
     settings: Res<Settings>,
+    time: Res<Time>,
     mut pov: Single<&mut Pov>,
 ) {
     let Some(engine) = simulation.0.engine.as_ref().filter(|_| state.is_walking()) else {
@@ -238,7 +239,14 @@ fn follow_walker(
     let Some(stance) = state.seen(steps.overstep_fraction()) else {
         return;
     };
-    let pivot = stance.at + Vec3::Y * ABOVE;
+    // On stairs, the body goes up step by step, and the camera glides.
+    let rose = stance.at.y - state.was_seen_at;
+    state.was_seen_at = stance.at.y;
+    if stance.grounded && stance.upright && rose.abs() < 0.5 {
+        state.bump += rose;
+    }
+    state.bump *= (-FOLLOWS * time.delta_secs()).exp();
+    let pivot = stance.at + Vec3::Y * (ABOVE - state.bump);
     let back = Ray::new(pivot, -pov.ahead());
     // Only walls that stand get in its way.
     let fixed = QueryFilter::only_fixed();
@@ -327,9 +335,22 @@ mod tests {
 
     #[test]
     fn the_walker_is_drawn_between_two_steps_but_not_on_the_way_of_a_jump_in_place() {
-        let (before, now) = (Vec3::ZERO, Vec3::X * 0.1);
-        assert_eq!(between_steps(before, now, 0.0), before);
-        assert!(between_steps(before, now, 0.5).distance(Vec3::X * 0.05) < 1e-6);
-        assert_eq!(between_steps(before, Vec3::X * 9.0, 0.5), Vec3::X * 9.0);
+        let mut physics = Physics::default();
+        physics.use_rapier();
+        let mut state = LabState::default();
+        state.lab.add_walker(&mut physics, Vec3::ZERO);
+        state.was = state.stance();
+        let before = state.was.unwrap().at;
+        state.lab.add_walker(&mut physics, Vec3::X * 0.1);
+        let seen = state.seen(0.5).unwrap();
+        assert!(seen.at.distance(before + Vec3::X * 0.05) < 1e-5);
+        assert!(
+            seen.legs[0]
+                .hip
+                .distance(state.was.unwrap().legs[0].hip + Vec3::X * 0.05)
+                < 1e-5
+        );
+        state.lab.add_walker(&mut physics, Vec3::X * 9.0);
+        assert_eq!(state.seen(0.5).unwrap().at, before + Vec3::X * 9.0);
     }
 }

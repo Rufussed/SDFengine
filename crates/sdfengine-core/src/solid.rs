@@ -129,6 +129,40 @@ impl Solid {
             .unwrap_or((f32::INFINITY, Vec3::Y))
     }
 
+    /// The same, but right past an edge too, for round things that go over one. Only past a corner it is still an
+    /// underestimate.
+    pub fn round_surface(&self, p: Vec3) -> (f32, Vec3) {
+        let mut nearest = self.surface(p);
+        if nearest.0 <= 0.0 {
+            return nearest;
+        }
+        // The edge between two planes is the nearest place if the way there leads away from both.
+        for (i, one) in self.planes.iter().enumerate() {
+            let d1 = one.distance(p);
+            if d1 <= 0.0 {
+                continue;
+            }
+            for two in &self.planes[i + 1..] {
+                let d2 = two.distance(p);
+                let cos = one.normal.dot(two.normal);
+                let square = 1.0 - cos * cos;
+                if d2 <= 0.0 || square < 1e-4 {
+                    continue;
+                }
+                let (a, b) = ((d1 - cos * d2) / square, (d2 - cos * d1) / square);
+                if a <= 0.0 || b <= 0.0 {
+                    continue;
+                }
+                let way = one.normal * a + two.normal * b;
+                let distance = way.length();
+                if distance > nearest.0 {
+                    nearest = (distance, way / distance);
+                }
+            }
+        }
+        nearest
+    }
+
     /// How far a ball can fly before it touches this, and the direction the surface faces there.
     pub fn stops_ball(&self, origin: Vec3, dir: Vec3, radius: f32) -> Option<(f32, Vec3)> {
         // Fired from right beside it, a ball shouldn't stop at once. Follow its middle instead.
@@ -271,5 +305,21 @@ pub mod tests {
         let inside_out: Vec<_> = unit_box().iter().map(|&[a, b, c]| [a, c, b]).collect();
         assert!(Solid::from_triangles(&inside_out).is_err());
         assert!(Solid::from_triangles(&[]).is_err());
+    }
+
+    #[test]
+    fn a_ball_goes_around_an_edge() {
+        let solid = Solid::from_triangles(&box_triangles(-Vec3::ONE, Vec3::ONE)).unwrap();
+        for (at, distance, out) in [
+            (Vec3::new(1.3, 1.4, 0.0), 0.5, Vec3::new(0.6, 0.8, 0.0)),
+            (Vec3::new(1.3, 0.9, 0.0), 0.3, Vec3::X),
+            (Vec3::new(0.8, 0.9, 0.0), -0.1, Vec3::Y),
+        ] {
+            let (d, n) = solid.round_surface(at);
+            assert!(
+                (d - distance).abs() < 1e-5 && n.distance(out) < 1e-5,
+                "{at}: {d} {n}"
+            );
+        }
     }
 }

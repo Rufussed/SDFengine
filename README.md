@@ -58,6 +58,11 @@ In every scene, **P** or the button at the top of the panel drops somebody to wa
 third scene starts out with them, and has crates and ragdolls to play with.
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
+- The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only then
+  the body rises to that height. So stairs work by themselves, up to 55 cm for one step. At walking speed, feet
+  take two stairs at once if both together are no more than 42 cm high, and the body slows down to what the feet manage. Good stairs
+  are 20 to 26 cm high and 30 cm deep. Only the torso, from 60 cm above the ground, is a capsule that walls
+  stop. Ragdolls that run away walk in the same way.
 - Tab goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and

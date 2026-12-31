@@ -43,7 +43,7 @@ impl Field {
     pub fn distance(&self, p: Vec3) -> f32 {
         match self {
             Self::Piece(piece) => piece.distance(p),
-            Self::Solid(solid) => solid.surface(p).0,
+            Self::Solid(solid) => solid.round_surface(p).0,
         }
     }
 
@@ -54,7 +54,10 @@ impl Field {
                 let touches = piece.touches_ball(centre, radius).into_iter();
                 touches.map(|t| (t.distance, t.normal)).collect()
             }
-            Self::Solid(_) => self.near(centre, radius).into_iter().collect(),
+            Self::Solid(solid) => {
+                let touch = Some(solid.round_surface(centre)).filter(|(d, _)| *d < radius);
+                touch.into_iter().collect()
+            }
         }
     }
 
