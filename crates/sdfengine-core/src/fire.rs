@@ -54,8 +54,9 @@ const MOST_HEATS: usize = 40;
 const LEAF_CELL: f32 = 0.15;
 
 /// How flammable something is that has this word in the name of its material.
-const NAMES: [(&str, f32); 4] = [
+const NAMES: [(&str, f32); 5] = [
     ("bark", 1.0),
+    ("foliage", 0.5),
     ("leaf", 0.5),
     ("leaves", 0.5),
     ("needles", 0.5),
@@ -491,6 +492,7 @@ impl World {
     }
 
     /// Carves off what has burnt up of a body, and lets the fire go on to what was below that.
+    /// [`World::step`] finds out what came loose, once for all that burns.
     fn waste_away(&mut self, id: u32) {
         let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
             return;
@@ -518,9 +520,6 @@ impl World {
             body.burn = Some(burn);
             changed
         });
-        if self.needs_regrouping() {
-            self.regroup();
-        }
     }
 
     /// Puts out the fire wherever `is_wet` finds water, given a point on the surface, the way out of the material

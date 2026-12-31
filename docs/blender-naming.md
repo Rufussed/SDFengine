@@ -192,7 +192,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 Fireballs set fire to anything with a `flammable` above 0. It spreads over the surface, then inwards, until nothing is left.
 
 - **Wood** has 1. An object at 2 burns twice as fast, and one at 0.5 half as fast.
-- **Leaves** that are [parented to something carvable](#parented-objects) burn as a whole, together with what they hang on or by themselves. If `flammable` is left out, the name of their material decides: 0.5 for `leaf`, `leaves` and `needles`, 1 for `wood` and `bark`.
+- **Leaves** that are [parented to something carvable](#parented-objects) burn as a whole, together with what they hang on or by themselves. If `flammable` is left out, the name of their material decides: 0.5 for `leaf`, `leaves`, `foliage` and `needles`, 1 for `wood` and `bark`.
 - **On a substance** it works like the other properties: `{"straw": {"breaks_like": "wood", "flammable": 4}}`.
 - **Unbreakable things** never burn.
 - **Smaller cells** each burn away sooner, but there are more of them, so the whole object takes longer.

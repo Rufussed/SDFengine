@@ -28,6 +28,9 @@ const SHEAR: f32 = 0.6;
 /// Seconds between checks of standing buildings. What is overloaded holds on for this long at most, and
 /// a ball that goes through ten walls isn't followed by ten checks.
 const PAUSE: f32 = 0.25;
+/// Checking a tree with thousands of leaves takes long, so those wait for longer: a second for so many parts.
+/// Fires damage them all the time.
+const PARTS_PER_SECOND: f32 = 1000.0;
 /// The solver stops things within one step. Really they give way a little, which takes about this
 /// long, in seconds, and spreads the blow.
 const BLOW: f32 = 0.5;
@@ -174,6 +177,8 @@ impl World {
         anchored.dedup();
         for cluster in anchored {
             let members = self.members(cluster);
+            let pause = members.len() as f32 / PARTS_PER_SECOND;
+            self.check_pause = self.check_pause.max(pause);
             let found = self.weakest_joint(&members, &[], None, false);
             self.planned.extend(found);
         }
@@ -447,8 +452,10 @@ impl World {
                 });
             }
         }
+        // A tree can have thousands of leaves, too many to search through for every weld.
+        let places: HashMap<u32, usize> = members.iter().map(|&i| (self.bodies[i].id, i)).collect();
         for (n, weld) in self.welds.iter().enumerate() {
-            let find = |id: u32| members.iter().copied().find(|&i| self.bodies[i].id == id);
+            let find = |id: u32| places.get(&id).copied();
             let (Some(a), Some(b)) = (find(weld.ids[0]), find(weld.ids[1])) else {
                 continue;
             };
