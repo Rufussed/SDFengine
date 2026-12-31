@@ -1332,6 +1332,11 @@ impl World {
         let mut contacts = Vec::new();
         let mut found = Vec::new();
         let bounds: Vec<_> = self.bodies.iter().map(Body::bounds).collect();
+        // Two things that sleep can't touch anew, and nearly everything sleeps.
+        let all: Vec<usize> = (0..self.bodies.len()).collect();
+        let awake: Vec<usize> = (all.iter().copied())
+            .filter(|&i| !self.bodies[i].asleep)
+            .collect();
         for (a, body) in self.bodies.iter().enumerate() {
             if self.ground && !body.asleep && body.is_stone() {
                 let depth = body.radius - body.position.y;
@@ -1366,14 +1371,12 @@ impl World {
                     keep_representative(&mut found, &mut contacts);
                 }
             }
-            for (b, other) in self.bodies.iter().enumerate().skip(a + 1) {
+            let others = if body.asleep { &awake } else { &all };
+            for &b in &others[others.partition_point(|&b| b <= a)..] {
+                let other = &self.bodies[b];
                 let apart =
                     bounds[a].0.cmpgt(bounds[b].1).any() || bounds[b].0.cmpgt(bounds[a].1).any();
-                if apart
-                    || body.cluster == other.cluster
-                    || (body.asleep && other.asleep)
-                    || self.are_hinged(body.id, other.id)
-                {
+                if apart || body.cluster == other.cluster || self.are_hinged(body.id, other.id) {
                     continue;
                 }
                 self.against_body(a, b, &mut found);
