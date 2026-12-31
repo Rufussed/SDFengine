@@ -24,7 +24,7 @@ import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 @if(BURNT && !PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::globals;
-import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
+import sdfengine::sky::{sky_uv, soft_uv, to_screen};
 import sdfengine::haze::under_water;
 import sdfengine::noise::{hash, noise};
 import sdfengine::surface::{Surface, sample_surface, reflected};
@@ -116,7 +116,7 @@ const FRAME_WIDTH: f32 = 0.09;
 const MIRROR: f32 = 0.18;
 const MIRROR_OUTSIDE: f32 = 0.3;
 const MURK: f32 = 0.2;
-// Light coming off the ground.
+// Light coming off the ground, for what mirrors it, while the sun is high.
 const GROUND: vec3<f32> = vec3<f32>(0.170, 0.212, 0.128);
 // Concrete is cast in panels of this size, in metres, with four small holes in each.
 const CAST: vec2<f32> = vec2<f32>(5.0, 2.5);
@@ -531,7 +531,14 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 
 @if(!PREPASS_PIPELINE)
 fn sky(dir: vec3<f32>) -> vec3<f32> {
-    return unpack_sky(textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb, dir);
+    return textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb;
+}
+
+// Light coming off the ground right now.
+@if(!PREPASS_PIPELINE)
+fn ground() -> vec3<f32> {
+    let up = vec3(0.0, 1.0, 0.0);
+    return GROUND * (ambient_light(up) + sun_color(vec3(1.0)) * max(to_sun().y, 0.0)) * 1.4;
 }
 
 @if(!PREPASS_PIPELINE)
@@ -563,8 +570,7 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
     var color = sky(dir);
     if nearest < 1e6 {
         // In the open, as shadows would cost too much here.
-        let up = vec3(0.0, 1.0, 0.0);
-        let light = ambient_light(up) + sun_color(vec3(1.0, 0.95, 0.85)) * max(to_sun().y, 0.0) * 1.5;
+        let light = ambient_light(vec3(0.0, 1.0, 0.0)) + sun_color(vec3(1.0, 0.95, 0.85)) * max(to_sun().y, 0.0) * 1.5;
         color = mirrored_boxes.ground.color.rgb * light;
     }
     for (var i = 0u; i < mirrored_boxes.count * piece.mirrors; i++) {
@@ -584,14 +590,14 @@ fn surroundings(origin: vec3<f32>, dir: vec3<f32>, pixel: f32) -> vec3<f32> {
             let normal = -sign(safe_d) * step(vec3(enter), near);
             if other.color.a < 0.5 {
                 let direct = max(dot(rotate(other.rotation, normal), to_sun()), 0.0);
-                color = other.color.rgb * (0.45 + direct * sun_color(vec3(1.0)));
+                color = other.color.rgb * (ambient_light(rotate(other.rotation, normal)) + direct * sun_color(vec3(1.0)));
                 continue;
             }
             let bounced = rotate(other.rotation, reflect(d, normal));
             let at = on_face(o + d * enter + other.half_size.xyz, normal);
             let frame = frame_coverage(at, vec2(enter * pixel));
             // One more bounce would cost too much, so assume it shows sky or ground.
-            let glass = select(GROUND, sky(bounced), bounced.y > 0.0);
+            let glass = select(ground(), sky(bounced), bounced.y > 0.0);
             color = mix(glass * glass_tint(other.color.rgb), FRAME_COLOR, frame);
         }
     }
@@ -701,10 +707,11 @@ fn stone(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, 
     return color * shade * worn;
 }
 
-// How much light a surface gets, without the sun: less on undersides and inside a building.
+// How much light a surface gets, without the sun. It has the colours of the sky on the side that it faces, and of
+// the ocean on undersides.
 @if(!PREPASS_PIPELINE)
 fn ambient_light(world_normal: vec3<f32>) -> vec3<f32> {
-    return vec3(0.75, 0.85, 1.0) * mix(0.22, 0.55, 0.5 + 0.5 * world_normal.y);
+    return textureSampleLevel(sky_texture, sky_sampler, soft_uv(world_normal), 0.0).rgb;
 }
 
 // How much of the sun gets to a surface, from 0 to 1.
@@ -804,7 +811,6 @@ fn iron(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, b
 @if(!PREPASS_PIPELINE)
 fn coarse_noise(color: vec3<f32>, lamps: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     let sun = to_local_dir(m, to_sun());
-    let up = to_local_dir(m, vec3(0.0, 1.0, 0.0));
     // Narrow spaces are darker, and the rest of the piece can block the sun.
     var open = 1.0;
     var direct = max(dot(normal, sun), 0.0);
@@ -816,7 +822,7 @@ fn coarse_noise(color: vec3<f32>, lamps: vec3<f32>, m: mat4x4<f32>, p: vec3<f32>
     }
     let grain = 0.6 * noise(pattern) + 0.4 * noise(pattern * 3.0 + 17.0);
     let spots = color * mix(0.2, 1.8, smoothstep(0.2, 0.8, grain));
-    let ambient = mix(0.22, 0.45, 0.5 + 0.5 * dot(normal, up)) * open;
+    let ambient = ambient_light((m * vec4(normal, 0.0)).xyz) * open;
     return spots * ((direct * sun_color(vec3(1.0)) + lamps / USUAL) * 0.9 + ambient);
 }
 
@@ -847,7 +853,7 @@ fn glass_edge(color: vec3<f32>, ray: vec3<f32>, normal: vec3<f32>) -> vec3<f32> 
     let lift = smoothstep(-0.3, 0.7, mirrored.y);
     // Seldom straight down, where there is no photograph.
     let above = sky(normalize(vec3(mirrored.x, max(mirrored.y, 0.1), mirrored.z)));
-    let around = mix(GROUND * 0.7, above, lift);
+    let around = mix(ground() * 0.7, above, lift);
     let glancing = pow(1.0 - max(-dot(ray, normal), 0.0), 3.0);
     let glint = pow(max(dot(mirrored, to_sun()), 0.0), 16.0);
     return tint * (0.25 * ambient_light(normal) + around * mix(0.45, 1.6, glancing)) + sun_color(vec3(1.0, 0.95, 0.85)) * 0.6 * glint;

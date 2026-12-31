@@ -1,10 +1,12 @@
 //! The sun and the lamps. A scene can bring its own, which were lights in Blender. All of them are Bevy's, so that
 //! ordinary materials know about them. `light.wesl` is for the game's own materials.
 
-use crate::{city::SceneObject, sky::SUN_POSITION};
+use crate::city::SceneObject;
 use bevy::{light::CascadeShadowConfigBuilder, prelude::*, shader::load_shader_library};
 use sdfengine_core::lights::{Light, LightKind};
 
+/// Where the light comes from until the sky has its say.
+const SUN_POSITION: Vec3 = Vec3::new(60.0, 110.0, 80.0);
 /// What a watt from Blender is here, which makes up for the exposure of the camera. Something white looks as bright
 /// as in Blender with that.
 const PER_WATT: f32 = 1.2;
@@ -41,7 +43,7 @@ fn spawn_sun(mut commands: Commands) {
     ));
 }
 
-/// The sun of a scene, or else the usual one, which matches the photograph of the sky.
+/// The sun of a scene, or else a usual one. `sky.rs` moves that and gives it the colour of the hour.
 pub fn sun(own: Option<&Light>) -> (DirectionalLight, Transform) {
     let Some(own) = own else {
         let light = DirectionalLight {

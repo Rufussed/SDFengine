@@ -4953,7 +4953,6 @@ dependencies = [
  "sdfengine-core",
  "wasm-bindgen",
  "winit",
- "zune-jpeg",
 ]
 
 [[package]]

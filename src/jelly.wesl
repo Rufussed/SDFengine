@@ -6,7 +6,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::shadows::fetch_directional_shadow;
 import sdfengine::light::{USUAL, lamps_at, sun_color, to_sun};
 import sdfengine::noise::{hash, noise};
-import sdfengine::sky::{sky_uv, unpack_sky, to_screen};
+import sdfengine::sky::{sky_uv, soft_uv, to_screen};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var sky_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var sky_sampler: sampler;
@@ -53,7 +53,7 @@ fn bubbles(start: vec3<f32>, dir: vec3<f32>) -> f32 {
 }
 
 fn sky(dir: vec3<f32>) -> vec3<f32> {
-    return unpack_sky(textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb, dir);
+    return textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb;
 }
 
 @fragment
@@ -71,7 +71,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Light comes out all around where it went in, so shade is soft, and thin edges are the brightest.
-    let around = 0.55 + 0.45 * normal.y;
+    let around = textureSampleLevel(sky_texture, sky_sampler, soft_uv(normal), 0.0).rgb * 1.8;
     let wrapped = max((sunny + 0.45) / 1.45, 0.0) * mix(0.35, 1.0, shaded);
     // Sunlight from behind.
     let through = pow(max(dot(look, to_sun()), 0.0), 3.0) * 0.9;
@@ -87,7 +87,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir = at_rest(inwards, dpdx(p.xyz), dpdy(p.xyz), dpdx(rest), dpdy(rest));
     let far = distance(p.xyz, view.world_position);
     let near = 1.0 - smoothstep(8.0, 16.0, far);
-    light += (sqrt(color.rgb) + 0.15) * bubbles(rest, dir) * near * (0.3 + 0.7 * wrapped) * 0.7;
+    light += (sqrt(color.rgb) + 0.15) * bubbles(rest, dir) * near * (0.3 * around + 0.7 * wrapped * sun_color(vec3(1.0))) * 0.7;
 
     var mirrored = reflect(look, normal);
     mirrored.y = abs(mirrored.y);

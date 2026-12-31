@@ -1,11 +1,6 @@
 //! The flying camera, and the touches, keys and mouse that steer it.
 
-use crate::{
-    city::Simulation,
-    controls,
-    lab::LabState,
-    sky::{HAZE, SkyImage, SkyMaterial},
-};
+use crate::{city::Simulation, controls, lab::LabState, sky::SkyMaterial, sky_map::HeavensBuffer};
 use bevy::{
     camera::Exposure,
     core_pipeline::tonemapping::Tonemapping,
@@ -137,10 +132,9 @@ fn dont_sort_lamps(mut settings: ResMut<GlobalClusterSettings>) {
     settings.gpu_clustering = None;
 }
 
-/// What the ground fades into far away.
+/// What the ground fades into far away. `sky.rs` keeps its colour that of the horizon.
 pub fn haze_in_air() -> DistanceFog {
     DistanceFog {
-        color: HAZE,
         falloff: FogFalloff::Linear {
             start: 200.0,
             end: 900.0,
@@ -153,7 +147,7 @@ fn spawn_camera(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut sky_materials: ResMut<Assets<SkyMaterial>>,
-    sky: Res<SkyImage>,
+    heavens: Res<HeavensBuffer>,
 ) {
     let pov = Pov::default();
     commands.spawn((
@@ -175,7 +169,7 @@ fn spawn_camera(
         // Moves with the camera, so it always surrounds it.
         children![(
             Mesh3d(meshes.add(Cuboid::from_length(100.0))),
-            MeshMaterial3d(sky_materials.add(SkyMaterial { sky: sky.0.clone() })),
+            MeshMaterial3d(sky_materials.add(SkyMaterial::new(&heavens))),
         )],
     ));
 }

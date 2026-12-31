@@ -12,7 +12,7 @@ use crate::{
     lamps::{self, Sun},
     render::{MirroredBox, MirroredGround},
     settings::{SceneSettings, Settings},
-    sky::SkyShine,
+    sky::{SkyShine, SkySun},
     surfaces::{Pictures, Stack, SurfaceUniform},
     water_view::Flood,
 };
@@ -319,7 +319,7 @@ fn change_scene(
     mut on_screen: ResMut<OnScreen>,
     (mut flood, mut spilt, mut attachments): (ResMut<Flood>, ResMut<Spilt>, ResMut<Attachments>),
     camera: Single<(Entity, &mut Pov)>,
-    sun: Single<(&mut DirectionalLight, &mut Transform), With<Sun>>,
+    sun: Single<(Entity, &mut DirectionalLight, &mut Transform), With<Sun>>,
     mut lab: ResMut<lab::LabState>,
     shine: Res<SkyShine>,
 ) {
@@ -383,8 +383,13 @@ fn change_scene(
             VisualMaterial::Standard(materials.add(material))
         }
     };
-    let (mut sun, mut place) = sun.into_inner();
-    (*sun, *place) = lamps::sun(level.sun.as_ref());
+    let (sun, mut light, mut place) = sun.into_inner();
+    (*light, *place) = lamps::sun(level.sun.as_ref());
+    if level.sun.is_some() {
+        commands.entity(sun).remove::<SkySun>();
+    } else {
+        commands.entity(sun).insert(SkySun);
+    }
     for lamp in &level.lights {
         lamps::spawn(lamp, &mut commands);
     }
