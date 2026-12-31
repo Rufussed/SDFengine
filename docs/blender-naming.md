@@ -162,6 +162,8 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
+| `elastic` | carvable objects | Float | Makes it stretch and wobble like jelly, and says how hard that is, in kilopascals, from 5 to 5000. See [Elastic objects](#elastic-objects). |
+| `tears_at` | elastic objects | Float | It tears where it is stretched to this many times its length, from 1.1 to 10. 2.2 if left out. |
 | `flammable` | carvable objects, visual objects parented to them | Float | How fast it [burns](#fire), from 0 to 20. 1 for wood and 0 for everything else if left out, and 0 never burns. |
 | `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
 | `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood` or `iron`. |
@@ -186,6 +188,18 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 - **Something like steel:** a `strength` of 200000 and a `crumble` of 0.
 - **Water:** all the complex water of a scene gets the same cells, those of the last object that names a size.
 - **On the object:** add properties to the object itself, not to its mesh or material.
+
+### Elastic objects
+
+With an `elastic` above 0, an object is not rigid: it sags, wobbles, bulges under a crate, and springs back. It can be shot and sliced like everything else, and tears where it is stretched too far.
+
+- **How stiff:** 60 is a wobbly jelly for a cube of 2 m, and 400 is like soft rubber. Smaller things need less to wobble as much: half the size takes half the number.
+- **How far it stretches:** `tears_at` is a multiple of its length. At 1.3 it comes apart easily, and at 3 it is hard to tear.
+- **What holds it:** any part of it that is inside something unbreakable (`-col` or `-colvis`) stays there. That is how to hang something up. It isn't joined to anything else.
+- **Weight:** as heavy as water if `density` is left out.
+- **Cell size:** `cell_size` sets how fine the cuts are, and 1/40 of its size is good. It gets coarser cells if that would make more than 150,000 of them.
+- **On a substance** it works like the other properties: `{"jelly": {"elastic": 60, "tears_at": 2.2, "cell_size": 0.05}}`.
+- **Not yet:** water, snow, fire and the patchGun do nothing to it, and `strength`, `crumble`, `friction` and `hinge` have no effect. It looks like jelly in the Base Color of its material, whatever else that has. Each one of 1,000 lattice cells takes about 2 ms of a step while it moves, so about four can wobble at a time. Those that lie still cost nothing.
 
 ### Fire
 

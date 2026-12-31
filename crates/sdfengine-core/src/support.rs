@@ -88,7 +88,11 @@ impl World {
         while let Some(&cluster) = found.get(next) {
             next += 1;
             for body in self.bodies.iter().filter(|b| b.cluster == cluster) {
-                if body.anchored || self.is_door(body.id) || self.is_grounded(body) {
+                if body.anchored
+                    || self.is_door(body.id)
+                    || self.is_grounded(body)
+                    || self.leans_on_elastic(body)
+                {
                     return Vec::new();
                 }
                 for id in self.linked_to(body.id) {
@@ -114,7 +118,7 @@ impl World {
     /// The directions in which everything outside its own cluster pushes a body.
     fn pushes_on(&self, a: usize) -> Vec<Vec3> {
         let body = &self.bodies[a];
-        if self.is_grounded(body) {
+        if self.is_grounded(body) || self.leans_on_elastic(body) {
             return vec![Vec3::Y];
         }
         let mut found = Vec::new();

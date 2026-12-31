@@ -9,6 +9,7 @@ use crate::collections::{HashMap, HashSet};
 use crate::{
     bonds::{Bonds, are_bonded},
     chunks,
+    elastic::{Elastic, Elasticity},
     fade::FadeRule,
     glazing,
     hinges::Hanging,
@@ -137,6 +138,8 @@ pub struct Block {
     pub unbreakable: bool,
     /// The number of the block that this one is attached to. Then it is joined to that and to nothing else.
     pub attached_to: Option<usize>,
+    /// How it stretches, if it does. Then it is no body, and takes up no space in others.
+    pub elastic: Option<Elasticity>,
 }
 
 /// Two bodies that hold on to each other.
@@ -185,6 +188,18 @@ impl Block {
     /// Whether the two hold on to each other where they touch.
     pub(crate) fn is_fused_to(&self, other: &Self) -> bool {
         are_bonded((&self.shape, &self.bonds), (&other.shape, &other.bonds))
+    }
+
+    /// Its shape as one piece, with the middle of its box as the origin.
+    fn whole_piece(&self) -> Piece {
+        if let Some(mesh) = &self.mesh {
+            return (**mesh).clone();
+        }
+        let mut piece = Piece::with_cell(self.shape.size, self.cell);
+        if self.shape.round {
+            piece.make_round(Vec3::ZERO, self.shape.size.x * 0.5);
+        }
+        piece
     }
 
     /// The space that it takes up in others, as block number `tower`.
@@ -240,6 +255,7 @@ impl World {
             hinge: carvable.hinge,
             unbreakable: carvable.unbreakable,
             attached_to: carvable.attached_to,
+            elastic: carvable.elastic,
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
@@ -255,6 +271,19 @@ impl World {
         let mut overlaps = Vec::new();
         let volume = |i: usize| blocks[i].shape.size.element_product();
         for (i, block) in blocks.iter().enumerate() {
+            if let Some(elasticity) = block.elastic {
+                let shape = &block.shape;
+                let piece = block.whole_piece();
+                let elastic = Elastic::new(
+                    &piece,
+                    shape.centre,
+                    shape.rotation,
+                    elasticity,
+                    block.density,
+                );
+                self.add_elastic(elastic, i as u32);
+                continue;
+            }
             // Pillars go through floors, however big those are.
             let rank = |i: usize| {
                 let size = blocks[i].shape.size;
@@ -267,6 +296,7 @@ impl World {
                 (false, simple, size.y >= size.x.min(size.z), volume(i))
             };
             let bigger = (0..blocks.len())
+                .filter(|&j| blocks[j].elastic.is_none())
                 .filter(|&j| rank(j) > rank(i) || (rank(j) == rank(i) && j < i))
                 .map(|j| blocks[j].filling(j));
             // What is set into a hole is there to stay.
@@ -1730,6 +1760,7 @@ pub mod tests {
             hinge: None,
             unbreakable: false,
             attached_to: None,
+            elastic: None,
             cell: if inset { 0.1 } else { 0.25 },
             strength: None,
             crumble: None,
@@ -1836,6 +1867,7 @@ pub mod tests {
             hinge: None,
             unbreakable: false,
             attached_to: None,
+            elastic: None,
             strength: None,
             crumble: None,
             flammable: 0.0,
@@ -1918,6 +1950,7 @@ pub mod tests {
                 hinge: None,
                 unbreakable: false,
                 attached_to: None,
+                elastic: None,
                 cell: 0.5,
                 strength: None,
                 crumble: None,

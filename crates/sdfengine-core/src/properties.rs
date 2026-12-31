@@ -3,6 +3,7 @@
 
 use crate::{
     bonds::{self, Bonds, SIDES},
+    elastic::Elasticity,
     fade::OwnFade,
     flip,
     fluid::Fluid,
@@ -28,6 +29,9 @@ const FADE_VOLUMES: std::ops::RangeInclusive<f64> = 0.0..=1e6;
 const FADE_SECONDS: std::ops::RangeInclusive<f64> = 0.1..=3600.0;
 /// How big patches may be asked to get, in metres.
 const PATCH_SIZES: std::ops::RangeInclusive<f64> = 0.5..=20.0;
+/// How hard elastic things are to stretch, in kilopascals, and how far they go before they tear.
+const STIFFNESSES: std::ops::RangeInclusive<f64> = 5.0..=5000.0;
+const STRETCHES: std::ops::RangeInclusive<f64> = 1.1..=10.0;
 const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
@@ -54,6 +58,9 @@ pub struct Properties {
     pub breaks_like: Option<Substance>,
     /// `density`: mass of a cubic metre, where concrete has 1. In the file, water has 1.
     pub density: Option<f32>,
+    /// `elastic`: makes it stretch and wobble, and says how hard that is, in kilopascals. `tears_at` is how many times
+    /// its length it can be stretched to. See `elastic.rs`.
+    pub elastic: Option<Elasticity>,
     /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
     /// slide it, as a share of what presses on it. See `masonry.rs`.
     pub friction: Option<f32>,
@@ -113,6 +120,19 @@ impl Properties {
             let flammable = flammable.as_f64().filter(|f| FLAMMABILITIES.contains(f));
             let flammable = flammable.ok_or("needs a flammable between 0 and 20")?;
             properties.flammable = Some(flammable as f32);
+        }
+        if let Some(stiffness) = all.get("elastic") {
+            let stiffness = stiffness.as_f64().filter(|s| STIFFNESSES.contains(s));
+            let stiffness = stiffness.ok_or("needs an elastic between 5 and 5000 kilopascals")?;
+            let mut elastic = Elasticity {
+                stiffness: stiffness as f32,
+                ..Default::default()
+            };
+            if let Some(tears) = all.get("tears_at") {
+                let tears = tears.as_f64().filter(|t| STRETCHES.contains(t));
+                elastic.tears_at = tears.ok_or("needs a tears_at between 1.1 and 10")? as f32;
+            }
+            properties.elastic = Some(elastic);
         }
         if let Some(friction) = all.get("friction") {
             let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));

@@ -30,6 +30,7 @@ mod collections;
 
 // Carving.
 mod chisel;
+pub mod elastic;
 pub mod piece;
 pub mod substance;
 pub mod surface_style;

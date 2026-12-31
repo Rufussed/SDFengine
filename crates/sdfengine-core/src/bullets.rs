@@ -60,6 +60,12 @@ impl Bullet {
 /// How hard a round pushes a door (for a prop see `props.rs`), in tonnes times metres per second.
 const PUSH: f32 = 0.6;
 
+/// In something elastic, the hole is only this share as wide.
+const ELASTIC_HOLE: f32 = 0.3;
+/// How far around the hit a round pushes that along, in metres, and how fast, in metres a second.
+const ELASTIC_REACH: f32 = 0.6;
+const ELASTIC_PUSH: f32 = 5.0;
+
 impl World {
     /// Prepares a round. As for the balls, solids that stop it are known from the start.
     pub fn launch_bullet(&self, origin: Vec3, dir: Vec3, range: f32, hole: Hole) -> Bullet {
@@ -121,12 +127,26 @@ impl World {
         reach: f32,
         hole: Hole,
     ) -> Option<(f32, Effect)> {
-        let (contact, body) = self
+        let body = self
             .bodies
             .iter()
             .filter(|body| !body.unbreakable)
             .filter_map(|body| Some((body.first_material(start, dir, reach)?, body)))
-            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let elastic = self.first_elastic(start, dir, reach);
+        if let Some((contact, tower)) = elastic
+            && body.is_none_or(|(other, _)| contact < other)
+        {
+            let effect = Effect::Chip {
+                tower: Some(tower),
+                point: start + dir * contact,
+                out: -dir,
+                glass: false,
+                chunks: 0,
+            };
+            return Some((contact, effect));
+        }
+        let (contact, body) = body?;
         let point = start + dir * contact;
         let effect = Effect::Chip {
             tower: Some(body.tower),
@@ -142,6 +162,15 @@ impl World {
     fn cut_hole(&mut self, end: Vec3, dir: Vec3, hole: Hole) {
         let length = hole.depth + TAIL;
         let start = end - dir * length;
+        let thin = hole.radius * ELASTIC_HOLE;
+        let area = (start.min(end) - hole.radius, start.max(end) + hole.radius);
+        let bore = |p: Vec3, cell: f32| {
+            let along = (p - start).dot(dir).clamp(0.0, length);
+            p.distance(start + dir * along) - thin.max(cell)
+        };
+        self.carve_elastics(area, bore, |elastic| {
+            elastic.shake(end - dir * hole.depth, ELASTIC_REACH, dir * ELASTIC_PUSH);
+        });
         let hit = |body: &Body| body.first_material(start, dir, length).is_some();
         let targets: Vec<u32> = self
             .bodies
