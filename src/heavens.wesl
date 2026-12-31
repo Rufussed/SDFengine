@@ -1,8 +1,9 @@
-// Draws the sky: a sun, a planet with rings, two moons, and the ocean far below, whose horizon is curved. All of it is
-// worked out for each ray, so there are no meshes and no images. Where everything is and its colours come from
+// Draws the sky: a sun, a planet with rings and two moons with their halos, and the ocean far below, whose horizon is curved. All of it is
+// worked out for each ray, so there are no meshes. Only the clouds come from an image, see `clouds.wesl`. Where everything is and its colours come from
 // `heavens.rs`.
 
 import sdfengine::noise::{hash, noise};
+import sdfengine::sky::PI;
 
 struct Heavens {
     sun: vec4<f32>,
@@ -10,15 +11,16 @@ struct Heavens {
     moon_a: vec4<f32>,
     moon_b: vec4<f32>,
     ring: vec4<f32>,
-    zenith: vec4<f32>,
-    middle: vec4<f32>,
-    horizon: vec4<f32>,
+    sun_glow: vec4<f32>,
+    glows: array<vec4<f32>, 3>,
+    empty: vec4<f32>,
+    empty_low: vec4<f32>,
     ocean: vec4<f32>,
     sunlight: vec4<f32>,
-    above: vec4<f32>,
-    below: vec4<f32>,
-    beside: vec4<f32>,
+    soft: array<vec4<f32>, 4>,
     more: vec4<f32>,
+    clouds: vec4<f32>,
+    drawn: array<vec4<f32>, 32>,
 }
 
 // The radius of the planet we are on, in metres, and how high above its ocean a level's ground is. A real one is far
@@ -30,51 +32,104 @@ const RING_INSIDE: f32 = 0.56;
 // How much of everything the haze hides at the horizon.
 const HAZE: f32 = 0.7;
 
-// Five colours that go round and round, in soft steps: orange, mustard, teal, purple and magenta.
-fn poster(x: f32) -> vec3<f32> {
-    var colors = array<vec3<f32>, 6>(
-        vec3(1.45, 0.220, 0.020),
-        vec3(1.35, 0.620, 0.050),
-        vec3(0.02, 0.400, 0.360),
-        vec3(0.13, 0.018, 0.400),
-        vec3(1.10, 0.030, 0.270),
-        vec3(1.45, 0.220, 0.020),
-    );
-    let at = fract(x) * 5.0;
-    let n = min(i32(at), 4);
-    return mix(colors[n], colors[n + 1], smoothstep(0.62, 1.0, at - f32(n)));
+// The halo of the sun: sky blue, white near it, and how far it reaches. As in `heavens.rs`.
+const SUN_BLUE: vec3<f32> = vec3<f32>(0.08, 0.50, 1.35);
+const SUN_WHITE: vec3<f32> = vec3<f32>(1.10, 1.00, 0.85);
+const SUN_REACH: f32 = 1.95;
+// How rich the colours are. 1 leaves them as they are.
+const RICH: f32 = 1.22;
+
+// The shades of the ringed planet, the first moon and the second, from dark to light.
+fn shade(on: i32, x: f32) -> vec3<f32> {
+    var dark = array<vec3<f32>, 3>(vec3(0.004, 0.11, 0.050), vec3(0.20, 0.004, 0.020), vec3(0.008, 0.015, 0.26));
+    var plain = array<vec3<f32>, 3>(vec3(0.030, 0.62, 0.090), vec3(1.00, 0.050, 0.030), vec3(0.030, 0.17, 1.10));
+    var light = array<vec3<f32>, 3>(vec3(0.52, 1.25, 0.22), vec3(1.40, 0.40, 0.17), vec3(0.30, 0.72, 1.50));
+    return mix(mix(dark[on], plain[on], smoothstep(0.0, 0.5, x)), light[on], smoothstep(0.5, 1.0, x));
 }
 
-// The empty sky without patterns. This is all that rough water mirrors.
-fn plain_sky(h: Heavens, dir: vec3<f32>) -> vec3<f32> {
-    let up = max(dir.y + 0.12, 0.0);
-    var color = mix(h.horizon.rgb, h.middle.rgb, smoothstep(0.0, 0.42, up));
-    color = mix(color, h.zenith.rgb, smoothstep(0.25, 1.0, up));
-    // The sun lights up the air around it.
-    let towards = max(dot(dir, h.sun.xyz), 0.0);
-    let glow = pow(towards, 6.0) * 0.35 + pow(towards, 40.0) * 0.7;
-    return color + h.sunlight.rgb * vec3(1.0, 0.55, 0.30) * glow * h.sunlight.w * smoothstep(-0.3, 0.05, h.sun.y);
+// The heights between which there are clouds, in metres above the ocean.
+const CLOUDS_LOW: f32 = 780.0;
+const CLOUDS_HIGH: f32 = 1330.0;
+// Their image begins straight up and ends at this angle below level, in radians. It is drawn in as many parts as
+// `drawn` has. These must match sky_map.rs.
+const CLOUDS_END: f32 = 0.24;
+const CLOUDS_SIZE: vec2<f32> = vec2<f32>(2048.0, 512.0);
+
+// How far away something at that height above the ocean is.
+fn up_to(dir: vec3<f32>, high: f32) -> f32 {
+    let here = HOME + ALTITUDE;
+    let b = dir.y * here;
+    return sqrt(b * b + (high - ALTITUDE) * (2.0 * HOME + high + ALTITUDE)) - b;
 }
 
-// The sky with stripes that flow around the sun, clouds of colour and stars. `px` is the size of a pixel in radians.
+// Where a direction is on the image of the clouds.
+fn cloud_uv(dir: vec3<f32>) -> vec2<f32> {
+    let around = atan2(dir.x, -dir.z) / (2.0 * PI) + 0.5;
+    let down = acos(clamp(dir.y, -1.0, 1.0)) / (0.5 * PI + CLOUDS_END);
+    return vec2(around, clamp(down, 0.5 / CLOUDS_SIZE.y, 1.0 - 0.5 / CLOUDS_SIZE.y));
+}
+
+// And the other way around.
+fn cloud_dir(uv: vec2<f32>) -> vec3<f32> {
+    let around = (uv.x - 0.5) * 2.0 * PI;
+    let down = uv.y * (0.5 * PI + CLOUDS_END);
+    return vec3(sin(around) * sin(down), cos(down), -cos(around) * sin(down));
+}
+
+// The clouds in one direction: their light, and how much they hide of what is behind.
+fn clouds_at(h: Heavens, image: texture_2d<f32>, image_sampler: sampler, dir: vec3<f32>) -> vec4<f32> {
+    if dir.y < -CLOUDS_END { return vec4(0.0); }
+    let uv = cloud_uv(dir);
+    // The wind has moved them since this part was drawn. Without this, they would move in little jumps.
+    let part = min(i32(uv.y * 32.0), 31);
+    var moved = h.clouds.xy - h.drawn[part].xy;
+    // After a skip in time, the picture is of something else.
+    if dot(moved, moved) > 160000.0 { moved = vec2(0.0); }
+    let place = dir * up_to(dir, mix(CLOUDS_LOW, CLOUDS_HIGH, 0.3)) - vec3(moved.x, 0.0, moved.y);
+    let middle = cloud_uv(normalize(place));
+    // Four looks between the pixels take out the grain that `clouds.wesl` makes.
+    let step = 0.8 / CLOUDS_SIZE;
+    var sum = vec4(0.0);
+    for (var n = 0; n < 4; n++) {
+        let corner = vec2(f32(n & 1) * 2.0 - 1.0, f32(n >> 1u) * 2.0 - 1.0);
+        sum += textureSampleLevel(image, image_sampler, middle + corner * step, 0.0);
+    }
+    return sum * 0.25;
+}
+
+// How far apart two directions are, in radians.
+fn apart(a: vec3<f32>, b: vec3<f32>) -> f32 {
+    return acos(clamp(dot(a, b), -1.0, 1.0));
+}
+
+// The halos in one direction on top of each other, on a nearly black sky. Their light adds up, so red and green make
+// yellow. `bend` makes them reach farther here than there. This is all that rough water mirrors.
+fn air(h: Heavens, dir: vec3<f32>, bend: vec3<f32>) -> vec3<f32> {
+    var color = mix(h.empty_low.rgb, h.empty.rgb, smoothstep(0.0, 0.7, dir.y + 0.12));
+    let near = max(1.0 - apart(dir, h.sun.xyz) / SUN_REACH, 0.0);
+    let near2 = near * near;
+    color += (SUN_BLUE * near2 + SUN_WHITE * near2 * near2 * near2 * near2) * h.sun_glow.x;
+    var bodies = array<vec4<f32>, 3>(h.planet, h.moon_a, h.moon_b);
+    for (var n = 0; n < 3; n++) {
+        let off = apart(dir, normalize(bodies[n].xyz));
+        let straight = max(1.0 - off / h.glows[n].w, 0.0);
+        // Not beside its middle and not at its edge, which stays soft.
+        let close = straight * clamp(1.0 - 2.4 * bend[n] * off * straight, 0.0, 1.5);
+        color += h.glows[n].rgb * close * sqrt(close) * (0.55 + 0.45 * close * close);
+    }
+    // Halos on top of each other make grey sooner than one would like.
+    let grey = dot(color, vec3(0.3, 0.5, 0.2));
+    return max(grey + (color - grey) * RICH, vec3(0.0));
+}
+
+// The sky with stars, and halos that flow and swirl a little. `px` is the size of a pixel in radians.
 fn empty_sky(h: Heavens, dir: vec3<f32>, px: f32) -> vec3<f32> {
-    var color = plain_sky(h, dir);
     let t = h.more.y;
     let warp = noise(dir * 2.1 + vec3(0.0, t * 0.011, 0.0));
     let warp2 = noise(dir * 4.3 + vec3(warp * 2.0, 5.0, t * 0.017));
-    let from_sun = acos(clamp(dot(dir, h.sun.xyz), -1.0, 1.0));
-
-    // Rings around the sun, wider and more bent farther out.
-    let field = sqrt(from_sun + 0.02) * 2.3 + (warp - 0.5) * 1.1 * from_sun + (warp2 - 0.5) * 0.35 * from_sun - t * 0.006;
-    let stripes = poster(field);
-    // They come and go in long arms across the sky.
-    let arms = smoothstep(0.34, 0.66, noise(dir * vec3(1.3, 2.6, 1.3) + vec3(warp2, t * 0.008, 9.0)));
-    let near = exp(-from_sun * 1.1);
-    let level = dot(color, vec3(0.3, 0.5, 0.2));
-    let share = h.more.z * clamp(0.16 + 0.62 * near + 0.42 * arms, 0.0, 0.85) * smoothstep(-0.10, 0.22, dir.y);
-    color = mix(color, stripes * (0.10 + 1.15 * level), share);
-
-    if h.more.w > 0.0 && dir.y > -0.2 {
+    let bend = vec3(warp - 0.5, warp2 - 0.5, 1.0 - warp - warp2) * vec3(0.45, 0.45, 0.35);
+    var color = air(h, dir, bend);
+    if dir.y > -0.2 {
         // One star at most in each cell of a grid around us.
         let q = dir * 90.0;
         let cell = floor(q);
@@ -85,7 +140,9 @@ fn empty_sky(h: Heavens, dir: vec3<f32>, px: f32) -> vec3<f32> {
             let off = length(normalize(place) - dir) / size;
             let twinkle = 0.7 + 0.3 * sin(t * (1.0 + 3.0 * hash(cell)) + random * 900.0);
             let tint = mix(vec3(1.0, 0.65, 0.45), vec3(0.6, 0.9, 1.0), hash(cell + 51.0));
-            color += tint * exp(-off * off) * twinkle * h.more.w * 1.8 * min(0.0018 / size, 1.0) * smoothstep(-0.15, 0.1, dir.y);
+            // Light around them outshines them.
+            let dark = exp(-7.0 * dot(color, vec3(0.3, 0.5, 0.2)));
+            color += tint * exp(-off * off) * twinkle * dark * 1.8 * min(0.0018 / size, 1.0) * smoothstep(-0.15, 0.1, dir.y);
         }
     }
     return color;
@@ -140,31 +197,30 @@ fn ball(h: Heavens, dir: vec3<f32>, body: vec4<f32>, on: i32, px: f32, behind: v
     let p = dir * (ahead - deep);
     let normal = normalize(p - body.xyz);
 
-    var color: vec3<f32>;
+    var pattern: f32;
     if on == 0 {
         // Belts of clouds that flow along each other.
         let axis = h.ring.xyz;
         let height = dot(normal, axis);
         let turned = normal + cross(axis, normal) * 0.4 * sin(h.more.y * 0.01);
         let curls = noise(turned * vec3(5.0) + vec3(h.more.y * 0.02, 0.0, 0.0)) - 0.5;
-        let belts = height * 1.5 + curls * 0.16 + 0.07 * sin(height * 23.0);
-        color = poster(belts + 0.07) * (0.85 + 0.25 * sin(height * 61.0 + curls * 6.0));
+        let eddies = noise(turned * 11.0 + curls * 4.0) - 0.5;
+        pattern = 0.46 + 0.36 * sin(height * 17.0 + curls * 4.5) + 0.16 * sin(height * 41.0 + eddies * 5.0) + 0.35 * eddies;
     } else {
-        // Seas and craters.
-        let rough = noise(normal * 3.1 + f32(on) * 7.0) * 0.6 + noise(normal * 8.0) * 0.4;
-        let pits = noise(normal * 17.0 + 3.0);
-        let light = select(vec3(1.0, 0.42, 0.62), vec3(0.42, 1.0, 0.92), on == 1);
-        let dark = select(vec3(0.42, 0.07, 0.40), vec3(0.06, 0.30, 0.46), on == 1);
-        color = mix(dark, light, smoothstep(0.36, 0.60, rough)) * (0.75 + 0.5 * pits);
+        // Swirls, and a few craters.
+        let q = normal * 2.6 + f32(on) * 7.0;
+        let one = noise(q + h.more.y * 0.006);
+        let two = noise(q * 1.7 + vec3(one * 3.0, 4.0, one * 2.0));
+        pattern = 0.5 + 0.42 * sin(two * 11.0 + one * 5.0) + 0.45 * (noise(normal * 15.0 + 3.0) - 0.5);
     }
+    let color = shade(on, clamp(pattern, 0.0, 1.0));
     let sunny = smoothstep(-0.08, 0.9, dot(normal, h.sun.xyz)) * sunshine(h, p, on);
-    // The night side is never black: some of our own sky's light is in front of it, and some of our light on it.
-    let night = h.middle.rgb * 0.30 + color * 0.022;
-    // Air around the big one.
-    let rim = pow(1.0 - max(-dot(normal, dir), 0.0), 3.0) * select(0.10, 0.45, on == 0);
-    // In our shadow there is a little red light left, as on a real moon.
-    let red = vec3(0.16, 0.02, 0.015) * color * smoothstep(0.0, 0.5, dot(normal, h.sun.xyz));
-    let lit = color * 1.55 * sunny + night + red + vec3(1.0, 0.5, 0.6) * rim * sunny;
+    let halo = h.glows[on].rgb;
+    // The night side is never black: some of the halo is in front of it, and it glows a little.
+    let night = halo * 0.12 + color * 0.15;
+    // Air around it, which catches the light at the edge.
+    let rim = pow(1.0 - max(-dot(normal, dir), 0.0), 3.0);
+    let lit = color * 1.7 * sunny + night + (halo * 0.7 + 0.12) * rim * (0.15 + sunny);
     return mix(behind, lit, smoothstep(body.w + blur, body.w - blur, off));
 }
 
@@ -174,10 +230,10 @@ fn rings(h: Heavens, dir: vec3<f32>, far: f32) -> vec4<f32> {
     let share = distance(p, h.planet.xyz) / h.ring.w;
     let density = ring_density(share);
     if far <= 0.0 || density <= 0.0 { return vec4(0.0); }
-    let color = mix(poster(share * 3.1 + 0.55), vec3(1.0, 0.62, 0.34), 0.25);
+    let color = shade(0, 0.5 + 0.38 * sin(share * 33.0) + 0.12 * sin(share * 71.0));
     // Light comes through them from the other side.
     let through = 0.75 + 0.6 * pow(max(dot(dir, h.sun.xyz), 0.0), 8.0);
-    let lit = color * (1.35 * through * sunshine(h, p, 3) + 0.03) + h.middle.rgb * 0.2;
+    let lit = color * (1.35 * through * sunshine(h, p, 3) + 0.05) + h.glows[0].rgb * 0.07;
     return vec4(lit, density * 0.92);
 }
 
@@ -212,7 +268,7 @@ fn space(h: Heavens, dir: vec3<f32>, px: f32, base: vec3<f32>) -> vec3<f32> {
 }
 
 // All that can be seen from `eye`, in metres. `px` is the size of a pixel in radians.
-fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
+fn heavens(h: Heavens, clouds: texture_2d<f32>, clouds_sampler: sampler, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     let height = max(ALTITUDE + eye.y, 20.0);
     // Where the horizon is: the sine of the angle below level.
     let far = HOME + height;
@@ -246,28 +302,30 @@ fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     let fresnel = 0.03 + 0.97 * pow(1.0 - facing, 5.0);
     var mirrored = reflect(dir, normal);
     mirrored.y = abs(mirrored.y);
-    // The sun, the planet and the moons are mirrored in it too. Blurred, since most waves are too small to see.
+    // The sun, the planet, the moons and the clouds are mirrored in it too. Blurred, since most waves are too small to see.
     // One look at them is enough for each pixel, whether it shows them or the water.
     var empty: vec3<f32>;
-    if is_sky { empty = empty_sky(h, dir, px); } else { empty = plain_sky(h, mirrored); }
-    let sky = space(h, select(mirrored, dir, is_sky), select(0.035, px, is_sky), empty);
+    if is_sky { empty = empty_sky(h, dir, px); } else { empty = air(h, mirrored, vec3(0.0)); }
+    let towards = select(mirrored, dir, is_sky);
+    var sky = space(h, towards, select(0.035, px, is_sky), empty);
+    let cloud = clouds_at(h, clouds, clouds_sampler, towards);
+    sky = sky * (1.0 - cloud.a) + cloud.rgb;
+    let horizon = air(h, normalize(vec3(dir.x, edge, dir.z)), vec3(0.0));
     // Haze over the water. Right at the horizon, the water has as much of it.
-    if is_sky { return mix(sky, h.horizon.rgb, HAZE * exp(-(dir.y - edge) * 22.0)); }
+    if is_sky { return mix(sky, horizon, HAZE * exp(-(dir.y - edge) * 22.0)); }
 
     let streak = pow(max(dot(mirrored, h.sun.xyz), 0.0), 90.0) * h.sunlight.w;
-    // Wide stripes of colour under the surface, as on top.
-    let depths = poster(noise(vec3(at * 0.0011, t * 0.004)) * 2.2 + noise(vec3(at * 0.0043, 3.0)) * 0.35);
-    let level = dot(h.ocean.rgb, vec3(0.3, 0.5, 0.2));
-    let deep = mix(h.ocean.rgb, depths * level * 1.5, 0.40 * h.more.z);
+    // Darker and lighter depths, which take some of the colour from the sky above.
+    let depths = noise(vec3(at * 0.0011, t * 0.004)) + noise(vec3(at * 0.0043, 3.0)) * 0.35;
+    let deep = (h.ocean.rgb + max(h.soft[0].rgb + h.soft[2].rgb, vec3(0.0)) * 0.07) * (0.45 + 0.8 * depths);
     var water = mix(deep * (1.0 + 0.9 * chop.x + 0.4 * swell.x), sky, fresnel);
     water += h.sunlight.rgb * streak * 0.9 * smoothstep(-0.2, 0.05, h.sun.y);
     let haze = 1.0 - exp(-pow(distance / 1500.0, 3.0));
-    return mix(water, h.horizon.rgb, HAZE * haze);
+    return mix(water, horizon, HAZE * haze);
 }
 
 // The light that something matte gets from all of that, apart from the sun, if it faces this way.
 fn soft_light(h: Heavens, normal: vec3<f32>) -> vec3<f32> {
-    let level = normalize(vec3(h.sun.x, 0.0, h.sun.z) + vec3(1e-4, 0.0, 0.0));
-    let beside = 0.5 + 0.5 * dot(normal, level);
-    return mix(h.below.rgb, h.above.rgb, 0.5 + 0.5 * normal.y) + h.beside.rgb * beside * beside;
+    let light = h.soft[0].rgb + h.soft[1].rgb * normal.x + h.soft[2].rgb * normal.y + h.soft[3].rgb * normal.z;
+    return max(light, h.soft[0].rgb * 0.15);
 }

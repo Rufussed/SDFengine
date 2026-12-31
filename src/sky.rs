@@ -1,12 +1,12 @@
 //! The sky and its light. A sun, a planet with rings and two moons are on their way around us all the time, over an
-//! ocean with a curved horizon. `heavens.rs` knows where they are, `heavens.wesl` draws them, and `sky_map.rs` keeps
+//! ocean with a curved horizon, and clouds drift by. `heavens.rs` knows where they are, `heavens.wesl` draws them, and `sky_map.rs` keeps
 //! images of all that for mirrors and matte surfaces. This here moves the clock and steers the light.
 
 pub use crate::sky_map::SkyImage;
 use crate::{
     heavens::{Heavens, to_screen},
     settings::Settings,
-    sky_map::{self, HeavensBuffer, SkyMapPlugin},
+    sky_map::{self, CloudImage, HeavensBuffer, SkyMapPlugin},
 };
 use bevy::{
     asset::embedded_asset,
@@ -36,6 +36,7 @@ impl Plugin for SkyPlugin {
         load_shader_library!(app, "sky.wesl");
         load_shader_library!(app, "haze.wesl");
         load_shader_library!(app, "heavens.wesl");
+        load_shader_library!(app, "clouds.wesl");
         embedded_asset!(app, "background.wesl");
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let shine = SkyShine {
@@ -43,8 +44,10 @@ impl Plugin for SkyPlugin {
             nothing: images.add(black_cube()),
         };
         let sky = images.add(sky_map::unrolled_image());
+        let clouds = images.add(sky_map::cloud_image());
         app.add_plugins((MaterialPlugin::<SkyMaterial>::default(), SkyMapPlugin))
             .insert_resource(SkyImage(sky))
+            .insert_resource(CloudImage(clouds))
             .insert_resource(shine)
             .insert_resource(ClearColor(Color::BLACK))
             .insert_resource(DirectionalLightShadowMap {
@@ -114,7 +117,7 @@ fn shine_on(
     clock: Res<SkyClock>,
     sun: Option<Single<(&mut DirectionalLight, &mut Transform), With<SkySun>>>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    fog: Option<Single<&mut DistanceFog>>,
+    fog: Option<Single<(&mut DistanceFog, &Transform), Without<SkySun>>>,
 ) {
     let now = &clock.now;
     if let Some(sun) = sun {
@@ -130,10 +133,12 @@ fn shine_on(
     ambient.color = Color::linear_rgb(around.x, around.y, around.z);
     // For the camera's exposure.
     ambient.brightness = 1.2;
-    if let Some(mut fog) = fog
+    if let Some((mut fog, camera)) = fog.map(Single::into_inner)
         && matches!(fog.falloff, FogFalloff::Linear { .. })
     {
-        let haze = to_screen(now.horizon.truncate());
+        // What is behind the middle of the picture, at the horizon.
+        let ahead = camera.forward().with_y(0.0).normalize_or(Vec3::NEG_Z);
+        let haze = to_screen(now.air(ahead));
         fog.color = Color::linear_rgb(haze.x, haze.y, haze.z);
     }
 }
@@ -143,12 +148,16 @@ fn shine_on(
 pub struct SkyMaterial {
     #[storage(0, read_only, buffer, visibility(fragment))]
     now: Buffer,
+    #[texture(1)]
+    #[sampler(2)]
+    clouds: Handle<Image>,
 }
 
 impl SkyMaterial {
-    pub fn new(buffer: &HeavensBuffer) -> Self {
+    pub fn new(buffer: &HeavensBuffer, clouds: &CloudImage) -> Self {
         Self {
-            now: buffer.0.clone(),
+            now: buffer.memory.clone(),
+            clouds: clouds.0.clone(),
         }
     }
 }
