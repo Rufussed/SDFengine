@@ -29,6 +29,3 @@ fn to_screen(light: vec3<f32>) -> vec3<f32> {
 fn srgb_to_linear(color: vec3<f32>) -> vec3<f32> {
     return select(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, color <= vec3(0.04045));
 }
-// TEMP
-const HAZE: vec3<f32> = vec3<f32>(0.84, 0.90, 1.09);
-fn unpack_sky(stored: vec3<f32>, dir: vec3<f32>) -> vec3<f32> { return stored; }

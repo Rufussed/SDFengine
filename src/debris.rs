@@ -5,7 +5,7 @@ use crate::{
     city::{SceneLook, SceneObject, Simulation},
     effects,
     render::{Look, Mirrors, PieceMaterial, blank_grid},
-    sky_map::{SkyImage, sun_direction},
+    sky::SkyImage,
 };
 use bevy::{
     asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, light::NotShadowCaster,
@@ -65,13 +65,8 @@ fn draw_chunks(
         let known = batches.iter().position(|batch| batch.look.is_same(&look));
         let batch = known.unwrap_or_else(|| {
             let blank = blank.get_or_insert_with(|| images.add(blank_grid()));
-            let material = PieceMaterial::of_chunks(
-                look.clone(),
-                blank.clone(),
-                sky.0.clone(),
-                sun_direction(),
-                &mirrors,
-            );
+            let material =
+                PieceMaterial::of_chunks(look.clone(), blank.clone(), sky.0.clone(), &mirrors);
             let entity = commands.spawn((
                 MeshMaterial3d(materials.add(material)),
                 Transform::default(),

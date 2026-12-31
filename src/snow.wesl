@@ -7,6 +7,7 @@ import bevy_pbr::render::pbr_lighting::{F_AB, LAYER_BASE, LightingInput, directi
 import bevy_pbr::render::pbr_ambient::ambient_light;
 import bevy_pbr::render::pbr_functions::{calculate_F0_dielectric, apply_fog};
 import bevy_pbr::render::shadows::fetch_directional_shadow;
+import sdfengine::light::lamps_at;
 import sdfengine::noise::{hash, noise};
 
 struct Snow {
@@ -84,6 +85,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let below = clamp((snow.top.w - dot(p.xyz, snow.top.xyz)) / snow.color.a, 0.0, 1.0);
     let sky = 1.0 - HIDDEN * smoothstep(0.0, 1.0, below);
     light += ambient_light(p, normal, to_eye, facing, color, shine, ROUGHNESS, vec3(1.0)) * mix(THROUGH, vec3(1.0), sky);
+    let lamps = lamps_at(p.xyz, shape, normal, to_eye, ROUGHNESS, in.position.xy);
+    light += lamps.matte * color / 3.14159;
     // Sunlight that went into the snow comes out again nearby, blue, also where the sun doesn't get to.
     let strength = lights.directional_lights[0].color.rgb;
     light += strength * color * THROUGH * GLOW * sky * (1.0 - 0.7 * shaded * max(dot(normal, sun), 0.0)) / 3.14159;

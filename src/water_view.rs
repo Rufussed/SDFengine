@@ -5,7 +5,7 @@ use crate::{
     camera::haze_in_air,
     city::{self, SceneObject, Simulation},
     controls,
-    sky_map::{SkyImage, sun_direction},
+    sky::SkyImage,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -169,9 +169,6 @@ pub struct WaterMaterial {
     #[texture(0)]
     #[sampler(1)]
     sky: Handle<Image>,
-    /// Direction towards the sun.
-    #[uniform(2)]
-    sun: Vec4,
     /// Whether it can be seen from below. Drops are closed all around, so nobody sees their back.
     from_below: bool,
 }
@@ -239,7 +236,6 @@ fn prepare_look(
     let mut add = |from_below| {
         materials.add(WaterMaterial {
             sky: sky.0.clone(),
-            sun: sun_direction().extend(0.0),
             from_below,
         })
     };

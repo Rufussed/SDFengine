@@ -8,7 +8,7 @@ use crate::{
         DrawnAs, Look, MAX_MIRRORED, MirroredBox, Mirrors, PieceMaterial, grid_image, mesh_of,
         skin_image,
     },
-    sky_map::{SkyImage, sun_direction},
+    sky::SkyImage,
     surfaces::SurfaceUniform,
 };
 use bevy::{
@@ -366,7 +366,6 @@ pub fn draw_pieces(
                         within: surfaces[1],
                         images: look.images.clone(),
                     },
-                    sun_direction(),
                     drawn_as,
                     &mirrors,
                 );

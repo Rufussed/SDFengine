@@ -374,7 +374,7 @@ pub const GROUPS: &[Group] = &[
                 "sky_ahead",
                 "Skip ahead",
                 "min",
-                (0.0, 60.0, 0.1),
+                (-60.0, 60.0, 0.1),
                 |s| s.sky.ahead,
                 |s, to| s.sky.ahead = to,
             )

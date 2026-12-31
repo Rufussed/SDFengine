@@ -27,6 +27,8 @@ const HOME: f32 = 9000.0;
 const ALTITUDE: f32 = 210.0;
 // Where the rings begin, as a share of their outer radius.
 const RING_INSIDE: f32 = 0.56;
+// How much of everything the haze hides at the horizon.
+const HAZE: f32 = 0.7;
 
 // Five colours that go round and round, in soft steps: orange, mustard, teal, purple and magenta.
 fn poster(x: f32) -> vec3<f32> {
@@ -83,7 +85,7 @@ fn empty_sky(h: Heavens, dir: vec3<f32>, px: f32) -> vec3<f32> {
             let off = length(normalize(place) - dir) / size;
             let twinkle = 0.7 + 0.3 * sin(t * (1.0 + 3.0 * hash(cell)) + random * 900.0);
             let tint = mix(vec3(1.0, 0.65, 0.45), vec3(0.6, 0.9, 1.0), hash(cell + 51.0));
-            color += tint * exp(-off * off) * twinkle * h.more.w * 1.8 * smoothstep(-0.15, 0.1, dir.y);
+            color += tint * exp(-off * off) * twinkle * h.more.w * 1.8 * min(0.0018 / size, 1.0) * smoothstep(-0.15, 0.1, dir.y);
         }
     }
     return color;
@@ -166,20 +168,17 @@ fn ball(h: Heavens, dir: vec3<f32>, body: vec4<f32>, on: i32, px: f32, behind: v
     return mix(behind, lit, smoothstep(body.w + blur, body.w - blur, off));
 }
 
-fn rings(h: Heavens, dir: vec3<f32>, px: f32, behind: vec3<f32>, in_front: bool) -> vec3<f32> {
-    let slope = dot(dir, h.ring.xyz);
-    let far = dot(h.planet.xyz, h.ring.xyz) / select(slope, 1e-4, abs(slope) < 1e-4);
-    // The half behind the planet is drawn before that, and the other half after.
-    if far <= 0.0 || (far < dot(dir, h.planet.xyz)) != in_front { return behind; }
+// The rings: their light, and how much of it is in front of anything else.
+fn rings(h: Heavens, dir: vec3<f32>, far: f32) -> vec4<f32> {
     let p = dir * far;
     let share = distance(p, h.planet.xyz) / h.ring.w;
     let density = ring_density(share);
-    if density <= 0.0 { return behind; }
+    if far <= 0.0 || density <= 0.0 { return vec4(0.0); }
     let color = mix(poster(share * 3.1 + 0.55), vec3(1.0, 0.62, 0.34), 0.25);
     // Light comes through them from the other side.
     let through = 0.75 + 0.6 * pow(max(dot(dir, h.sun.xyz), 0.0), 8.0);
     let lit = color * (1.35 * through * sunshine(h, p, 3) + 0.03) + h.middle.rgb * 0.2;
-    return mix(behind, lit, density * 0.92);
+    return vec4(lit, density * 0.92);
 }
 
 fn sun_disc(h: Heavens, dir: vec3<f32>, px: f32, behind: vec3<f32>) -> vec3<f32> {
@@ -195,17 +194,21 @@ fn sun_disc(h: Heavens, dir: vec3<f32>, px: f32, behind: vec3<f32>) -> vec3<f32>
     return mix(behind + vec3(1.0, 0.42, 0.16) * halo, face, edge);
 }
 
-// Everything above the ocean.
+// The sun, the planet and the moons in front of an empty sky.
 fn space(h: Heavens, dir: vec3<f32>, px: f32, base: vec3<f32>) -> vec3<f32> {
     var color = sun_disc(h, dir, px, base);
-    // Nothing is in front of the planet's half of the sky in the other half.
-    if dot(dir, h.planet.xyz) > 0.0 {
-        color = rings(h, dir, px, color, false);
-        color = ball(h, dir, h.planet, 0, px, color);
-        color = rings(h, dir, px, color, true);
+    let slope = dot(dir, h.ring.xyz);
+    let far = dot(h.planet.xyz, h.ring.xyz) / select(slope, 1e-4, abs(slope) < 1e-4);
+    let ring = rings(h, dir, far);
+    // One half of the rings is behind the planet, and the other in front.
+    let in_front = far < dot(dir, h.planet.xyz);
+    if !in_front { color = mix(color, ring.rgb, ring.a); }
+    var bodies = array<vec4<f32>, 3>(h.planet, h.moon_a, h.moon_b);
+    for (var n = 0; n < 3; n++) {
+        color = ball(h, dir, bodies[n], n, px, color);
+        if n == 0 && in_front { color = mix(color, ring.rgb, ring.a); }
     }
-    color = ball(h, dir, h.moon_a, 1, px, color);
-    return ball(h, dir, h.moon_b, 2, px, color);
+    return color;
 }
 
 // All that can be seen from `eye`, in metres. `px` is the size of a pixel in radians.
@@ -214,15 +217,7 @@ fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     // Where the horizon is: the sine of the angle below level.
     let far = HOME + height;
     let edge = -sqrt(height * (2.0 * HOME + height)) / far;
-    let over = (dir.y - edge) / px;
-    var color = vec3(0.0);
-    if over > -1.0 {
-        color = space(h, dir, px, empty_sky(h, dir, px));
-        // Haze over the water.
-        color = mix(color, h.horizon.rgb, 0.55 * exp(-max(dir.y - edge, 0.0) * 22.0));
-    }
-    if over >= 1.0 { return color; }
-
+    let is_sky = dir.y > edge;
     let b = -dir.y * far;
     let distance = b - sqrt(max(b * b - height * (2.0 * HOME + height), 0.0));
     let hit = dir * distance;
@@ -232,15 +227,19 @@ fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     let grazing = max(-dot(dir, normal), 0.02);
     let pixel = distance * px / grazing;
     let t = h.more.y;
-    let swell = vec2(
-        noise(vec3(at * 0.011, t * 0.10)) - 0.5,
-        noise(vec3(at.yx * 0.011 + 40.0, t * 0.10)) - 0.5) * (1.0 - smoothstep(12.0, 60.0, pixel));
-    // Two layers across each other hide the grid that the random pattern is made on.
-    let one = vec2(at.x * 0.8 + at.y * 0.6, at.y * 0.8 - at.x * 0.6) * 0.13;
-    let two = vec2(at.x * 0.4 - at.y * 0.92, at.y * 0.4 + at.x * 0.92) * 0.29;
-    let chop = (vec2(noise(vec3(one, t * 0.5 + 7.0)), noise(vec3(one.yx + 90.0, t * 0.5))) * 0.6
-        + vec2(noise(vec3(two, t * 0.8 + 3.0)), noise(vec3(two.yx + 50.0, t * 0.8))) * 0.4 - 0.5)
-        * (1.0 - smoothstep(1.2, 7.0, pixel));
+    var swell = vec2(0.0);
+    var chop = vec2(0.0);
+    if !is_sky {
+        swell = vec2(
+            noise(vec3(at * 0.011, t * 0.10)) - 0.5,
+            noise(vec3(at.yx * 0.011 + 40.0, t * 0.10)) - 0.5) * (1.0 - smoothstep(12.0, 60.0, pixel));
+        // Two layers across each other hide the grid that the random pattern is made on.
+        let one = vec2(at.x * 0.8 + at.y * 0.6, at.y * 0.8 - at.x * 0.6) * 0.13;
+        let two = vec2(at.x * 0.4 - at.y * 0.92, at.y * 0.4 + at.x * 0.92) * 0.29;
+        chop = (vec2(noise(vec3(one, t * 0.5 + 7.0)), noise(vec3(one.yx + 90.0, t * 0.5))) * 0.6
+            + vec2(noise(vec3(two, t * 0.8 + 3.0)), noise(vec3(two.yx + 50.0, t * 0.8))) * 0.4 - 0.5)
+            * (1.0 - smoothstep(1.2, 7.0, pixel));
+    }
     let bend = swell * 0.045 + chop * 0.17;
     normal = normalize(normal + vec3(bend.x, 0.0, bend.y));
     let facing = max(-dot(dir, normal), 0.0);
@@ -248,7 +247,13 @@ fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     var mirrored = reflect(dir, normal);
     mirrored.y = abs(mirrored.y);
     // The sun, the planet and the moons are mirrored in it too. Blurred, since most waves are too small to see.
-    let sky = space(h, mirrored, 0.035, plain_sky(h, mirrored));
+    // One look at them is enough for each pixel, whether it shows them or the water.
+    var empty: vec3<f32>;
+    if is_sky { empty = empty_sky(h, dir, px); } else { empty = plain_sky(h, mirrored); }
+    let sky = space(h, select(mirrored, dir, is_sky), select(0.035, px, is_sky), empty);
+    // Haze over the water. Right at the horizon, the water has as much of it.
+    if is_sky { return mix(sky, h.horizon.rgb, HAZE * exp(-(dir.y - edge) * 22.0)); }
+
     let streak = pow(max(dot(mirrored, h.sun.xyz), 0.0), 90.0) * h.sunlight.w;
     // Wide stripes of colour under the surface, as on top.
     let depths = poster(noise(vec3(at * 0.0011, t * 0.004)) * 2.2 + noise(vec3(at * 0.0043, 3.0)) * 0.35);
@@ -256,9 +261,8 @@ fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     let deep = mix(h.ocean.rgb, depths * level * 1.5, 0.40 * h.more.z);
     var water = mix(deep * (1.0 + 0.9 * chop.x + 0.4 * swell.x), sky, fresnel);
     water += h.sunlight.rgb * streak * 0.9 * smoothstep(-0.2, 0.05, h.sun.y);
-    let haze = 1.0 - exp(-pow(distance / 2100.0, 3.0));
-    water = mix(water, h.horizon.rgb, 0.8 * haze);
-    return mix(water, color, clamp(over * 0.5 + 0.5, 0.0, 1.0));
+    let haze = 1.0 - exp(-pow(distance / 1500.0, 3.0));
+    return mix(water, h.horizon.rgb, HAZE * haze);
 }
 
 // The light that something matte gets from all of that, apart from the sun, if it faces this way.

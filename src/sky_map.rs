@@ -364,5 +364,3 @@ fn prepare(
         sides: sides.collect(),
     }
 }
-// TEMP
-pub fn sun_direction() -> Vec3 { Vec3::new(60.0, 110.0, 80.0).normalize() }

@@ -323,7 +323,11 @@ for thing in (spring, rock, pit):
     bpy.data.objects.remove(thing)
 
 # Exports. Blender's own exporter must get the settings and the original mesh too.
+lamp = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT"))
+bpy.context.collection.objects.link(lamp)
 bpy.ops.export_scene.sdfengine(filepath=str(FOLDER / "a.glb"))
+assert contents(FOLDER / "a.glb")["extensions"]["KHR_lights_punctual"]["lights"][0]["type"] == "point"
+bpy.data.objects.remove(lamp)
 bpy.ops.export_scene.gltf(filepath=str(FOLDER / "b.glb"), export_apply=True)
 select(monkey)
 for file in ("a.glb", "b.glb"):

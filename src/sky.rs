@@ -5,8 +5,9 @@
 use crate::{
     heavens::{Heavens, to_screen},
     settings::Settings,
-    sky_map::{self, HeavensBuffer, SkyImage, SkyMapPlugin},
+    sky_map::{self, HeavensBuffer, SkyMapPlugin},
 };
+pub use crate::sky_map::SkyImage;
 use bevy::{
     asset::embedded_asset,
     light::{DirectionalLightShadowMap, EnvironmentMapLight, GlobalAmbientLight},
@@ -50,7 +51,7 @@ impl Plugin for SkyPlugin {
                 size: SHADOW_PIXELS,
             })
             .init_resource::<SkyClock>()
-            .add_systems(Startup, temp_sun).add_systems(Update, turn)
+            .add_systems(Update, turn)
             .add_systems(PostUpdate, shine_on.before(TransformSystems::Propagate));
     }
 }
@@ -104,7 +105,7 @@ fn turn(
     buffer.show(&clock.now, &queue);
 }
 
-/// Marks the light that follows the sky. A scene with a sun of its own has none.
+/// Is on the sun of `lamps.rs` while that follows the sky, which is in scenes without a sun of their own.
 #[derive(Component)]
 pub struct SkySun;
 
@@ -194,5 +195,3 @@ impl Material for SkyMaterial {
         Ok(())
     }
 }
-// TEMP
-fn temp_sun(mut c: Commands) { c.spawn((SkySun, DirectionalLight { shadow_maps_enabled: true, ..default() }, Transform::default())); }

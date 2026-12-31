@@ -2,7 +2,7 @@
 use bevy::{prelude::*, render::view::screenshot::{Screenshot, save_to_disk}};
 use crate::{camera::Pov, settings::Settings};
 pub fn shots(mut frame: Local<u32>, mut pov: Single<&mut Pov>, mut settings: ResMut<Settings>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
-    const N: u32 = 24;
+    const N: u32 = 30;
     let Ok(all) = std::env::var("SHOTS") else { return };
     let warm: u32 = std::env::var("WARM").ok().and_then(|w| w.parse().ok()).unwrap_or(30);
     let all: Vec<_> = all.split(';').collect();

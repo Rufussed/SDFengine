@@ -213,7 +213,7 @@ impl Heavens {
         all.sunlight = color.extend(seen);
         // Averages of what the shader draws, as far as they matter to something matte.
         let up = height_of_day(height) * seen;
-        all.above = (palette.zenith * 0.55 + palette.middle * 0.35 + palette.horizon * 0.12 + 0.035).extend(0.0);
+        all.above = (palette.zenith * 0.55 + palette.middle * 0.35 + palette.horizon * 0.14 + 0.055).extend(0.0);
         all.below = (palette.ocean * 0.8 + palette.horizon * 0.12 + color * 0.05 * up + 0.02).extend(0.0);
         all.beside = (palette.horizon * 0.22).extend(0.0);
         all.more = Vec4::new(HOME_RADIUS, seconds, palette.patterns, palette.stars);
@@ -252,7 +252,7 @@ impl Heavens {
         let sunny = Beam {
             towards: sun,
             color: self.sunlight.truncate(),
-            strength: 3.4 * height_of_day(height) * (0.03 + 0.97 * self.sunlight.w),
+            strength: 4.2 * height_of_day(height) * (0.03 + 0.97 * self.sunlight.w),
         };
         let lit = |body: Vec4, color: Vec3, most: f32| {
             let towards = body.truncate().normalize();
@@ -291,7 +291,7 @@ impl Heavens {
 
     /// The light from all around, for materials that only know one colour of it.
     pub fn around(&self) -> Vec3 {
-        (self.above * 0.75 + self.below * 0.15 + self.beside * 0.5).truncate()
+        (self.above * 1.1 + self.below * 0.2 + self.beside * 0.6).truncate()
     }
 }
 

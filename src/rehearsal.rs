@@ -9,7 +9,7 @@ use crate::{
     city::{self, ICE_CREAM, OnScreen, SceneLook, SceneObject, Simulation},
     debris,
     render::{DrawnAs, Look, Mirrors, PieceMaterial, Variant, blank_grid},
-    sky_map::{SkyImage, sun_direction},
+    sky::SkyImage,
 };
 use bevy::{
     camera::visibility::NoFrustumCulling, light::NotShadowCaster, platform::collections::HashSet,
@@ -71,15 +71,8 @@ fn rehearse_pieces(
     *is_new = false;
 
     let blank = images.add(blank_grid());
-    let chunks = |look: Look| {
-        PieceMaterial::of_chunks(
-            look,
-            blank.clone(),
-            sky.0.clone(),
-            sun_direction(),
-            &mirrors,
-        )
-    };
+    let chunks =
+        |look: Look| PieceMaterial::of_chunks(look, blank.clone(), sky.0.clone(), &mirrors);
     // Scoops, patches, crates and ragdolls can turn up in any scene.
     let plain = chunks(Look::of(ICE_CREAM, look.images.clone()));
     let uncut = on_screen.0.values().map(|drawn| &drawn.material);

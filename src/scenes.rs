@@ -9,9 +9,10 @@ use crate::{
     files::{self, OwnScene},
     ground::{self, Ground, MatteMaterial},
     lab,
+    lamps::{self, Sun},
     render::MirroredBox,
     settings::{SceneSettings, Settings},
-    sky::SkyShine,
+    sky::{SkyShine, SkySun},
     surfaces::{Pictures, Stack, SurfaceUniform},
     water_view::Flood,
 };
@@ -318,6 +319,7 @@ fn change_scene(
     mut on_screen: ResMut<OnScreen>,
     (mut flood, mut spilt, mut attachments): (ResMut<Flood>, ResMut<Spilt>, ResMut<Attachments>),
     camera: Single<(Entity, &mut Pov)>,
+    sun: Single<(Entity, &mut DirectionalLight, &mut Transform), With<Sun>>,
     mut lab: ResMut<lab::LabState>,
     shine: Res<SkyShine>,
 ) {
@@ -381,6 +383,19 @@ fn change_scene(
             VisualMaterial::Standard(materials.add(material))
         }
     };
+    let (sun, mut light, mut place) = sun.into_inner();
+    (*light, *place) = lamps::sun(level.sun.as_ref());
+    if level.sun.is_some() {
+        commands.entity(sun).remove::<SkySun>();
+    } else {
+        commands.entity(sun).insert(SkySun);
+    }
+    for lamp in &level.lights {
+        lamps::spawn(lamp, &mut commands);
+    }
+    commands
+        .entity(camera)
+        .insert(lamps::sorting(level.lights.len()));
     let hanging = level.take_attached();
     let hanging_materials: Vec<_> = hanging.iter().map(&mut material_of).collect();
     let ground = ground::ground_among(&level.visuals);
@@ -393,11 +408,12 @@ fn change_scene(
         }
     }
     info!(
-        "{title}: {} carvable, {} solid, {} drawn as modelled, {} attached",
+        "{title}: {} carvable, {} solid, {} drawn as modelled, {} attached, {} lamps",
         level.carvables.len(),
         level.solids.len(),
         level.visuals.len(),
         hanging.len(),
+        level.lights.len(),
     );
     problems.clone_from(&level.problems);
     if let Some((position, ahead)) = level.start
