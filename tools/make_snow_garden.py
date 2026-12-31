@@ -1,7 +1,7 @@
-"""Makes assets/scenes/scene14.glb: a walled garden under a layer of soft snow, to leave footprints in.
+"""Makes assets/scenes/scene09-snow-garden.glb: a walled garden under a layer of soft snow, to leave footprints in.
 
 The game shows that file as it is, and nothing runs this script by itself. To start over from here,
-change the numbers below and run: python3 tools/make_scene14.py --replace
+change the numbers below and run: python3 tools/make_snow_garden.py --replace
 That loses whatever was changed in Blender. It needs only Python.
 
 The game puts the player and two ragdolls in it, see `furnish_garden` in the engine's rapier/lab.rs.
@@ -27,7 +27,7 @@ STRENGTH = 400
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = scene_file("scene14.glb")
+OUTPUT = scene_file("scene09-snow-garden.glb")
 
 scene = Scene()
 ground = scene.material("earth", (0.50, 0.56, 0.66), 1.0)

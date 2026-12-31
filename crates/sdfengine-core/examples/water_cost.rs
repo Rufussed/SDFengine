@@ -1,5 +1,5 @@
 //! How long the processor takes for each part of drawing the water of a scene:
-//! cargo run --release -p sdfengine-core --example water_cost -- assets/scenes/scene13.glb
+//! cargo run --release -p sdfengine-core --example water_cost -- assets/scenes/scene07-water-island.glb
 use glam::{UVec3, Vec3};
 use sdfengine_core::{
     flip::{Flip, PER_CELL},

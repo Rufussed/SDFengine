@@ -303,7 +303,7 @@ mod tests {
     use crate::structure::tests::{from_glb, shoot};
     use glam::Vec3;
 
-    /// How deep the water stands on average in the two left chambers of scene 5.
+    /// How deep the water stands on average in the two left of the three chambers.
     fn depths(water: &mut Water) -> [f32; 2] {
         [(-22.0, -6.0), (-4.0, 8.0)].map(|(left, right)| {
             let (lo, hi) = (Vec3::new(left, 0.0, -8.0), Vec3::new(right, 18.0, 8.0));
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn connected_chambers_level_out_and_then_rest() {
-        let (mut world, level) = from_glb(include_bytes!("../../tests/data/scene5.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../../tests/data/water-chambers.glb"));
         let mut water = Water::new(&level.water, &world).unwrap();
         let volume = water.volume();
         assert_eq!(depths(&mut water), [17.0, 0.0]);

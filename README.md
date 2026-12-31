@@ -49,7 +49,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **fireball** fires a ball of flames that you can see through. It breaks nothing, but sets fire to whatever burns where it lands, see [Fire](#fire). Water puts it out.
 - **waterStrike** throws a ball of water, 1.5 m across, in a flat arc. Where it hits something it turns into real, simulated water, in any scene: it splashes out to the sides, shoves what isn't too heavy, runs down walls and puts out fires. It dries up after 8 seconds, and what falls into the water of the scene stays there.
 
-**Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens the seventh at once. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
+**Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens scene 7 at once. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
 To play a GLB file of your own, drop it on the page, or start the Linux app with it: `cargo run --release -- my-level.glb`. The Linux app loads the file again whenever it is saved, and leaves you where you are. So with the game and Blender side by side, exporting is all it takes to see a change. Nothing is compiled.
 
@@ -58,9 +58,9 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 ## Walking around
 
 In every scene, **P** or the button at the top of the panel drops somebody to walk around as from where the camera is. The
-third scene starts out with them, and has crates and ragdolls to play with. So does scene 14, a garden under 20 cm of soft
-snow (add `?scene=14` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape. Scene 15 has three
-flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=15`). `tools/make_scene15.py` made it.
+skyscraper scene (2) starts out with them, and has crates and ragdolls to play with. So does scene 9, a garden under 20 cm of soft
+snow (add `?scene=9` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape. Scene 11 has three
+flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=11`). `tools/make_stairs.py` made it.
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
@@ -108,7 +108,7 @@ to walk around as:
 
 - O swaps between Rapier and our own solver, and starts the scene again. `?engine=own` in the address starts
   with ours.
-- In the third scene, B shoots the foot of the building away, the same way each time, to compare them.
+- In scene 2, B shoots the foot of the building away, the same way each time, to compare them.
 - The title bar of the Linux app tells how long the steps take. On the page, `?timings` in the address shows
   that and buttons for O and B.
 
@@ -116,11 +116,11 @@ The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, behind the f
 `src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs`, `src/saber.rs`, `src/beam.rs` and `src/glow.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
 engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --features rapier --example engines -- skyscraper rapier`
 plays a collapse without drawing it and measures it; `own` instead of `rapier` does it with our physics.
-`--example blade -- assets/scenes/scene9.glb` measures what it costs that the lightsaber cuts all the time.
+`--example blade -- assets/scenes/scene04-castle.glb` measures what it costs that the lightsaber cuts all the time.
 
 ## Fire
 
-Wood and leaves burn. A fire spreads over the surface cell by cell, then eats its way inwards until nothing is left. What loses its hold on the way breaks off and falls, still burning. Scene 16 has a wooden hut, a fence and a tree to set fire to, and a tank of water to put it out (press - in the first scene, or add `?scene=16` to the address). `tools/make_scene16.py` made it.
+Wood and leaves burn. A fire spreads over the surface cell by cell, then eats its way inwards until nothing is left. What loses its hold on the way breaks off and falls, still burning. Scene 10 has a wooden hut, a fence and a tree to set fire to, and a tank of water to put it out (press 0, or add `?scene=10` to the address). `tools/make_wooden_hut.py` made it.
 
 Each cell goes through these stages:
 
@@ -142,7 +142,7 @@ The numbers are at the top of `crates/sdfengine-core/src/fire.rs`.
 
 ## If it is slow
 
-Adding `?timings` to the address, or `&timings` after `?scene=3`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water. The last line counts what the game asks of the browser per frame. New buffers and bind groups should stay low however much breaks, as they can take the browser longer than the drawing itself, and no other line shows that.
+Adding `?timings` to the address, or `&timings` after `?scene=2`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water. The last line counts what the game asks of the browser per frame. New buffers and bind groups should stay low however much breaks, as they can take the browser longer than the drawing itself, and no other line shows that.
 
 On the web, the game draws fewer pixels when the graphics chip can't keep up, and more again when it can. On very sharp screens it goes down to 60% along each side, and on others to 75%. `?sharpness=1` always draws all of them, and `?sharpness=0.7` always 70%. The limits are in `src/sharpness.rs`.
 
@@ -257,43 +257,49 @@ Two numbers decide how things break, and objects can have their own (see [custom
 
 | Scenes | Fades if it is under |
 | --- | --- |
-| Skyscrapers (1, 3 and 4) | 12 cubic metres |
-| Castles (7 and 9) | 8 cubic metres, which is half a block |
+| Skyscrapers (1 and 2) | 12 cubic metres |
+| Castles (3 and 4) | 8 cubic metres, which is half a block |
 | All others | 2 cubic metres, as much as 1 x 1 x 2 m |
 
-The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#settings-of-the-whole-scene), which counts for more. To try others without building anything, add them to the address of the page: `?scene=7&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=7&fade=2,4,6` debris under 2 x 2 x 4 m.
+The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#settings-of-the-whole-scene), which counts for more. To try others without building anything, add them to the address of the page: `?scene=3&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=3&fade=2,4,6` debris under 2 x 2 x 4 m.
 
-Every scene is a GLB file in `assets/scenes`, and the game shows those as they are. They are called `scene1.glb`, `scene2.glb` and so on, and a new one with the next number joins in by itself. To change one, open it in Blender with [SDFify](tools/sdfify/README.md) and export it to the same file. `tools` has the scripts that first made them. Nothing runs those by itself, and they only replace a scene when told to with `--replace`.
+Every scene is a GLB file in `assets/scenes`, and the game shows those as they are. Each is called `scene`, its number and a name, such as `scene02-skyscraper.glb`. The number decides the order, and a new one with the next number joins in by itself. The name is optional, and what the code does specially for a scene goes by it, so scenes can get other numbers without a change to the code. To change one, open it in Blender with [SDFify](tools/sdfify/README.md) and export it to the same file. `tools` has the scripts that first made them. Nothing runs those by itself, and they only replace a scene when told to with `--replace`.
 
-The first scene has eight simple skyscrapers of mirror glass, each a single box. `tools/make_scene1.py` made it.
+**1, glass towers.** This scene has eight simple skyscrapers of mirror glass, each a single box. `tools/make_glass_towers.py` made it.
 
-The third scene is a skyscraper of 50 x 50 x 80 m with a hollow concrete core, 3 m wide pillars at the corners, 16 floors, a roof and glass walls 0.5 m thick: about 35 pieces, each with a grid of its own. `tools/make_scene3.py` made it. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. How strong each substance is stands in `crates/sdfengine-core/src/substance.rs`. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. Glass that is squeezed between a falling building and what is under it bursts out of the wall as loose panes. When a collapse is too much for a phone, it plays in slow motion.
+**2, skyscraper.** A skyscraper of 50 x 50 x 80 m with a hollow concrete core, 3 m wide pillars at the corners, 16 floors, a roof and glass walls 0.5 m thick: about 35 pieces, each with a grid of its own. `tools/make_skyscraper.py` made it. Points where two of them touch are remembered. After any damage, whatever no longer hangs on the part of the core that stands on the ground falls, and the core snaps where it can't carry the weight above. How strong each substance is stands in `crates/sdfengine-core/src/substance.rs`. Glass that is cut out of a wall all the way round peels off and falls, down to pieces of about 1 m². Smaller bits burst into shards. Glass that is squeezed between a falling building and what is under it bursts out of the wall as loose panes. When a collapse is too much for a phone, it plays in slow motion.
 
-The fourth scene has three buildings, each with a round tank of water on its roof: two skyscrapers of 40 x 40 x 60 m like that of the third scene, and a smaller tower of solid mirror glass like those of the first. `tools/make_scene4.py` made it.
+**3, castle wall.** A square castle wall of 40 x 40 m and 20 m high, made of 380 stone blocks of 4 x 2 x 2 m. They are dry-stacked: only weight and friction hold them. A stone from the trebuchet cracks the block that it lands on along two planes, which cross on the line of the shot at a random angle, so the block falls into up to four wedges. The cracks end at its edges. The stone's momentum goes to whatever is right behind the hit. That slides through the wall until friction, under the weight of everything above, has used up its energy, or until it falls out. So blocks near the top fly off at once, and those near the bottom take several hits. Hitting a bit of a cracked block again cracks only that bit. If it is too small for that, it jumps out, and the block behind it cracks.
 
-The fifth scene is a basin with three chambers. The first is full of water and the others are empty. Shoot through the concrete between them, below the water, and the levels even out. `tools/make_scene5.py` made it.
+Its source is `assets/blender/scene03-castle-wall.blend`, made with Blender 5.3. Every block is an instance of one block, so a change to that one changes them all. `Read me` in Blender's text editor says how to edit it. Then choose File > Export > SDFengine, from the [SDFify addon](tools/sdfify/README.md), and save it as `assets/scenes/scene03-castle-wall.glb`.
 
-The sixth scene has five small concrete tanks of water on small blocks. Everything in it is about ten times smaller than the skyscrapers, so the grids are finer: 0.25 m for what can be carved and 0.5 m for the water. The water pushes on whatever it touches, and moving things push on the water, so a full tank is heavier, a tank that tips over spills, and a flood shoves loose pieces along. Carve out most of a block on one side and its tank tilts. `tools/make_scene6.py` made it.
+After each change, the forces between the blocks nearby are worked out from scratch: they can push on each other but never pull, and friction limits how much they hold sideways. Whatever those forces can't hold up comes loose, which may leave the next ones without support. Blocks that nothing has disturbed cost no time. The sizes and the friction are at the top of `tools/make_castle_wall.py`.
 
-The seventh scene is a square castle wall of 40 x 40 m and 20 m high, made of 380 stone blocks of 4 x 2 x 2 m. They are dry-stacked: only weight and friction hold them. A stone from the trebuchet cracks the block that it lands on along two planes, which cross on the line of the shot at a random angle, so the block falls into up to four wedges. The cracks end at its edges. The stone's momentum goes to whatever is right behind the hit. That slides through the wall until friction, under the weight of everything above, has used up its energy, or until it falls out. So blocks near the top fly off at once, and those near the bottom take several hits. Hitting a bit of a cracked block again cracks only that bit. If it is too small for that, it jumps out, and the block behind it cracks.
+**4, castle.** A castle that SDFify generates: some 930 loose blocks with cut edges, laid without mortar, in two rows with battlements and a walkway. The round corner towers have wedge-shaped blocks, a room with a stone floor and doorways to the walkways, and another floor at the top. The gate has a pointed stone arch and two iron doors that nothing can break. Their hinges are so stiff that it takes several stones from the trebuchet to push them open. Blocks of the same shape share one grid until something breaks them, so all of it takes about as much memory as a single tower of scene 1. `tools/make_castle.py` makes it.
 
-Its source is `assets/blender/scene7.blend`, made with Blender 5.3. Every block is an instance of one block, so a change to that one changes them all. `Read me` in Blender's text editor says how to edit it. Then choose File > Export > SDFengine, from the [SDFify addon](tools/sdfify/README.md), and save it as `assets/scenes/scene7.glb`.
+**5, water chambers.** A basin with three chambers. The first is full of water and the others are empty. Shoot through the concrete between them, below the water, and the levels even out. `tools/make_water_chambers.py` made it.
 
-After each change, the forces between the blocks nearby are worked out from scratch: they can push on each other but never pull, and friction limits how much they hold sideways. Whatever those forces can't hold up comes loose, which may leave the next ones without support. Blocks that nothing has disturbed cost no time. The sizes and the friction are at the top of `tools/make_scene7.py`.
+**6, small tanks.** Five small concrete tanks of water on small blocks. Everything in it is about ten times smaller than the skyscrapers, so the grids are finer: 0.25 m for what can be carved and 0.5 m for the water. The water pushes on whatever it touches, and moving things push on the water, so a full tank is heavier, a tank that tips over spills, and a flood shoves loose pieces along. Carve out most of a block on one side and its tank tilts. `tools/make_small_tanks.py` made it.
 
-The eighth scene has odd shapes made in Blender: a monkey's head, a ring, a chess pawn, a boulder and a drop of glass. Any closed mesh can be carved if its name has `mesh-sdf` in it. When the scene loads, its box is filled with distances to its surface, and from then on nothing knows that it was a mesh. Lines through the grid along all three axes tell inside from outside, and they vote, which mends small gaps. Each piece remembers its first grid as its skin. That is how the shader tells the original outside from what a cut laid open, which can have a material of its own. `tools/make_scene8.py` makes this scene with Blender's Python module. To do the same with your own models, use [SDFify](tools/sdfify/README.md), an addon for Blender.
+**7, water island.** An island in the sky with water that never stops. A spring feeds a stream that falls into a pool with a fountain, and what runs over falls off the edge, where an invisible remover takes it away. `tools/make_water_island.py` made it. Break the spring or the nozzle of the fountain, and its water stops. [How to add sources and removers in Blender](docs/blender-naming.md#water-sources-and-removers).
+
+**8, quiver tree.** A quiver tree with some 2,200 leaves, in a hexagonal dungeon of 1,333 basalt pillars with rooms and corridors between them. Rufus made both in Blender, the dungeon with [DungeonBuilder](tools/dungeon_builder.py), an addon whose layouts are in `assets/blender/hexadungeon.blend`. The pillars can be carved, and the floor can't. All pillars share one grid until something breaks them.
+
+**9, snow garden.** A walled garden under soft snow, to leave footprints in. `tools/make_snow_garden.py` made it.
+
+**10, wooden hut.** A hut, a fence, a tree and a water tank, to set on fire and to put out. `tools/make_wooden_hut.py` made it.
+
+**11, stairs.** Three flights of stairs to walk up and down. `tools/make_stairs.py` made it.
+
+**12, odd shapes.** Odd shapes made in Blender: a monkey's head, a ring, a chess pawn, a boulder and a drop of glass. Any closed mesh can be carved if its name has `mesh-sdf` in it. When the scene loads, its box is filled with distances to its surface, and from then on nothing knows that it was a mesh. Lines through the grid along all three axes tell inside from outside, and they vote, which mends small gaps. Each piece remembers its first grid as its skin. That is how the shader tells the original outside from what a cut laid open, which can have a material of its own. `tools/make_odd_shapes.py` makes this scene with Blender's Python module. To do the same with your own models, use [SDFify](tools/sdfify/README.md), an addon for Blender.
 
 **Copy on write.** Objects of the same shape share one grid, one set of contact points and one mesh, whether they are instances in Blender or just look the same. As long as nothing has cut a `mesh-sdf`, the game draws the mesh from Blender instead of looking for the surface in the grid, and the graphics card draws all its copies at once. Physics uses the shared grid from the start. The first cut gives that one object a grid of its own (`Arc::make_mut` in `piece.rs`), and with that `Piece::model` has nothing to draw any more, so the grid takes over. The mesh is lit by the grid's normals, so the swap hardly shows. The programs that the graphics card needs for cut pieces, chunks and dust are made while the scene loads (`src/rehearsal.rs`), so the first cut doesn't have to wait for them. Meshes may be pushed into each other, like leaves into a twig: as long as they are joined nobody sees that, so both stay as they are. Only when they come apart is the smaller one cut to make room (`overlaps.rs`), or they would be stuck in each other. Meshes that overlap a box or a cylinder or are cut by a `-sub`, that lie more than half inside of another mesh or share a visible side with it, that overlap glass, that have gaps, or that are split up for their size are drawn from their grids from the start. `cargo run --release -p sdfengine-core --example sharing -- level.glb` tells how much a level shares.
 
-The ninth scene is a castle that SDFify generates: some 930 loose blocks with cut edges, laid without mortar, in two rows with battlements and a walkway. The round corner towers have wedge-shaped blocks, a room with a stone floor and doorways to the walkways, and another floor at the top. The gate has a pointed stone arch and two iron doors that nothing can break. Their hinges are so stiff that it takes several stones from the trebuchet to push them open. Blocks of the same shape share one grid until something breaks them, so all of it takes about as much memory as a single tower of the first scene. `tools/make_scene9.py` makes it.
+**13, materials.** Materials that come straight from Blender, on things to break: brick with rubble inside, wood, painted metal with gold inside, a mirror ball, a ball of rock that is molten inside, and jelly to look through. The photographs are from [Poly Haven](https://polyhaven.com) (CC0). `tools/make_materials.py` makes it.
 
-The tenth scene is a hexagonal dungeon of 1,333 basalt pillars with rooms and corridors between them. Rufus made it with [DungeonBuilder](tools/dungeon_builder.py), an addon for Blender. The pillars can be carved, and the floor can't. All pillars share one grid until something breaks them. Its source is `assets/blender/hexadungeon.blend`. `tools/make_scene10.py --replace` turns that into the scene. It leaves out hidden objects, and starts the player in the room in the middle if there is no camera.
+**14, naming sample.** A small sample of the names in [Naming objects in Blender](docs/blender-naming.md). `tools/make_naming_sample.py` made it.
 
-The eleventh scene shows materials that come straight from Blender, on things to break: brick with rubble inside, wood, painted metal with gold inside, a mirror ball, a ball of rock that is molten inside, and jelly to look through. The photographs are from [Poly Haven](https://polyhaven.com) (CC0). `tools/make_scene11.py` makes it.
-
-The thirteenth scene is an island in the sky with water that never stops. A spring feeds a stream that falls into a pool with a fountain, and what runs over falls off the edge, where an invisible remover takes it away. `tools/make_scene13.py` made it. Break the spring or the nozzle of the fountain, and its water stops. [How to add sources and removers in Blender](docs/blender-naming.md#water-sources-and-removers).
-
-There are two kinds of water, and each scene has one of them. The fourth has `water-simple`, which follows a few rules and is cheap enough for skyscrapers. The others have `water-complex`, which is a simulation.
+There are two kinds of water, and each scene has one of them. `water-simple` follows a few rules and is cheap enough for tanks on skyscrapers. No scene of the game has it at the moment, but [your own can](docs/blender-naming.md). All that have water use `water-complex`, which is a simulation.
 
 **Simple water** is made of cells of 1 m, each more or less full. Only cells that can change are worked on, 30 times a second: water falls if there is room below, or else spreads into emptier cells beside it. Only pressure pushes it up: a few times a second, moving water is followed to all the full cells it is connected to, and where that has several surfaces, water goes from the higher ones to the lower ones, as fast as the narrowest part on the way lets it through. The surface is drawn as a smooth mesh around the cells. Water that bursts out of a hole under pressure leaves the grid as drops with a speed of their own, so it makes a jet, longer the deeper the hole is. Where drops land, their water goes back into the grid. Cells with nowhere to go sleep until the water next to them moves or something near them breaks, so a full tank costs nothing. Deeper water pours out faster. When there is too much moving water to handle, it slows down instead of the game. Falling tanks hold their water, and spill it over the rim when they tilt. Other moving pieces don't push it, and its weight doesn't count. Thin puddles dry up, and floods drain away about 45 m past the buildings.
 
@@ -320,7 +326,7 @@ trunk serve
 
 `cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Add `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
 
-`cargo run --release -p sdfengine-core --example collapse` brings down the skyscraper of the third scene without drawing it, and times the physics. Run it before and after a change to the physics to see whether collapses still run smoothly and the rubble still comes to rest.
+`cargo run --release -p sdfengine-core --example collapse` brings down the skyscraper without drawing it, and times the physics. Run it before and after a change to the physics to see whether collapses still run smoothly and the rubble still comes to rest.
 
 `cargo run --release -p sdfengine-core --example same -- one.glb other.glb` tells whether the game sees the same in two scenes, for example before and after a trip through Blender.
 

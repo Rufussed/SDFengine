@@ -1,7 +1,7 @@
-"""Makes assets/scenes/scene6.glb: small tanks of water, standing on small blocks.
+"""Makes assets/scenes/scene06-small-tanks.glb: small tanks of water, standing on small blocks.
 
 The game shows that file as it is, and nothing runs this script by itself. To start over from here,
-change the numbers below and run: python3 tools/make_scene6.py --replace
+change the numbers below and run: python3 tools/make_small_tanks.py --replace
 That loses whatever was changed in Blender. It needs only Python.
 
 Everything here is much smaller than the buildings, so it gets finer grids: CELL_SIZE for what can be
@@ -35,7 +35,7 @@ WATER_CELL_SIZE = 0.5
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = scene_file("scene6.glb")
+OUTPUT = scene_file("scene06-small-tanks.glb")
 
 scene = Scene()
 looks = add_materials(scene)

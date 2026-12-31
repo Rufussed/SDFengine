@@ -1,7 +1,7 @@
-"""Makes assets/scenes/scene11.glb: things to break, with materials that come straight from Blender.
+"""Makes assets/scenes/scene13-materials.glb: things to break, with materials that come straight from Blender.
 
 The photographs are from Poly Haven, which gives them away (CC0). Needs Blender's Python module and
-Pillow: pip install bpy pillow, then python tools/make_scene11.py --replace
+Pillow: pip install bpy pillow, then python tools/make_materials.py --replace
 """
 
 import sys
@@ -17,7 +17,7 @@ from PIL import Image
 from output import scene_file
 
 HERE = Path(__file__).resolve().parent
-OUTPUT = scene_file("scene11.glb")
+OUTPUT = scene_file("scene13-materials.glb")
 SOURCE = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/{0}/{0}_{1}_1k.jpg"
 # Pixels along each side. The scenes are part of the game's download.
 SIDE = 512

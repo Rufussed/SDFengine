@@ -1,4 +1,4 @@
-//! Plays the collapse of the skyscraper in the third scene without drawing it, and tells how long the
+//! Plays the collapse of the skyscraper without drawing it, and tells how long the
 //! physics takes. Run it before and after a change:
 //!
 //! `cargo run --release -p sdfengine-core --example collapse [-- <seconds>]`
@@ -27,7 +27,7 @@ fn main() {
     let seconds = std::env::args().nth(1).map_or(45.0, |arg| {
         arg.parse().expect("the number of seconds to simulate")
     });
-    let bytes = include_bytes!("../tests/data/scene3.glb");
+    let bytes = include_bytes!("../tests/data/skyscraper.glb");
     let mut level = Level::from_glb(bytes).expect("the scene can be read");
     let (eye, ahead) = level.start.expect("the scene has a start");
     let mut world = World::from_level(&mut level);

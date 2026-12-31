@@ -20,7 +20,7 @@ An object's name says what the game does with it. Put one of these endings in th
 
 ## Buildings
 
-Carvable objects that touch are joined, and hold each other up. `tools/make_scene3.py` builds a skyscraper this way, and the [SDFify addon](../tools/sdfify/README.md#skyscrapers) adds one to a scene in Blender.
+Carvable objects that touch are joined, and hold each other up. `tools/make_skyscraper.py` builds a skyscraper this way, and the [SDFify addon](../tools/sdfify/README.md#skyscrapers) adds one to a scene in Blender.
 
 - **Columns** are concrete objects at least as tall as they are wide. They carry the building, together with the glass.
 - **Slabs** are flatter concrete objects, such as floors. They tie the columns together.
@@ -63,7 +63,7 @@ Sink a carvable object more than half a metre into the ground, and it is planted
 
 ## Dry-stacked walls
 
-Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. The blocks don't have to be boxes: wedge-shaped ones make round towers. The [SDFify addon](../tools/sdfify/README.md#castles) builds a whole castle. `assets/blender/scene7.blend` is a castle built this way, from instances of one block.
+Give carvable objects the custom property `friction`, and they are blocks that lie on each other without being joined. Only weight and friction hold them. Lay them so that their flat sides touch, and each across the gap between two blocks below. What isn't held up falls when the scene starts. The blocks don't have to be boxes: wedge-shaped ones make round towers. The [SDFify addon](../tools/sdfify/README.md#castles) builds a whole castle. `assets/blender/scene03-castle-wall.blend` is a castle built this way, from instances of one block.
 
 ## Doors
 
@@ -101,7 +101,7 @@ There are two kinds:
 | Cells | always 1 m | 1 m, or as the custom property `cell_size` says |
 | Good for | big scenes, up to 12 million cells | small scenes, up to 1.3 million cells |
 | Runs on | the processor | the graphics chip, if the browser has WebGPU |
-| Example | `tools/make_scene4.py` | `tools/make_scene6.py` |
+| Example | `crates/sdfengine-core/tests/data/roof-tanks.glb` | `tools/make_small_tanks.py` |
 
 Those cells have to hold the water and everything carvable around it. `water` alone means `water-complex`. A scene can have one kind: if objects ask for both, the first counts and the game says so.
 
@@ -120,7 +120,7 @@ A **remover** takes away all water that touches its surface. End the name in `-w
 - **Small cells matter.** A particle of water is an eighth of a cell, so 1000 litres per minute are 133 particles a second in cells of 0.1 m, but only one in cells of 0.5 m, which drips. In a scene with a source, cells are 0.1 m unless `water_cell_size` of the scene or `cell_size` of an object with water in its name says otherwise.
 - **Small cells don't reach far.** 1.3 million of them are about 13 x 10 x 10 m at 0.1 m. In a bigger scene, the water is simulated as far around the sources and removers as that goes.
 - **Thin water looks lumpy.** Let streams run in a channel, so that they are at least about one cell deep. Its walls should be at least one cell thick, better two.
-- **Example:** `tools/make_scene13.py`.
+- **Example:** `tools/make_water_island.py`.
 
 ## Snow
 
@@ -131,7 +131,7 @@ A box with `snow` in its name is a layer of soft snow. Everything goes right thr
 - **The colour** is the Base Color of its material. Its other settings don't count.
 - **`cell_size`** is 0.025 m if left out, and doesn't follow that of the scene. Prints get blurry above 0.03. Snow that nobody touched takes next to no memory. All of it trodden down, 20 x 20 m that is 0.2 m deep takes about 40 MB.
 - **Shots and the lightsaber** do nothing to it, and it never fills up again.
-- **Example:** `tools/make_scene14.py`.
+- **Example:** `tools/make_snow_garden.py`.
 
 ## Other fluids
 
@@ -246,7 +246,7 @@ You can define as many as you like, and many objects can share one. [SDFify](../
 - **Size of the facets:** `flat` and `faceted` follow the `cell_size`. Bigger cells give bigger facets. Those of `chiselled` are about 2 m, in holes of 3 m in radius.
 - **Small holes,** such as those of the autoRifle, stay round with `chiselled` and `jagged`. The grid can't show their sides.
 
-`tools/make_scene6.py` uses the first three, and `assets/blender/scene7.blend` uses `friction`.
+`tools/make_small_tanks.py` uses the first three, and `assets/blender/scene03-castle-wall.blend` uses `friction`.
 
 ## Settings of the whole scene
 
@@ -279,7 +279,7 @@ Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp ed
 
 ## Any mesh
 
-`rock-mesh-sdf` is put in a box of cells, and each corner of a cell gets its distance to the surface. From then on it is carved, breaks and falls like everything else. The [SDFify addon](../tools/sdfify/README.md) sets all of this up in Blender, with a preview. `tools/make_scene8.py` makes a scene of such objects.
+`rock-mesh-sdf` is put in a box of cells, and each corner of a cell gets its distance to the surface. From then on it is carved, breaks and falls like everything else. The [SDFify addon](../tools/sdfify/README.md) sets all of this up in Blender, with a preview. `tools/make_odd_shapes.py` makes a scene of such objects.
 
 - **Close the mesh.** Small gaps are mended, overlapping parts become one, and it doesn't matter if all normals point inwards. If there are many gaps, the game says so, and parts may be missing or filled in.
 - **Avoid thin parts.** Anything thinner than two cells may break up or vanish. Leaves, railings and cloth won't work.
@@ -337,7 +337,7 @@ If such a material has no images, the game also draws its own version, starting 
 
 ### Coarse noise
 
-A material with the word `noise` in its name, such as `coarse noise`, gets coarse spots from nearly black to pale, around its Base Color. The word has to stand by itself. It is meant for the inside of things, and is as strong as concrete on the outside. The towers in `tools/make_scene1.py` have it.
+A material with the word `noise` in its name, such as `coarse noise`, gets coarse spots from nearly black to pale, around its Base Color. The word has to stand by itself. It is meant for the inside of things, and is as strong as concrete on the outside. The towers in `tools/make_glass_towers.py` have it.
 
 ### The inside
 
@@ -379,10 +379,10 @@ Export with File > Export > SDFengine or glTF 2.0, in the GLB format, to any fol
 
     cargo run --release -- ~/levels/my-level.glb
 
-Leave it running. Each time you export to the same file, the game loads it again within a second, and leaves you where you are. **Enter** starts the scene afresh, from its camera. If a new version can't be read, the old one stays and the terminal says why. This works for the scenes of the game too, such as `assets/scenes/scene7.glb`. Under X11 you can also drop a file on the window, but not under Wayland, where the window library of the game (winit 0.30) lacks it.
+Leave it running. Each time you export to the same file, the game loads it again within a second, and leaves you where you are. **Enter** starts the scene afresh, from its camera. If a new version can't be read, the old one stays and the terminal says why. This works for the scenes of the game too, such as `assets/scenes/scene03-castle-wall.glb`. Under X11 you can also drop a file on the window, but not under Wayland, where the window library of the game (winit 0.30) lacks it.
 
 On the web page, drop the file on the game. To see a new version, drop it again.
 
 ## Adding a scene to the game
 
-Export to `assets/scenes`. A new version of a scene that is already in the game needs nothing else. For a new scene, call the file `scene` and the next number, such as `scene12.glb`. **+**, **-** and the Next button then reach it by themselves, and pass over numbers that are missing. The Linux app finds it at once, even while it runs, and the web page has it after the next publish. No script changes the files there by itself. `tools/make_scene2.py` made the sample scene with Blender's Python module.
+Export to `assets/scenes`. A new version of a scene that is already in the game needs nothing else. For a new scene, call the file `scene`, the next number, and if you like a dash and a name: `scene15-my-tower.glb`, or just `scene15.glb`. **+**, **-** and the Next button then reach it by themselves, and pass over numbers that are missing. The Linux app finds it at once, even while it runs, and the web page has it after the next publish. No script changes the files there by itself. `tools/make_naming_sample.py` made the sample scene with Blender's Python module.

@@ -3,8 +3,8 @@
 The files in assets/scenes are the scenes of the game, and may have been changed in Blender since a script made
 them. So nothing replaces one unless it is asked to:
 
-    python3 tools/make_scene3.py my-tower.glb    writes another file
-    python3 tools/make_scene3.py --replace       replaces the scene of the game
+    python3 tools/make_skyscraper.py my-tower.glb    writes another file
+    python3 tools/make_skyscraper.py --replace       replaces the scene of the game
 """
 
 import sys

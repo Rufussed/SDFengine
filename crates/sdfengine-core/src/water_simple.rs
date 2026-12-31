@@ -1043,7 +1043,7 @@ pub mod tests {
     /// The tank on the glass tower drops by 9 m, and lands upright and in one piece.
     #[test]
     fn the_tanks_in_the_game_stand_and_leak_only_when_they_are_shot() {
-        let (mut world, level) = from_glb(include_bytes!("../tests/data/scene4.glb"));
+        let (mut world, level) = from_glb(include_bytes!("../tests/data/roof-tanks.glb"));
         let mut water = Water::new(&level.water, &world).unwrap();
         let tanks: Vec<_> = level.water.iter().map(|w| (w.min, w.max)).collect();
         let in_tanks = |water: &mut Water| -> f32 {

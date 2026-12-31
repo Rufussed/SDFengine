@@ -1,4 +1,4 @@
-"""Parts that the scene scripts share: a skyscraper with a concrete core, and a water tank.
+"""Parts that the scene scripts share, such as a skyscraper with a concrete core.
 
 Every part is a carvable shape, named as in docs/blender-naming.md. Parts that touch are joined.
 Sizes are in metres, in steps of 0.5. y is up.
@@ -40,18 +40,3 @@ def add_skyscraper(scene, looks, *, x=0, z=0, prefix="", **settings):
         fine = {"cell_size": part.cell_size} if part.cell_size else {}
         scene.box(prefix + part.name, part.size, middle, looks[part.look], **fine)
     return settings["storeys"] * settings["storey_height"] + settings["floor_thickness"]
-
-
-def add_tank(scene, looks, *, x=0, z=0, bottom, prefix="", diameter, height, wall, floor, gap):
-    """A round concrete tank without a lid, filled with simple water to `gap` below its rim."""
-    concrete = looks["concrete"]
-
-    def cylinder(name, width, low, high, look):
-        scene.cylinder(prefix + name, (width, high - low, width), (x, (low + high) / 2, z), look)
-
-    rim = bottom + height
-    cylinder("tank-cylinder-sdf", diameter, bottom, rim, concrete)
-    # Reaches past the rim, so that the tank is open at the top.
-    cylinder("tank-inside-cylinder-sdf-sub", diameter - 2 * wall, bottom + floor, rim + 1, concrete)
-    # Water only fills the space that is left, so this may reach into the wall.
-    cylinder("tank-water-simple", diameter - wall, bottom + floor, rim - gap, looks["water"])

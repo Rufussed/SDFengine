@@ -1,8 +1,8 @@
-"""Makes assets/scenes/scene13.glb: a spring, a stream, a fountain and two small waterfalls on an island in the
+"""Makes assets/scenes/scene07-water-island.glb: a spring, a stream, a fountain and two small waterfalls on an island in the
 sky.
 
 The game shows that file as it is, and nothing runs this script by itself. To start over from here,
-change the numbers below and run: python3 tools/make_scene13.py --replace
+change the numbers below and run: python3 tools/make_water_island.py --replace
 That loses whatever was changed in Blender. It needs only Python.
 
 The water never stops: a spring on the rocks and a fountain in the pool add to it, and a remover far below the
@@ -47,7 +47,7 @@ REMOVER = -3.5              # Height of the remover.
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = scene_file("scene13.glb")
+OUTPUT = scene_file("scene07-water-island.glb")
 
 scene = Scene()
 looks = {

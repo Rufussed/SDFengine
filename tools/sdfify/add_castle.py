@@ -8,7 +8,7 @@ from mathutils import Matrix
 
 from . import castle, materials, scene_settings, scenery, settings, substances
 
-# Blocks come in a few shades of the same colour, as in the game's seventh scene.
+# Blocks come in a few shades of the same colour, as in the game's castle wall.
 STONE = (0.43, 0.39, 0.32)
 SHADES = 6
 # So that it takes several stones from the trebuchet to push a door all the way open.

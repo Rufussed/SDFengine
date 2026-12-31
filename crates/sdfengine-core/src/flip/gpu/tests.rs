@@ -63,7 +63,7 @@ fn flow(world: &mut World, flip: &mut Flip, seconds: f32) {
     }
 }
 
-/// Average depth of the water between two walls of scene 5, in metres, from the cells.
+/// Average depth of the water between two walls of the basin with chambers, in metres, from the cells.
 fn depth(flip: &Flip, left: f32, right: f32) -> f32 {
     let mut sum = 0.0;
     for (i, density) in flip.density.iter().enumerate() {
@@ -76,7 +76,7 @@ fn depth(flip: &Flip, left: f32, right: f32) -> f32 {
 }
 
 fn scene(chip: &Chip) -> (World, Flip) {
-    let (world, level) = from_glb(include_bytes!("../../../tests/data/scene5.glb"));
+    let (world, level) = from_glb(include_bytes!("../../../tests/data/water-chambers.glb"));
     let mut flip = Flip::new(&level.water, &world, 1.0).unwrap();
     flip.move_to_gpu(chip);
     (world, flip)
@@ -103,7 +103,8 @@ fn chambers_level_out_as_on_the_processor() {
     let down = Vec3::new(1.0, -1.0, 0.0).normalize();
     let from = Vec3::new(-15.0, 14.0, 0.0);
     let (mut world, mut flip) = scene(&chip);
-    let (mut same_world, level) = from_glb(include_bytes!("../../../tests/data/scene5.glb"));
+    let (mut same_world, level) =
+        from_glb(include_bytes!("../../../tests/data/water-chambers.glb"));
     let mut same = Flip::new(&level.water, &same_world, 1.0).unwrap();
     shoot(&mut world, from, down);
     shoot(&mut same_world, from, down);

@@ -1,6 +1,6 @@
-"""Makes assets/scenes/scene9.glb: the castle that the SDFify addon generates, with its usual settings.
+"""Makes assets/scenes/scene04-castle.glb: the castle that the SDFify addon generates, with its usual settings.
 
-Needs Blender's Python module: pip install bpy, then python tools/make_scene9.py --replace
+Needs Blender's Python module: pip install bpy, then python tools/make_castle.py --replace
 To change it, pass other settings to `sdfify_castle` below. tools/sdfify/add_castle.py lists them.
 """
 
@@ -14,7 +14,7 @@ from mathutils import Vector
 from output import scene_file
 
 TOOLS = Path(__file__).resolve().parent
-OUTPUT = scene_file("scene9.glb")
+OUTPUT = scene_file("scene04-castle.glb")
 
 sys.path.insert(0, str(TOOLS))
 bpy.ops.wm.read_factory_settings(use_empty=True)

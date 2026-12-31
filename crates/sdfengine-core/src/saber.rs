@@ -509,7 +509,7 @@ mod tests {
     /// across the cut. All of it above a cut has to come down, and the trunk keeps what is below.
     #[test]
     fn a_fir_that_is_cut_through_loses_its_top_and_keeps_the_rest() {
-        let file = include_bytes!("../../../assets/scenes/scene14.glb");
+        let file = include_bytes!("../../../assets/scenes/scene09-snow-garden.glb");
         let firs = [
             (Vec3::new(-7.2, 0.0, -7.0), 5.4),
             (Vec3::new(6.9, 0.0, -5.6), 4.4),

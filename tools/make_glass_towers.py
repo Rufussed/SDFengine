@@ -1,7 +1,7 @@
-"""Makes assets/scenes/scene1.glb, eight simple skyscrapers of mirror glass.
+"""Makes assets/scenes/scene01-glass-towers.glb, eight simple skyscrapers of mirror glass.
 
 The game shows that file as it is, and nothing runs this script by itself. To start over from here,
-change the numbers below and run: python3 tools/make_scene1.py --replace
+change the numbers below and run: python3 tools/make_glass_towers.py --replace
 That loses whatever was changed in Blender. It needs only Python.
 """
 
@@ -32,7 +32,7 @@ TILT = -0.05            # ...looking ahead and a little down, in radians.
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = scene_file("scene1.glb")
+OUTPUT = scene_file("scene01-glass-towers.glb")
 
 
 def linear(color):

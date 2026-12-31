@@ -47,13 +47,13 @@ fn scene(what: &str, aside: f32) -> Scene {
             }
             world
         }
-        // The skyscraper of scene 3, with one side of its foot cut away and then shot at.
+        // The skyscraper, with one side of its foot cut away and then shot at.
         "skyscraper" | "furnished" => {
             for i in 0..19 {
                 let at = Vec3::new(-40.5 + aside + 4.5 * i as f32, 8.0 + aside * 3.0, 150.0);
                 shots.push((0.5 + 0.2 * i as f32, at, Vec3::NEG_Z));
             }
-            level(include_bytes!("../tests/data/scene3.glb"))
+            level(include_bytes!("../tests/data/skyscraper.glb"))
         }
         // An older, taller skyscraper, cut through at a height of `aside`. Does its top topple?
         "sever" => {
@@ -80,11 +80,11 @@ fn scene(what: &str, aside: f32) -> Scene {
                 let at = Vec3::new(across + aside, up, 150.0);
                 shots.push((5.0 + 0.4 * i as f32, at, Vec3::NEG_Z));
             }
-            level(include_bytes!("../tests/data/scene3.glb"))
+            level(include_bytes!("../tests/data/skyscraper.glb"))
         }
         // The castle, with its foot cut off on two sides.
         "castle" => {
-            let mut world = level(include_bytes!("../tests/data/scene7.glb"));
+            let mut world = level(include_bytes!("../tests/data/castle-wall.glb"));
             let (from, to) = (
                 Vec3::new(-20.0 + aside, 1.5, 50.0),
                 Vec3::new(20.5, 1.5, 50.0),
@@ -109,8 +109,8 @@ fn scene(what: &str, aside: f32) -> Scene {
                 shots.push((0.4 * i as f32, at + up - dir * 80.0, dir));
             }
             level(match what {
-                "siege" => include_bytes!("../tests/data/scene7.glb").as_slice(),
-                _ => include_bytes!("../../../assets/scenes/scene9.glb").as_slice(),
+                "siege" => include_bytes!("../tests/data/castle-wall.glb").as_slice(),
+                _ => include_bytes!("../../../assets/scenes/scene04-castle.glb").as_slice(),
             })
         }
         // Blocks that fall in a heap, with holes in some of them.

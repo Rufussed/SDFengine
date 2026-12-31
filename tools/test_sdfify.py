@@ -533,11 +533,11 @@ for x, cut in ((4, 1), (0, 2)):
     assert len(own) == cut and all(abs(volume(t) - 6) < 0.01 for t in own), [volume(t) for t in own]
     assert [problem for problem, _ in panel._found[door.name]] == [False], panel._found[door.name]
 
-# A skyscraper has the same parts as the one that tools/make_scene3.py makes without Blender.
+# A skyscraper has the same parts as the one that tools/make_skyscraper.py makes without Blender.
 for thing in list(bpy.data.objects):
     bpy.data.objects.remove(thing)
-scripted = FOLDER / "scene3.glb"
-subprocess.run([sys.executable, str(TOOLS / "make_scene3.py"), str(scripted)], check=True)
+scripted = FOLDER / "skyscraper.glb"
+subprocess.run([sys.executable, str(TOOLS / "make_skyscraper.py"), str(scripted)], check=True)
 assert bpy.ops.mesh.sdfify_skyscraper(width=50, depth=50, height=80) == {"FINISHED"}
 foot = bpy.context.object
 assert foot.name == "skyscraper" and "mesh.sdfify_skyscraper" in draw(foot)
@@ -1023,11 +1023,11 @@ assert [materials.kind_of(name) for name in ("Cast iron", "environment", "Stone.
     "iron", None, "stone", "glass", "iron", "noise"]
 
 # Objects that share a mesh and have holes made Blender crash after an export.
-if (SCENES / "scene6.glb").exists():
+if (SCENES / "scene06-small-tanks.glb").exists():
     start_again()
-    bpy.ops.import_scene.sdfengine(filepath=str(SCENES / "scene6.glb"))
+    bpy.ops.import_scene.sdfengine(filepath=str(SCENES / "scene06-small-tanks.glb"))
     bpy.ops.export_scene.sdfengine(filepath=third)
-    assert set(nodes_in(third)) == {node["name"] for node in contents(SCENES / "scene6.glb")["nodes"]}
+    assert set(nodes_in(third)) == {node["name"] for node in contents(SCENES / "scene06-small-tanks.glb")["nodes"]}
 
 # Selecting a root exports the hierarchy, including visual cards, without selecting siblings.
 start_again()

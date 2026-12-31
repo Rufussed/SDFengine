@@ -65,7 +65,7 @@ pub const TOPICS: &[Topic] = &[
             ("C", "Open or close this panel"),
             ("Esc", "Let go of the mouse"),
             ("O", "Swap the physics engine"),
-            ("B", "Shoot the foot of the building away, in scene 3"),
+            ("B", "Shoot the foot of the building away, in scene 2"),
         ],
         is_touch: false,
     },

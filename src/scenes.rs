@@ -5,7 +5,8 @@ use crate::{
     blood::Spilt,
     camera::{self, Pov},
     city::{self, OnScreen, SceneLook, SceneObject, Simulation},
-    controls, facades, files,
+    controls, facades,
+    files::{self, OwnScene},
     ground::{self, Ground, MatteMaterial},
     lab,
     render::MirroredBox,
@@ -37,18 +38,19 @@ const CASTLES: FadeRule = FadeRule::under(8.0);
 /// Whatever falls off a skyscraper is bigger. This still leaves the biggest lumps of rubble.
 const SKYSCRAPERS: FadeRule = FadeRule::under(12.0);
 
-/// The fade rules of the game's own scenes, by number. They count if the file has none of its own.
+/// The fade rules of the game's own scenes, by name, so that they can get other numbers. They count if the
+/// file has none of its own.
 ///
-/// The scenes themselves are the files `scene1.glb`, `scene2.glb` and so on in `assets/scenes`, however
-/// many there are: [`files::numbers`] finds them. `docs/blender-naming.md` says how to make one. Each is
-/// read when the scene opens, so changing one needs no new build.
+/// The scenes themselves are the files in `assets/scenes` that are called like `scene02-skyscraper.glb`,
+/// however many there are: [`files::own_scenes`] finds them. `docs/blender-naming.md` says how to make one.
+/// Each is read when the scene opens, so changing one needs no new build.
 ///
 /// The Next button goes through them in order, and then starts again. The number keys go straight to
 /// one: 1 is the first.
-fn fade_rule_of(number: usize) -> FadeRule {
-    match number {
-        1 | 3 | 4 => SKYSCRAPERS,
-        7 | 9 => CASTLES,
+fn fade_rule_of(name: &str) -> FadeRule {
+    match name {
+        "glass-towers" | "skyscraper" => SKYSCRAPERS,
+        "castle-wall" | "castle" => CASTLES,
         _ => FadeRule::USUAL,
     }
 }
@@ -124,23 +126,23 @@ fn scene_step(press: &KeyboardInput, keys: &ButtonInput<KeyCode>) -> isize {
     }
 }
 
-/// The number of the scene that is this many further, going round at both ends. `numbers` are those that
-/// there are, in order. The one that is showing may be gone by now, and an opened file has none.
-fn stepped(numbers: &[usize], shown: Option<usize>, step: isize) -> Option<usize> {
+/// The scene that is this many further, going round at both ends. `scenes` are those that there are, in
+/// order. The one that is showing may be gone by now, and an opened file isn't one of them.
+fn stepped<T: Ord + Clone>(scenes: &[T], shown: Option<&T>, step: isize) -> Option<T> {
     // Those before the one that is showing. From a gap, the next one is one step nearer.
-    let before = numbers.partition_point(|&n| Some(n) < shown);
-    let in_gap = numbers.get(before).copied() != shown;
+    let before = scenes.partition_point(|scene| Some(scene) < shown);
+    let in_gap = scenes.get(before) != shown;
     let place = before as isize + step - isize::from(in_gap && step > 0);
-    let count = numbers.len() as isize;
+    let count = scenes.len() as isize;
     let place = place.checked_rem_euclid(count)?;
-    numbers.get(place as usize).copied()
+    scenes.get(place as usize).cloned()
 }
 
 /// One of the scenes that the game can show.
 #[derive(Clone, PartialEq, Debug)]
 enum Choice {
-    /// One of the game's own, by its number: 1 is `scene1.glb`.
-    Listed(usize),
+    /// One of the game's own.
+    Listed(OwnScene),
     /// By the path of a file that the player opened.
     Opened(String),
 }
@@ -149,7 +151,7 @@ impl Choice {
     /// The path of its file, for [`files::request`].
     fn path(&self) -> String {
         match self {
-            Self::Listed(number) => files::listed(&files::scene_file(*number)),
+            Self::Listed(scene) => files::listed(&scene.file),
             Self::Opened(path) => path.clone(),
         }
     }
@@ -158,29 +160,30 @@ impl Choice {
     /// game's is taken for a new version of that.
     fn fade_rule(&self) -> FadeRule {
         match self {
-            Self::Listed(number) => fade_rule_of(*number),
-            Self::Opened(path) => {
-                files::scene_number(files::name(path)).map_or(FadeRule::USUAL, fade_rule_of)
-            }
+            Self::Listed(scene) => fade_rule_of(scene.name()),
+            Self::Opened(path) => OwnScene::from_file(files::name(path))
+                .map_or(FadeRule::USUAL, |scene| fade_rule_of(scene.name())),
         }
     }
 
     /// What it is called in messages.
     fn title(&self) -> String {
         match self {
-            Self::Listed(number) => format!("Scene {number}"),
+            Self::Listed(scene) if scene.name().is_empty() => format!("Scene {}", scene.number),
+            Self::Listed(scene) => {
+                format!("Scene {}, {}", scene.number, scene.name().replace('-', " "))
+            }
             Self::Opened(path) => files::name(path).to_owned(),
         }
     }
 
-    /// The scene that is this many further among those with these numbers. An opened file comes before
-    /// the first one.
-    fn stepped(&self, numbers: &[usize], step: isize) -> Option<Self> {
+    /// The scene that is this many further among these. An opened file comes before the first one.
+    fn stepped(&self, scenes: &[OwnScene], step: isize) -> Option<Self> {
         let shown = match self {
-            Self::Listed(number) => Some(*number),
+            Self::Listed(scene) => Some(scene),
             Self::Opened(_) => None,
         };
-        stepped(numbers, shown, step).map(Self::Listed)
+        stepped(scenes, shown, step).map(Self::Listed)
     }
 }
 
@@ -196,6 +199,12 @@ struct Showing {
     built: Option<(Choice, f32)>,
 }
 
+/// The scene with this number, if there is one.
+fn with_number(number: usize) -> Option<OwnScene> {
+    let mut scenes = files::own_scenes().into_iter();
+    scenes.find(|scene| scene.number == number)
+}
+
 /// Opens the first scene when the game starts, the next one when the page asks for it or + is
 /// pressed, the one before for -, and any other when its number key is pressed. The key of the scene
 /// that is showing starts it afresh, and so does Enter. The player can also open a file.
@@ -207,7 +216,7 @@ fn choose_scene(
     // Keys and addresses without a scene do nothing.
     let chosen = chosen_scene(&keys)
         .or_else(controls::take_scene)
-        .filter(|number| files::numbers().contains(number));
+        .and_then(with_number);
     let mut step: isize = presses.read().map(|press| scene_step(press, &keys)).sum();
     if controls::take_next_scene() {
         step += 1;
@@ -216,10 +225,13 @@ fn choose_scene(
         || lab::take_other_engine(&keys);
     let next = match (files::take_opened(), chosen, &showing.scene) {
         (Some(path), ..) => Choice::Opened(path),
-        (None, Some(number), _) => Choice::Listed(number),
-        (None, None, None) => Choice::Listed(1),
+        (None, Some(scene), _) => Choice::Listed(scene),
+        (None, None, None) => match files::own_scenes().into_iter().next() {
+            Some(first) => Choice::Listed(first),
+            None => return,
+        },
         // The files are looked up each time, so a new one takes part at once.
-        (None, None, Some(shown)) if step != 0 => match shown.stepped(&files::numbers(), step) {
+        (None, None, Some(shown)) if step != 0 => match shown.stepped(&files::own_scenes(), step) {
             Some(next) => next,
             None => return,
         },
@@ -401,11 +413,11 @@ fn change_scene(
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
     let attached = Attached::new(hanging, &simulation.0);
     *attachments = Attachments::new(attached, hanging_materials, &mut commands, &mut meshes);
-    let number = match scene {
-        Choice::Listed(number) => Some(number),
-        Choice::Opened(_) => None,
+    let name = match &scene {
+        Choice::Listed(scene) => scene.name(),
+        Choice::Opened(_) => "",
     };
-    lab.open(&mut simulation.0, number, keep_view);
+    lab.open(&mut simulation.0, name, keep_view);
     if !spaces.is_empty() || !sources.is_empty() {
         let made = if simple {
             Water::new(&spaces, &simulation.0).map(|water| flood.simple = Some(water))
@@ -646,7 +658,7 @@ mod tests {
     #[test]
     fn steps_go_round_at_both_ends() {
         let numbers = [1, 2, 10, 11, 14];
-        let from = |shown, step| stepped(&numbers, Some(shown), step);
+        let from = |shown, step| stepped(&numbers, Some(&shown), step);
         assert_eq!(from(1, 1), Some(2));
         assert_eq!(from(2, -1), Some(1));
         assert_eq!(from(10, 1), Some(11));
@@ -660,33 +672,33 @@ mod tests {
         assert_eq!(from(12, 1), Some(14));
         assert_eq!(from(12, -1), Some(11));
         assert_eq!(from(15, 1), Some(1));
-        assert_eq!(stepped(&[], Some(1), 1), None);
+        assert_eq!(stepped(&[], Some(&1), 1), None);
     }
 
     #[test]
     fn opened_files_come_before_the_first_scene() {
         let opened = Choice::Opened("/levels/mine.glb".into());
-        let numbers = [1, 2, 3];
-        assert_eq!(opened.stepped(&numbers, 1), Some(Choice::Listed(1)));
-        assert_eq!(opened.stepped(&numbers, -1), Some(Choice::Listed(3)));
+        let files = ["scene01-towers.glb", "scene2.glb", "scene03-castle.glb"];
+        let scenes = files.map(|file| OwnScene::from_file(file).unwrap());
+        let listed = |index: usize| Some(Choice::Listed(scenes[index].clone()));
+        assert_eq!(opened.stepped(&scenes, 1), listed(0));
+        assert_eq!(opened.stepped(&scenes, -1), listed(2));
     }
 
     #[test]
     fn new_versions_of_scenes_keep_their_fade_rule() {
         let rule = |path: &str| Choice::Opened(path.into()).fade_rule();
-        assert_eq!(rule("/levels/scene7.glb"), CASTLES);
+        assert_eq!(rule("/levels/scene03-castle-wall.glb"), CASTLES);
         assert_eq!(rule("/levels/castle.glb"), FadeRule::USUAL);
     }
 
     #[test]
     fn every_scene_has_a_file_that_can_be_read() {
-        let numbers = files::numbers();
-        assert!(
-            (1..=10).all(|number| numbers.contains(&number)),
-            "{numbers:?}"
-        );
-        for number in numbers {
-            let path = Choice::Listed(number).path();
+        for number in 1..=10 {
+            assert!(with_number(number).is_some(), "{number}");
+        }
+        for scene in files::own_scenes() {
+            let path = Choice::Listed(scene).path();
             let bytes = std::fs::read(&path).expect(&path);
             assert!(Level::from_glb(&bytes).is_ok(), "{path}");
         }

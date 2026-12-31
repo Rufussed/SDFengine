@@ -300,7 +300,7 @@ impl World {
         }
     }
 
-    /// Lets scoops sleep along with what they are stuck in. A tower of the first scene doesn't wake up
+    /// Lets scoops sleep along with what they are stuck in. One of the glass towers doesn't wake up
     /// for a bit of ice cream.
     pub fn rest_scoops(&mut self) {
         let asleep: HashMap<u32, bool> = self

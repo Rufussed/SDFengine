@@ -115,7 +115,7 @@ pub struct Lab {
 }
 
 impl Lab {
-    /// Puts a walker and a pyramid of crates in front of the skyscraper of scene 3, which is 50 m wide,
+    /// Puts a walker and a pyramid of crates in front of the skyscraper scene's building, which is 50 m wide,
     /// and dolls and more crates on its roof, above them.
     pub fn furnish_skyscraper(&mut self, world: &mut World) {
         self.add_walker(world, Vec3::new(-10.0, 0.0, 48.0));
@@ -136,7 +136,7 @@ impl Lab {
         }
     }
 
-    /// Puts a walker into the snowy garden of scene 14, which is 20 m wide, and two ragdolls that get up and run
+    /// Puts a walker into the snowy garden, which is 20 m wide, and two ragdolls that get up and run
     /// away once they lay there for a while.
     pub fn furnish_garden(&mut self, world: &mut World) {
         self.add_walker(world, Vec3::new(0.0, 0.0, 8.0));
@@ -146,7 +146,7 @@ impl Lab {
         }
     }
 
-    /// Puts a walker in front of the three flights of stairs of scene 15, and two ragdolls that run up two of them.
+    /// Puts a walker in front of the three flights of stairs, and two ragdolls that run up two of them.
     pub fn furnish_stairs(&mut self, world: &mut World) {
         self.add_walker(world, Vec3::new(0.0, 0.0, 7.0));
         for x in [-5.5, 5.5] {
@@ -497,7 +497,7 @@ mod tests {
     #[test]
     fn the_walker_jumps_from_the_ground_and_again_and_again_in_the_air() {
         // On endless ground, and on the solid floor of a level.
-        let level = include_bytes!("../../tests/data/scene3.glb");
+        let level = include_bytes!("../../tests/data/skyscraper.glb");
         for is_level in [false, true] {
             let (mut world, mut lab) = world();
             if is_level {
@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn crates_stay_stacked_on_a_floor_from_a_level() {
-        let level = include_bytes!("../../tests/data/scene3.glb");
+        let level = include_bytes!("../../tests/data/skyscraper.glb");
         let mut world = World::from_level(&mut Level::from_glb(level).unwrap());
         world.use_rapier();
         stack_crates(&mut world, Vec3::new(0.0, 0.0, 40.0), 5);

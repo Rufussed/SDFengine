@@ -44,28 +44,42 @@ pub fn name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// What the file of one of the game's own scenes is called.
-pub fn scene_file(number: usize) -> String {
-    format!("scene{number}.glb")
+/// One of the game's own scenes. Its file is called `scene`, a number, and usually a name: scene 8 may be
+/// `scene08-quiver-tree.glb` or just `scene8.glb`. They are in order by number. If two have the same, both
+/// take part.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct OwnScene {
+    pub number: usize,
+    pub file: String,
 }
 
-/// The number of the scene whose file is called this, if it is one of the game's own.
-pub fn scene_number(file: &str) -> Option<usize> {
-    let number = file.strip_prefix("scene")?.strip_suffix(".glb")?;
-    // This leaves out names like scene07.glb, which would never be found again.
-    let number = number.parse().ok()?;
-    (number > 0 && scene_file(number) == file).then_some(number)
+impl OwnScene {
+    /// The scene whose file is called this, if it is called like one of the game's own.
+    pub fn from_file(file: &str) -> Option<Self> {
+        let called = file.strip_prefix("scene")?.strip_suffix(".glb")?;
+        let digits = called.split('-').next()?;
+        let number = digits.parse().ok().filter(|&number| number > 0)?;
+        let file = file.to_owned();
+        // A number can also be parsed with a plus.
+        (digits.bytes().all(|b| b.is_ascii_digit())).then_some(Self { number, file })
+    }
+
+    /// The part of the file's name after the number, such as `quiver-tree`, or nothing.
+    pub fn name(&self) -> &str {
+        let called = self.file.strip_suffix(".glb").unwrap_or(&self.file);
+        called.split_once('-').map_or("", |(_, name)| name)
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use disk::{Watch, listed, numbers, open, request};
+pub use disk::{Watch, listed, open, own_scenes, request};
 #[cfg(target_arch = "wasm32")]
-pub use page::{listed, numbers, request};
+pub use page::{listed, own_scenes, request};
 
 /// The Linux app.
 #[cfg(not(target_arch = "wasm32"))]
 mod disk {
-    use super::{ARRIVED, Arrived, OPENED, put, scene_number};
+    use super::{ARRIVED, Arrived, OPENED, OwnScene, put};
     use std::{
         collections::BTreeSet,
         fs,
@@ -88,12 +102,14 @@ mod disk {
         folders.into_iter()
     }
 
-    /// The numbers of the scenes that there are now, in order.
-    pub fn numbers() -> Vec<usize> {
+    /// The scenes that there are now, in order.
+    pub fn own_scenes() -> Vec<OwnScene> {
         let files = folders().filter_map(|folder| fs::read_dir(folder).ok());
         let names = files.flatten().flatten().map(|file| file.file_name());
-        let numbers: BTreeSet<_> = names.filter_map(|n| scene_number(n.to_str()?)).collect();
-        numbers.into_iter().collect()
+        let scenes: BTreeSet<_> = names
+            .filter_map(|name| OwnScene::from_file(name.to_str()?))
+            .collect();
+        scenes.into_iter().collect()
     }
 
     /// The path of one of the game's own scenes.
@@ -194,21 +210,34 @@ mod disk {
 
         #[test]
         fn the_scenes_are_found() {
-            assert!(Path::new(&listed("scene2.glb")).exists());
-            assert!(numbers().contains(&2));
+            let scenes = own_scenes();
+            assert!(scenes.iter().any(|scene| scene.number == 2));
+            assert!(scenes.is_sorted());
+            for scene in scenes {
+                assert!(Path::new(&listed(&scene.file)).exists());
+            }
         }
 
         #[test]
-        fn names_have_numbers() {
-            assert_eq!(scene_number("scene11.glb"), Some(11));
+        fn files_have_numbers_and_names() {
+            for (file, number, name) in [
+                ("scene11.glb", 11, ""),
+                ("scene07.glb", 7, ""),
+                ("scene08-quiver-tree.glb", 8, "quiver-tree"),
+            ] {
+                let scene = OwnScene::from_file(file).expect(file);
+                assert_eq!((scene.number, scene.name()), (number, name));
+                assert_eq!(scene.file, file);
+            }
             for other in [
                 "scene.glb",
                 "scene0.glb",
-                "scene07.glb",
+                "scene+1.glb",
+                "scene-tree.glb",
                 "scene1.blend",
                 "my-scene1.glb",
             ] {
-                assert_eq!(scene_number(other), None, "{other}");
+                assert_eq!(OwnScene::from_file(other), None, "{other}");
             }
         }
     }
@@ -217,7 +246,7 @@ mod disk {
 /// The web page.
 #[cfg(target_arch = "wasm32")]
 mod page {
-    use super::{ARRIVED, Arrived, OPENED, put, scene_number};
+    use super::{ARRIVED, Arrived, OPENED, OwnScene, put};
     use wasm_bindgen::prelude::wasm_bindgen;
 
     #[wasm_bindgen]
@@ -231,13 +260,13 @@ mod page {
         format!("scenes/{file}")
     }
 
-    /// The numbers of the scenes that there are, in order. A page can't look into a folder, so `build.rs`
-    /// wrote down what was there when the page was built, which is also when they were put next to it.
-    pub fn numbers() -> Vec<usize> {
-        let mut numbers: Vec<_> =
-            (env!("SCENE_FILES").split('/').filter_map(scene_number)).collect();
-        numbers.sort_unstable();
-        numbers
+    /// The scenes that there are, in order. A page can't look into a folder, so `build.rs` wrote down what
+    /// was there when the page was built, which is also when they were put next to it.
+    pub fn own_scenes() -> Vec<OwnScene> {
+        let files = env!("SCENE_FILES").split('/');
+        let mut scenes: Vec<_> = files.filter_map(OwnScene::from_file).collect();
+        scenes.sort_unstable();
+        scenes
     }
 
     /// Has the page download a file, or look up one that was dropped on it.

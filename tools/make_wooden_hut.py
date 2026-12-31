@@ -1,7 +1,7 @@
-"""Makes assets/scenes/scene16.glb: a wooden hut, a fence, a tree and a water tank, to set on fire and to put out.
+"""Makes assets/scenes/scene10-wooden-hut.glb: a wooden hut, a fence, a tree and a water tank, to set on fire and to put out.
 
 The game shows that file as it is, and nothing runs this script by itself. To start over from here,
-change the numbers below and run: python3 tools/make_scene16.py --replace
+change the numbers below and run: python3 tools/make_wooden_hut.py --replace
 That loses whatever was changed in Blender. It needs only Python.
 
 Everything whose material is called wood, bark or leaves burns, see "Fire" in docs/blender-naming.md.
@@ -29,7 +29,7 @@ TRUNK = 3.6
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = scene_file("scene16.glb")
+OUTPUT = scene_file("scene10-wooden-hut.glb")
 
 scene = Scene()
 ground = scene.material("grass", (0.16, 0.22, 0.09), 1.0)

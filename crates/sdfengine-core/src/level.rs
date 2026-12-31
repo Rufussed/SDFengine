@@ -1140,7 +1140,7 @@ mod tests {
 
     #[test]
     fn a_level_can_be_read_with_other_cells() {
-        let tower = include_bytes!("../tests/data/scene3.glb");
+        let tower = include_bytes!("../tests/data/skyscraper.glb");
         let cells = |factor| {
             let level = Level::from_glb_with(tower, factor).unwrap();
             assert_eq!(level.own_cell, CELL);
@@ -1271,7 +1271,7 @@ mod tests {
 
     #[test]
     fn the_sample_scene_has_ground_a_block_and_a_tower() {
-        let glb = include_bytes!("../tests/data/scene2.glb");
+        let glb = include_bytes!("../tests/data/naming-sample.glb");
         let level = Level::from_glb(glb).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
         assert_eq!((level.solids.len(), level.visuals.len()), (2, 2));
@@ -1313,7 +1313,7 @@ mod tests {
 
     #[test]
     fn the_tanks_are_round_and_full() {
-        let glb = include_bytes!("../tests/data/scene4.glb");
+        let glb = include_bytes!("../tests/data/roof-tanks.glb");
         let level = Level::from_glb(glb).unwrap();
         assert_eq!(level.problems, Vec::<String>::new());
         assert_eq!((level.water.len(), level.simple_water), (3, true));
@@ -1374,7 +1374,7 @@ mod tests {
     /// The simple skyscrapers are glass that is filled with coarse noise, and stand by themselves.
     #[test]
     fn the_towers_of_the_first_scene_stand() {
-        let bytes = include_bytes!("../tests/data/scene1.glb");
+        let bytes = include_bytes!("../tests/data/glass-towers.glb");
         let mut level = Level::from_glb(bytes).unwrap();
         assert_eq!(level.problems, [""; 0]);
         assert_eq!(level.carvables.len(), 8);

@@ -1,6 +1,6 @@
-"""Makes assets/scenes/scene2.glb, the sample of the names in docs/blender-naming.md.
+"""Makes assets/scenes/scene14-naming-sample.glb, the sample of the names in docs/blender-naming.md.
 
-Needs Blender's Python module: pip install bpy, then python tools/make_scene2.py --replace
+Needs Blender's Python module: pip install bpy, then python tools/make_naming_sample.py --replace
 """
 
 import bpy
@@ -8,7 +8,7 @@ import bpy
 from building import NOISE_INSIDE
 from output import scene_file
 
-OUTPUT = scene_file("scene2.glb")
+OUTPUT = scene_file("scene14-naming-sample.glb")
 
 
 def material(name, color, roughness):

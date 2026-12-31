@@ -1,7 +1,7 @@
-"""Makes assets/scenes/scene15.glb: three flights of stairs side by side, to walk and run up and down.
+"""Makes assets/scenes/scene11-stairs.glb: three flights of stairs side by side, to walk and run up and down.
 
 The game shows that file as it is, and nothing runs this script by itself. To start over from here,
-change the numbers below and run: python3 tools/make_scene15.py --replace
+change the numbers below and run: python3 tools/make_stairs.py --replace
 That loses whatever was changed in Blender. It needs only Python.
 
 The game puts the player and two ragdolls in it, see `furnish_stairs` in the engine's rapier/lab.rs.
@@ -26,7 +26,7 @@ LANDING = 4
 
 # ---------------------------------------------------------------------------------------------
 
-OUTPUT = scene_file("scene15.glb")
+OUTPUT = scene_file("scene11-stairs.glb")
 
 scene = Scene()
 ground = scene.material("ground", (0.30, 0.36, 0.28), 1.0)

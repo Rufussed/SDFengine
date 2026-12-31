@@ -26,12 +26,12 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-/// The number of the scene with the crates and the walker: the skyscraper, which is 50 m wide.
-const SKYSCRAPER: usize = 3;
+/// The name of the scene with the crates and the walker: the skyscraper, which is 50 m wide.
+const SKYSCRAPER: &str = "skyscraper";
 /// The one with the snow, where the player starts on foot too.
-const GARDEN: usize = 14;
-/// The number of the scene with flights of stairs to walk on.
-const STAIRS: usize = 15;
+const GARDEN: &str = "snow-garden";
+/// The one with flights of stairs to walk on.
+const STAIRS: &str = "stairs";
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
 const ABOVE: f32 = 1.6;
 /// How far in front of the camera thrown things appear, in metres.
@@ -90,9 +90,9 @@ pub fn take_other_engine(keys: &ButtonInput<KeyCode>) -> bool {
 }
 
 impl LabState {
-    /// Called for each new scene. Some of the game's own get things to play with, by their `number`. If it is a new version of the one
+    /// Called for each new scene. Some of the game's own get things to play with, by their `name`. If it is a new version of the one
     /// that was showing, whoever walks there stays where they are.
-    pub fn open(&mut self, physics: &mut Physics, number: Option<usize>, is_again: bool) {
+    pub fn open(&mut self, physics: &mut Physics, name: &str, is_again: bool) {
         let walked = self.stance().map(|stance| stance.at - Vec3::Y);
         let (walks, flew_at) = (self.walks, self.flew_at.take());
         *self = Self {
@@ -103,10 +103,10 @@ impl LabState {
             return;
         }
         physics.use_rapier();
-        match number {
-            Some(SKYSCRAPER) => self.lab.furnish_skyscraper(physics),
-            Some(GARDEN) => self.lab.furnish_garden(physics),
-            Some(STAIRS) => self.lab.furnish_stairs(physics),
+        match name {
+            SKYSCRAPER => self.lab.furnish_skyscraper(physics),
+            GARDEN => self.lab.furnish_garden(physics),
+            STAIRS => self.lab.furnish_stairs(physics),
             _ => {}
         }
         self.walks = self.lab.walker.is_some();

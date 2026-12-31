@@ -55,7 +55,7 @@ class SDFIFY_OT_skyscraper(bpy.types.Operator):
     bl_label = "Skyscraper"
     bl_options = {"REGISTER", "UNDO"}
 
-    # Those of the third scene of the game, in tools/make_scene3.py.
+    # Those of the game's own, in tools/make_skyscraper.py.
     width: scenery.length("Width", 50, 10, 499, "Left to right, without the glass")
     depth: scenery.length("Depth", 50, 10, 499, "Front to back, without the glass")
     height: scenery.length("Height", 80, 5, 499, "Up to the roof. Rounded to whole storeys")
@@ -119,7 +119,7 @@ class SDFIFY_OT_skyscraper(bpy.types.Operator):
         if self.surroundings:
             width, depth = plan["width"], plan["depth"]
             height = plan["storeys"] * plan["storey_height"]
-            # Off one corner, far enough away to see most of the building, as in the game's third scene.
+            # Off one corner, far enough away to see most of the building, as in the game's own scene.
             away = max(height, 3 * width, 3 * depth)
             done += scenery.add_surroundings(scene, place, (width, depth, height),
                                              (-0.54 * away, -0.86 * away, 0.2 * away), (0, 0, 0.43 * height))

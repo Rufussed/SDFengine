@@ -33,7 +33,7 @@ Parent each leaf cluster to the branch that carries it. **Export for SDFengine**
 
 ## Skyscrapers
 
-**Generate > Skyscraper**, also under Add > Mesh, adds a whole tower at the 3D cursor: a hollow concrete core, floors, a roof, glass walls and pillars, with their names, materials and cell sizes set. Fill in the width, depth and height, and press Add. The other settings start at those of the game's third scene.
+**Generate > Skyscraper**, also under Add > Mesh, adds a whole tower at the 3D cursor: a hollow concrete core, floors, a roof, glass walls and pillars, with their names, materials and cell sizes set. Fill in the width, depth and height, and press Add. The other settings start at those of the game's own skyscraper, scene 2.
 
 - **To change it right after**, open Adjust Last Operation at the bottom left of the 3D view, or press **F9**. Later on, delete it and add another.
 - **To see all of it**, press **.** on the number pad, or View > Frame Selected. The whole tower is selected when it is made.
@@ -204,4 +204,4 @@ These buttons are under **Water** in the SDFengine tab.
 
 `castle.py` decides which parts a castle is made of, and doesn't need Blender either. `scenery.py` has what the generators share, for the next one.
 
-`skyscraper.py` decides which boxes a skyscraper is made of. It doesn't need Blender, and `tools/make_scene3.py` and `tools/make_scene4.py` use it too, so a change to it changes what those make as well. The game's scenes stay as they are.
+`skyscraper.py` decides which boxes a skyscraper is made of. It doesn't need Blender, and `tools/make_skyscraper.py` uses it too, so a change to it changes what that makes as well. The game's scenes stay as they are.
