@@ -14,6 +14,10 @@ const FACE: [&str; 6] = ["eye", "lip", "mouth", "bite", "tongue", "tooth"];
 const TAIL: [&str; 2] = ["hourglass", "spinneret"];
 /// What an unusually short leg can still be stretched to, as a share of its length.
 const STRETCH: f32 = 0.995;
+/// How far the foot joint curls in towards the body, in radians. Below zero it bends out a little.
+const CURLS: [f32; 2] = [-0.25, 2.1];
+/// How much it matters to a foot that it curls like when she stands, next to pointing the right way.
+const EASE: f32 = 0.15;
 /// A leg turns to the side as if its foot was at least this far out from the hip, in metres.
 const OUTWARD: f32 = 0.25;
 
@@ -28,6 +32,12 @@ pub(super) struct Leg {
     turns: [Quat; 4],
     /// The level direction from the hip to the tip.
     pub out: Vec3,
+    /// Which one of `LEGS` it is.
+    pub which: usize,
+    /// How far the foot joint curls in when she stands, and how far the foot leans in from straight down then, both in
+    /// radians.
+    pub curl: f32,
+    pub leans: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +73,11 @@ fn bends(way: Vec3, dir: Vec3) -> (Vec3, Vec3) {
     let axis = dir.cross(Vec3::Y);
     let axis = axis.reject_from_normalized(along).normalize_or(axis);
     (axis, axis.cross(along))
+}
+
+/// The angle from one direction to another around an axis, in radians.
+fn angle(from: Vec3, to: Vec3, axis: Vec3) -> f32 {
+    from.cross(to).dot(axis).atan2(from.dot(to))
 }
 
 impl Rig {
@@ -103,7 +118,7 @@ impl Rig {
             rig.neck.push(above);
         }
         rig.head = find("head").map(|part| add(&mut rig, part, Some(above)));
-        for leg in LEGS {
+        for (which, leg) in LEGS.iter().enumerate() {
             let Some(bones) = BONES
                 .iter()
                 .map(|bone| find(&format!("{bone}-{leg}")))
@@ -120,13 +135,8 @@ impl Rig {
             let end = root.inverse_transform_point(tip(bones[3]));
             let at = ids.map(|id| rig.rest[id].translation);
             let joints = [at[0], at[1], at[2], at[3], end];
-            let out = (end - at[0]).with_y(0.0).normalize_or(Vec3::Z);
-            rig.legs.push(Leg {
-                segments: ids,
-                turns: ids.map(|id| rig.rest[id].rotation),
-                joints,
-                out,
-            });
+            let turns = ids.map(|id| rig.rest[id].rotation);
+            rig.legs.push(Leg::new(which, ids, joints, turns));
         }
         if rig.legs.len() < 4 {
             return None;
@@ -148,17 +158,42 @@ impl Rig {
 }
 
 impl Leg {
+    fn new(which: usize, segments: [usize; 4], joints: [Vec3; 5], turns: [Quat; 4]) -> Self {
+        let [hip, one, _, three, tip] = joints;
+        let out = (tip - hip).with_y(0.0).normalize_or(Vec3::Z);
+        let (axis, _) = bends(tip - one, out);
+        let (shin, foot) = (three - joints[2], tip - three);
+        Self {
+            segments,
+            joints,
+            turns,
+            out,
+            which,
+            // The axis is the one that turns a foot outwards.
+            curl: -angle(shin, foot, axis),
+            leans: -angle(Vec3::NEG_Y, foot, axis),
+        }
+    }
+
     /// How far the tip can be from the hip at most, in metres.
     pub fn reach(&self) -> f32 {
-        let [hip, one, two, _, tip] = self.joints;
-        hip.distance(one) + one.distance(two) + two.distance(tip)
+        self.joints.windows(2).map(|j| j[0].distance(j[1])).sum()
+    }
+
+    /// How far the tip is from the knee if the foot joint curls this much, and the angle between the way there and the
+    /// tibia. The two of them bend like a single part, once it is known how much that is.
+    fn lower(&self, curl: f32) -> (f32, f32) {
+        let [_, _, two, three, tip] = self.joints;
+        let (shin, foot) = (two.distance(three), three.distance(tip));
+        let (along, aside) = (shin + foot * curl.cos(), foot * curl.sin());
+        (along.hypot(aside), aside.atan2(along))
     }
 
     /// Moves the tip out to where the leg can bend that much, if it is too close to the hip. A foot goes around the hip
     /// like that, and never through it.
-    pub fn around(&self, foot: Vec3) -> Vec3 {
-        let [_, one, two, _, tip] = self.joints;
-        let least = 1.15 * (one.distance(two) - two.distance(tip)).abs();
+    pub fn around(&self, foot: Vec3, curl: f32) -> Vec3 {
+        let [_, one, two, ..] = self.joints;
+        let least = 1.15 * (one.distance(two) - self.lower(curl).0).abs();
         let way = foot - one;
         let out = way.dot(self.out);
         let aside = way - self.out * out;
@@ -166,39 +201,76 @@ impl Leg {
         foot + self.out * (room.max(0.0).sqrt() - out).max(0.0) * f32::from(room > 0.0)
     }
 
-    /// Where the parts are if the tip is at `foot`, or as close to it as the leg gets.
-    pub fn solve(&self, foot: Vec3) -> [Place; 4] {
-        let [hip, one, two, three, tip] = self.joints;
-        // How the leg is built, in the plane that it bends in.
-        let (axis, up) = bends(tip - one, self.out);
-        let lower = (tip - two).normalize_or(Vec3::NEG_Y);
-        let shin = three - two;
-        let shin = (shin.dot(lower), shin.dot(axis.cross(lower)));
-
+    /// Where the second joint is if the tip is to get to `foot`, and the level direction that the leg points in.
+    fn first(&self, foot: Vec3) -> (Vec3, Vec3) {
+        let [hip, one, ..] = self.joints;
         // A foot that is on the other side of the hip, under an edge, doesn't turn the leg around.
         let level = (foot - hip).with_y(0.0);
         let inward = (OUTWARD - level.dot(self.out)).max(0.0);
         let dir = (level + self.out * inward).normalize_or(self.out);
         // The hip swings from side to side, and the knee does the rest.
         let first = one - hip;
-        let new_one = hip + dir * first.with_y(0.0).length() + Vec3::Y * first.y;
-        let (upper, long) = (one.distance(two), two.distance(tip));
+        let at = hip + dir * first.with_y(0.0).length() + Vec3::Y * first.y;
+        (at, dir)
+    }
+
+    /// All joints and the tip if that is at `foot`, or as close to it as the leg gets, and the axis that they turn
+    /// about.
+    fn bend(&self, foot: Vec3, curl: f32) -> ([Vec3; 5], Vec3) {
+        let [hip, one, two, three, _] = self.joints;
+        let (new_one, dir) = self.first(foot);
+        let (upper, (long, aside)) = (one.distance(two), self.lower(curl));
         let way = foot - new_one;
         let far = way
             .length()
             .clamp((upper - long).abs() * 1.02 + 1e-3, (upper + long) * STRETCH);
         let along = way.normalize_or(dir);
-        let (new_axis, new_up) = bends(way, dir);
+        let (axis, up) = bends(way, dir);
         let share = (upper * upper - long * long + far * far) / (2.0 * far);
         let high = (upper * upper - share * share).max(0.0).sqrt();
-        let new_two = new_one + along * share + new_up * high;
+        let new_two = new_one + along * share + up * high;
         let new_tip = new_one + along * far;
-        let new_lower = (new_tip - new_two).normalize_or(lower);
-        let new_three = new_two + new_lower * shin.0 + new_axis.cross(new_lower) * shin.1;
+        let lower = (new_tip - new_two).normalize_or(-up);
+        let shin = lower * aside.cos() + axis.cross(lower) * aside.sin();
+        let new_three = new_two + shin * two.distance(three);
+        ([hip, new_one, new_two, new_three, new_tip], axis)
+    }
 
-        debug_assert!(up.is_finite());
-        let old = [hip, one, two, three, tip];
-        let new = [hip, new_one, new_two, new_three, new_tip];
+    /// How far the foot joint curls in best so that the foot points in this direction with its tip there, without
+    /// bending much further than it is used to.
+    pub fn curl_for(&self, foot: Vec3, points: Vec3) -> f32 {
+        const TRIES: usize = 24;
+        let cost = |curl: f32| {
+            let (joints, _) = self.bend(foot, curl);
+            let off = (joints[4] - joints[3]).angle_between(points);
+            let misses = joints[4].distance(foot);
+            off * off + EASE * (curl - self.curl).powi(2) + 50.0 * misses
+        };
+        let [least, most] = CURLS;
+        (0..=TRIES)
+            .map(|n| least + (most - least) * n as f32 / TRIES as f32)
+            .chain([self.curl])
+            .min_by(|&a, &b| cost(a).total_cmp(&cost(b)))
+            .unwrap_or(self.curl)
+    }
+
+    /// The same curl, or less of it if the leg has to be longer to get its tip there.
+    pub fn stretched(&self, foot: Vec3, curl: f32) -> f32 {
+        let far = foot.distance(self.first(foot).0) / STRETCH;
+        let upper = self.joints[1].distance(self.joints[2]);
+        let mut curl = curl;
+        while curl > 0.0 && upper + self.lower(curl).0 < far {
+            curl -= 0.03;
+        }
+        curl
+    }
+
+    /// Where the parts are if the tip is at `foot`, or as close to it as the leg gets, with the foot joint curled in
+    /// this much.
+    pub fn solve(&self, foot: Vec3, curl: f32) -> [Place; 4] {
+        let old = self.joints;
+        let (axis, _) = bends(old[4] - old[1], self.out);
+        let (new, new_axis) = self.bend(foot, curl);
         std::array::from_fn(|n| {
             let was = basis(old[n + 1] - old[n], axis);
             let is = basis(new[n + 1] - new[n], new_axis);
@@ -218,22 +290,17 @@ pub(super) mod tests {
             Vec3::new(0.5, 0.0, 0.0),
             Vec3::new(0.87, 0.16, 0.0),
             Vec3::new(1.5, 1.1, 0.0),
-            Vec3::new(2.6, -0.75, 0.0),
-            Vec3::new(3.0, -1.36, 0.0),
+            Vec3::new(2.9, -0.6, 0.0),
+            Vec3::new(2.5, -1.36, 0.0),
         ];
         let turns = std::array::from_fn(|n| basis(joints[n + 1] - joints[n], Vec3::Z));
-        Leg {
-            segments: [1, 2, 3, 4],
-            joints,
-            turns,
-            out: Vec3::X,
-        }
+        Leg::new(0, [1, 2, 3, 4], joints, turns)
     }
 
     #[test]
     fn a_leg_that_isnt_moved_stays_as_it_is() {
         let leg = leg();
-        for (n, place) in leg.solve(leg.joints[4]).iter().enumerate() {
+        for (n, place) in leg.solve(leg.joints[4], leg.curl).iter().enumerate() {
             assert!(
                 place.translation.distance(leg.joints[n]) < 1e-3,
                 "{n}: {place:?}"
@@ -250,7 +317,7 @@ pub(super) mod tests {
         for step in 0..=100 {
             let angle = -1.4 + 2.8 * step as f32 / 100.0;
             let foot = leg.joints[1] + 2.0 * Vec3::new(angle.cos(), angle.sin(), 0.3);
-            let places = leg.solve(foot);
+            let places = leg.solve(foot, 0.3 + 1.5 * step as f32 / 100.0);
             for n in 0..4 {
                 let long = leg.joints[n + 1] - leg.joints[n];
                 let end = places[n] * (leg.turns[n].inverse() * long);
@@ -271,5 +338,20 @@ pub(super) mod tests {
             }
             last = Some(places);
         }
+    }
+
+    #[test]
+    fn a_foot_curls_in_when_she_stands_and_more_to_grip_the_far_side_of_an_edge() {
+        let leg = leg();
+        assert!(leg.curl > 0.2 && leg.leans > 0.2, "{leg:?}");
+        let tip = leg.joints[4];
+        let points = |leans: f32| Vec3::new(-leans.sin(), -leans.cos(), 0.0);
+        let stands = leg.curl_for(tip, points(leg.leans));
+        assert!((stands - leg.curl).abs() < 0.05, "{stands}");
+        let grips = leg.curl_for(tip, points(1.4));
+        assert!(grips > leg.curl + 0.4, "{grips}");
+        // Far out it has to be straight.
+        let far = leg.joints[1] + Vec3::new(0.7, -0.7, 0.0).normalize() * (leg.reach() - 0.5);
+        assert!(leg.stretched(far, 1.5) < 0.6);
     }
 }

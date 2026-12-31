@@ -11,12 +11,25 @@ use glam::{Quat, Vec3};
 
 /// These lengths and speeds are for a body that is this high above the ground, in metres, and grow with it.
 const USUAL_HEIGHT: f32 = 1.36;
-/// A foot this far from where it would stand takes a step, and one that is this far away does so even if others
-/// are in the air.
-const STEP: f32 = 0.5;
+/// When each leg of `LEGS` steps, as a share of a whole round of steps. Spiders walk on two sets of four that take turns:
+/// the first and third legs of one side go with the second and fourth of the other, so that legs next to each other
+/// and across from each other are never in the air together. Within a set they go one after another from the back to
+/// the front, which looks like a wave along her side.
+/// See Weihmann 2013 (doi 10.1371/journal.pone.0065788) and Silva-Pereyra et al. 2019 (doi 10.7717/peerj.7748).
+const ORDER: [f32; 8] = [0.68, 0.12, 0.56, 0.0, 0.5, 0.06, 0.62, 0.18];
+/// Her body gets this far in a round. Spiders take quicker steps to go faster, and hardly any longer ones.
+const STRIDE: f32 = 1.9;
+/// A leg is in the air for this share of a round, so there are four or five on the ground at any time.
+const SWINGS: f32 = 0.38;
+/// While she stands still, feet that are off by more than this are put right, at this many rounds in a second.
+const SETTLES: f32 = 0.3;
+const SETTLING: f32 = 0.8;
+/// A foot this close to its place needs no step.
+const CLOSE: f32 = 0.1;
+/// One that is this far from it doesn't wait for its turn.
 const URGENT: f32 = 1.3;
 /// How long a step takes at least and at most, in seconds.
-const LASTS: [f32; 2] = [0.24, 0.5];
+const LASTS: [f32; 2] = [0.22, 0.5];
 /// How far ahead of its place a foot is put down at most.
 const AHEAD: f32 = 0.75;
 /// How close to the hip a foot is pulled in on its way, how high above the hip, and how high above its new place
@@ -24,6 +37,11 @@ const AHEAD: f32 = 0.75;
 const TUCKS: f32 = 0.75;
 const TUCK_HEIGHT: f32 = 0.75;
 const REACHES_OVER: f32 = 1.3;
+/// How far the foot joint curls in while it is pulled in, in radians, and how quickly that changes: this share of the
+/// way in a second.
+const CURLS_UP: f32 = 1.7;
+const CURLS_FOR: f32 = 0.7;
+const BENDS: f32 = 16.0;
 /// Where it feels for something to stand on, as an arc from above the hip to below the body: how far out, as a
 /// share of the way to its place, and how high above the hip.
 const FEELS: [(f32, f32); 7] = [
@@ -46,6 +64,8 @@ const RISES: f32 = 6.0;
 /// She slows down when her body is this far ahead of her feet.
 const LEADS: f32 = 0.9;
 const TILTS: f32 = 3.5;
+/// How high it is above what is right below it at least, as a share of how high it is when she stands.
+const CLEARS: f32 = 0.9;
 /// The body keeps this far from everything, from its middle.
 const ROOM: f32 = 1.0;
 /// How far off its surface a foot may be before it isn't on it any more.
@@ -101,6 +121,11 @@ pub(super) struct Gait {
     pub feet: Vec<Foot>,
     /// Where each tip is now, in the world.
     pub tips: Vec<Vec3>,
+    /// How far each foot joint curls in, in radians.
+    pub curls: Vec<f32>,
+    /// How far she is in her round of steps, from 0 to 1, and whose turn it is.
+    round: f32,
+    due: Vec<bool>,
     /// Which legs she still has.
     pub has: Vec<bool>,
     velocity: Vec3,
@@ -135,6 +160,9 @@ impl Gait {
             body,
             feet: tips.iter().map(foot).collect(),
             has: vec![true; tips.len()],
+            curls: rig.legs.iter().map(|leg| leg.curl).collect(),
+            round: 0.0,
+            due: vec![false; tips.len()],
             tips,
             velocity: Vec3::ZERO,
             size: rig.height / USUAL_HEIGHT,
@@ -216,24 +244,61 @@ impl Gait {
         }
     }
 
-    /// Starts steps, for those feet that are furthest behind first.
-    fn start_steps(&mut self, rig: &Rig, wish: Wish, ground: &impl Ground) {
+    /// How far a foot is from where it would stand.
+    fn off(&self, rig: &Rig, leg: usize) -> f32 {
+        let place = self.body * rig.legs[leg].joints[4];
+        self.tips[leg].distance(place) / self.size
+    }
+
+    /// Goes on with the round of steps, and says how many of those there are in a second now.
+    fn take_turns(&mut self, rig: &Rig, wish: Wish, dt: f32) -> f32 {
+        // As fast as the foot that has the longest way to go.
+        let fastest = (rig.legs.iter())
+            .map(|leg| {
+                let at = leg.joints[4];
+                let moves = Vec3::Z * wish.speed + Vec3::Y.cross(at / self.size) * wish.turn;
+                moves.length()
+            })
+            .fold(0.0, f32::max);
+        let is_settled = || {
+            let mut on = (0..rig.legs.len()).filter(|&n| matches!(self.feet[n], Foot::On(_)));
+            on.all(|n| self.off(rig, n) < SETTLES)
+        };
+        let pace = match fastest / STRIDE {
+            pace if pace > SETTLING => pace,
+            pace if pace > 0.05 || !is_settled() => SETTLING,
+            _ => 0.0,
+        };
+        let last = self.round;
+        self.round = (last + pace * dt).fract();
+        for (due, leg) in self.due.iter_mut().zip(&rig.legs) {
+            let since = |round: f32| (round - ORDER[leg.which]).rem_euclid(1.0);
+            if since(self.round) < since(last) {
+                *due = true;
+            } else if since(self.round) > SWINGS {
+                // It missed its turn.
+                *due = false;
+            }
+        }
+        pace
+    }
+
+    /// Starts the steps of those whose turn it is, and of those that can't wait.
+    fn start_steps(&mut self, rig: &Rig, wish: Wish, pace: f32, ground: &impl Ground) {
         let count = rig.legs.len();
         let up = self.body.rotation * Vec3::Y;
         let velocity = |at: Vec3| {
             let out = at - self.body.translation;
             self.velocity + (up * wish.turn).cross(out)
         };
+        let round = 1.0 / pace.max(0.1);
+        let lasts = (SWINGS * round).clamp(LASTS[0], LASTS[1]);
         let mut late: Vec<(f32, usize)> = (0..count)
             .filter(|&n| self.has[n])
             .filter_map(|n| match self.feet[n] {
-                Foot::On(footing) => {
-                    let place = self.body * rig.legs[n].joints[4];
-                    let off = footing.at - place;
-                    // Those that are ahead of their place are about to get closer.
-                    let behind = off.dot(velocity(place).normalize_or_zero()) < 0.0;
-                    let far = off.length() / self.size * if behind { 1.0 } else { 0.7 };
-                    (far > STEP).then_some((far, n))
+                Foot::On(_) => {
+                    let far = self.off(rig, n);
+                    (far > URGENT || self.due[n] && far > CLOSE).then_some((far, n))
                 }
                 Foot::Dangles => Some((f32::INFINITY, n)),
                 Foot::Steps { .. } => None,
@@ -251,20 +316,21 @@ impl Gait {
             }
             let leg = &rig.legs[n];
             let speed = velocity(self.body * leg.joints[4]);
-            let quick = (speed.length() / (2.5 * self.size)).min(1.0);
-            let lasts = LASTS[1] + (LASTS[0] - LASTS[1]) * quick;
-            // Where her body will be by then, and the foot half a step ahead of its place.
+            // Where her body will be by then. The foot goes ahead of its place by half of what it falls behind until
+            // its next step.
             let turn = Quat::from_axis_angle(up, wish.turn * lasts);
             let body = Place::from_parts(
                 self.body.translation + self.velocity * lasts,
                 turn * self.body.rotation,
             );
-            let ahead = (speed * 0.45).clamp_length_max(AHEAD * self.size);
+            let ahead =
+                (speed * (round - lasts).max(0.0) * 0.5).clamp_length_max(AHEAD * self.size);
             let place = body * leg.joints[4] + ahead;
             // Not over an edge, if there is something closer by.
             let found = self
                 .feel(leg, body, place, ground)
                 .or_else(|| self.feel(leg, self.body, self.body * leg.joints[4], ground));
+            self.due[n] = false;
             self.feet[n] = match (found, self.feet[n]) {
                 (Some(to), _) => Foot::Steps {
                     from: self.tips[n],
@@ -311,7 +377,8 @@ impl Gait {
                         + tucked * (3.0 * s * s * t)
                         + over * (3.0 * s * t * t)
                         + to.at * (t * t * t);
-                    let next = self.body * leg.around(self.body.inverse_transform_point(next));
+                    let next = self.body
+                        * leg.around(self.body.inverse_transform_point(next), self.curls[n]);
                     let touched = if share > 0.5 {
                         let way = next - self.tips[n];
                         let past = way.normalize_or_zero() * (0.03 * self.size);
@@ -335,11 +402,40 @@ impl Gait {
         }
     }
 
+    /// Bends the foot joints. On something, a foot leans in towards the body as it does when she stands on level ground,
+    /// so it grips the far side of an edge. In the air it curls up first, and unfolds to reach out.
+    fn curl(&mut self, rig: &Rig, dt: f32) {
+        let back = self.body.rotation.inverse();
+        for (n, leg) in rig.legs.iter().enumerate() {
+            let tip = self.body.inverse_transform_point(self.tips[n]);
+            let grips = |footing: Footing| {
+                let normal = back * footing.normal;
+                let inward = (leg.joints[0] - tip)
+                    .reject_from_normalized(normal)
+                    .normalize_or(-leg.out);
+                leg.curl_for(tip, inward * leg.leans.sin() - normal * leg.leans.cos())
+            };
+            let curl = match self.feet[n] {
+                Foot::On(footing) => grips(footing),
+                Foot::Steps { to, share, .. } => {
+                    let folded = (std::f32::consts::PI * (share / CURLS_FOR).min(1.0)).sin();
+                    let lands = grips(to);
+                    lands + (CURLS_UP - lands).max(0.0) * folded
+                }
+                Foot::Dangles => leg.curl + 0.4,
+            };
+            let curl = self.curls[n] + (curl - self.curls[n]) * (BENDS * dt).min(1.0);
+            self.curls[n] = leg.stretched(tip, curl);
+        }
+    }
+
     /// Goes on by one step.
     pub fn step(&mut self, rig: &Rig, wish: Wish, ground: &impl Ground, dt: f32) {
         self.check_feet(rig, ground);
-        self.start_steps(rig, wish, ground);
+        let pace = self.take_turns(rig, wish, dt);
+        self.start_steps(rig, wish, pace, ground);
         self.swing(rig, ground, dt);
+        self.curl(rig, dt);
 
         let on = self
             .feet
@@ -370,14 +466,31 @@ impl Gait {
         // How far she is ahead of her feet. They have to catch up first.
         let ahead = -off.dot(front) * speed.signum() / (LEADS * self.size);
         let speed = speed * (1.0 - ahead).clamp(0.0, 1.0);
-        let high = up * off.dot(up);
+        // On an edge her feet are far down on both sides, but her belly stays off it.
+        let least = rig.height * CLEARS - self.depth(rig, turn, ground);
+        let high = up * off.dot(up).max(least);
         let along = front * off.dot(front);
         // Her feet don't hold her back beyond that while she walks, or she would never get far enough to need a step.
         let back = if speed == 0.0 { along } else { Vec3::ZERO };
-        let velocity = front * speed + high * RISES + (off - high - along + back) * FOLLOWS;
+        let velocity =
+            front * speed + high * RISES + (off - up * off.dot(up) - along + back) * FOLLOWS;
         self.velocity += (velocity - self.velocity) * (10.0 * dt).min(1.0);
         let next = self.body.translation + self.velocity * dt;
         self.body = Place::from_parts(self.make_room(next, turn, ground, dt), turn);
+    }
+
+    /// How far below her body the ground is, at its closest under her belly.
+    fn depth(&self, rig: &Rig, turn: Quat, ground: &impl Ground) -> f32 {
+        let far = 2.0 * rig.height;
+        let from = self.body.translation;
+        let spots = [(0.0, 0.0), (0.4, 0.0), (-0.4, 0.0), (0.0, 0.5), (0.0, -0.5)];
+        (spots.iter())
+            .filter_map(|&(x, z)| {
+                let from = from + turn * Vec3::new(x, 0.0, z) * self.size;
+                let found = ground.between(from, from - turn * Vec3::Y * far)?;
+                Some(from.distance(found.at))
+            })
+            .fold(far, f32::min)
     }
 
     /// Keeps her body out of what is close to it.

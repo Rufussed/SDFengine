@@ -1459,17 +1459,19 @@ def spider_parts(e):
             tip = .024*thick
             # The ball of the hip only just touches the body.
             outer = middle + out*(rim + (BALL if e.style == 'CARVED' else SLIM_BALL)*.085*thick*.85) + Vector((0, 0, .02))
-            joints = [outer, outer + out*.32 + Vector((0, 0, .14)),
-                      hip + out*(.24 + .36*reach) + Vector((0, 0, .1 + e.knees*(.45 + .55*long))),
-                      hip + out*(.24 + .8*reach), hip + out*(.24 + reach)]
-            joints[3].z, joints[4].z = .56*(.5 + .5*long), .7*tip
+            # A short joint at the body, up to the big knee, out and down from there, and the foot curls back in: its tip
+            # stands closer to the body than the joint above it.
+            joints = [outer, outer + out*.27 + Vector((0, 0, .13)),
+                      hip + out*(.24 + .38*reach) + Vector((0, 0, .1 + e.knees*(.45 + .55*long))),
+                      hip + out*(.24 + .98*reach), hip + out*(.24 + .8*reach)]
+            joints[3].z, joints[4].z = .3 + .36*long, .7*tip
             above = f"{name}{pair}"
             hangs_on = "body"
-            # An arch from the hip over the knee to the tip. Joints lie on it, so nothing has a kink there.
+            # One arch from the hip over the knee to the tip. Joints lie on it, so nothing has a kink there.
             femur, tibia, foot = ((b-a).normalized() for a, b in zip(joints[1:], joints[2:]))
             up = Vector((0, 0, 1))
-            ways = [(out + up*.25).normalized(), (femur + up*.35).normalized(), (out - up*.35).normalized(),
-                    (tibia + foot).normalized(), (foot - up*.2).normalized()]
+            ways = [(out + up*.25).normalized(), (femur + up*.35).normalized(), (out - up*.3).normalized(),
+                    (tibia*.6 + foot).normalized(), (foot - out*.35).normalized()]
             widths = ((.085, .092), (.088, .072), (.08, .05), (.05, .024))
             for n, bone in enumerate(("coxa", "femur", "tibia", "foot")):
                 part, start, end = f"{bone}-{above}", joints[n], joints[n+1]

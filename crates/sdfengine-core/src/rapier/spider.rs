@@ -448,8 +448,9 @@ impl Spider {
                 places[segment] = Place::from_parts(at, (turn * from.rotation).normalize());
             }
         }
-        for (leg, &tip) in rig.legs.iter().zip(&self.gait.tips) {
-            let solved = leg.solve(body.inverse_transform_point(tip));
+        let feet = self.gait.tips.iter().zip(&self.gait.curls);
+        for (leg, (&tip, &curl)) in rig.legs.iter().zip(feet) {
+            let solved = leg.solve(body.inverse_transform_point(tip), curl);
             for (&segment, place) in leg.segments.iter().zip(solved) {
                 places[segment] = body * place;
             }
@@ -594,6 +595,114 @@ mod tests {
             on_ceiling += i32::from(stance.up.y < -0.95);
         }
         assert!(on_wall > 60 && on_ceiling > 120, "{on_wall} {on_ceiling}");
+    }
+
+    #[test]
+    fn she_steps_like_a_spider_with_two_sets_of_four_legs() {
+        let mut scene = Scene::new(&[]);
+        let in_air = |scene: &Scene, leg: usize| {
+            matches!(
+                scene.spiders.all[0].gait.feet[leg],
+                gait::Foot::Steps { .. }
+            )
+        };
+        let (mut both, mut most, mut lifts) = (0, 0, [const { Vec::new() }; 8]);
+        let mut was = [false; 8];
+        for step in 0..600 {
+            scene.step();
+            if step < 120 {
+                continue;
+            }
+            let is: [bool; 8] = std::array::from_fn(|leg| in_air(&scene, leg));
+            // The ring of legs has those that take turns next to each other.
+            both += (0..8).filter(|&n| is[n] && is[(n + 1) % 8]).count();
+            most = most.max(is.iter().filter(|&&is| is).count());
+            for n in 0..8 {
+                if is[n] && !was[n] {
+                    lifts[n].push(step as f32 * DT);
+                }
+            }
+            was = is;
+        }
+        println!("both {both} most {most} {lifts:.2?}");
+        assert!(most <= 4 && both <= 8, "{most} in the air, {both}");
+        let counts = lifts.each_ref().map(Vec::len);
+        assert!(counts.iter().all(|&count| (6..=9).contains(&count)));
+        // From the back to the front, legs of one set follow each other: L4, then R3, L2 and R1.
+        for lift in &lifts[3][1..4] {
+            let next = |leg: usize| lifts[leg].iter().find(|&at| at >= lift).unwrap() - lift;
+            let after = [5, 1, 7].map(next);
+            assert!(after.is_sorted() && after[2] < 0.45, "{after:?}");
+        }
+    }
+
+    /// How far a foot that stands on something is from there at most, given how far the leg gets.
+    fn slips(scene: &Scene) -> f32 {
+        let spider = &scene.spiders.all[0];
+        let feet = spider.rig.legs.iter().enumerate();
+        feet.filter(|&(n, _)| matches!(spider.gait.feet[n], gait::Foot::On(_)))
+            .map(|(n, leg)| {
+                let foot = spider.places[leg.segments[3]];
+                let rest = spider.rig.rest[leg.segments[3]];
+                (foot * rest.inverse_transform_point(leg.joints[4])).distance(spider.gait.tips[n])
+            })
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn she_climbs_over_the_top_of_a_wall_and_down_its_other_side() {
+        let wall = (Vec3::new(0.0, 3.5, 9.0), Vec3::new(40.0, 7.0, 4.0));
+        let mut scene = Scene::new(&[wall]);
+        let (mut slipped, mut sides) = (0, [0; 3]);
+        for step in 0..60 * 22 {
+            scene.step();
+            let stance = scene.at();
+            if step % 60 == 0 {
+                println!("{:3} {stance:.2?} {:.2}", step / 60, slips(&scene));
+            }
+            assert!(!stance.is_falling && !stance.is_limp, "{stance:?}");
+            assert!(stance.head_up.y > 0.95 && scene.off() < 0.2, "{stance:?}");
+            slipped += i32::from(slips(&scene) > 0.1);
+            sides[0] += i32::from(stance.up.z < -0.9);
+            sides[1] += i32::from(stance.at.y > 7.0 && stance.up.y > 0.9);
+            sides[2] += i32::from(stance.up.z > 0.9);
+        }
+        println!("{sides:?} slipped {slipped}");
+        assert!(sides.iter().all(|&side| side > 20), "{sides:?}");
+        assert!(slipped < 60, "{slipped}");
+    }
+
+    #[test]
+    fn she_walks_around_the_edge_between_two_walls() {
+        let pillar = (Vec3::new(0.0, 10.0, 9.0), Vec3::new(9.0, 20.0, 9.0));
+        let mut scene = Scene::new(&[pillar]);
+        let (mut slipped, mut sides) = (0, [0; 3]);
+        for step in 0..60 * 24 {
+            // Up, and then level around the pillar.
+            let up = scene.at();
+            let spider = &mut scene.spiders.all[0];
+            let front = spider.gait.body.rotation * Vec3::Z;
+            let is_on_wall = up.up.y.abs() < 0.3 && up.at.y > 5.0;
+            spider.turns.0 = if is_on_wall {
+                (3.0 * front.y).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            scene.step();
+            let stance = scene.at();
+            if step % 60 == 0 {
+                println!("{:3} {stance:.2?} {:.2}", step / 60, slips(&scene));
+            }
+            assert!(!stance.is_falling && !stance.is_limp, "{stance:?}");
+            assert!(stance.head_up.y > 0.95 && scene.off() < 0.2, "{stance:?}");
+            slipped += i32::from(slips(&scene) > 0.1);
+            sides[0] += i32::from(stance.up.z < -0.9);
+            sides[1] += i32::from(stance.up.x.abs() > 0.9);
+            sides[2] += i32::from(stance.up.z > 0.9);
+        }
+        println!("{sides:?} slipped {slipped}");
+        assert!(sides[0] > 60 && sides[1] > 60, "{sides:?}");
+        assert!(slipped < 60, "{slipped}");
     }
 
     #[test]
