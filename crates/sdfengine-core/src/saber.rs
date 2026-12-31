@@ -299,7 +299,10 @@ fn overlap((lo, hi): Bounds, (other_lo, other_hi): Bounds) -> Option<Bounds> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{piece::Piece, props::DOLL};
+    use crate::{
+        piece::Piece,
+        props::{DOLL, LIMBS},
+    };
 
     const LENGTH: f32 = 2.0;
     const THICKNESS: f32 = 0.1;
@@ -354,16 +357,16 @@ mod tests {
         world.add_doll(Vec3::new(0.0, 0.0, -1.5), Quat::IDENTITY, DOLL, Vec3::ZERO);
         let door = Piece::cuboid(Vec3::new(1.0, 2.0, 0.5));
         world.place(door, Vec3::new(1.8, 1.0, -0.8), Quat::IDENTITY, false);
-        world.bodies[11].unbreakable = true;
+        world.bodies[LIMBS.len()].unbreakable = true;
         let mass = |world: &World| world.bodies.iter().map(|b| b.piece.mass).sum::<f32>();
         let before = mass(&world);
         // Through both thighs.
         swing(&mut world, Vec3::Y * 0.76, 0.0);
-        assert_eq!(world.bodies.len(), 14);
+        assert_eq!(world.bodies.len(), LIMBS.len() + 3);
         let lost = (before - mass(&world)) / 0.45;
         let expected = 2.0 * std::f32::consts::PI * 0.085 * 0.085 * IN_LIMBS;
         assert!((lost / expected - 1.0).abs() < 0.3, "{lost} of {expected}");
-        assert_eq!(world.links.len(), 10);
+        assert_eq!(world.links.len(), 12);
     }
 
     /// Walking up to a wall with the blade straight ahead leaves a hole that starts at its front, in any grid.

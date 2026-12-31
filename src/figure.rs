@@ -4,15 +4,20 @@
 use crate::{
     arms::Arms,
     camera::Pov,
-    city::SceneObject,
+    city::{SceneObject, Simulation},
     eyes::EyeLook,
     glow::{self, Layer},
     lab::LabState,
+    render::net_mesh,
     saber::SaberSize,
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::props::{ARMS, FORE_ARMS, HEAD, LEGS, LIMBS, UP_LEGS};
+use sdfengine_core::{
+    boot::{self, Boot},
+    props::{ARMS, FEET, FORE_ARMS, HEAD, LEGS, LIMBS, UP_LEGS},
+    snow::Foot,
+};
 use std::f32::consts::PI;
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
@@ -24,8 +29,11 @@ const STRIDE: f32 = 3.2;
 const BRISK: f32 = 5.0;
 /// The right hip.
 const HIP: Vec3 = Vec3::new(0.12, 1.02, 0.0);
-/// From one joint of a leg to the next.
-const LEG: f32 = 0.5;
+/// From the hip to the knee, and from there to the ankle.
+const THIGH: f32 = 0.5;
+const SHIN: f32 = 0.42;
+/// How much of the tilt of the shin a foot takes on while it comes forward.
+const TRAILS: f32 = 0.6;
 
 pub struct FigurePlugin;
 
@@ -57,17 +65,21 @@ fn between(a: Vec3, b: Vec3) -> Transform {
     Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, way))
 }
 
-/// The leg on one side: thigh and shin. `phase` is in turns.
-fn leg(side: f32, phase: f32, share: f32) -> [Transform; 2] {
+/// The leg on one side: thigh, shin and boot. `phase` is in turns.
+fn leg(side: f32, phase: f32, share: f32) -> [Transform; 3] {
     let angle = phase * 2.0 * PI;
     let down = |forward: f32| Vec3::new(0.0, -forward.cos(), -forward.sin());
     let swing = angle.sin() * SWING * share;
     // The knee bends while the leg comes forward.
-    let bend = angle.cos().max(0.0) * 1.2 * share + 0.05;
+    let lifted = angle.cos().max(0.0) * share;
+    let bend = lifted * 1.2 + 0.05;
     let hip = HIP * Vec3::new(side, 1.0, 1.0);
-    let knee = hip + down(swing) * LEG;
-    let foot = knee + down(swing - bend) * LEG;
-    [between(hip, knee), between(knee, foot)]
+    let knee = hip + down(swing) * THIGH;
+    let ankle = knee + down(swing - bend) * SHIN;
+    // The boot is made with its toes the other way.
+    let turn = Quat::from_rotation_x(TRAILS * lifted * (swing - bend)) * Quat::from_rotation_y(PI);
+    let boot = Transform::from_translation(ankle).with_rotation(turn);
+    [between(hip, knee), between(knee, ankle), boot]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -78,6 +90,7 @@ fn draw(
     mut materials: ResMut<Assets<StandardMaterial>>,
     eyes: Res<EyeLook>,
     lab: Res<LabState>,
+    mut simulation: ResMut<Simulation>,
     weapon: Res<Weapon>,
     size: Res<SaberSize>,
     mut arms: ResMut<Arms>,
@@ -140,9 +153,20 @@ fn draw(
         commands.entity(on_screen.limbs[limb]).insert(at);
     };
     for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
-        let [thigh, shin] = leg(side, phase + 0.5 * n as f32, share);
+        let [thigh, shin, boot] = leg(side, phase + 0.5 * n as f32, share);
         set(UP_LEGS[n], thigh);
         set(LEGS[n], shin);
+        set(FEET[n], boot);
+        if stance.upright {
+            // The feet are those of the crude walk above, so this is the only place that knows them.
+            let boot = place * boot;
+            let boot = Boot {
+                ankle: boot.translation,
+                turn: boot.rotation,
+                size: 1.0,
+            };
+            simulation.0.snow.tread(Foot::Player(1 - n), boot);
+        }
     }
     let holds = *weapon == Weapon::Lightsaber;
     let Some((now, dir)) = arms.seen(share_of_step) else {
@@ -177,7 +201,11 @@ fn spawn(
     let limbs = LIMBS.iter().map(|limb| {
         let at =
             Transform::from_translation(limb.at).with_rotation(Quat::from_rotation_z(limb.lies));
-        let mesh = meshes.add(Capsule3d::new(limb.radius, limb.half * 2.0));
+        let mesh = meshes.add(if limb.is_boot() {
+            net_mesh(boot::mesh())
+        } else {
+            Capsule3d::new(limb.radius, limb.half * 2.0).into()
+        });
         let entity = commands.spawn((Mesh3d(mesh), MeshMaterial3d(skin.clone()), at));
         entity.id()
     });

@@ -55,7 +55,8 @@ The ball cuts one cylinder, of at least its own radius, out of every tower it pa
 ## Walking around
 
 In every scene, **P** or the button at the top of the panel drops somebody to walk around as from where the camera is. The
-third scene starts out with them, and has crates and ragdolls to play with.
+third scene starts out with them, and has crates and ragdolls to play with. So does scene 14, a garden under 20 cm of soft
+snow (press - in the first scene, or add `?scene=14` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape.
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
 - Tab goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
@@ -155,6 +156,9 @@ The engine, in `crates/sdfengine-core`:
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
+| `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
+| `src/boot.rs` | The shape of the boots that the player and ragdolls have, and that leaves the prints. |
+| `src/nets.rs` | Turns distances on a grid into a mesh, for the snow and the boots. |
 | `src/particles.rs` | How dust, spray and sparks move. |
 | `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable. |
@@ -171,6 +175,7 @@ The game, at the top of the repository:
 | `src/city.rs` | Keeping what is on screen in step with the physics. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
 | `src/blood.rs`, `src/blood.wesl` | Drawing the blood. |
+| `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |
 | `src/weapons.rs` | Which weapon a tap fires. |
 | `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
 | `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |

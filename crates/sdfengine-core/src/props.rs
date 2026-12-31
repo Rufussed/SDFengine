@@ -8,6 +8,7 @@
 //! so limbs can be shot off.
 
 use crate::{
+    boot,
     collections::HashMap,
     patch_gun,
     physics::{Body, World},
@@ -48,12 +49,14 @@ const DOLL_SCRAP: f32 = 0.0012;
 /// for a ragdoll of the usual size. Whatever cuts more than that away around a joint takes the limb off.
 const NEAR: f32 = 0.012;
 
-/// A limb of a ragdoll that stands with its arms stretched out to the sides: a capsule.
+/// A limb of a ragdoll that stands with its arms stretched out to the sides: a capsule, except for the feet, which
+/// are the boots of `boot.rs`.
 pub struct Limb {
     /// The bone that it is in a humanoid rig, as Mixamo and many other tools call it.
     pub name: &'static str,
     /// Its middle, as seen from between the feet.
     pub at: Vec3,
+    /// Zero for a boot.
     pub radius: f32,
     /// Half the length of its straight part.
     pub half: f32,
@@ -71,6 +74,25 @@ const fn limb(name: &'static str, at: [f32; 3], radius: f32, half: f32, lies: f3
     }
 }
 
+const fn foot(name: &'static str, x: f32) -> Limb {
+    let at = [x, boot::MIDDLE.y, boot::MIDDLE.z];
+    limb(name, at, 0.0, 0.0, 0.0)
+}
+
+impl Limb {
+    pub fn is_boot(&self) -> bool {
+        self.radius == 0.0
+    }
+
+    /// In cubic metres.
+    pub(crate) fn volume(&self) -> f32 {
+        if self.is_boot() {
+            return boot::VOLUME;
+        }
+        PI * self.radius * self.radius * (2.0 * self.half + 4.0 / 3.0 * self.radius)
+    }
+}
+
 /// Which limb of [`LIMBS`] is which, named like the bones of a humanoid rig: `SPINE2` is the chest, `UP_LEGS` are
 /// the thighs and `LEGS` the shins. Of a pair, the right one comes first and has the lower x, as a ragdoll faces +z.
 pub const SPINE2: usize = 0;
@@ -80,9 +102,10 @@ pub const ARMS: [usize; 2] = [3, 4];
 pub const FORE_ARMS: [usize; 2] = [5, 6];
 pub const UP_LEGS: [usize; 2] = [7, 8];
 pub const LEGS: [usize; 2] = [9, 10];
+pub const FEET: [usize; 2] = [11, 12];
 
 /// A figure that is [`DOLL_HEIGHT`] tall.
-pub const LIMBS: [Limb; 11] = [
+pub const LIMBS: [Limb; 13] = [
     limb("Spine2", [0.0, 1.42, 0.0], 0.165, 0.11, 0.0),
     limb("Hips", [0.0, 1.11, 0.0], 0.155, 0.055, 0.5),
     limb("Head", [0.0, 1.835, 0.0], 0.13, 0.035, 0.0),
@@ -92,8 +115,10 @@ pub const LIMBS: [Limb; 11] = [
     limb("LeftForeArm", [0.685, 1.575, 0.0], 0.055, 0.13, 0.5),
     limb("RightUpLeg", [-0.12, 0.765, 0.0], 0.085, 0.175, 0.0),
     limb("LeftUpLeg", [0.12, 0.765, 0.0], 0.085, 0.175, 0.0),
-    limb("RightLeg", [-0.12, 0.265, 0.0], 0.07, 0.195, 0.0),
-    limb("LeftLeg", [0.12, 0.265, 0.0], 0.07, 0.195, 0.0),
+    limb("RightLeg", [-0.12, 0.3, 0.0], 0.07, 0.16, 0.0),
+    limb("LeftLeg", [0.12, 0.3, 0.0], 0.07, 0.16, 0.0),
+    foot("RightFoot", -0.12),
+    foot("LeftFoot", 0.12),
 ];
 
 /// The eyes, as seen from the middle of the head of somebody who faces +z, and their radius. In metres for the
@@ -114,8 +139,10 @@ const fn joint(limbs: [usize; 2], at: [f32; 3], limits: [[f32; 2]; 3]) -> Joint 
 
 const SHOULDER: [[f32; 2]; 3] = [[-1.4, 1.4], [-1.2, 1.2], [-1.4, 1.4]];
 const KNEE: [[f32; 2]; 3] = [[0.0, 2.2], [-0.05, 0.05], [-0.05, 0.05]];
+/// The toes go down further than up.
+const ANKLE: [[f32; 2]; 3] = [[-0.8, 1.3], [-0.2, 0.2], [-0.2, 0.2]];
 
-pub(crate) const JOINTS: [Joint; 10] = [
+pub(crate) const JOINTS: [Joint; 12] = [
     joint(
         [SPINE2, HIPS],
         [0.0, 1.245, 0.0],
@@ -150,6 +177,8 @@ pub(crate) const JOINTS: [Joint; 10] = [
     ),
     joint([UP_LEGS[0], LEGS[0]], [-0.12, 0.52, 0.0], KNEE),
     joint([UP_LEGS[1], LEGS[1]], [0.12, 0.52, 0.0], KNEE),
+    joint([LEGS[0], FEET[0]], [-0.12, boot::ANKLE.y, 0.0], ANKLE),
+    joint([LEGS[1], FEET[1]], [0.12, boot::ANKLE.y, 0.0], ANKLE),
 ];
 
 /// Holds a point of one body at a point of another one, and lets them turn only so far.
@@ -266,9 +295,7 @@ pub const USUAL_DOLL_DENSITY: f32 = DOLL_DENSITY;
 
 /// How much a ragdoll with the density of concrete weighs, where 1 is a cubic metre of it.
 pub fn doll_volume() -> f32 {
-    let volume =
-        |limb: &Limb| PI * limb.radius * limb.radius * (2.0 * limb.half + 4.0 / 3.0 * limb.radius);
-    LIMBS.iter().map(volume).sum()
+    LIMBS.iter().map(Limb::volume).sum()
 }
 
 /// A wooden box. Those of the usual size share their grid, until something is cut out of them.
@@ -308,6 +335,17 @@ fn wooden(size: Vec3, cell: f32) -> Piece {
     piece
 }
 
+impl Piece {
+    /// A boot for somebody who is this many times bigger than usual.
+    fn boot(size: f32, cell: f32) -> Self {
+        let middle = (boot::LOW + boot::HIGH) * 0.5;
+        let box_size = (boot::HIGH - boot::LOW) * size + 4.0 * cell;
+        let mut piece = Self::with_cell(box_size, cell);
+        piece.carve_everywhere(|p| -size * boot::distance(p / size + middle));
+        piece
+    }
+}
+
 /// The limbs, each with its middle as its origin. All ragdolls of the same size share their grids.
 fn limb_pieces(size: f32) -> Vec<Piece> {
     static KNOWN: Mutex<Vec<(f32, Vec<Piece>)>> = Mutex::new(Vec::new());
@@ -319,8 +357,11 @@ fn limb_pieces(size: f32) -> Vec<Piece> {
         // Bigger ones have more cells, but not as many as if those stayed the same.
         let cell = DOLL_CELL * size.sqrt();
         let make = |limb: &Limb| {
-            let (radius, half) = (limb.radius * size, limb.half * size);
-            let mut piece = Piece::capsule(radius, half, 2.0 * cell, cell);
+            let mut piece = if limb.is_boot() {
+                Piece::boot(size, cell)
+            } else {
+                Piece::capsule(limb.radius * size, limb.half * size, 2.0 * cell, cell)
+            };
             (piece.density, piece.substance) = (DOLL_DENSITY, Substance::Wood);
             piece.recentre();
             // Cuts look different from the outside, and bleed. See `blood.rs`.

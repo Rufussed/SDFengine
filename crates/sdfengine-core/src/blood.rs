@@ -187,9 +187,19 @@ impl Blood {
         self.wounds
             .bleed(world, &self.rule, dt, &mut self.random, &mut self.drops);
         if self.drops.is_empty() {
+            world.snow.changed.clear();
             return;
         }
         self.ride_along(world);
+        let changed = std::mem::take(&mut world.snow.changed);
+        for drop in &mut self.drops {
+            // Somebody may have trodden on the snow that it lies on.
+            let is_in =
+                |(lo, hi): &(Vec3, Vec3)| drop.at.cmpge(*lo).all() && drop.at.cmple(*hi).all();
+            if drop.asleep && changed.iter().any(is_in) {
+                (drop.asleep, drop.waited) = (false, 0.0);
+            }
+        }
         self.dry_up(dt, world.fade_rule.seconds);
         if self.drops.iter().any(|drop| !drop.asleep) {
             // It hardly changes from one step to the next.
@@ -507,7 +517,9 @@ impl Near {
             (distance, normal, None)
         });
         let ground = self.ground.then_some((p.y, Vec3::Y, None));
-        let all = bodies.chain(solids).chain(ground);
+        let snow = world.snow.surface(p, HOLD);
+        let snow = snow.map(|(distance, normal)| (distance, normal, None));
+        let all = bodies.chain(solids).chain(ground).chain(snow);
         all.min_by(|a, b| a.0.total_cmp(&b.0))
     }
 }

@@ -56,6 +56,10 @@ class Scene:
         """An upright cylinder that fits in a box of this size."""
         return self.box(name, size, centre, self.other("round", material), **properties)
 
+    def cone(self, name, size, centre, material, **properties):
+        """An upright cone that fits in a box of this size."""
+        return self.box(name, size, centre, self.other("cone", material), **properties)
+
     def plane(self, name, width, depth, centre, material, **properties):
         """A level rectangle that faces up. Glass doesn't take it for a box when it mirrors things."""
         return self.box(name, (width, 1, depth), centre, self.other("flat", material), **properties)
@@ -173,5 +177,22 @@ def unit_plane():
     return corners, [(0.0, 1.0, 0.0)] * 6
 
 
+def unit_cone():
+    """The same for an upright cone of diameter 1 and height 1."""
+    positions, normals = [], []
+    rim = [
+        (0.5 * math.cos(math.tau * i / SIDES), 0.5 * math.sin(math.tau * i / SIDES))
+        for i in range(SIDES + 1)
+    ]
+    # The side is as steep as from the middle of the rim to the tip.
+    out, up = 2 / math.sqrt(1.25), 0.5 / math.sqrt(1.25)
+    for (x0, z0), (x1, z1) in zip(rim, rim[1:]):
+        positions += [(0.0, 0.5, 0.0), (x1, -0.5, z1), (x0, -0.5, z0)]
+        normals += [(x * out, up, z * out) for x, z in ((x0 / 2 + x1 / 2, z0 / 2 + z1 / 2), (x1, z1), (x0, z0))]
+        positions += [(0.0, -0.5, 0.0), (x0, -0.5, z0), (x1, -0.5, z1)]
+        normals += [(0.0, -1.0, 0.0)] * 3
+    return positions, normals
+
+
 # Shapes besides the cube. New ones go at the end.
-OTHERS = {"round": unit_cylinder, "flat": unit_plane}
+OTHERS = {"round": unit_cylinder, "flat": unit_plane, "cone": unit_cone}

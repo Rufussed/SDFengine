@@ -13,6 +13,7 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-water-source` | `spring-water-source` | only its water | no | no |
 | `-water-remover` | `pit-water-remover` | no | no | no |
 | `-fluid-simple`, `-fluid-complex` | `honey-fluid-complex` | as water, for now | no | no |
+| `-snow` | `garden-snow` | as snow | no | by feet and bodies |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
 `-colvis` and `-col` objects never move, except for [doors](#doors), and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
@@ -105,6 +106,17 @@ A **remover** takes away all water that touches its surface. End the name in `-w
 - **Thin water looks lumpy.** Let streams run in a channel, so that they are at least about one cell deep. Its walls should be at least one cell thick, better two.
 - **Example:** `tools/make_scene13.py`.
 
+## Snow
+
+A box with `snow` in its name is a layer of soft snow. Everything goes right through it to what is below, and leaves its shape in it: boots one print for each step, with a rim, and anything else that moves, such as a fallen ragdoll or rubble, the space it takes up. A thin layer of packed snow stays at the bottom.
+
+- **Lay it on something solid**, such as the ground. It doesn't hold anything up and doesn't fall.
+- **It has to be a plain box**, but it can be turned, and lie on a slope. For stairs, put one on each step.
+- **The colour** is the Base Color of its material. Its other settings don't count.
+- **`cell_size`** is 0.025 m if left out, and doesn't follow that of the scene. Prints get blurry above 0.03. Snow that nobody touched takes next to no memory. All of it trodden down, 20 x 20 m that is 0.2 m deep takes about 40 MB.
+- **Shots and the lightsaber** do nothing to it, and it never fills up again.
+- **Example:** `tools/make_scene14.py`.
+
 ## Other fluids
 
 `fluid` in a name means exactly the same as `water`, also with `-simple` and `-complex`. What the space is full of is up to the custom property `fluid`:
@@ -130,6 +142,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | Property | On | Type | Means |
 | --- | --- | --- | --- |
 | `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. If left out, that of [the scene](#settings-of-the-whole-scene), or else 0.5. |
+| `cell_size` | snow | Float | Distance between the points of its grid, in metres. 0.025 if left out. |
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |

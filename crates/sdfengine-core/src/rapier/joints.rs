@@ -212,7 +212,7 @@ mod tests {
         let mut world = World::default();
         world.use_rapier();
         let limbs = world.add_doll(Vec3::Y * 0.02, Quat::IDENTITY, DOLL, Vec3::ZERO);
-        assert_eq!(world.links.len(), 10);
+        assert_eq!(world.links.len(), 12);
         // Three rounds next to each other through the middle of the right upper arm.
         let arm = props::LIMBS[props::ARMS[1]].at;
         for up in [-0.05, 0.0, 0.05] {
@@ -223,8 +223,8 @@ mod tests {
             }
         }
         // Both halves of the arm are still there, and each holds on to its end.
-        assert_eq!(world.bodies.len(), 12);
-        assert_eq!(world.links.len(), 10);
+        assert_eq!(world.bodies.len(), 14);
+        assert_eq!(world.links.len(), 12);
         run(&mut world, 12.0);
         // Everything that the chest is still joined to.
         let mut seen = vec![limbs[props::SPINE2]];

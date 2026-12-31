@@ -1,7 +1,10 @@
 //! How a ragdoll that is on its feet holds its limbs. A pose says how each limb is turned, and the joints say
 //! where that puts them, so nothing ever comes apart, not even halfway between two poses.
 
-use crate::props::{ARMS, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS};
+use crate::{
+    boot::Boot,
+    props::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS},
+};
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -10,6 +13,8 @@ const COUNT: usize = LIMBS.len();
 const SOLE: f32 = 0.02;
 /// The middle of the belly never gets lower than this while running, in metres.
 const CROUCH: f32 = 0.98;
+/// How much of the tilt of the shin a foot takes on while it comes forward. On the ground it is level.
+const TRAILS: f32 = 0.6;
 /// How far the arms hang down from being stretched out, in radians. Close to what the shoulders allow.
 const HANG: f32 = 1.3;
 
@@ -74,6 +79,8 @@ impl Pose {
             let bend = 0.05 + share * (0.3 + 1.2 * angle.cos().max(0.0));
             turns[UP_LEGS[n]] = faces * tilt(-forward);
             turns[LEGS[n]] = faces * tilt(bend - forward);
+            let lifted = share * angle.cos().max(0.0);
+            turns[FEET[n]] = faces * tilt(TRAILS * lifted * (bend - forward));
             // The arms go the other way.
             let arm = turns[SPINE2] * tilt(share * 0.9 * angle.sin());
             turns[ARMS[n]] = arm * Quat::from_rotation_z(-side * HANG);
@@ -102,6 +109,8 @@ impl Pose {
             // They sit back a little.
             turns[UP_LEGS[n]] = faces * tilt(-0.3 + 0.5 * ahead);
             turns[LEGS[n]] = faces * tilt(1.5);
+            // Their toes point back.
+            turns[FEET[n]] = faces * tilt(2.7);
             turns[ARMS[n]] = turns[SPINE2] * Quat::from_rotation_z(-side * HANG);
             turns[FORE_ARMS[n]] = turns[ARMS[n]] * Quat::from_rotation_y(-side * 0.25);
         }
@@ -117,13 +126,15 @@ impl Pose {
             turns,
         };
         let places = pose.places();
-        let lowest = LEGS.map(|shin| {
+        let shins = LEGS.map(|shin| {
             let (at, turn) = places[shin];
             let half = (turn * Vec3::Y).y.abs() * LIMBS[shin].half;
             at.y - (half + LIMBS[shin].radius) * size
         });
+        let boots = FEET.map(|foot| pose.boot(foot, places[foot]).lowest().y);
+        let lowest = shins.into_iter().chain(boots).fold(f32::MAX, f32::min);
         // `feet` was taken for the height of the belly so far.
-        let height = feet.y + SOLE - lowest[0].min(lowest[1]);
+        let height = feet.y + SOLE - lowest;
         pose.root.y += height.max(least * size);
         pose
     }
@@ -141,6 +152,10 @@ impl Pose {
             middles[to] = meets + self.turns[to] * (LIMBS[to].at - at) * self.size;
         }
         std::array::from_fn(|n| (middles[n], self.turns[n] * lies(n)))
+    }
+
+    fn boot(&self, foot: usize, (at, turn): (Vec3, Quat)) -> Boot {
+        Boot::of_limb(foot, at, turn, self.size)
     }
 
     /// Between this pose and another one.
@@ -240,11 +255,8 @@ mod tests {
                 looks: 0.0,
             };
             let pose = Pose::running(Vec3::Y * 3.0, 1.0, 1.0, gait);
-            let height = |shin: usize| {
-                let (at, turn) = pose.places()[shin];
-                at.y - (turn * Vec3::Y).y * LIMBS[shin].half - LIMBS[shin].radius
-            };
-            let lowest = height(LEGS[0]).min(height(LEGS[1]));
+            let height = |foot: usize| pose.boot(foot, pose.places()[foot]).lowest().y;
+            let lowest = height(FEET[0]).min(height(FEET[1]));
             assert!((SOLE - 1e-4..0.2).contains(&(lowest - 3.0)), "{lowest}");
             assert!((CROUCH..1.2).contains(&(pose.root.y - 3.0 + 1e-4)));
             steps += u32::from(lowest < 3.0 + SOLE + 1e-3);

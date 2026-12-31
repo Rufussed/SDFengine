@@ -123,6 +123,16 @@ impl Lab {
         }
     }
 
+    /// Puts a walker into the snowy garden of scene 14, which is 20 m wide, and two ragdolls that get up and run
+    /// away once they lay there for a while.
+    pub fn furnish_garden(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 8.0));
+        for (x, z) in [(-2.5, 0.5), (2.0, -2.5)] {
+            let turn = Quat::from_rotation_x(-1.2);
+            world.add_doll(Vec3::new(x, 0.6, z), turn, DOLL, Vec3::ZERO);
+        }
+    }
+
     /// Puts somebody at `feet` who can be told where to go. If there is somebody already, they go there. Only
     /// with Rapier.
     pub fn add_walker(&mut self, world: &mut World, feet: Vec3) {
