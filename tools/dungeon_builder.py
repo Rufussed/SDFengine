@@ -1,8 +1,8 @@
-"""Generate a hexagonal field of rock columns and matching floor tiles."""
+"""Generate a hexagonal field of rock columns and matching floor tiles, and enemies to put there."""
 bl_info = {
     "name": "DungeonBuilder",
     "author": "SDFengine",
-    "version": (1, 4, 0),
+    "version": (1, 5, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > DungeonBuilder",
     "category": "Add Mesh",
@@ -12,9 +12,13 @@ import json
 import math
 import random
 
+import bmesh
 import bpy
+import numpy as np
 from bpy.props import CollectionProperty, EnumProperty, StringProperty, BoolProperty, FloatProperty, IntProperty, PointerProperty
-from mathutils import noise
+from bpy_extras.io_utils import ExportHelper
+from mathutils import Matrix, Vector, noise
+from mathutils.bvhtree import BVHTree
 
 
 def update_field():
@@ -1179,6 +1183,887 @@ class DUNGEON_OT_stairs(bpy.types.Operator):
         return {'FINISHED'}
 
 
+# Enemies. Each is an empty with one closed mesh per rigid part, named so that the game can carve them. A part has its
+# origin at the joint that it turns about, and is parented to the part it hangs on, ready for an armature. They face -Y,
+# which is the front in the game. All numbers below are in metres for a spider of size 1.
+ENEMY_MATERIALS = {
+    # Base color, roughness, coat, metallic, and transmission. Their names avoid the words that make the game draw its
+    # own glass, stone or iron.
+    "spider shell": ((.012, .008, .016), .22, .6, 0, 0),
+    "spider skin": ((.62, .46, .37), .5, .1, 0, 0),
+    "spider eye": ((.002, .002, .003), .04, 1, 0, 0),
+    "spider mark": ((.85, .035, .008), .3, .4, 0, 0),
+    "spider lips": ((.5, .001, .018), .06, 1, 0, 0),
+    "spider fang": ((.86, .82, .72), .12, 1, 0, 0),
+    "spider maw": ((.02, .001, .003), .55, 0, 0, 0),
+    "spider obsidian": ((.03, .008, .06), .06, 1, 0, .45),
+    "spider opal": ((.72, .66, .85), .12, 1, 0, .45),
+    "spider basalt": ((.022, .021, .026), .8, 0, 0, 0),
+    "spider marble": ((.68, .64, .57), .42, .1, 0, 0),
+    "spider gunmetal": ((.06, .055, .075), .24, 0, 1, 0),
+    "spider silver": ((.82, .77, .66), .18, 0, 1, 0),
+}
+# What a creature is made of: what its body and its head look like, how it breaks, and whether it is flesh inside.
+ENEMY_SUBSTANCES = {
+    "FLESH": ("Shell and skin", "spider shell", "spider skin", None),
+    "GLASS": ("Black glass", "spider obsidian", "spider opal", "glass"),
+    "STONE": ("Stone", "spider basalt", "spider marble", "stone"),
+    "METAL": ("Metal", "spider gunmetal", "spider silver", "iron"),
+}
+# The neck starts as shell and ends as skin. It changes between these shares of its length.
+NECK_FADE = (.12, .9)
+ENEMY_INSIDE = ("spider flesh", (.38, .012, .03))
+# Where each pair of legs goes, in degrees from the front, and how long it is. The first is the longest, like that of
+# a black widow, and the third the shortest.
+SPIDER_LEGS = ((32, 1), (68, .78), (108, .62), (150, .94))
+SPIDER_BODY = Vector((0, 0, 1.18))
+SPIDER_BODY_RADII = Vector((.44, .58, .3))
+# Where the neck comes out of the body, and what everything from there up is multiplied by.
+SPIDER_NECK = SPIDER_BODY + Vector((0, -.3, .16))
+SPIDER_NECK_SHAPE = Matrix(((.79696, 0, 0), (0, .7053, .03374), (0, .03374, .68216)))
+
+
+def smoothstep(x):
+    x = min(max(x, 0), 1)
+    return x*x*(3 - 2*x)
+
+
+def spheroid(radii, around=32, rings=16, shape=None):
+    """`shape` moves the points of the unit sphere before it is stretched."""
+    points = [Vector((0, 0, -1))]
+    for i in range(1, rings):
+        a = math.pi*i/rings
+        points += [Vector((math.sin(a)*math.cos(b), math.sin(a)*math.sin(b), -math.cos(a)))
+                   for b in (math.tau*k/around for k in range(around))]
+    points.append(Vector((0, 0, 1)))
+    faces = [(0, 1 + (k+1) % around, 1 + k) for k in range(around)]
+    for i in range(rings-2):
+        a, b = 1 + i*around, 1 + (i+1)*around
+        faces += [(a+k, a+(k+1) % around, b+(k+1) % around, b+k) for k in range(around)]
+    last = len(points) - 1
+    faces += [(last-around+k, last-around+(k+1) % around, last) for k in range(around)]
+    return [Vector(a*r for a, r in zip(shape(p) if shape else p, radii)) for p in points], faces
+
+
+def round_part(e, radii, around=32, rings=16, shape=None):
+    """A spheroid, or a cut gem of one."""
+    return spheroid(radii, 12, 8 if not shape else 9, shape) if e.faceted else spheroid(radii, around, rings, shape)
+
+
+def loft(rings):
+    """Closes a tube through rings of points, which all have the same number."""
+    n = len(rings[0])
+    faces = [tuple(reversed(range(n))), tuple(range((len(rings)-1)*n, len(rings)*n))]
+    for i in range(len(rings)-1):
+        a, b = i*n, (i+1)*n
+        faces += [(a+k, a+(k+1) % n, b+(k+1) % n, b+k) for k in range(n)]
+    return [p for ring in rings for p in ring], faces
+
+
+# How big the ball at a joint is, and how wide the ends are that meet there, both as shares of the width of a segment.
+# The smaller the ends, the further it bends before they meet: about 135 degrees with these.
+BALL, WRIST = 1.3, .5
+# The same for slim ones, whose balls are hardly wider than they are, and which narrow over a longer way.
+SLIM_BALL, SLIM_WRIST = 1.08, .44
+
+
+def socket(z, ball, wide, sides, up):
+    """Rings of a hollow that fits a ball around z, from its rim inwards. The hollow opens downwards if `up` is 1."""
+    return [[Vector((r*math.cos(a), r*math.sin(a), z + up*math.sqrt(max(ball*ball - r*r, 0))))
+             for a in (math.tau*(k+.5)/sides for k in range(sides))] for r in (wide, wide*.6, wide*.15)]
+
+
+def segment(e, length, start, end, next_start=None):
+    """Along Z from the joint at 0: a ball there, a tapered prism, and a socket for the ball of the next segment, whose
+    width at its start is `next_start`. Without a next one it ends in a blunt tip."""
+    slim = e.style == 'FLOWING'
+    size, wrist, slope = (SLIM_BALL, SLIM_WRIST, 2) if slim else (BALL, WRIST, 1.2)
+    sides, ball = e.sides, size*start
+    # The limb is thicker where it leaves its own ball, as thin glass snaps there.
+    stem = wrist*1.3 if slim else wrist
+
+    def ring(z, r):
+        return [Vector((r*math.cos(a), r*math.sin(a), z)) for a in (math.tau*(k+.5)/sides for k in range(sides))]
+    low = ball*.8
+    if next_start:
+        far = size*next_start
+        wide = min(wrist*next_start, end)
+        high = length - math.sqrt(far*far - wide*wide)
+    else:
+        far, high = 0, length
+    # It narrows towards its joints over some distance, so that two of them can fold up tightly.
+    room = .4*(high-low)
+    rings = [ring(ball*.4, stem*start), ring(low, stem*start), ring(low + min(slope*start, room), start)]
+    if next_start:
+        rings += [ring(high - min(slope*end, room), end), *socket(length, far, wide, sides, -1)]
+    else:
+        rings += [ring(high, end), ring(high + .7*end, .5*end)]
+    points, faces = loft(rings)
+    round_points, round_faces = spheroid([ball]*3, *((8, 5) if e.faceted else (24, 14) if slim else (16, 10)))
+    return points + round_points, faces + [tuple(len(points) + k for k in face) for face in round_faces]
+
+
+# For flowing segments: how far around its ball a hollow reaches, and where the ball ends and the limb starts, in degrees
+# from the axis. What is left of 180 is how far a joint bends, in every direction.
+CUP, STEM = 56, 60
+
+
+def flowing(path, side, place, width, ball, next_ball=None, steps=14):
+    """A smooth limb along a path from the joint at its start, where it has a ball, to a hollow for the next ball.
+    `path` and `width` take a share of its length. Where one limb ends and the next starts, their outlines meet at
+    the ball, so that only a fine seam shows. Returns its rings, and the share where each is, or None for the rest."""
+    around, back = 24, place.inverted()
+    fine = [path(i/64)[0] for i in range(65)]
+    long = sum((b-a).length for a, b in zip(fine, fine[1:]))
+
+    def ring(middle, way, r):
+        front = side.cross(way)
+        return [back @ (middle + side*r*math.cos(a) + front*r*math.sin(a))
+                for a in (math.tau*k/around for k in range(around))]
+
+    at, way = path(0)
+    rings, shares = [], []
+    for angle in (176, 160, 142, 124, 106, 90, 75, STEM):
+        a = math.radians(angle)
+        rings.append(ring(at + way*ball*math.cos(a), way, ball*math.sin(a)))
+        shares.append(None)
+    stem, start = ball*math.sin(math.radians(STEM)), ball*math.cos(math.radians(STEM))/long
+    if next_ball:
+        rim, stop = next_ball*math.sin(math.radians(CUP)), 1 - next_ball*math.cos(math.radians(CUP))/long
+    else:
+        rim, stop = width(1)*.8, 1
+    for i in range(1, steps+1):
+        x = i/steps
+        # More rings near the ends, where the outline changes quickly.
+        share = start + (stop-start)*(x - math.sin(math.tau*x)/math.tau*.6)
+        # From the ball to the full width, and back to the rim of the hollow.
+        opens = smoothstep((share-start)*long/(1.3*ball))
+        closes = smoothstep((stop-share)*long/(1.3*next_ball)) if next_ball else 1
+        r = width(share)
+        r = r + (stem-r)*(1-opens)
+        r = r + (rim*1.04-r)*(1-closes)
+        middle, way = path(share)
+        rings.append(ring(middle, way, r))
+        shares.append(share)
+    at, way = path(1)
+    if next_ball:
+        for angle in (CUP, 38, 20, 5):
+            a = math.radians(angle)
+            rings.append(ring(at - way*next_ball*math.cos(a), way, next_ball*math.sin(a)))
+            shares.append(None)
+    else:
+        for a in (35, 65, 86):
+            a = math.radians(a)
+            r = width(1)
+            rings.append(ring(at + way*r*math.sin(a), way, r*math.cos(a)))
+            shares.append(None)
+    return rings, shares
+
+
+def hermite(p0, m0, p1, m1):
+    """A curve between two points, with these directions there."""
+    def path(x):
+        at = (2*x**3-3*x*x+1)*p0 + (x**3-2*x*x+x)*m0 + (3*x*x-2*x**3)*p1 + (x**3-x*x)*m1
+        way = (6*x*x-6*x)*p0 + (3*x*x-4*x+1)*m0 + (6*x-6*x*x)*p1 + (3*x*x-2*x)*m1
+        return at, way.normalized()
+    return path
+
+
+def limb(e, start, end, side, r0, r1, r2=None, ways=None, facets=False):
+    """A segment from joint to joint in the style of the enemy: where it goes, its points and its faces. `r2` is how
+    wide the next one starts, if there is one, and `ways` how it curves at both ends. With facets it is straight, and
+    its grid runs along it, so that flat sides stay flat where they are cut."""
+    if e.style == 'CARVED' or facets:
+        return aimed(start, end, side), *segment(e, (end-start).length, r0, r1, r2)
+    long = (end-start).length
+    way0, way1 = ways or [(end-start).normalized()]*2
+    place = aimed(start, start + way0, side)
+    side = place.col[0].to_3d()
+    # A little fuller in the first half, like a muscle.
+    return place, *loft(flowing(hermite(start, way0*long, end, way1*long), side, place,
+                                lambda x: (r0 + (r1-r0)*x) * (1 + .16*math.sin(math.pi*x**.8)),
+                                FLOW_BALL*r0, FLOW_BALL*r2 if r2 else None)[0])
+
+
+FLOW_BALL = 1.06
+
+
+def aimed(at, to, side):
+    """Turns Z from one point to another, with X as close to `side` as it goes."""
+    z = (to - at).normalized()
+    y = z.cross(side).normalized()
+    turn = Matrix((y.cross(z), y, z)).transposed().to_4x4()
+    return Matrix.Translation(at) @ turn
+
+
+def spider_parts(e):
+    """Yields the name of each part, the one it hangs on, its material, cell size, place, points and faces."""
+    cell, thick = e.cell, e.leg_thickness
+    middle = SPIDER_BODY
+    yield "body", None, "spider shell", cell, Matrix.Translation(middle), *round_part(e, SPIDER_BODY_RADII)
+
+    # The abdomen hangs on a narrow waist, with its back end lower.
+    joint = middle + Vector((0, .61756, .06))
+    yield "waist", "body", "spider shell", cell*.6, Matrix.Translation(joint), *round_part(e, (.13, .2, .12), 20, 10)
+    big = Vector((.49129, .59472, .47836)) * e.abdomen
+    tilt = Matrix.Rotation(math.radians(-14), 4, 'X')
+    offset = Vector((0, .93*big.y, .42*big.z))
+    points, faces = round_part(e, big, 40, 20)
+    at = Matrix.Translation(joint + Vector((0, .1, 0)))
+    yield "abdomen", "waist", "spider shell", cell*.75, at, [offset + tilt @ p for p in points], faces
+    points, faces = hourglass(big)
+    yield "hourglass-inset", "abdomen", "spider mark", cell*.4, at, [offset + tilt @ p for p in points], faces
+    for name, x in (("L", .09), ("R", -.09)):
+        tail = Vector((x*.64643*e.abdomen, big.y*.93, -big.z*.3))
+        base = at @ (offset + tilt @ tail)
+        tip = base + Vector((x*.8, 1, -.45)).normalized()*.08404*e.abdomen
+        yield f"spinneret-{name}", "abdomen", "spider shell", cell*.4, *limb(
+            e, base, tip, Vector((1, 0, 0)), .03*e.abdomen, .02263*e.abdomen)
+
+    for name, side in (("L", 1), ("R", -1)):
+        # Its ball only just touches the front of the body.
+        way = Vector((side*.24, -.9, -.36)).normalized()
+        base = middle + Vector(a*b for a, b in zip(way, SPIDER_BODY_RADII)) + way*BALL*.08*.85
+        tip = base + Vector((side*.02, -.12, -.24))
+        yield f"jaw-{name}", "body", "spider shell", cell*.5, *limb(e, base, tip, Vector((1, 0, 0)), .08, .062, .045)
+        end = tip + Vector((-side*.07, .06, -.2))
+        yield f"fang-{name}", f"jaw-{name}", "spider shell", cell*.4, *limb(e, tip, end, Vector((1, 0, 0)), .045, .018)
+
+    # The neck is modelled in proportions that are easy to read. Rufus then narrowed and shortened all of it by hand.
+    for name, above, material, size, place, points, faces in spider_neck(e):
+        def shaped(p):
+            return SPIDER_NECK + SPIDER_NECK_SHAPE @ (p - SPIDER_NECK)
+
+        at = shaped(place.translation)
+        turned = Matrix.Translation(at) @ place.to_3x3().to_4x4()
+        if name.startswith("neck"):
+            turned = aimed(at, at + SPIDER_NECK_SHAPE @ place.col[2].to_3d(), Vector((1, 0, 0)))
+        back = turned.inverted()
+        points = [back @ shaped(place @ p) for p in points]
+        if name.startswith("neck"):
+            # How far along the neck each ring is, by its height in this part.
+            shares, around = material
+            heights = [sum(p.z for p in points[i*around:(i+1)*around])/around for i in range(len(shares))]
+            material = [(z*e.size, share) for z, share in zip(heights, shares) if share is not None]
+        yield name, above, material, size, turned, points, faces
+
+    for pair, (angle, long) in enumerate(SPIDER_LEGS, 1):
+        for name, side in (("L", 1), ("R", -1)):
+            a = math.radians(angle)
+            out = Vector((side*math.sin(a), -math.cos(a), 0))
+            across = Vector((-out.y, out.x, 0))
+            # On the rim of the body, a little inside.
+            rim = 1/math.hypot(out.x/SPIDER_BODY_RADII.x, out.y/SPIDER_BODY_RADII.y)
+            hip = middle + out*rim*.82 + Vector((0, 0, -.04))
+            reach = e.reach*long
+            tip = .024*thick
+            # The ball of the hip only just touches the body.
+            outer = middle + out*(rim + (BALL if e.style == 'CARVED' else SLIM_BALL)*.085*thick*.85) + Vector((0, 0, .02))
+            joints = [outer, outer + out*.32 + Vector((0, 0, .14)),
+                      hip + out*(.24 + .36*reach) + Vector((0, 0, .1 + e.knees*(.45 + .55*long))),
+                      hip + out*(.24 + .8*reach), hip + out*(.24 + reach)]
+            joints[3].z, joints[4].z = .56*(.5 + .5*long), .7*tip
+            above = f"{name}{pair}"
+            hangs_on = "body"
+            # An arch from the hip over the knee to the tip. Joints lie on it, so nothing has a kink there.
+            femur, tibia, foot = ((b-a).normalized() for a, b in zip(joints[1:], joints[2:]))
+            up = Vector((0, 0, 1))
+            ways = [(out + up*.25).normalized(), (femur + up*.35).normalized(), (out - up*.35).normalized(),
+                    (tibia + foot).normalized(), (foot - up*.2).normalized()]
+            widths = ((.085, .092), (.088, .072), (.08, .05), (.05, .024))
+            for n, bone in enumerate(("coxa", "femur", "tibia", "foot")):
+                part, start, end = f"{bone}-{above}", joints[n], joints[n+1]
+                r0, r1, r2 = (r*thick for r in (*widths[n], widths[n+1][0] if n < 3 else 0))
+                yield (part, hangs_on, "spider shell", cell*.5,
+                       *limb(e, start, end, across, r0, r1, r2, ways[n:n+2], e.faceted_legs))
+                hangs_on = part
+
+
+def hourglass(big):
+    """Two triangles that meet at their tips, on the underside of the abdomen towards the back."""
+    rows, columns = 16, 6
+    def point(i, k, out):
+        v, u = 2*i/rows - 1, 2*k/columns - 1
+        along, across = math.radians(36 + 32*v), u*(.055 + .27*abs(v))
+        p = Vector((math.sin(across), math.cos(across)*math.sin(along), -math.cos(across)*math.cos(along)))
+        return Vector(a*b*out for a, b in zip(p, big))
+    rings = []
+    for i in range(rows+1):
+        rings.append([point(i, k, 1.012) for k in range(columns+1)] + [point(i, k, .9) for k in range(columns, -1, -1)])
+    return loft(rings)
+
+
+def vertebra(e, along, radius, t0, t1, place):
+    """One carved piece of a neck that doesn't hide its joints: a cup that opens downwards over the ball of the one
+    below, with a ball of its own on top and a spine at the back."""
+    around, back, side = 8, place.inverted(), Vector((1, 0, 0))
+    tall = (along(t1)[0]-along(t0)[0]).length
+
+    def ball_at(t):
+        # The same for both pieces that meet there, so that the hollow fits the ball.
+        lengths = [(along(b)[0]-along(a)[0]).length for a, b in ((t+t0-t1, t), (t, t+t1-t0)) if a > -1e-6 and b < 1+1e-6]
+        return .62*min(radius(t), *lengths)
+
+    def ring(at, r):
+        t = t0 + (t1-t0)*at
+        middle, way = along(t)
+        front = side.cross(way)
+        return [back @ (middle + side*r*math.cos(a) + front*r*math.sin(a))
+                for a in (math.tau*(k+.5)/around for k in range(around))]
+
+    # From the hollow under it outwards, up the cup, and to the narrow end that carries the ball.
+    low, high = ball_at(t0), ball_at(t1)
+    if t0 == 0:
+        rings, shares = [ring(0, radius(0))], [t0]
+    else:
+        rings = list(reversed(socket(0, low, low*.8, around, 1)))
+        shares = [None]*len(rings)
+    lip = low*.6/tall
+    # The first one is the widest and leans the most, so it leaves more room for the cup above it.
+    for at, wide in ((lip, 1.22), (max(.6, lip + .12), 1.1)) if t0 else ((.2, 1), (.5, .75)):
+        rings.append(ring(at, radius(t0 + (t1-t0)*at)*wide))
+        shares.append(t0 + (t1-t0)*at)
+    rings.append(ring(1 - .35*high/tall, high*.8))
+    shares.append(t1)
+    points, faces = loft(rings)
+
+    def add(more, sides):
+        nonlocal points, faces
+        faces = faces + [tuple(len(points) + k for k in face) for face in sides]
+        points = points + more
+
+    top, up = along(t1)
+    more, sides = spheroid([high]*3, 12, 8)
+    add([back @ (top + p) for p in more], sides)
+    if t0 == 0:
+        # It stands in the body, where a spine would be in the way.
+        return (shares, around), e.cell*.4, place, points, faces
+    middle, way = along(t0 + (t1-t0)*max(.45, lip))
+    behind, r = -side.cross(way), radius((t0+t1)/2)
+    if behind.y < 0:
+        behind = -behind
+    # The spine starts outside the hollow and points a bit down, but stays above the cup below.
+    add(*loft([[back @ (middle + behind*r*out + side*x*wide*r + way*(z*high_ + drop)*tall)
+                for x, z in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+               for out, wide, high_, drop in ((.75, .3, .16, .1), (1.4, .22, .15, .1), (2.1, .08, .06, 0))]))
+    return (shares, around), e.cell*.4, place, points, faces
+
+
+def spider_neck(e):
+    """The human part: pieces of neck, a head, eight eyes, and a smile with fangs."""
+    long, big = e.neck, e.head
+    base = SPIDER_NECK
+    # It rises out of the front of the body, leans back, and holds the head forward.
+    curve = [base, base + Vector((0, -.3, .42))*long, base + Vector((0, .14, .86))*long, base + Vector((0, -.12, 1.32))*long]
+
+    def along(t):
+        s = 1-t
+        at = s**3*curve[0] + 3*s*s*t*curve[1] + 3*s*t*t*curve[2] + t**3*curve[3]
+        way = 3*s*s*(curve[1]-curve[0]) + 6*s*t*(curve[2]-curve[1]) + 3*t*t*(curve[3]-curve[2])
+        return at, way.normalized()
+
+    def radius(t):
+        # Wide where it leaves the body, slender in the middle, and wider again under the skull.
+        return .125 + .13*(1 - smoothstep(t/.38)) + .035*smoothstep((t-.6)/.4)*big
+
+    side, hangs_on = Vector((1, 0, 0)), "body"
+    if e.style == 'CARVED':
+        joints = [n/e.neck_pieces for n in range(e.neck_pieces+1)]
+    else:
+        # The first piece reaches up to where the neck is slender.
+        joints = [0] + [.3 + .7*n/max(e.neck_pieces-1, 1) for n in range(e.neck_pieces)]
+        joints[-1] = 1
+    for n, (t0, t1) in enumerate(zip(joints, joints[1:]), 1):
+        place = aimed(along(t0)[0], along(t0)[0] + along(t0)[1], side)
+        if e.style == 'CARVED':
+            made = vertebra(e, along, radius, t0, t1, place)
+        else:
+            def between(x):
+                return t0 + (t1-t0)*x
+
+            rings, shares = flowing(lambda x: along(between(x)), side, place, lambda x: radius(between(x)),
+                                    FLOW_BALL*radius(t0) if n > 1 else radius(0),
+                                    FLOW_BALL*radius(t1) if n < e.neck_pieces else None)
+            shares = [None if x is None else between(x) for x in shares]
+            made = ((shares, len(rings[0])), e.cell*.45, place, *loft(rings))
+        yield f"neck-{n}", hangs_on, *made
+        hangs_on = f"neck-{n}"
+
+    def skull(p):
+        down, up = smoothstep(-p.z), max(p.z, 0)
+        # Towards the chin it gets narrower, but the chin itself is blunt.
+        blunt = max(math.hypot(p.x, p.y), 1e-6)**(-.3*down)
+        x = p.x * blunt * (1 - .44*down) * (1 + .05*up)
+        # The back of the head is long, and the jaw is flat underneath.
+        y = p.y * blunt * (1.1 - .62*down if p.y > 0 else .95 - .1*down) - .1*down
+        return Vector((x, y, p.z))
+
+    radii = Vector((.33, .4, .46)) * big
+    nape = along(1)[0]
+    middle = Vector((0, -.08, .29))*big
+    points, faces = round_part(e, radii, 72, 48, skull)
+    for p in points:
+        if p.y < 0:
+            w, out = math.atan2(p.x, -p.y)*FACE, Vector((p.x, p.y, 0)).normalized()
+            p += out*features(w, p.z/big)*big
+    points = [middle + p for p in points]
+    yield "head", hangs_on, "spider skin", e.cell*.55, Matrix.Translation(nape), points, faces
+
+    face = BVHTree.FromPolygons(points, faces)
+    n = 0
+    # Two rows of four, as on a black widow. The two in the middle of the lower row are where a human has theirs.
+    for z, eyes in ((.0, ((.085, .062), (.2, .044))), (.13, ((.06, .04), (.165, .05)))):
+        for x, r in eyes:
+            for way in (1, -1):
+                n += 1
+                spot = middle + Vector((way*x, 0, z + .25*x*x))*big
+                hit, normal, *_ = face.ray_cast(Vector((spot.x, -9, spot.z)), Vector((0, 1, 0)))
+                hit += normal * r*big*.2 + Vector((0, .02729, -.00135))*big
+                place = Matrix.Translation(nape + hit)
+                yield f"eye-{n}", "head", "spider eye", max(.01, e.cell*.25), place, *spheroid([r*big]*3, 20, 10)
+    yield from spider_mouth(e, face, middle, Matrix.Translation(nape))
+
+
+def tube(middles, fronts, radii, around=16):
+    """A round tube through these points, with rounded ends. `fronts` say which way its outside faces at each."""
+    last = len(middles) - 1
+    rings = []
+    for i, (at, front, r) in enumerate(zip(middles, fronts, radii)):
+        way = (middles[min(i+1, last)] - middles[max(i-1, 0)]).normalized()
+        side = way.cross(front).normalized()
+        front = side.cross(way)
+
+        def ring(along, wide):
+            return [at + way*along + (side*math.cos(a) + front*math.sin(a))*wide
+                    for a in (math.tau*k/around for k in range(around))]
+        dome = [(r*math.sin(a), r*math.cos(a)) for a in (math.radians(b) for b in (30, 60, 84))]
+        if i == 0:
+            rings += [ring(-along, wide) for along, wide in reversed(dome)]
+        rings.append(ring(0, r))
+        if i == last:
+            rings += [ring(*one) for one in dome]
+    return loft(rings)
+
+
+# The face is drawn on a map, in metres around it and up from the middle of the head. This many metres are a radian.
+FACE = .26
+# How far out the corners of the mouth and the fangs are on the map.
+CORNER, FANGS = .152, .078
+
+
+def mouth_line(w):
+    """How high the lips meet."""
+    out = abs(w)/CORNER
+    # Past the corners it levels off, as the shape of the face follows it there.
+    return -.255 + .1*(out*out if out < 1 else 2 - math.exp(2 - 2*out))
+
+
+def bump(x, wide):
+    return math.exp(-.5*(x/wide)**2)
+
+
+def features(w, z):
+    """How far the face stands out from a plain egg, on that map."""
+    over = z - mouth_line(w) + .012
+    # The upper jaw pushes out over the mouth, and fades towards the eyes. Under it the face falls back to the lower jaw.
+    jaw = .078*bump(w, .1) * (bump(max(over-.045, 0), .058) if over > 0 else 1 - .45*smoothstep(-over/.05))
+    jaw *= smoothstep((z + .455)/.08)
+    # Room for the fangs in front of the lower lip.
+    jaw -= .056*bump(abs(w) - FANGS, .036)*smoothstep(-over/.04)*smoothstep((z + .43)/.08)
+    chin = .06*bump(w, .07)*bump(z + .4, .035)
+    cheeks = .022*bump(abs(w) - .235, .055)*bump(z + .03, .06) - .02*bump(abs(w) - .2, .05)*bump(z + .25, .06)
+    brow = .016*bump(z - .215, .035)*bump(w, .2)
+    return jaw + chin + cheeks + brow
+
+
+def spider_mouth(e, face, middle, place):
+    """A smile that puckers for a kiss: full lips that are almost closed and end in points that curve up, the dark between
+    them, and two fangs that come down from the upper jaw, behind the upper lip and in front of the lower one."""
+    big, cell = e.head, max(.01, e.cell*.25)
+
+    def on_face(w, z):
+        a = w/FACE
+        out = Vector((math.sin(a), -math.cos(a), 0))
+        # From outside, as the ray would otherwise find the inside of the skull.
+        return face.ray_cast(middle + Vector((0, 0, z))*big + out*9, -out)[0], out
+
+    def upper(w):
+        """Height, how far in front of the face its middle is, and radius."""
+        x = 1 - min(abs(w)/CORNER, 1)**2
+        r = .003 + .0225*x**.75 + .014*bump(w, .05)
+        # Two peaks of a cupid's bow, and a bulge around the top of each fang.
+        z = mouth_line(w) + .78*r*smoothstep(x*4) + .022*bump(abs(w) - .032, .015)
+        return z, .3*r + .012*bump(w, .045) + .02*bump(abs(w) - FANGS, .026), r
+
+    def lower(w):
+        x = 1 - min(abs(w)/CORNER, 1)**2
+        r = .003 + .02*x**.75 + .02*bump(w, .042)
+        gap = .004*x + .004*bump(w, .028)
+        return mouth_line(w) - (.8*r + gap)*smoothstep(x*4), r
+
+    def upper_at(w):
+        z, forward, r = upper(w)
+        spot, out = on_face(w, z)
+        return spot + out*forward*big, out, r*big
+
+    def lower_at(w):
+        z, r = lower(w)
+        # It lies on the lower jaw, which is hollow behind the fangs, and is pushed forward between them.
+        spot, out = on_face(w, z)
+        return spot + out*(.35*r + .02*bump(w, .03))*big, out, r*big
+
+    spread = [CORNER*k/40 for k in range(-40, 41)]
+    # Two parts, so that she can open her mouth later. The lower one ends before the corners, where the game would
+    # cut the upper one out of it. Their cells are small, so that the game sees no gaps where they are thin.
+    for name, line in (("upper", [upper_at(w) for w in spread]), ("lower", [lower_at(w*.93) for w in spread])):
+        middles, fronts, radii = (list(one) for one in zip(*line))
+        # The face under them has flat bits, which would show as ripples.
+        for _ in range(6):
+            middles[1:-1] = [(a + b*2 + c)/4 for a, b, c in zip(middles, middles[1:], middles[2:])]
+        yield f"lip-{name}", "head", "spider lips", e.cell*.2, place, *tube(middles, fronts, radii)
+
+    # Only behind the opening between the fangs, as the game cuts an inset out of everything that it overlaps, and
+    # the lips would fall apart.
+    rings = []
+    for k in range(-20, 21):
+        w = .056*k/20
+        a, b = lower(w)[0], upper(w)[0]
+        spots = [on_face(w, a + (b-a)*(.2 + .6*i/6)) for i in range(7)]
+        rings.append([p + out*.004*big for p, out in spots] + [p - out*.04*big for p, out in reversed(spots)])
+    yield "mouth-inset", "head", "spider maw", cell, place, *loft(rings)
+
+    for name, way in (("L", 1), ("R", -1)):
+        at, out, r = upper_at(way*FANGS)
+        root = at - out*.014*big
+        down, long = Vector((0, 0, -1)), .25*big
+        tip = root + down*long + out*.004*big
+        path = hermite(root, (down + out*.13).normalized()*long, tip, (down - out*.12).normalized()*long)
+        shares = [i/18 for i in range(19)]
+        points, faces = tube([path(x)[0] - root for x in shares], [out]*19,
+                             [(.004 + .022*(1-x)**.7)*big for x in shares])
+        yield f"bite-{name}", "head", "spider fang", cell, place @ Matrix.Translation(root), points, faces
+
+
+ENEMIES = {"SPIDER": ("spiderCreature", "spider", spider_parts)}
+
+
+def enemy_material(name):
+    made = bpy.data.materials.get(name)
+    if made:
+        return made
+    color, roughness, coat, metallic, transmission = ENEMY_MATERIALS[name]
+    made = bpy.data.materials.new(name)
+    made.use_nodes = True
+    made.diffuse_color = (*color, 1)
+    made.roughness = roughness
+    inputs = made.node_tree.nodes["Principled BSDF"].inputs
+    inputs["Base Color"].default_value = (*color, 1)
+    inputs["Roughness"].default_value = roughness
+    inputs["Coat Weight"].default_value = coat
+    inputs["Metallic"].default_value = metallic
+    inputs["Transmission Weight"].default_value = transmission
+    return made
+
+
+def fade_mapping(mesh, cell):
+    """Maps an image once onto the grid that the game puts around a part. The game lays images on carvable things by
+    position, from the lowest corner of that grid, and repeats them. So the image has to be as tall as the grid, and
+    then nothing repeats. Returns where the image starts, and how many metres it covers."""
+    heights = [v.co.z for v in mesh.vertices]
+    start = math.floor(min(heights)/cell + 1e-3) * cell
+    tall = (math.ceil(max(heights)/cell - 1e-3) + 1) * cell - start
+    uvs = mesh.uv_layers.new(name="fade").uv
+    for loop in mesh.loops:
+        x, _, z = mesh.vertices[loop.vertex_index].co
+        uvs[loop.index].vector = (.5 + x/tall, (z-start)/tall)
+    return start, tall
+
+
+def fade_images(name, looks, stops, start, tall, known=(None, None)):
+    """Two images that fade upwards from one look to another: one of the colour, and one with the coat in red, the
+    roughness in green and the metalness in blue, which is where a GLB has them. `stops` are heights, and how far along the neck those are."""
+    side = 128
+    rows = start + (np.arange(side)+.5)/side*tall
+    zs, shares = (np.array(one) for one in zip(*stops))
+    # Goes on in the same way past both ends, where the domes are.
+    at = np.interp(rows, zs, shares)
+    at += np.minimum(rows-zs[0], 0)*(shares[1]-shares[0])/(zs[1]-zs[0])
+    at += np.maximum(rows-zs[-1], 0)*(shares[-1]-shares[-2])/(zs[-1]-zs[-2])
+    x = np.clip((at-NECK_FADE[0])/(NECK_FADE[1]-NECK_FADE[0]), 0, 1)
+    x = (x*x*(3-2*x))[:, None]
+    (dark, *gloss0), (pale, *gloss1) = (ENEMY_MATERIALS[look] for look in looks)
+
+    def encoded(color):
+        # Blended as sRGB, which looks even. An image holds that anyway.
+        return np.array([12.92*c if c <= .0031308 else 1.055*c**(1/2.4) - .055 for c in color])
+
+    one = np.ones_like(x)
+    pictures = (np.hstack([(1-x)*encoded(dark) + x*encoded(pale), one]),
+                np.hstack([(1-x)*gloss0[n] + x*gloss1[n] for n in (1, 0, 2)] + [one]))
+    made = []
+    for image, kind, picture in zip(known, ("color", "gloss"), pictures):
+        if not image:
+            image = bpy.data.images.new(f"{name} {kind}", side, side, is_data=kind == "gloss")
+        image.pixels.foreach_set(np.repeat(picture[:, None], side, axis=1).astype(np.float32).ravel())
+        image.update()
+        image.pack()
+        made.append(image)
+    return made
+
+
+def fade_material(name, images):
+    made = bpy.data.materials.new(name)
+    made.use_nodes = True
+    made.diffuse_color = (.2, .15, .13, 1)
+    nodes, links = made.node_tree.nodes, made.node_tree.links
+    shader = nodes["Principled BSDF"]
+    split = nodes.new("ShaderNodeSeparateColor")
+    split.location = (-250, 0)
+    for image, y, target in zip(images, (300, 0), (shader.inputs["Base Color"], split.inputs[0])):
+        node = nodes.new("ShaderNodeTexImage")
+        node.image, node.location = image, (-550, y)
+        links.new(node.outputs["Color"], target)
+    links.new(split.outputs["Red"], shader.inputs["Coat Weight"])
+    links.new(split.outputs["Green"], shader.inputs["Roughness"])
+    links.new(split.outputs["Blue"], shader.inputs["Metallic"])
+    return made
+
+
+def fade(thing, name, looks, stops, cell):
+    """Gives a part of the neck its share of the fade. Leaves a material that somebody else put there alone."""
+    start, tall = fade_mapping(thing.data, cell)
+    thing["texture_size"] = round(tall, 5)
+    old = thing.data.materials[0] if thing.data.materials else None
+    images = [node.image for node in old.node_tree.nodes if node.type == 'TEX_IMAGE'] if old else []
+    if old and not (len(images) == 2 and all(image and "dungeon_fade" in image for image in images)):
+        return
+    images.sort(key=lambda image: image.colorspace_settings.is_data)
+    if old and old.users == 1:
+        fade_images(name, looks, stops, start, tall, images)
+        clear_as(old, looks)
+        return
+    # New, or shared with a copy of this enemy that may have another shape.
+    images = fade_images(name, looks, stops, start, tall)
+    for image in images:
+        image["dungeon_fade"] = True
+    thing.data.materials.clear()
+    thing.data.materials.append(fade_material(name, images))
+    clear_as(thing.data.materials[0], looks)
+
+
+def clear_as(material, looks):
+    """Lets as much light through as the two looks do on average, as an image can't say that."""
+    shader = material.node_tree.nodes["Principled BSDF"]
+    shader.inputs["Transmission Weight"].default_value = sum(ENEMY_MATERIALS[look][4] for look in looks)/2
+
+
+def enemy_mesh(name, points, faces, size):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([p*size for p in points], [], faces)
+    # Round parts are smooth, unless they are cut like gems. Prisms keep their edges.
+    mesh.polygons.foreach_set("use_smooth", [len(points) > 100] * len(faces))
+    if len(points) > 100:
+        mesh.set_sharp_from_angle(angle=math.radians(29))
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    return mesh
+
+
+def enemy_root(obj):
+    """The empty of the enemy that an object belongs to."""
+    while obj and "dungeon_enemy_kind" not in obj:
+        obj = obj.parent
+    return obj
+
+
+def build_enemy(root):
+    """Makes the parts of an enemy, or gives those that it has their new shape. What somebody deleted stays deleted."""
+    e = root.dungeon_enemy
+    _, prefix, parts = ENEMIES[root["dungeon_enemy_kind"]]
+    _, dark, pale, breaks_like = ENEMY_SUBSTANCES[e.substance]
+    looks = {"spider shell": dark, "spider skin": pale}
+    known = {thing["dungeon_enemy_part"]: thing for thing in root.children_recursive if "dungeon_enemy_part" in thing}
+    before = set(root.get("dungeon_enemy_parts", " ".join(known)).split())
+    made = list(parts(e))
+    places = {}
+    for key, above, material, cell, place, points, faces in made:
+        place = Matrix.Translation(place.translation*e.size) @ place.to_quaternion().to_matrix().to_4x4()
+        places[key] = place
+        thing = known.get(key)
+        if not thing and key in before:
+            continue
+        name = f"{prefix}-{key}-mesh-sdf" if not key.endswith("-inset") else f"{prefix}-{key[:-6]}-mesh-sdf-inset"
+        mesh = enemy_mesh(name, points, faces, e.size)
+        if thing:
+            old = thing.data
+            for one in old.materials:
+                mesh.materials.append(one)
+            thing.data = mesh
+            if not old.users:
+                bpy.data.meshes.remove(old)
+        else:
+            thing = bpy.data.objects.new(name, mesh)
+            root.users_collection[0].objects.link(thing)
+            thing["dungeon_enemy_part"] = key
+        # The game takes no smaller ones.
+        thing["cell_size"] = max(.01, round(cell*e.size, 4))
+        if isinstance(material, str):
+            wear(mesh, looks.get(material, material))
+        else:
+            fade(thing, f"{prefix} {key}", (dark, pale), material, thing["cell_size"])
+        behave(thing, breaks_like)
+        while above and above not in known:
+            above = next(one[1] for one in made if one[0] == above)
+        thing.parent = known[above] if above else root
+        thing.matrix_parent_inverse.identity()
+        thing.matrix_basis = places[above].inverted() @ place if above else place
+        known[key] = thing
+    # Fewer pieces of neck than before.
+    for key in known.keys() - places.keys():
+        bpy.data.objects.remove(known[key])
+    root["dungeon_enemy_parts"] = " ".join(places)
+
+
+def wear(mesh, look):
+    """Gives a part its material, unless somebody gave it another one."""
+    if not mesh.materials:
+        mesh.materials.append(enemy_material(look))
+    elif mesh.materials[0] and mesh.materials[0].name in ENEMY_MATERIALS and mesh.materials[0].name != look:
+        mesh.materials[0] = enemy_material(look)
+
+
+def behave(thing, breaks_like):
+    """How the game treats a part. Rigid substances are the same all through, and as heavy as they are."""
+    ours = {"breaks_like": breaks_like} if breaks_like else dict(
+        zip(("inside_material", "inside_color", "density"), (*ENEMY_INSIDE, 1.0)))
+    if breaks_like == "glass":
+        # Ordinary glass is too weak for such thin legs. This is as strong as steel, but still shatters.
+        ours["strength"] = 200000.0
+    for key in ("breaks_like", "strength", "inside_material", "inside_color", "density"):
+        if key in ours:
+            thing[key] = ours[key]
+        elif key in thing:
+            del thing[key]
+
+
+def schedule_enemy(self, context):
+    obj = self.id_data
+    if isinstance(obj, bpy.types.Object) and self.live and "dungeon_enemy_kind" in obj:
+        pending_enemies.add(obj.session_uid)
+        if not bpy.app.timers.is_registered(update_enemies):
+            bpy.app.timers.register(update_enemies, first_interval=1/60)
+
+
+pending_enemies = set()
+
+
+def update_enemies():
+    if bpy.context.mode != 'OBJECT' or bpy.app.is_job_running('RENDER'):
+        return .2
+    for obj in bpy.context.scene.objects:
+        if obj.session_uid in pending_enemies:
+            build_enemy(obj)
+    pending_enemies.clear()
+    return None
+
+
+class EnemySettings(bpy.types.PropertyGroup):
+    kind: EnumProperty(name="Enemy", items=[(key, label, "") for key, (label, *_) in ENEMIES.items()])
+    live: BoolProperty(name="Live Update", default=True, update=schedule_enemy,
+        description="Reshape the enemy when a number changes. This puts all its parts back in their usual pose")
+    substance: EnumProperty(name="Made of", update=schedule_enemy,
+        items=[(key, label, "") for key, (label, *_) in ENEMY_SUBSTANCES.items()])
+    faceted: BoolProperty(name="Faceted body", default=False, update=schedule_enemy,
+        description="Cut the round parts like gems, with flat sides")
+    style: EnumProperty(name="Segments", update=schedule_enemy, items=[
+        ('FLOWING', "Flowing", "Smooth limbs that run into each other, with a fine seam at each ball joint"),
+        ('CARVED', "Carved", "Tapered prisms with balls between them, and a neck of vertebrae with spines")])
+    faceted_legs: BoolProperty(name="Faceted legs", default=True, update=schedule_enemy,
+        description="Straight leg sections with flat sides and crisp edges. Otherwise they are round and arched")
+    neck_pieces: IntProperty(name="Neck pieces", default=5, min=2, max=16, update=schedule_enemy,
+        description="How many rigid pieces the neck has. It bends between them")
+    size: FloatProperty(name="Size", default=1.15178, min=.2, max=10, update=schedule_enemy,
+        description="1 is a spider about 2.7 m tall")
+    neck: FloatProperty(name="Neck length", default=1, min=.3, max=3, update=schedule_enemy)
+    head: FloatProperty(name="Head size", default=1, min=.4, max=2.5, update=schedule_enemy)
+    abdomen: FloatProperty(name="Abdomen size", default=1, min=.4, max=2, update=schedule_enemy)
+    reach: FloatProperty(name="Leg reach", default=2.1, min=1, max=5, update=schedule_enemy,
+        description="How far the front legs reach out, in metres at size 1. The others follow")
+    knees: FloatProperty(name="Knee height", default=.95, min=.2, max=2.5, update=schedule_enemy,
+        description="How far the knees of the front legs are above the body, in metres at size 1")
+    leg_thickness: FloatProperty(name="Leg thickness", default=1, min=.5, max=3, update=schedule_enemy)
+    sides: IntProperty(name="Carved sides", default=6, min=3, max=12, update=schedule_enemy)
+    cell: FloatProperty(name="Cell size", default=.04, min=.02, max=.2, precision=3, update=schedule_enemy,
+        description="Cell size for carving the body, in metres at size 1. Thinner parts get smaller ones")
+
+
+ENEMY_KEYS = ("substance", "faceted", "style", "faceted_legs", "neck_pieces", "size", "neck", "head", "abdomen", "reach", "knees", "leg_thickness", "sides", "cell")
+
+
+class DUNGEON_OT_enemy(bpy.types.Operator):
+    """Generate the enemy at the 3D cursor. Its front is -Y"""
+    bl_idname = "dungeon.enemy"
+    bl_label = "Generate Enemy"
+    bl_options = {'UNDO'}
+
+    def execute(self, context):
+        source = context.scene.dungeon_enemy
+        name = ENEMIES[source.kind][0]
+        home = bpy.data.collections.new(name)
+        context.scene.collection.children.link(home)
+        root = bpy.data.objects.new(name, None)
+        root.empty_display_size = .5
+        root.location = context.scene.cursor.location
+        home.objects.link(root)
+        for key in ("kind", *ENEMY_KEYS):
+            setattr(root.dungeon_enemy, key, getattr(source, key))
+        root["dungeon_enemy_kind"] = source.kind
+        build_enemy(root)
+        select_only(context, root)
+        return {'FINISHED'}
+
+
+class DUNGEON_OT_export_enemy(bpy.types.Operator, ExportHelper):
+    """Save the selected enemy as a GLB file of its own, standing at the origin"""
+    bl_idname = "dungeon.export_enemy"
+    bl_label = "Export as GLB"
+    filename_ext = ".glb"
+    filter_glob: StringProperty(default="*.glb", options={'HIDDEN'})
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and enemy_root(context.object)
+
+    def execute(self, context):
+        root = enemy_root(context.object)
+        chosen, active = list(context.selected_objects), context.object
+        place = root.matrix_basis.copy()
+        # What ties the parts to these sliders stays out of the file, or sliders with other numbers would reshape them
+        # once they are imported into a level.
+        marks = [(thing, key, thing[key]) for thing in (root, *root.children_recursive)
+                 for key in ("dungeon_enemy_kind", "dungeon_enemy_part", "dungeon_enemy_parts") if key in thing]
+        try:
+            for thing, key, _ in marks:
+                del thing[key]
+            root.matrix_basis = Matrix()
+            select_only(context, root)
+            for thing in root.children_recursive:
+                thing.select_set(True)
+            context.view_layer.update()
+            return bpy.ops.export_scene.gltf(filepath=self.filepath, export_format='GLB', use_selection=True,
+                                             export_extras=True, export_apply=False)
+        finally:
+            for thing, key, value in marks:
+                thing[key] = value
+            root.matrix_basis = place
+            select_only(context, active)
+            for thing in chosen:
+                thing.select_set(True)
+
+
 class DUNGEON_PT_field(bpy.types.Panel):
     bl_label = "DungeonBuilder"
     bl_space_type = 'VIEW_3D'
@@ -1217,6 +2102,13 @@ class DUNGEON_PT_field(bpy.types.Panel):
                 box.label(text=part_error(b), icon='ERROR')
         elif active and active.type == 'MESH' and active.name.startswith(("Stairs", "Bridge")):
             layout.operator("dungeon.bind_part")
+        enemy = enemy_root(context.object)
+        if enemy:
+            box = layout.box()
+            box.prop(enemy, "name", text="Name", icon='ARMATURE_DATA')
+            box.prop(enemy.dungeon_enemy, "live", toggle=True, icon='FILE_REFRESH')
+            self.draw_enemy(box, enemy.dungeon_enemy)
+            box.operator("dungeon.export_enemy", icon='EXPORT')
         for i, s in enumerate(grids(context.scene)):
             if active and active == s.origin:
                 box = layout.box()
@@ -1271,6 +2163,22 @@ class DUNGEON_PT_field(bpy.types.Panel):
             body.label(text=f"Tread {b.run/b.steps:.3f} m   Rise {b.rise/b.steps:.3f} m")
             body.label(text="Foot at 3D cursor")
             body.operator("dungeon.stairs")
+
+        header, body = layout.panel("dungeon_enemies_new" if enemy else "dungeon_enemies", default_closed=bool(enemy))
+        header.label(text="Create Separate Enemy" if enemy else "Enemies")
+        if body:
+            e = context.scene.dungeon_enemy
+            body.prop(e, "kind", text="")
+            self.draw_enemy(body, e)
+            body.label(text="Place at 3D cursor, facing -Y")
+            body.operator("dungeon.enemy", text=f"Generate {ENEMIES[e.kind][0]}")
+
+    @staticmethod
+    def draw_enemy(layout, e):
+        col = layout.column(align=True)
+        col.use_property_split = True
+        for key in ENEMY_KEYS:
+            col.prop(e, key)
 
     @staticmethod
     def draw_bridge(layout, b):
@@ -1331,13 +2239,16 @@ class DUNGEON_PT_field(bpy.types.Panel):
 
 classes = (DUNGEON_OT_bind, DungeonSettings, LayoutRecord, BridgeSettings, StairSettings, DUNGEON_OT_stairs, DUNGEON_OT_convert,
            DUNGEON_OT_pavers, DUNGEON_OT_flatten, DUNGEON_OT_build,
-           DUNGEON_OT_origin, DUNGEON_OT_layout, DUNGEON_OT_bridge, DUNGEON_PT_field)
+           DUNGEON_OT_origin, DUNGEON_OT_layout, DUNGEON_OT_bridge,
+           EnemySettings, DUNGEON_OT_enemy, DUNGEON_OT_export_enemy, DUNGEON_PT_field)
 
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Object.dungeon_bridge = PointerProperty(type=BridgeSettings)
     bpy.types.Object.dungeon_stairs = PointerProperty(type=StairSettings)
+    bpy.types.Object.dungeon_enemy = PointerProperty(type=EnemySettings)
+    bpy.types.Scene.dungeon_enemy = PointerProperty(type=EnemySettings)
     bpy.types.Scene.dungeon_grids = CollectionProperty(type=DungeonSettings)
     bpy.types.Scene.dungeon_layouts = CollectionProperty(type=LayoutRecord)
     bpy.types.Scene.dungeon_stairs = PointerProperty(type=StairSettings)
@@ -1350,6 +2261,10 @@ def unregister():
         bpy.app.timers.unregister(update_field)
     if bpy.app.timers.is_registered(update_parts):
         bpy.app.timers.unregister(update_parts)
+    if bpy.app.timers.is_registered(update_enemies):
+        bpy.app.timers.unregister(update_enemies)
+    del bpy.types.Object.dungeon_enemy
+    del bpy.types.Scene.dungeon_enemy
     del bpy.types.Object.dungeon_bridge
     del bpy.types.Object.dungeon_stairs
     del bpy.types.Scene.dungeon_grids
