@@ -3,7 +3,7 @@
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
-    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
+    mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     render::render_resource::{
@@ -15,6 +15,7 @@ use bevy::{
     shader::{ShaderRef, load_shader_library},
 };
 use sdfengine_core::{
+    nets::Net,
     piece::{CELL, Piece, Skin},
     surface_style::{SurfaceStyle, SurfaceStyles},
 };
@@ -454,6 +455,17 @@ pub fn mesh_of(piece: &Piece, drawn: DrawnAs) -> Mesh {
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, list(&model.positions))
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, list(&model.normals))
+}
+
+/// Hands over a mesh that the engine made from distances.
+pub fn net_mesh(net: Net) -> Mesh {
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, net.positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, net.normals)
+    .with_inserted_indices(Indices::U32(net.indices))
 }
 
 /// Packs a piece's grid into a 3D texture.

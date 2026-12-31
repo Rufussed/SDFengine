@@ -14,6 +14,7 @@ use crate::{
     properties::{
         Properties, read_fade, read_patch_limits, read_scene_cell, read_scene_water_cell,
     },
+    snow,
     solid::Solid,
     springs::{Source, USUAL_FLOW},
     substance::Substance,
@@ -31,6 +32,8 @@ const WATER_CELL: f32 = 1.0;
 const SPRING_CELL: f32 = 0.1;
 /// No carvable shape gets more grid nodes than this for asking for small cells.
 const MAX_NODES: f32 = 4_000_000.0;
+/// The same for all of a layer of snow. It only needs memory where somebody trod.
+const MAX_SNOW_NODES: f32 = 40_000_000.0;
 /// How far a mesh's volume may be from that of the shape it claims to be, as a fraction.
 const VOLUME_TOLERANCE: f32 = 0.1;
 
@@ -56,6 +59,8 @@ pub struct Level {
     pub removers: Vec<Vec<[Vec3; 3]>>,
     /// What those spaces are full of, if an object says so. There is one fluid in a level.
     pub fluid: Option<Fluid>,
+    /// Layers of snow: their boxes, the size of their cells in metres, and their linear colours.
+    pub snow: Vec<(BoxShape, f32, Vec3)>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
     /// The images that surfaces refer to, as PNG or JPEG files. Those that weren't in the file are empty.
@@ -93,6 +98,7 @@ impl Default for Level {
             sources: Vec::new(),
             removers: Vec::new(),
             fluid: None,
+            snow: Vec::new(),
             solids: Vec::new(),
             visuals: Vec::new(),
             images: Vec::new(),
@@ -330,10 +336,10 @@ impl Level {
             let name = node.name().unwrap_or("an object without a name");
             let is_space = matches!(
                 role(name),
-                Ok(Role::Fluid { .. } | Role::Source | Role::Remover)
+                Ok(Role::Fluid { .. } | Role::Source | Role::Remover | Role::Snow)
             );
             let properties = if is_space {
-                // A substance is something solid.
+                // Substances are for what can be carved.
                 Properties::read(node.extras())
             } else {
                 let (all, problem) = self.substances.complete(node.extras());
@@ -409,6 +415,24 @@ impl Level {
         if let Some(fluid) = properties.fluid {
             self.fill_with(name, fluid);
         }
+    }
+
+    /// Adds a layer of snow, with finer or coarser cells than usual if it asks for that.
+    fn add_snow(&mut self, name: &str, shape: BoxShape, color: Vec3, properties: &Properties) {
+        let asked = properties.cell_size.unwrap_or(snow::USUAL_CELL);
+        // All of it could be trodden on.
+        let nodes = |cell: f32| shape.size.element_product() / cell.powi(3);
+        let finest = (shape.size.element_product() / MAX_SNOW_NODES).cbrt();
+        if nodes(asked) > MAX_SNOW_NODES {
+            self.report(
+                name,
+                &format!(
+                    "would need too much memory with cells that small, so it gets {finest:.3} m"
+                ),
+            );
+        }
+        self.snow
+            .push((shape, asked.clamp(finest.max(0.01), 0.5), color));
     }
 
     /// Finds the material that an object asks for on its inside, or makes a plain one.
@@ -614,6 +638,15 @@ impl Level {
             }
             Ok(Role::Source) => {
                 self.asked_water_cell = properties.cell_size.or(self.asked_water_cell);
+                return;
+            }
+            Ok(Role::Snow) => {
+                match shape {
+                    Ok(shape) => self.add_snow(name, shape, surface.color, &properties),
+                    Err(problem) => {
+                        self.report(name, &format!("can't be snow, because it {problem}"))
+                    }
+                }
                 return;
             }
             Ok(Role::Remover) => return self.removers.push(triangles(&local, matrix)),

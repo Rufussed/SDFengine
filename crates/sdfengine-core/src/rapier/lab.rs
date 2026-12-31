@@ -11,6 +11,7 @@ use super::{
 use crate::{
     physics::World,
     props::{DOLL, FALLEN_PLAYER, HEAD, SPINE2},
+    snow::Foot,
 };
 use glam::{Quat, Vec2, Vec3};
 use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
@@ -128,6 +129,16 @@ impl Lab {
         }
     }
 
+    /// Puts a walker into the snowy garden of scene 14, which is 20 m wide, and two ragdolls that get up and run
+    /// away once they lay there for a while.
+    pub fn furnish_garden(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 8.0));
+        for (x, z) in [(-2.5, 0.5), (2.0, -2.5)] {
+            let turn = Quat::from_rotation_x(-1.2);
+            world.add_doll(Vec3::new(x, 0.6, z), turn, DOLL, Vec3::ZERO);
+        }
+    }
+
     /// Puts somebody at `feet` who can be told where to go. If there is somebody already, they go there. Only
     /// with Rapier.
     pub fn add_walker(&mut self, world: &mut World, feet: Vec3) {
@@ -234,6 +245,9 @@ impl Lab {
             walker.down = Some((limbs, DOWN_FOR));
         } else {
             bumped = step_walker(&mut engine, walker, &self.abilities, go, jump, dt);
+            for (n, leg) in walker.strides.footing().iter().enumerate() {
+                world.snow.tread(Foot::Player(n), leg.boot());
+            }
         }
         world.engine = Some(engine);
         for id in bumped {

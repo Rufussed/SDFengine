@@ -337,6 +337,11 @@ impl Enemies {
             }
         }
         world.engine = Some(engine);
+        let on_feet = |enemy: &&Enemy| match &enemy.state {
+            State::Up(runner) => runner.changes.is_none() && runner.kneels.is_none(),
+            _ => false,
+        };
+        world.on_feet = self.known.iter().filter(on_feet).map(|e| e.doll).collect();
     }
 }
 
@@ -373,8 +378,7 @@ fn look_over(world: &World, index: &HashMap<u32, usize>, belly: u32) -> Health {
     let mut left = [0.0; LIMBS.len()];
     for &(i, part) in &held {
         let limb = &LIMBS[part.limb];
-        let area = std::f32::consts::PI * limb.radius * limb.radius;
-        let volume = area * (2.0 * limb.half + limb.radius * 4.0 / 3.0) * part.size.powi(3);
+        let volume = limb.volume() * part.size.powi(3);
         left[part.limb] += world.bodies[i].piece.mass / (volume * world.bodies[i].piece.density);
     }
     let is_cut =

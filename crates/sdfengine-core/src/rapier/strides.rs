@@ -10,6 +10,7 @@
 //! somebody who is 2 m tall, and grow with them. Whoever's `yaw` is 0 faces +z.
 
 use super::Pose;
+use crate::boot::{self, Boot};
 use glam::{Quat, Vec3};
 use rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -35,7 +36,7 @@ const TRACK: f32 = 0.09;
 /// From the hip to the knee and from there to the ankle, and how high that is above the sole, in metres.
 const THIGH: f32 = 0.5;
 const SHIN: f32 = 0.42;
-pub const ANKLE: f32 = 0.1;
+pub const ANKLE: f32 = boot::ANKLE.y;
 /// How far the toes are ahead of the ankle, in metres.
 const TOES: f32 = 0.18;
 /// How much of its length a leg can use, so that a knee is never quite straight.
@@ -84,6 +85,15 @@ pub struct Footing {
 }
 
 impl Footing {
+    /// The boot of the player, who is as big as usual.
+    pub fn boot(&self) -> Boot {
+        Boot {
+            ankle: self.ankle,
+            turn: self.turn,
+            size: 1.0,
+        }
+    }
+
     /// Between this and what it is later.
     pub fn towards(&self, to: &Self, share: f32) -> Self {
         Self {
@@ -826,7 +836,7 @@ impl Strides {
     }
 
     /// How far the toes of a foot point down, in radians.
-    fn tilt(&self, n: usize) -> f32 {
+    pub(super) fn tilt(&self, n: usize) -> f32 {
         let foot = &self.feet[n];
         if !self.is_held() {
             return 0.5;

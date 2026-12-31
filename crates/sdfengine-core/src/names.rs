@@ -34,6 +34,8 @@ pub enum Role {
     /// `-water-source`: water keeps coming out of it. It isn't there itself. Anything else can be a source too,
     /// with the custom property `water_source`.
     Source,
+    /// `-snow`: a layer of soft snow that everything sinks into. See `snow.rs`.
+    Snow,
     /// `-water-remover`: complex water that touches it is gone. It isn't drawn either.
     Remover,
 }
@@ -88,6 +90,8 @@ pub fn role(name: &str) -> Result<Role, String> {
         Role::Fluid {
             simple: has("simple"),
         }
+    } else if has("snow") {
+        Role::Snow
     } else if has("colvis") {
         Role::Collider { visible: true }
     } else if has("col") {
@@ -127,6 +131,8 @@ mod tests {
         assert_eq!(role("spring-water-source.001"), Ok(Role::Source));
         assert_eq!(role("pit-water-remover"), Ok(Role::Remover));
         assert!(role("water-source-remover").is_err());
+        assert_eq!(role("garden-snow.002"), Ok(Role::Snow));
+        assert_eq!(role("snowman"), Ok(Role::Visual));
         // Without water, those are ordinary words.
         assert_eq!(role("light-source"), Ok(Role::Visual));
         assert_eq!(role("ground-colvis"), Ok(Role::Collider { visible: true }));

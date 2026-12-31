@@ -390,8 +390,11 @@ fn change_scene(
     let (simple, water_cell) = (level.simple_water, level.water_cell);
     let own_cell = level.own_cell;
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
-    let is_lab = scene == Choice::Listed(lab::SCENE);
-    lab.open(&mut simulation.0, is_lab, keep_view);
+    let number = match scene {
+        Choice::Listed(number) => Some(number),
+        Choice::Opened(_) => None,
+    };
+    lab.open(&mut simulation.0, number, keep_view);
     if !spaces.is_empty() || !sources.is_empty() {
         let made = if simple {
             Water::new(&spaces, &simulation.0).map(|water| flood.simple = Some(water))

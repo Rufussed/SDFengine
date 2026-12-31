@@ -55,7 +55,7 @@ fn each_side_of_a_cut_gives_off_a_litre_in_15_seconds() {
     let mut blood = Blood::default();
     // Through the left shin only, whose sides are at -0.19 and -0.05.
     cut(&mut world, &mut blood, 0.3, -0.5, 0.0);
-    assert_eq!(world.bodies.len(), 12);
+    assert_eq!(world.bodies.len(), 14);
     assert_eq!(blood.wounds.all.len(), 2);
     wait(&mut world, &mut blood, 7.0);
     assert!((0.8..1.2).contains(&blood.litres()), "{}", blood.litres());

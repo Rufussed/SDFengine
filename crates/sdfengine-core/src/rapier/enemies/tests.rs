@@ -450,3 +450,27 @@ fn a_crowd_in_a_corner_stays_on_its_feet() {
     }
     assert!(fallen < 300, "{fallen} of 1800");
 }
+
+#[test]
+fn it_runs_up_stairs_on_its_feet() {
+    let mut scene = Scene::new(Quat::IDENTITY);
+    // Twenty stairs of 20 x 30 cm, away from the player.
+    let ends = |n: usize| -5.0 - 0.3 * n as f32;
+    for n in 0..20 {
+        let back = if n == 19 { -60.0 } else { ends(n + 1) };
+        let min = Vec3::new(-8.0, -1.0, back);
+        let max = Vec3::new(8.0, 0.2 * (n + 1) as f32, ends(n));
+        let triangles = crate::solid::tests::box_triangles(min, max);
+        let solid = crate::solid::Solid::from_triangles(&triangles).unwrap();
+        scene.world.solids.push(solid);
+    }
+    scene.run(PLAYER, 5.0);
+    for _ in 0..240 {
+        scene.run(PLAYER, DT);
+        assert_eq!(scene.up(), 1, "stays up");
+        let (head, belly) = (scene.limb(HEAD).position, scene.limb(HIPS).position);
+        assert!(head.y - belly.y > 0.55, "{head} {belly}");
+    }
+    let belly = scene.limb(HIPS).position;
+    assert!((4.8..5.3).contains(&belly.y) && belly.z < -12.0, "{belly}");
+}

@@ -34,6 +34,7 @@ mod sharpness;
 mod shortcuts;
 mod shots;
 mod sky;
+mod snow;
 mod surfaces;
 mod trebuchet;
 mod water_view;
@@ -104,6 +105,7 @@ fn main() {
         ),
         water_view::WaterPlugin,
         blood::BloodPlugin,
+        snow::SnowPlugin,
     ))
     .insert_resource(RenderErrorHandler(stop_drawing));
     #[cfg(target_arch = "wasm32")]

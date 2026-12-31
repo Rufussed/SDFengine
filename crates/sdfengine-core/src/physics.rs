@@ -3,7 +3,7 @@
 //! Contacts come from testing each piece's surface points against the ground plane, the indestructible
 //! solids and the other pieces' distance grids. A sequential impulse solver then resolves them.
 
-use crate::collections::HashMap;
+use crate::collections::{HashMap, HashSet};
 use crate::{
     blocks::Blocks,
     chunks,
@@ -14,6 +14,7 @@ use crate::{
     patch_gun::{self, PatchLimits},
     piece::{Piece, Snap, points_in_groups, points_within},
     props::{LimbPart, Link},
+    snow::Snow,
     solid::{PLANTED, Solid},
     strain::Break,
     structure::{Part, Weld},
@@ -590,6 +591,10 @@ pub struct World {
     pub(crate) severed: Vec<(u32, u32)>,
     /// Ragdolls that fade now, for `blood.rs`, which takes them out.
     pub(crate) buried: Vec<u32>,
+    /// The ragdolls that are on their feet, for `snow.rs`.
+    pub(crate) on_feet: HashSet<u32>,
+    /// Soft snow, which everything goes right through.
+    pub snow: Snow,
     /// The walls of blocks.
     pub(crate) masonry: Masonry,
     /// The sleeping cluster that `support.rs` looked at last.
@@ -626,6 +631,8 @@ impl Default for World {
             limbs: HashMap::default(),
             severed: Vec::new(),
             buried: Vec::new(),
+            on_feet: HashSet::default(),
+            snow: Snow::default(),
             masonry: Masonry::default(),
             last_looked_at: 0,
             crack_cost: 0.0,
@@ -1170,6 +1177,7 @@ impl World {
         }
         self.wake_above_fading(&contacts);
         self.solve(&contacts, dt);
+        self.press_snow();
     }
 
     /// Pushes bodies: each entry has an id, the impulse, and its moment about the origin. Bodies that

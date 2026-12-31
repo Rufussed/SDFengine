@@ -8,11 +8,15 @@ use crate::{
     eyes::EyeLook,
     glow::{self, Layer},
     lab::LabState,
+    render::net_mesh,
     saber::SaberSize,
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::props::{ARMS, FORE_ARMS, HEAD, LEGS, LIMBS, UP_LEGS};
+use sdfengine_core::{
+    boot,
+    props::{ARMS, FEET, FORE_ARMS, HEAD, LEGS, LIMBS, UP_LEGS},
+};
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
 /// From the soles to the middle, in metres.
@@ -132,6 +136,8 @@ fn draw(
             [leg.hip, leg.knee, leg.ankle].map(|p| back * (p - place.translation));
         set(UP_LEGS[n], hangs(UP_LEGS[n], HIP, hip, knee));
         set(LEGS[n], hangs(LEGS[n], KNEE, knee, ankle));
+        let boot = Transform::from_translation(ankle).with_rotation(back * leg.turn);
+        set(FEET[n], boot);
     }
     let holds = *weapon == Weapon::Lightsaber;
     let Some((now, dir)) = arms.seen(share_of_step) else {
@@ -166,7 +172,11 @@ fn spawn(
     let limbs = LIMBS.iter().map(|limb| {
         let at =
             Transform::from_translation(limb.at).with_rotation(Quat::from_rotation_z(limb.lies));
-        let mesh = meshes.add(Capsule3d::new(limb.radius, limb.half * 2.0));
+        let mesh = meshes.add(if limb.is_boot() {
+            net_mesh(boot::mesh())
+        } else {
+            Capsule3d::new(limb.radius, limb.half * 2.0).into()
+        });
         let entity = commands.spawn((Mesh3d(mesh), MeshMaterial3d(skin.clone()), at));
         entity.id()
     });

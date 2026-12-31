@@ -2,17 +2,21 @@
 //! where that puts them, so nothing ever comes apart, not even halfway between two poses.
 
 use super::strides::{ANKLE, Strides, bend};
-use crate::props::{ARMS, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS};
+use crate::{
+    boot::Boot,
+    props::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS},
+};
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
 const COUNT: usize = LIMBS.len();
 /// The space between the lower foot and the ground, in metres.
 const SOLE: f32 = 0.02;
-/// How far a thigh goes back and forward from the belly, and how far a knee bends, in radians. A little less than
-/// the joints allow.
+/// How far a thigh goes back and forward from the belly, how far a knee bends, and an ankle, in radians. A little
+/// less than the joints allow.
 const THIGHS: [f32; 2] = [-1.78, 0.39];
 const KNEES: [f32; 2] = [0.02, 2.15];
+const ANKLES: [f32; 2] = [-0.78, 1.28];
 /// How far the arms hang down from being stretched out, in radians. Close to what the shoulders allow.
 const HANG: f32 = 1.3;
 
@@ -86,18 +90,15 @@ impl Pose {
         };
         let soles = strides.soles();
         for (n, sole) in soles.into_iter().enumerate() {
-            pose.put_foot(
-                n,
-                sole + Vec3::Y * (ANKLE * size + SOLE),
-                faces,
-                0.1 * share,
-            );
+            let ankle = sole + Vec3::Y * (ANKLE * size + SOLE);
+            pose.put_foot(n, ankle, strides.tilt(n), faces, 0.1 * share);
         }
         pose
     }
 
-    /// Bends a leg so that its ankle gets to this place. `leans` is how far the belly is tilted forward.
-    fn put_foot(&mut self, n: usize, ankle: Vec3, faces: Quat, leans: f32) {
+    /// Bends a leg so that its ankle gets to this place. `toes` is how far they point down, and `leans` how far the
+    /// belly is tilted forward.
+    fn put_foot(&mut self, n: usize, ankle: Vec3, toes: f32, faces: Quat, leans: f32) {
         let joint = JOINTS
             .iter()
             .find(|joint| joint.limbs == [HIPS, UP_LEGS[n]]);
@@ -116,6 +117,8 @@ impl Pose {
         let shin = thigh + (tilt(ankle - knee) - thigh).clamp(KNEES[0], KNEES[1]);
         self.turns[UP_LEGS[n]] = faces * aside * Quat::from_rotation_x(thigh);
         self.turns[LEGS[n]] = faces * aside * Quat::from_rotation_x(shin);
+        let foot = shin + (toes - shin).clamp(ANKLES[0], ANKLES[1]);
+        self.turns[FEET[n]] = faces * aside * Quat::from_rotation_x(foot);
     }
 
     /// Somebody on their knees whose arms hang down. `sway` is how far they lean over to their left and forward,
@@ -136,6 +139,8 @@ impl Pose {
             // They sit back a little.
             turns[UP_LEGS[n]] = faces * tilt(-0.3 + 0.5 * ahead);
             turns[LEGS[n]] = faces * tilt(1.5);
+            // Their toes point back.
+            turns[FEET[n]] = faces * tilt(2.7);
             turns[ARMS[n]] = turns[SPINE2] * Quat::from_rotation_z(-side * HANG);
             turns[FORE_ARMS[n]] = turns[ARMS[n]] * Quat::from_rotation_y(-side * 0.25);
         }
@@ -150,13 +155,15 @@ impl Pose {
             turns,
         };
         let places = pose.places();
-        let lowest = LEGS.map(|shin| {
+        let shins = LEGS.map(|shin| {
             let (at, turn) = places[shin];
             let half = (turn * Vec3::Y).y.abs() * LIMBS[shin].half;
             at.y - (half + LIMBS[shin].radius) * size
         });
+        let boots = FEET.map(|foot| pose.boot(foot, places[foot]).lowest().y);
+        let lowest = shins.into_iter().chain(boots).fold(f32::MAX, f32::min);
         // `feet` was taken for the height of the belly so far.
-        pose.root.y += feet.y + SOLE - lowest[0].min(lowest[1]);
+        pose.root.y += feet.y + SOLE - lowest;
         pose
     }
 
@@ -173,6 +180,10 @@ impl Pose {
             middles[to] = meets + self.turns[to] * (LIMBS[to].at - at) * self.size;
         }
         std::array::from_fn(|n| (middles[n], self.turns[n] * lies(n)))
+    }
+
+    fn boot(&self, foot: usize, (at, turn): (Vec3, Quat)) -> Boot {
+        Boot::of_limb(foot, at, turn, self.size)
     }
 
     /// Between this pose and another one.

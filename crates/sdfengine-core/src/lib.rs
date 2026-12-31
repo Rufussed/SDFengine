@@ -55,6 +55,7 @@ mod support;
 
 // What weapons shoot besides the plain cut of `physics::Shot`.
 pub mod balls;
+pub mod boot;
 pub mod bullets;
 pub mod patch_gun;
 pub mod props;
@@ -62,6 +63,10 @@ pub mod saber;
 pub mod scoops;
 mod touch;
 pub mod trebuchet;
+
+// Snow that is trodden on, and the mesh to draw it with.
+pub mod nets;
+pub mod snow;
 
 // Dust, spray, sparks and loose chunks.
 pub mod chunks;

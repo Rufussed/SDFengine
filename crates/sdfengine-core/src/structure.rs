@@ -200,6 +200,9 @@ impl World {
         world.solids = std::mem::take(&mut level.solids);
         world.fade_rule = level.fade.change(FadeRule::USUAL);
         world.patch_limits = level.patch_limits;
+        for (shape, cell, color) in &level.snow {
+            world.snow.add_layer(shape, *cell, *color);
+        }
         let block = |carvable: &Carvable| Block {
             shape: carvable.shape,
             substance: carvable.substance(),
