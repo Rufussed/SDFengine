@@ -2,7 +2,7 @@
 bl_info = {
     "name": "DungeonBuilder",
     "author": "SDFengine",
-    "version": (1, 3, 0),
+    "version": (1, 4, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > DungeonBuilder",
     "category": "Add Mesh",
@@ -796,7 +796,7 @@ def grid_origin(scene, s):
 
 class DUNGEON_OT_origin(bpy.types.Operator):
     bl_idname = "dungeon.origin"
-    bl_label = "Select Origin"
+    bl_label = "Select Grid Parent"
     bl_options = {'UNDO'}
     index: IntProperty(default=0)
 
@@ -984,7 +984,7 @@ def schedule_part(self, context):
     if isinstance(obj, bpy.types.Object) and self.live:
         pending_parts.add(obj.session_uid)
         if not bpy.app.timers.is_registered(update_parts):
-            bpy.app.timers.register(update_parts, first_interval=.06)
+            bpy.app.timers.register(update_parts, first_interval=1/60)
 
 
 pending_parts = set()
@@ -1027,6 +1027,7 @@ class DUNGEON_OT_bind(bpy.types.Operator):
             b["steps"] = (n-4)//4
             top = verts[2*b.steps-1].co
             b["height"], b["length"] = top.z, -2*top.x
+            b["lock_pitch"] = False
             b["run"] = top.x - verts[0].co.x
             b["thick"] = top.z - verts[n-3].co.z
         obj["dungeon_angle"] = part_angle(b)
@@ -1064,24 +1065,35 @@ class BridgeSettings(bpy.types.PropertyGroup):
     width: FloatProperty(name="Width", default=15, min=.1, unit='LENGTH', update=schedule_part)
     thick: FloatProperty(name="Thickness", default=3, min=.1, unit='LENGTH', update=schedule_part)
     height: FloatProperty(name="Deck height", default=8, min=.2, unit='LENGTH', update=schedule_part)
-    run: FloatProperty(name="Stairs per end", default=15, min=.1, unit='LENGTH', update=schedule_part)
+    # Existing bridges keep their custom run. New bridges start at 45 degrees.
+    lock_pitch: BoolProperty(name="45° stairs", update=schedule_part,
+        get=lambda b: bool(b.get("lock_pitch", isinstance(b.id_data, bpy.types.Scene))),
+        set=lambda b, value: b.__setitem__("lock_pitch", value),
+        description="Keep each tread as deep as one riser is high, on both ends")
+    run: FloatProperty(name="Run per end", default=15, min=.1, unit='LENGTH', update=schedule_part)
     steps: IntProperty(name="Risers per end", default=40, min=2, max=200, update=schedule_part)
     live: BoolProperty(name="Live Update", default=True, update=schedule_part)
+
+
+def bridge_run(b):
+    # The deck starts at the last riser, so there is one fewer tread.
+    return b.height * (b.steps-1) / b.steps if b.lock_pitch else b.run
 
 
 def bridge_mesh(b):
     # Extrude a single stepped profile across the width, with sloping soffits.
     half = b.length/2
-    end = half + b.run
+    run = bridge_run(b)
+    end = half + run
     rise = b.height/b.steps
-    tread = b.run/(b.steps-1)
+    tread = run/(b.steps-1)
     left = [(-end, 0)]
     for i in range(b.steps):
         x = -end + i*tread
         if i:
             left.append((x, i*rise))
         left.append((x, (i+1)*rise))
-    landing = half + b.run*b.thick/b.height
+    landing = half + run*b.thick/b.height
     profile = left + [(-x, z) for x, z in reversed(left)]
     profile += [(landing, 0), (half, b.height-b.thick),
                 (-half, b.height-b.thick), (-landing, 0)]
@@ -1185,17 +1197,22 @@ class DUNGEON_PT_field(bpy.types.Panel):
         b = part_settings(active) if active else None
         if b:
             box = layout.box()
-            box.label(text=active.name, icon='OBJECT_DATA')
+            box.prop(active, "name", text="Name", icon='OBJECT_DATA')
             box.prop(b, "live", toggle=True, icon='FILE_REFRESH')
             box.row().prop(b, "axis", expand=True)
             if isinstance(b, StairSettings):
                 box.prop(b, "reverse")
                 keys = ("run", "rise", "width", "thick", "steps")
             else:
-                keys = ("length", "width", "thick", "height", "run", "steps")
+                self.draw_bridge(box, b)
+                keys = ()
             box.use_property_split = True
             for key in keys:
                 box.prop(b, key)
+            if isinstance(b, StairSettings):
+                box.label(text=f"Tread {b.run/b.steps:.3f} m   Rise {b.rise/b.steps:.3f} m")
+                if not b.live:
+                    box.label(text="Enable Live Update to preview edits", icon='INFO')
             if part_error(b):
                 box.label(text=part_error(b), icon='ERROR')
         elif active and active.type == 'MESH' and active.name.startswith(("Stairs", "Bridge")):
@@ -1203,10 +1220,10 @@ class DUNGEON_PT_field(bpy.types.Panel):
         for i, s in enumerate(grids(context.scene)):
             if active and active == s.origin:
                 box = layout.box()
-                box.label(text=active.name, icon='OBJECT_DATA')
+                box.prop(active, "name", text="Grid name", icon='OBJECT_DATA')
                 if active.instance_type == 'COLLECTION':
                     box.label(text="First edit makes this grid independent")
-                self.draw_grid(box, s, i)
+                self.draw_grid(box, s, i, select_parent=active != context.object)
         for i, s in enumerate(grids(context.scene)):
             if (active and active == s.origin) or (i and not s.origin):
                 continue
@@ -1224,20 +1241,27 @@ class DUNGEON_PT_field(bpy.types.Panel):
                     for action, text in [('PLACE','Instance'), ('EDIT','Editable Copy')]:
                         op = row.operator('dungeon.layout', text=text)
                         op.action, op.index = action, i
-        header, body = layout.panel("dungeon_bridge")
-        header.label(text="New Bridge")
+        editing_bridge = isinstance(part_settings(active), BridgeSettings) if active else False
+        header, body = layout.panel("dungeon_bridge_new" if editing_bridge else "dungeon_bridge",
+                                    default_closed=editing_bridge)
+        header.label(text="Create Separate Bridge" if editing_bridge else "New Bridge")
         if body:
             b = context.scene.dungeon_bridge
             body.row().prop(b, "axis", expand=True)
-            body.use_property_split = True
-            for key in ("length","width","thick","height","run","steps"):
-                body.prop(b, key)
+            self.draw_bridge(body, b)
+            if part_error(b):
+                body.label(text=part_error(b), icon='ERROR')
             body.label(text="Place at 3D cursor")
             body.operator("dungeon.bridge")
 
-        header, body = layout.panel("dungeon_stairs")
-        header.label(text="New Stairs")
+        # Keep creation defaults separate from edits to the selected staircase.
+        editing = active and isinstance(part_settings(active), StairSettings) and active.select_get()
+        header, body = layout.panel("dungeon_stairs_new" if editing else "dungeon_stairs",
+                                    default_closed=bool(editing))
+        header.label(text="Create Separate Stairs" if editing else "New Stairs")
         if body:
+            if editing:
+                body.label(text="New stairs only", icon='INFO')
             b = context.scene.dungeon_stairs
             body.row().prop(b, "axis", expand=True)
             body.prop(b, "reverse")
@@ -1247,6 +1271,18 @@ class DUNGEON_PT_field(bpy.types.Panel):
             body.label(text=f"Tread {b.run/b.steps:.3f} m   Rise {b.rise/b.steps:.3f} m")
             body.label(text="Foot at 3D cursor")
             body.operator("dungeon.stairs")
+
+    @staticmethod
+    def draw_bridge(layout, b):
+        layout.use_property_split = True
+        for key in ("length", "width", "thick", "height", "steps"):
+            layout.prop(b, key)
+        layout.prop(b, "lock_pitch", toggle=True)
+        if not b.lock_pitch:
+            layout.prop(b, "run")
+        run = bridge_run(b)
+        layout.label(text=f"Tread {run/(b.steps-1):.3f} m   Rise {b.height/b.steps:.3f} m")
+        layout.label(text=f"Overall length {b.length+2*run:.3f} m")
 
     @staticmethod
     def draw_fit(layout, s):
@@ -1259,8 +1295,8 @@ class DUNGEON_PT_field(bpy.types.Panel):
         off = irregular(s)
         layout.label(text=f"Sides differ by {off:.0%}", icon='ERROR' if off > .08 else 'NONE')
 
-    def draw_grid(self, layout, s, i):
-        if s.floor:
+    def draw_grid(self, layout, s, i, select_parent=True):
+        if select_parent and (s.origin or s.floor):
             layout.operator("dungeon.origin").index = i
         if s.origin:
             layout.prop(s.origin, "location", text="Origin")
