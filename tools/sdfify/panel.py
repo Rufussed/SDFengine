@@ -368,6 +368,7 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
         # SDFify hides its own previews meanwhile, so applying modifiers only counts for the others.
         return bpy.ops.export_scene.gltf(
             filepath=self.filepath, export_format="GLB", export_extras=True, export_cameras=True,
+            export_lights=True,
             export_apply=self.needs_applying(), export_yup=True, export_animations=False,
             export_materials="EXPORT", export_image_format="AUTO", export_texcoords=True,
             use_selection=self.selected, export_hierarchy_flatten_objs=False,

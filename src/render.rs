@@ -157,8 +157,6 @@ pub struct PieceUniform {
     dims: Vec3,
     /// See [`PieceMaterial::new`].
     tube: Vec3,
-    /// Direction from the scene towards the sun.
-    sun: Vec3,
     /// See [`Look::inside`]. The last part is negative if there is none.
     inside: Vec4,
     /// Number of nodes in the skin, and where it starts within the original tower. See
@@ -291,7 +289,6 @@ impl PieceMaterial {
         sky: Handle<Image>,
         skin: Option<Handle<Image>>,
         look: Look,
-        sun: Vec3,
         drawn: DrawnAs,
         mirrors: &Mirrors,
     ) -> Self {
@@ -306,7 +303,6 @@ impl PieceMaterial {
                 mirrors: 0,
                 dims: piece.dims.as_vec3(),
                 tube: look.tube,
-                sun,
                 inside: inside.unwrap_or(Vec4::NEG_ONE),
                 skin_dims: first.map_or(Vec3::ZERO, |skin| skin.dims.as_vec3()),
                 skin_corner: first.map_or(Vec3::ZERO, |skin| skin.corner),
@@ -331,7 +327,6 @@ impl PieceMaterial {
         look: Look,
         blank: Handle<Image>,
         sky: Handle<Image>,
-        sun: Vec3,
         mirrors: &Mirrors,
     ) -> Self {
         let inside = look.inside.map(|color| color.to_linear().to_vec4());
@@ -344,7 +339,6 @@ impl PieceMaterial {
                 mirrors: 0,
                 dims: Vec3::ONE,
                 tube: Vec3::ZERO,
-                sun,
                 inside: inside.unwrap_or(Vec4::NEG_ONE),
                 // As for something with an uneven shape.
                 skin_dims: Vec3::ONE,

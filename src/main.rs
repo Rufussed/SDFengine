@@ -19,8 +19,10 @@ mod fireball;
 mod fires;
 mod glow;
 mod ground;
+mod heavens;
 mod jelly;
 mod lab;
+mod lamps;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
@@ -38,6 +40,7 @@ mod sharpness;
 mod shortcuts;
 mod shots;
 mod sky;
+mod sky_map;
 mod snow;
 mod surfaces;
 mod trebuchet;
@@ -81,7 +84,7 @@ fn main() {
                 meta_check: AssetMetaCheck::Never,
                 ..default()
             }),
-        sky::SkyPlugin,
+        (sky::SkyPlugin, lamps::LampsPlugin),
         render::PieceRenderPlugin,
         ground::GroundPlugin,
         camera::CameraPlugin,

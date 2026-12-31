@@ -1,7 +1,6 @@
 import bevy_pbr::render::forward_io::VertexOutput;
-import bevy_pbr::render::mesh_view_bindings::{view, globals};
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sun: vec4<f32>;
+import bevy_pbr::render::mesh_view_bindings::{view, globals, lights};
+import sdfengine::light::{sun_color, to_sun};
 
 fn hash(p: vec2<f32>) -> f32 {
     var q = fract(vec3(p.xyx) * 0.1031);
@@ -61,6 +60,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let up = normalize(view.world_from_view[1].xyz);
     let back = normalize(view.world_from_view[2].xyz);
     let normal = right * at.x + up * at.y + back * sqrt(max(1.0 - radius * radius, 0.0));
-    let lit = 0.75 + 0.45 * dot(normal, sun.xyz);
+    let around = 0.12 + 1.5 * lights.ambient_color.rgb;
+    let lit = around + (0.30 + 0.45 * dot(normal, to_sun())) * sun_color(vec3(1.0));
     return vec4(in.color.rgb * lit, alpha);
 }

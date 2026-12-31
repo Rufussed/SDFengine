@@ -7,6 +7,7 @@ use crate::{
     fade::OwnFade,
     fluid::Fluid,
     hinges::Hanging,
+    lights::{self, Light, LightKind},
     mesh::{self, Copies},
     names::{Role, Shape, role},
     own_substances::OwnSubstances,
@@ -64,6 +65,10 @@ pub struct Level {
     pub snow: Vec<(BoxShape, f32, Vec3)>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
+    /// The sun, if the level has one of its own.
+    pub sun: Option<Light>,
+    /// All other lights.
+    pub lights: Vec<Light>,
     /// The images that surfaces refer to, as PNG or JPEG files. Those that weren't in the file are empty.
     pub images: Vec<Vec<u8>>,
     /// The substances that the scene defines.
@@ -102,6 +107,8 @@ impl Default for Level {
             snow: Vec::new(),
             solids: Vec::new(),
             visuals: Vec::new(),
+            sun: None,
+            lights: Vec::new(),
             images: Vec::new(),
             substances: OwnSubstances::default(),
             materials: Vec::new(),
@@ -331,6 +338,7 @@ impl Level {
         for node in scene.nodes() {
             level.add_node(&node, Mat4::IDENTITY, None, &blob, &mut copies);
         }
+        lights::share_shadows(&mut level.lights);
         let scene_water_cell = read_scene_water_cell(scene.extras()).unwrap_or_else(|problem| {
             level.report("The scene", &problem);
             None
@@ -410,8 +418,31 @@ impl Level {
                 .normalize_or(Vec3::NEG_Z);
             self.start = Some((matrix.w_axis.truncate(), ahead));
         }
+        if let Some(light) = node.light() {
+            self.add_light(node, &light, matrix);
+        }
         for child in node.children() {
             self.add_node(&child, matrix, holder, blob, copies);
+        }
+    }
+
+    fn add_light(
+        &mut self,
+        node: &gltf::Node,
+        light: &gltf::khr_lights_punctual::Light,
+        matrix: Mat4,
+    ) {
+        let name = node.name().unwrap_or("a light without a name");
+        let mut light = Light::read(light, matrix);
+        if let Err(problem) = light.read_properties(node.extras()) {
+            self.report(name, &problem);
+        }
+        if light.kind != LightKind::Sun {
+            self.lights.push(light);
+        } else if self.sun.is_none() {
+            self.sun = Some(light);
+        } else {
+            self.report(name, "is another sun, but a scene can have only one");
         }
     }
 

@@ -4,14 +4,14 @@
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::shadows::fetch_directional_shadow;
+import sdfengine::light::{USUAL, lamps_at, sun_color, to_sun};
 import sdfengine::noise::{hash, noise};
-import sdfengine::sky::{sky_uv, unpack_sky, to_screen};
+import sdfengine::sky::{sky_uv, soft_uv, to_screen};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var sky_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var sky_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> sun: vec4<f32>;
 // Linear.
-@group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> color: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> color: vec4<f32>;
 
 // How much the way of light bends where it goes in.
 const BENDS: f32 = 0.74;
@@ -53,7 +53,7 @@ fn bubbles(start: vec3<f32>, dir: vec3<f32>) -> f32 {
 }
 
 fn sky(dir: vec3<f32>) -> vec3<f32> {
-    return unpack_sky(textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb, dir);
+    return textureSampleLevel(sky_texture, sky_sampler, sky_uv(dir), 0.0).rgb;
 }
 
 @fragment
@@ -63,7 +63,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let normal = normalize(in.world_normal);
     let look = normalize(p.xyz - view.world_position);
     let facing = max(-dot(look, normal), 0.0);
-    let sunny = dot(normal, sun.xyz);
+    let sunny = dot(normal, to_sun());
     var shaded = 0.0;
     if sunny > -0.3 {
         let depth = (view.view_from_world * p).z;
@@ -71,26 +71,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Light comes out all around where it went in, so shade is soft, and thin edges are the brightest.
-    let around = 0.55 + 0.45 * normal.y;
+    let around = textureSampleLevel(sky_texture, sky_sampler, soft_uv(normal), 0.0).rgb * 1.8;
     let wrapped = max((sunny + 0.45) / 1.45, 0.0) * mix(0.35, 1.0, shaded);
     // Sunlight from behind.
-    let through = pow(max(dot(look, sun.xyz), 0.0), 3.0) * 0.9;
+    let through = pow(max(dot(look, to_sun()), 0.0), 3.0) * 0.9;
     let edge = pow(1.0 - facing, 2.0);
     let cloudy = mix(0.82, 1.12, noise(rest * 3.0));
     // The further light goes, the purer its colour gets.
     let deep = pow(color.rgb, vec3(1.35));
     let body = mix(deep, sqrt(color.rgb) * 0.8, 0.10 + 0.45 * edge) * cloudy;
-    var light = body * (0.55 * around + 1.05 * wrapped + through);
+    let lamps = lamps_at(p.xyz, normal, normal, -look, 0.2, in.position.xy);
+    var light = body * (0.55 * around + (1.05 * wrapped + through) * sun_color(vec3(1.0)) + lamps.matte / USUAL);
 
     let inwards = refract(look, normal, BENDS);
     let dir = at_rest(inwards, dpdx(p.xyz), dpdy(p.xyz), dpdx(rest), dpdy(rest));
     let far = distance(p.xyz, view.world_position);
     let near = 1.0 - smoothstep(8.0, 16.0, far);
-    light += (sqrt(color.rgb) + 0.15) * bubbles(rest, dir) * near * (0.3 + 0.7 * wrapped) * 0.7;
+    light += (sqrt(color.rgb) + 0.15) * bubbles(rest, dir) * near * (0.3 * around + 0.7 * wrapped * sun_color(vec3(1.0))) * 0.7;
 
     var mirrored = reflect(look, normal);
     mirrored.y = abs(mirrored.y);
     let fresnel = 0.03 + 0.97 * pow(1.0 - facing, 5.0);
-    let glint = pow(max(dot(mirrored, sun.xyz), 0.0), 260.0) * 1.6 * shaded;
+    let glint = pow(max(dot(mirrored, to_sun()), 0.0), 260.0) * 1.6 * shaded * sun_color(vec3(1.0)) + lamps.gleam * 0.04;
     return vec4(to_screen(mix(light, min(sky(mirrored), vec3(3.0)), fresnel * 0.6) + glint), 1.0);
 }

@@ -92,12 +92,22 @@ pub struct Singularity {
     pub range: f32,
 }
 
+/// The clock of the sky.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkySettings {
+    /// How many times as fast as usual everything up there moves.
+    pub speed: f32,
+    /// How many minutes it is ahead.
+    pub ahead: f32,
+}
+
 /// Everything that can be changed. Each weapon reads its part when it fires.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Settings {
     pub scene: SceneSettings,
     /// What the scene says itself.
     pub scene_default: SceneSettings,
+    pub sky: SkySettings,
     pub player: Abilities,
     /// How far the camera is behind the player, in metres, where no wall is in the way.
     pub camera_distance: f32,
@@ -127,6 +137,10 @@ impl Default for Settings {
         Self {
             scene: SceneSettings::default(),
             scene_default: SceneSettings::default(),
+            sky: SkySettings {
+                speed: 1.0,
+                ahead: 0.0,
+            },
             player: Abilities::default(),
             camera_distance: 5.0,
             enemies: enemies::RULES,
@@ -185,6 +199,7 @@ impl Settings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum About {
     Scene,
+    Sky,
     Player,
     Enemies,
     Weapon(Weapon),
@@ -199,6 +214,7 @@ impl Group {
     pub fn title(&self) -> &'static str {
         match self.about {
             About::Scene => "Scene",
+            About::Sky => "Sky",
             About::Player => "Player",
             About::Enemies => "Enemies",
             About::Weapon(weapon) => weapon.name(),
@@ -339,6 +355,30 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.scene.fade_seconds = to,
             )
             .wide(),
+        ],
+    },
+    Group {
+        about: About::Sky,
+        settings: &[
+            setting(
+                "sky_speed",
+                "Speed of the sky",
+                "x",
+                (0.0, 60.0, 0.1),
+                |s| s.sky.speed,
+                |s, to| s.sky.speed = to,
+            )
+            .wide()
+            .note("At 1, a day takes 12 minutes. At 0, everything stands still"),
+            setting(
+                "sky_ahead",
+                "Skip ahead",
+                "min",
+                (-60.0, 60.0, 0.1),
+                |s| s.sky.ahead,
+                |s, to| s.sky.ahead = to,
+            )
+            .note("The first eclipse of the sun is after about a minute"),
         ],
     },
     Group {

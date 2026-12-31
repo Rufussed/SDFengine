@@ -93,6 +93,7 @@ pub mod water_surface;
 pub mod attached;
 pub mod fluid;
 pub mod level;
+pub mod lights;
 pub mod mesh;
 mod names;
 mod properties;

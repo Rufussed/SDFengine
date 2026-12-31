@@ -6,7 +6,6 @@ use crate::{
     city::{self, SceneLook, Simulation},
     debris::Debris,
     rehearsal,
-    sky::sun_direction,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -48,11 +47,7 @@ pub struct ParticleCloud;
 
 /// Draws both dust and sparks, told apart by their uv.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
-struct ParticleMaterial {
-    /// Direction towards the sun.
-    #[uniform(0)]
-    sun: Vec4,
-}
+struct ParticleMaterial {}
 
 impl Material for ParticleMaterial {
     fn fragment_shader() -> ShaderRef {
@@ -88,9 +83,7 @@ fn spawn_cloud(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ParticleMaterial>>,
 ) {
-    let material = materials.add(ParticleMaterial {
-        sun: sun_direction().extend(0.0),
-    });
+    let material = materials.add(ParticleMaterial {});
     let nothing = cloud_mesh(Vertices {
         positions: vec![[0.0; 3]; 3],
         normals: vec![[0.0, 1.0, 0.0]; 3],

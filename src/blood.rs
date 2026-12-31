@@ -3,7 +3,7 @@
 use crate::{
     city::{self, SceneObject, Simulation},
     settings::Settings,
-    sky::{SkyImage, sun_direction},
+    sky::SkyImage,
     water_view::to_mesh,
 };
 use bevy::{
@@ -40,9 +40,6 @@ struct BloodMaterial {
     #[texture(0)]
     #[sampler(1)]
     sky: Handle<Image>,
-    /// Direction towards the sun.
-    #[uniform(2)]
-    sun: Vec4,
 }
 
 impl Material for BloodMaterial {
@@ -67,10 +64,9 @@ fn prepare_look(
     mut materials: ResMut<Assets<BloodMaterial>>,
     sky: Res<SkyImage>,
 ) {
-    commands.insert_resource(BloodLook(materials.add(BloodMaterial {
-        sky: sky.0.clone(),
-        sun: sun_direction().extend(0.0),
-    })));
+    commands.insert_resource(BloodLook(
+        materials.add(BloodMaterial { sky: sky.0.clone() }),
+    ));
 }
 
 fn flow(

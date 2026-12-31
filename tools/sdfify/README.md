@@ -13,7 +13,7 @@ An addon for Blender 5.2 or newer that prepares any object to be carved and brok
 1. Select one or more objects and press **SDFify**. That adds the SDFify modifier, guesses a cell size, and ends the name in `-mesh-sdf`. Plain boxes and upright cylinders whose material has `concrete`, `stone` or `glass` in its name become `-cuboid-sdf` and `-cylinder-sdf`, which look best for those.
 2. You now see the object as the game will. Change **Cell Size** until it has the detail you want.
 3. Read the box at the top of the tab. It tells how many cells there are and warns about gaps and thin parts, and says if the material will be baked. **Check** looks again after you changed something.
-4. **Export for SDFengine** saves the scene as a GLB with the right options. Blender's own glTF export works too. Both leave out the preview and save the original shape, which the game converts itself.
+4. **Export for SDFengine** saves the scene as a GLB with the right options. It takes your [lights](../../docs/blender-naming.md#lights) along. Blender's own glTF export works too, if you tick Punctual Lights. Both leave out the preview and save the original shape, which the game converts itself.
 
 ## Parent and child objects
 
