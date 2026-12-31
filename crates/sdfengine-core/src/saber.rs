@@ -235,9 +235,9 @@ impl World {
             Some((b.id, stretch, area))
         });
         let near: Vec<_> = near.collect();
+        let mut cut_any = self.slash_elastics(slash);
         let (from, to) = (slash.from.tip(), slash.to.tip());
         let way = (to - from).normalize_or(Vec3::Y);
-        let mut cut_any = false;
         for (id, (start, end), area) in near {
             // Breaking one body moves the others about in the list.
             let Some(index) = self.bodies.iter().position(|b| b.id == id) else {
@@ -285,6 +285,19 @@ impl World {
             }
         }
         cut_any
+    }
+
+    /// Cuts what is elastic out of the way of the blade.
+    fn slash_elastics(&mut self, slash: &Slash) -> bool {
+        if self.elastics.is_empty() {
+            return false;
+        }
+        let area = slash.bounds((0.0, slash.to.length), slash.to.thickness);
+        let slot = |p: Vec3, cell: f32| {
+            let width = slash.to.thickness.max(cell * SPARE);
+            slash.distance(p) - width * 0.5
+        };
+        self.carve_elastics(area, slot, |_| {})
     }
 
     /// Gives off sparks where the blade touches something, whether that can be cut or not. The sides of the slot

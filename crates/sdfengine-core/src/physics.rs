@@ -7,6 +7,7 @@ use crate::collections::{HashMap, HashSet};
 use crate::{
     blocks::Blocks,
     chunks,
+    elastic::{Elastic, Pusher},
     fade::FadeRule,
     fire::{Burn, Fires},
     hinges::{Hinge, HingeRow},
@@ -51,6 +52,8 @@ const SPREAD: f32 = 0.4;
 const HARDNESSES: std::ops::RangeInclusive<f32> = 0.5..=4.0;
 /// Cracks never leave a stub shorter than this.
 const MIN_STUB: f32 = 4.0;
+/// How fast a shot makes the rim of its hole move in something elastic, in metres a second.
+const SHOT_DRAGS: f32 = 3.0;
 /// Speed kept by the halves. The rest goes into the crack.
 const CRACK_KEEPS: f32 = 0.95;
 /// Seconds before a freshly broken piece can crack again.
@@ -582,6 +585,10 @@ pub struct World {
     pub bodies: Vec<Body>,
     /// Indestructible things that never move.
     pub solids: Vec<Solid>,
+    /// What stretches and wobbles. See `elastic.rs`.
+    pub elastics: Vec<Elastic>,
+    /// What pushes that in the next step, besides the bodies.
+    pub pushers: Vec<Pusher>,
     /// Whether there is endless ground at height zero.
     pub ground: bool,
     /// What happened since this list was last emptied.
@@ -639,6 +646,8 @@ impl Default for World {
         Self {
             bodies: Vec::new(),
             solids: Vec::new(),
+            elastics: Vec::new(),
+            pushers: Vec::new(),
             ground: true,
             effects: Vec::new(),
             changed: Vec::new(),
@@ -775,7 +784,8 @@ impl World {
             .first_solid(origin, dir, 0.0, range)
             .map(|(far, _)| far);
         let ground = (self.ground && dir.y < 0.0).then(|| -origin.y / dir.y);
-        let hits = bodies.chain(solids).chain(ground);
+        let elastic = self.first_elastic(origin, dir, range).map(|(far, _)| far);
+        let hits = bodies.chain(solids).chain(ground).chain(elastic);
         hits.filter(|far| *far < range).min_by(f32::total_cmp)
     }
 
@@ -827,6 +837,17 @@ impl World {
                 _ => i += 1,
             }
         }
+        let (from, to) = (start, start + shot.dir * (distance + reach));
+        let (dir, radius) = (shot.dir, shot.radius);
+        let area = (from.min(to) - radius, from.max(to) + radius);
+        let tube = |p: Vec3, _| {
+            let along = (p - from).dot(dir).clamp(0.0, from.distance(to));
+            p.distance(from + dir * along) - radius
+        };
+        self.carve_elastics(area, tube, |elastic| {
+            // It drags the rim of the hole along.
+            elastic.shake(to, radius * 1.5 + distance * 0.5, dir * SHOT_DRAGS);
+        });
         if self.needs_regrouping() {
             self.regroup();
         }
@@ -1107,6 +1128,7 @@ impl World {
         self.tend_hinges();
         self.wake_hanging();
         self.tend_links();
+        self.step_elastics(dt);
         for body in &mut self.bodies {
             // For those that stand still as well, or they could only be broken once.
             body.crack_pause = (body.crack_pause - dt).max(0.0);

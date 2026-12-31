@@ -19,6 +19,7 @@ mod fireball;
 mod fires;
 mod glow;
 mod ground;
+mod jelly;
 mod lab;
 mod lamps;
 mod lobber;
@@ -113,7 +114,7 @@ fn main() {
         ),
         water_view::WaterPlugin,
         blood::BloodPlugin,
-        snow::SnowPlugin,
+        (snow::SnowPlugin, jelly::JellyPlugin),
     ))
     .insert_resource(RenderErrorHandler(stop_drawing));
     #[cfg(target_arch = "wasm32")]

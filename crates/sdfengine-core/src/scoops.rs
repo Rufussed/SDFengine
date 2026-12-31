@@ -122,7 +122,11 @@ impl World {
             let before = scoop.position;
             fall(&mut scoop.position, &mut scoop.velocity, dt);
             let buried = self.share_inside(scoop.position, scoop.ball.radius);
-            if buried >= STICKS_AT {
+            if self.touches_elastic(scoop.position, scoop.ball.radius) {
+                // It bounces about like anything else there.
+                self.add_scoop(scoop.ball, before, scoop.velocity);
+                scoop.finished = true;
+            } else if buried >= STICKS_AT {
                 self.add_scoop(scoop.ball, scoop.position, scoop.velocity);
                 scoop.finished = true;
             } else if buried < scoop.buried && scoop.buried >= GRAZES_AT {

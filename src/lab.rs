@@ -32,6 +32,8 @@ const SKYSCRAPER: &str = "skyscraper";
 const GARDEN: &str = "snow-garden";
 /// The one with flights of stairs to walk on.
 const STAIRS: &str = "stairs";
+/// The one with elastic things.
+const JELLY: &str = "jelly";
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
 const ABOVE: f32 = 1.6;
 /// How far in front of the camera thrown things appear, in metres.
@@ -107,6 +109,7 @@ impl LabState {
             SKYSCRAPER => self.lab.furnish_skyscraper(physics),
             GARDEN => self.lab.furnish_garden(physics),
             STAIRS => self.lab.furnish_stairs(physics),
+            JELLY => self.lab.furnish_jelly(physics),
             _ => {}
         }
         self.walks = self.lab.walker.is_some();

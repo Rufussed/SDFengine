@@ -61,6 +61,7 @@ In every scene, **P** or the button at the top of the panel drops somebody to wa
 skyscraper scene (2) starts out with them, and has crates and ragdolls to play with. So does scene 9, a garden under 20 cm of soft
 snow (add `?scene=9` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape. Scene 11 has three
 flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=11`). `tools/make_stairs.py` made it.
+Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`).
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
@@ -195,6 +196,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
 | `src/boot.rs` | The shape of the boots that the player and ragdolls have, and that leaves the prints. |
+| `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
 | `src/nets.rs` | Turns distances on a grid into a mesh, for the snow and the boots. |
 | `src/particles.rs` | How dust, spray and sparks move. |
 | `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
@@ -214,6 +216,7 @@ The game, at the top of the repository:
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
 | `src/blood.rs`, `src/blood.wesl` | Drawing the blood. |
 | `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |
+| `src/jelly.rs`, `src/jelly.wesl` | Drawing what is elastic. |
 | `src/weapons.rs` | Which weapon a tap fires. |
 | `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
 | `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |
@@ -301,6 +304,10 @@ After each change, the forces between the blocks nearby are worked out from scra
 **13, materials.** Materials that come straight from Blender, on things to break: brick with rubble inside, wood, painted metal with gold inside, a mirror ball, a ball of rock that is molten inside, and jelly to look through. The photographs are from [Poly Haven](https://polyhaven.com) (CC0). `tools/make_materials.py` makes it.
 
 **14, naming sample.** A small sample of the names in [Naming objects in Blender](docs/blender-naming.md). `tools/make_naming_sample.py` made it.
+
+**15, jelly.** A cube of jelly with crates on it, a block of rubber that is seven times as stiff, and a strip that hangs from a beam. All three stretch and spring back, and can be shot, sliced and torn. `tools/make_jelly.py` made it. Any carvable object can be like that, with the custom property [`elastic`](docs/blender-naming.md#elastic-objects).
+
+Their fine grid never changes its shape: it says what there is at rest. A coarse lattice around it, with springy cells of about 20 cm, carries it along as it bends. A cut takes nodes out of the fine grid, wherever the lattice has carried them, and then each lattice cell is split into as many as there are loose parts in it. So the sides of the thinnest cut come apart. The mesh is made from the fine grid, only after a cut, and its corners move with the lattice. Water, snow, fire and the patchGun don't know about elastic things yet. `cargo run --release -p sdfengine-core --example jelly` measures how long a step takes: about 2 ms for a cube of 2 m with a crate on it, natively or in WebAssembly, 6 ms while the two halves of a sliced one lie on each other, and nothing once it lies still.
 
 There are two kinds of water, and each scene has one of them. `water-simple` follows a few rules and is cheap enough for tanks on skyscrapers. No scene of the game has it at the moment, but [your own can](docs/blender-naming.md). All that have water use `water-complex`, which is a simulation.
 

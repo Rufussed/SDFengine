@@ -99,7 +99,7 @@ impl World {
                     stone.velocity,
                     Some((body.id, at - away * distance, -away)),
                 );
-            } else if self.touches_fixed(at, radius) {
+            } else if self.touches_fixed(at, radius) || self.touches_elastic(at, radius) {
                 stone.finished = true;
                 self.land(stone.ball, before, stone.velocity, None);
             }
