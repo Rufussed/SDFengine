@@ -198,6 +198,7 @@ With an `elastic` above 0, an object is not rigid: it sags, wobbles, bulges unde
 - **What holds it:** any part of it that is inside something unbreakable (`-col` or `-colvis`) stays there. That is how to hang something up. It isn't joined to anything else.
 - **Weight:** as heavy as water if `density` is left out.
 - **Cell size:** `cell_size` sets how fine the cuts are, and 1/40 of its size is good. It gets coarser cells if that would make more than 150,000 of them.
+- **Carvable leaves** burn as a whole too, if their material has one of those names for leaves and they are at most 2 cells thick. That is much faster than cell by cell. As long as they hang on something, nothing bumps into them.
 - **On a substance** it works like the other properties: `{"jelly": {"elastic": 60, "tears_at": 2.2, "cell_size": 0.05}}`.
 - **Not yet:** water, snow, fire and the patchGun do nothing to it, and `strength`, `crumble`, `friction` and `hinge` have no effect. It looks like jelly in the Base Color of its material, whatever else that has. Each one of 1,000 lattice cells takes about 2 ms of a step while it moves, so about four can wobble at a time. Those that lie still cost nothing.
 
@@ -390,6 +391,10 @@ Glass with another inside isn't see-through: it is a pane in front of that. If b
 - **Origin:** can be anywhere. The shape is found from the mesh, not from the origin.
 - **Detail:** the carving grid has a point every 0.5 m, or as `cell_size` says, and sizes round to whole cells. Avoid parts thinner than two cells. The longest side can be 500 m. Sides over 254 cells are built from several segments, which doesn't show.
 - **Modifiers** are left out of the export unless you apply them or tick "Apply Modifiers".
+
+## The spiderCreature
+
+The enemy that DungeonBuilder makes walks by herself in any level. The game knows her parts by their names, such as `spider-body-mesh-sdf` or `spider-femur-L1-mesh-sdf`, and which belong together by the object called `spiderCreature` that they hang on. So keep those names, and the origins at the joints. Put her with all her feet on the ground, in her standing pose. She may be turned and scaled evenly. Give her about ten neck pieces if she is to walk under ceilings, as her neck makes a U there.
 
 ## When an object doesn't fit
 

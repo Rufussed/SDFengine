@@ -139,7 +139,9 @@ Each cell goes through these stages:
 
 How fast depends on `flammable`, which is 1 for wood, 0.5 for leaves and 0 for concrete, glass and iron. Any object or substance [can have its own](docs/blender-naming.md#fire). Water that touches a burning cell is used up, and the cell stops burning but stays black. It can catch fire again. The panel (C) has a slider that makes all fires faster or slower.
 
-The numbers are at the top of `crates/sdfengine-core/src/fire.rs`.
+A thin leaf goes through the same stages as a whole, instead of cell by cell. Its grid is never cut by fire, so thousands can burn at once: they go on sharing a few meshes, and the shader makes each of them char, burn and crumble in its own way. Leaves that hang on a branch don't get in the way of anything. Once they come loose, they do.
+
+The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.rs`.
 
 ## If it is slow
 
@@ -171,6 +173,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
 | `src/fade.rs` | The fade rule: which debris shrinks away, and how fast. |
 | `src/fire.rs` | Fire: the stages, how it spreads from cell to cell and between things, how water puts it out, and what a fireball hits. |
+| `src/foliage.rs` | Carvable leaves, which burn as a whole. |
 | `src/refine.rs` | Finer grids for small pieces that a blade cuts. |
 | `src/rubble.rs` | The lumps that crushed columns leave. |
 | `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |
@@ -197,6 +200,8 @@ The engine, in `crates/sdfengine-core`:
 | `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
 | `src/boot.rs` | The shape of the boots that the player and ragdolls have, and that leaves the prints. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
+| `src/rapier/spider.rs`, `src/rapier/spider/` | How the spiderCreature walks: her steps, her legs, and her neck and head. |
+| `src/rig.rs` | Which objects of a level are parts of her, by their names. |
 | `src/nets.rs` | Turns distances on a grid into a mesh, for the snow and the boots. |
 | `src/particles.rs` | How dust, spray and sparks move. |
 | `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
@@ -311,7 +316,11 @@ After each change, the forces between the blocks nearby are worked out from scra
 
 Their fine grid never changes its shape: it says what there is at rest. A coarse lattice around it, with springy cells of about 20 cm, carries it along as it bends. A cut takes nodes out of the fine grid, wherever the lattice has carried them, and then each lattice cell is split into as many as there are loose parts in it. So the sides of the thinnest cut come apart. The mesh is made from the fine grid, only after a cut, and its corners move with the lattice. Water, snow, fire and the patchGun don't know about elastic things yet. `cargo run --release -p sdfengine-core --example jelly` measures how long a step takes: about 2 ms for a cube of 2 m with a crate on it, natively or in WebAssembly, 6 ms while the two halves of a sliced one lie on each other, and nothing once it lies still.
 
-**In the making: spiderCreature.** The first enemy, a black widow with a long human neck, a face with eight eyes, red lips and white fangs. The `Enemies` menu of [DungeonBuilder](tools/dungeon_builder.py) generates it, in a level or on its own, and exports it as a GLB file. It has 61 rigid parts with balls in sockets between the sections of its legs and neck, each with a grid of its own. `assets/blender/spider creature.blend` has it, and `assets/blender/spiderCreature.glb` is an export. It has no armature yet, no scene of the game has it, and nothing in the game makes it walk.
+**16, spider room.** A concrete room that is open to one side, where the spiderCreature walks about on the floor, the walls and the ceiling. `tools/make_spider_room.py` makes it, with Blender's Python module, as she comes straight from DungeonBuilder.
+
+Nothing about her walk is an animation. She steps like real spiders do, on two sets of four legs that take turns: the first and third on one side go with the second and fourth on the other. Within a set they follow each other from the back to the front, like a wave. To go faster, she takes quicker steps and not longer ones. A foot whose turn it is reaches up and out in an arc with its last joint straight, and curls in as it comes down, and the first surface that it touches there is its new footing, whatever that is. If there is nothing where it should stand, it curls in deeper until there is. That makes a shorter step, and the next round is another try. Wedged in somewhere, she backs out. The body is as high above its feet as when she stands, and tilted like the surface between them. Its last joint curls in as far as it takes to grip whatever it is on, also the far side of an edge, so she walks around the corner between two walls and over the top of one. So if the feet on one side stand higher, that side goes up, and in a corner she turns onto the wall by herself. Feet follow what they stand on if that moves, and look for something else if it is gone. With fewer than three on anything, she falls. The neck bends from wherever the body is to upright, which makes a U under a ceiling, while the head slides from side to side and looks around. All of this is a pose, and her parts are ordinary bodies on joints that are pulled there. They can be shot and cut, and she walks on until she has fewer than four legs. Then she drops. Any level that has her in it gets one that walks. She minds nobody yet. How fast she is and how far she strays is in `src/enemies.rs`.
+
+**The spiderCreature.** The first enemy, a black widow with a long human neck, a face with eight eyes, red lips and white fangs. The `Enemies` menu of [DungeonBuilder](tools/dungeon_builder.py) generates it, in a level or on its own, and exports it as a GLB file. It has 61 rigid parts with balls in sockets between the sections of its legs and neck, each with a grid of its own. `assets/blender/spider creature.blend` has it, and `assets/blender/spiderCreature.glb` is an export. It comes with an armature: 47 bones that follow the sliders, one for each part that turns at a joint, while eyes, lips and teeth sit on the head's. Nothing is skinned, so the parts stay rigid and carvable. Their names end in `.L` and `.R`, so Blender can mirror a pose. The .blend file is from before there were bones: `Add Armature` in the panel gives it some. `Export as GLB` saves the pose it is in, and any animation. In the game she walks by herself, see scene 16, and animations aren't played yet.
 
 There are two kinds of water, and each scene has one of them. `water-simple` follows a few rules and is cheap enough for tanks on skyscrapers. No scene of the game has it at the moment, but [your own can](docs/blender-naming.md). All that have water use `water-complex`, which is a simulation.
 

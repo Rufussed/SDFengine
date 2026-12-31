@@ -6,13 +6,14 @@ use crate::{
     patches::Growing,
     render::{
         DrawnAs, Look, MAX_MIRRORED, MirroredBox, MirroredGround, Mirrors, PieceMaterial,
-        grid_image, mesh_of, skin_image,
+        grid_image, leaf_tag, mesh_of, skin_image,
     },
     sky::SkyImage,
     surfaces::SurfaceUniform,
 };
 use bevy::{
     light::NotShadowCaster,
+    mesh::MeshTag,
     platform::{
         collections::{HashMap, HashSet},
         time::Instant,
@@ -209,11 +210,14 @@ pub struct Drawn {
     /// The grid on the graphics card, and the one it was made from. Copies of a piece share both.
     image: Handle<Image>,
     grid: Arc<Vec<f32>>,
+    dims: UVec3,
     /// The same for the grid it had at first, if it remembers that. All that is left of a piece shares
     /// these.
     skin: Option<(Arc<Skin>, Handle<Image>)>,
     /// What a fire did to it, with the size and the version of that.
     burn: Option<(Handle<Image>, UVec3, u32)>,
+    /// The same for a leaf, which burns as a whole. See [`leaf_tag`].
+    leaf: Option<u32>,
 }
 
 /// When a collapse is too much for a phone, it plays in slow motion instead of stuttering ever more.
@@ -225,6 +229,49 @@ pub fn step(mut simulation: ResMut<Simulation>, mut speed: ResMut<StepTimes>, ti
     let start = Instant::now();
     simulation.0.step(time.delta_secs());
     speed.0.push(start.elapsed().as_secs_f32() * 1e3);
+}
+
+/// Fire eats away at a piece several times a second. As long as its grid keeps its size, only what is in the texture
+/// has to change then, instead of the mesh, the material and all that the graphics card needs for those. Returns
+/// whether that was so.
+fn keep_texture(on_screen: &mut HashMap<u32, Drawn>, body: &Body, uploads: &Uploads) -> bool {
+    let Some(old) = on_screen.get(&body.id) else {
+        return false;
+    };
+    if old.version == body.version || old.drawn_as != DrawnAs::Grid {
+        return false;
+    }
+    let piece = body.full_size();
+    let is_alike = old.dims == piece.dims
+        && old.cell == piece.cell
+        && old.corner == piece.tower_corner
+        && old.style == piece.style
+        && !piece.is_whole()
+        && piece.model().is_none()
+        && match (&old.skin, &piece.skin) {
+            (Some((old, _)), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+    if !is_alike {
+        return false;
+    }
+    // Copies can share it, and so can what remembers it as its old outside.
+    let image = &old.image;
+    let uses = on_screen.values().map(|drawn| {
+        let as_skin = drawn.skin.as_ref().is_some_and(|(_, skin)| skin == image);
+        usize::from(drawn.image == *image) + usize::from(as_skin)
+    });
+    if uses.sum::<usize>() != 1 {
+        return false;
+    }
+    let Some(drawn) = on_screen.get_mut(&body.id) else {
+        return false;
+    };
+    uploads.push_grid(&drawn.image, &piece);
+    drawn.version = body.version;
+    drawn.grid = piece.grid.clone();
+    true
 }
 
 /// Keeps one entity per physics body, re-uploading its grid only when it has been cut.
@@ -265,11 +312,20 @@ pub fn draw_pieces(
         let floor = body.part == Some(Part::Slab) && !body.has_opening;
         // The column through a floor fills the hole for it, for as long as the floor hangs on that.
         let filled = body.version == 0 && floor && body.cluster != body.id;
+        let leaf = leaf_tag(body.id, body.foliage);
+        if leaf.is_none() && keep_texture(drawn, body, &uploads) {
+            changed = true;
+        }
         if let Some(drawn) = drawn.get_mut(&body.id)
             && drawn.version == body.version
             && drawn.filled == filled
             && drawn.burn.is_some() == body.burn.is_some()
+            && drawn.leaf.is_some() == leaf.is_some()
         {
+            if let Some(tag) = leaf.filter(|_| drawn.leaf != leaf) {
+                drawn.leaf = leaf;
+                commands.entity(drawn.entity).insert(MeshTag::new(tag));
+            }
             if let (Some((image, dims, version)), Some(burn)) = (&mut drawn.burn, &body.burn)
                 && *version != burn.version
                 && *dims == burn.dims
@@ -329,8 +385,9 @@ pub fn draw_pieces(
             _ => false,
         };
         let twin = drawn.values().find(|drawn| {
-            // No two things burn alike.
+            // No two things burn alike, except for leaves.
             body.burn.is_none()
+                && drawn.leaf.is_some() == leaf.is_some()
                 && drawn.burn.is_none()
                 && Arc::ptr_eq(&drawn.grid, &piece.grid)
                 && drawn.cell == piece.cell
@@ -380,6 +437,8 @@ pub fn draw_pieces(
                 }
                 if let Some((image, ..)) = &burn {
                     material = material.burnt(image.clone());
+                } else if leaf.is_some() {
+                    material = material.burnt_whole();
                 }
                 let mesh = mesh_of(&piece, drawn_as);
                 (meshes.add(mesh), materials.add(material))
@@ -395,6 +454,9 @@ pub fn draw_pieces(
             transform,
             SceneObject,
         ));
+        if let Some(tag) = leaf {
+            commands.entity(entity).insert(MeshTag::new(tag));
+        }
         // Undamaged floors are in the shade of the glass around them. Leaving them out of the
         // shadow map, where they would all be drawn on top of each other, saves a lot of time.
         if body.anchored && floor && body.version == 0 {
@@ -422,8 +484,10 @@ pub fn draw_pieces(
                 material,
                 image,
                 grid: piece.grid.clone(),
+                dims: piece.dims,
                 skin,
                 burn,
+                leaf,
             },
         );
     }

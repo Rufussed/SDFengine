@@ -174,8 +174,22 @@ build()
 scene.cursor.location = (4, 5, 6)
 assert bpy.ops.dungeon.enemy() == {"FINISHED"}
 root = bpy.context.object
-assert root.dungeon_enemy.style == "FLOWING" and "neck-5" in {
-    part["dungeon_enemy_part"] for part in root.children_recursive}
+armature = dungeon_builder.enemy_armature(root)
+
+
+def enemy_parts():
+    return [part for part in root.children_recursive if "dungeon_enemy_part" in part]
+
+
+def holder(part):
+    """The part that another one hangs on, by the bones."""
+    bone = armature.data.bones[part.parent_bone]
+    own = {one.parent_bone: one for one in enemy_parts() if dungeon_builder.bone_name(
+        one["dungeon_enemy_part"]) == one.parent_bone}
+    return own[bone.name] if own[bone.name] != part else own[bone.parent.name]
+
+
+assert root.dungeon_enemy.style == "FLOWING" and "neck-5" in {part["dungeon_enemy_part"] for part in enemy_parts()}
 
 
 def deepest(one, other):
@@ -208,30 +222,30 @@ for style, facets in (("CARVED", True), ("FLOWING", True), ("FLOWING", False)):
     dungeon_builder.update_enemies()
     bpy.context.view_layer.update()
     overlaps = {}
-    for part in root.children_recursive:
+    for part in enemy_parts():
         key = part["dungeon_enemy_part"]
         if key.startswith(("femur", "tibia", "foot", "fang", "neck", "coxa", "jaw")) and key != "neck-1":
-            overlaps[key] = max(deepest(part, part.parent), deepest(part.parent, part))
+            overlaps[key] = max(deepest(part, holder(part)), deepest(holder(part), part))
     print("OVERLAPS mm", style, facets, sorted(((round(1000*deep, 1), key) for key, deep in overlaps.items()), reverse=True)[:12])
     assert max(overlaps.values()) < .03, overlaps
 # A flowing joint bends by 50 degrees either way.
 for key in ("tibia-L1", "foot-L1", "neck-4"):
-    part = next(one for one in root.children_recursive if one["dungeon_enemy_part"] == key)
-    straight = part.matrix_basis.copy()
+    part = next(one for one in enemy_parts() if one["dungeon_enemy_part"] == key)
+    bone = armature.pose.bones[part.parent_bone]
     for angle in (-50, 50):
-        part.matrix_basis = straight @ Matrix.Rotation(math.radians(angle), 4, "X")
+        bone.matrix_basis = Matrix.Rotation(math.radians(angle), 4, "X")
         bpy.context.view_layer.update()
-        deep = max(deepest(part, part.parent), deepest(part.parent, part))
+        deep = max(deepest(part, holder(part)), deepest(holder(part), part))
         print("BENT mm", key, angle, round(1000*deep, 1))
         assert deep < .03
-    part.matrix_basis = straight
+    bone.matrix_basis = Matrix()
 root.dungeon_enemy.faceted_legs = True
 bpy.context.view_layer.update()
-parts = {part["dungeon_enemy_part"]: part for part in root.children_recursive}
+parts = {part["dungeon_enemy_part"]: part for part in enemy_parts()}
 assert len(parts) == 61 and sum(key.startswith("eye") for key in parts) == 8
 assert all("-mesh-sdf" in part.name and part["cell_size"] > 0 for part in parts.values())
 # The upper lip wraps the tops of the fangs, which hang almost straight down in front of the lower lip and the chin.
-assert all(parts[key].parent == parts["head"] for key in ("lip-upper", "lip-lower", "mouth-inset", "bite-L", "bite-R"))
+assert all(holder(parts[key]) == parts["head"] for key in ("lip-upper", "lip-lower", "mouth-inset", "bite-L", "bite-R"))
 fang = parts["bite-L"].copy()
 fang.data = fang.data.copy()
 shape = bmesh.new()
@@ -248,7 +262,7 @@ print("LIP mm", round(1000*touch, 1))
 assert touch < .006
 assert deepest(fang, parts["head"]) == 0
 bpy.data.objects.remove(fang)
-assert parts["foot-L1"].parent == parts["tibia-L1"] and parts["head"].parent == parts["neck-5"]
+assert holder(parts["foot-L1"]) == parts["tibia-L1"] and holder(parts["head"]) == parts["neck-5"]
 
 
 def lowest():
@@ -261,6 +275,47 @@ for part in parts.values():
     shape.from_mesh(part.data)
     assert all(len(edge.link_faces) == 2 for edge in shape.edges) and shape.calc_volume() > 0, part.name
     shape.free()
+# Every joint has a bone that starts there, and the names let Blender mirror poses.
+bones = armature.data.bones
+assert len(bones) == 47 and bones["foot3.R"].parent == bones["tibia3.R"] and bones["foot3.R"].use_connect
+for key, part in parts.items():
+    bone = bones[part.parent_bone]
+    away = (part.matrix_world.translation - armature.matrix_world @ bone.head_local).length
+    assert away < 1e-4 or key.startswith(dungeon_builder.SPIDER_FIXED), key
+for bone in bones:
+    twin = bones[bpy.utils.flip_name(bone.name)]
+    assert all(math.isclose(a, b*way, abs_tol=1e-4) for a, b, way in zip(bone.y_axis, twin.y_axis, (-1, 1, 1))), bone.name
+    assert all(math.isclose(a, b*way, abs_tol=1e-4) for a, b, way in zip(bone.x_axis, twin.x_axis, (1, -1, -1))), bone.name
+# Turning one takes along all that hangs on it, and nothing else.
+rest = {key: part.matrix_world.copy() for key, part in parts.items()}
+armature.pose.bones["neck-3"].matrix_basis = Matrix.Rotation(.5, 4, "Z")
+bpy.context.view_layer.update()
+assert {key for key, part in parts.items() if (part.matrix_world.translation - rest[key].translation).length > 1e-4} == {
+    key for key in parts if key in ("neck-4", "neck-5", "head") or key.startswith(("eye", "lip", "mouth", "bite"))}
+armature.pose.bones["neck-3"].matrix_basis = Matrix()
+# A pose, also of a hidden armature, and bones that somebody added are still there after a slider moved. So is pose mode.
+bpy.context.view_layer.objects.active = armature
+bpy.ops.object.mode_set(mode="EDIT")
+armature.data.edit_bones.new("mine").tail = (0, 0, 1)
+bpy.ops.object.mode_set(mode="POSE")
+armature.pose.bones["femur2.L"].matrix_basis = Matrix.Rotation(.3, 4, "X")
+root.dungeon_enemy.neck_pieces = 3
+dungeon_builder.update_enemies()
+assert bpy.context.mode == "POSE" and "mine" in bones and "neck-4" not in bones
+bpy.ops.object.mode_set(mode="OBJECT")
+armature.hide_set(True)
+root.dungeon_enemy.neck_pieces = 5
+dungeon_builder.update_enemies()
+assert armature.hide_get() and len(bones) == 48 and bones["neck-4"].parent == bones["neck-3"]
+assert math.isclose(armature.pose.bones["femur2.L"].matrix_basis.to_euler().x, .3, abs_tol=1e-4)
+armature.hide_set(False)
+armature.pose.bones["femur2.L"].matrix_basis = Matrix()
+bpy.ops.object.mode_set(mode="EDIT")
+armature.data.edit_bones.remove(armature.data.edit_bones["mine"])
+bpy.ops.object.mode_set(mode="OBJECT")
+bpy.context.view_layer.update()
+parts = {part["dungeon_enemy_part"]: part for part in enemy_parts()}
+assert all((part.matrix_world.translation - rest[key].translation).length < 1e-4 for key, part in parts.items())
 # Live Update reshapes what is there, keeps its materials, and doesn't bring back what somebody deleted.
 other = bpy.data.materials.new("other")
 parts["head"].data.materials[0] = other
@@ -271,7 +326,7 @@ root.dungeon_enemy.size *= 2
 dungeon_builder.update_enemies()
 bpy.context.view_layer.update()
 assert math.isclose(parts["abdomen"].dimensions.x, 2*wide, rel_tol=1e-3) and math.isclose(lowest(), 6, abs_tol=.04)
-assert parts["head"].data.materials[0] == other and len(root.children_recursive) == 60
+assert parts["head"].data.materials[0] == other and len(enemy_parts()) == 60
 # The neck fades from the black of the body to the skin of the head, without a step from one part to the next.
 
 
@@ -289,7 +344,7 @@ def shades(part, share):
 
 
 def neck_parts():
-    return [part for part in root.children_recursive if part.get("dungeon_enemy_part", "").startswith("neck")]
+    return [part for part in enemy_parts() if part["dungeon_enemy_part"].startswith("neck")]
 
 
 neck = [parts[f"neck-{n}"] for n in range(1, 6)]
@@ -303,11 +358,11 @@ e = root.dungeon_enemy
 e.style, e.neck_pieces, e.substance, e.faceted, e.head = "CARVED", 8, "STONE", True, 1.4
 dungeon_builder.update_enemies()
 bpy.context.view_layer.update()
-assert len(neck_parts()) == 8 and parts["head"].parent["dungeon_enemy_part"] == "neck-8"
-assert len(root.children_recursive) == 63 and math.isclose(lowest(), 6, abs_tol=.04)
+assert len(neck_parts()) == 8 and holder(parts["head"])["dungeon_enemy_part"] == "neck-8"
+assert len(enemy_parts()) == 63 and math.isclose(lowest(), 6, abs_tol=.04)
 assert parts["abdomen"]["breaks_like"] == "stone" and "inside_material" not in parts["abdomen"]
 assert parts["abdomen"].data.materials[0].name == "spider basalt" and parts["head"].data.materials[0] == other
-for part in root.children_recursive:
+for part in enemy_parts():
     shape = bmesh.new()
     shape.from_mesh(part.data)
     assert all(len(edge.link_faces) == 2 for edge in shape.edges) and shape.calc_volume() > 0, part.name
@@ -315,19 +370,30 @@ for part in root.children_recursive:
 e.style, e.neck_pieces, e.substance, e.faceted, e.head = "FLOWING", 5, "FLESH", False, 1
 dungeon_builder.update_enemies()
 bpy.context.view_layer.update()
-assert len(neck_parts()) == 5 and len(root.children_recursive) == 60
-assert parts["head"].parent["dungeon_enemy_part"] == "neck-5" and parts["abdomen"]["density"] == 1
+assert len(neck_parts()) == 5 and len(enemy_parts()) == 60
+assert holder(parts["head"])["dungeon_enemy_part"] == "neck-5" and parts["abdomen"]["density"] == 1
 # On its own in a file, it stands at the origin and is an ordinary model.
 alone = str(FOLDER / "enemy.glb")
+# With its pose and its animation.
+bone = armature.pose.bones["neck-3"]
+for frame, angle in ((1, .4), (20, -.4)):
+    bone.rotation_quaternion = Matrix.Rotation(angle, 3, "Z").to_quaternion()
+    bone.keyframe_insert("rotation_quaternion", frame=frame)
+scene.frame_set(1)
+posed = parts["head"].matrix_world.translation - root.location
 assert bpy.ops.dungeon.export_enemy(filepath=alone) == {"FINISHED"}
 assert tuple(root.location) == (4, 5, 6) and "dungeon_enemy_kind" in root
 before = set(bpy.data.objects)
 bpy.ops.import_scene.gltf(filepath=alone)
 new = set(bpy.data.objects) - before
-assert len(new) == 61 and not any("dungeon_enemy_part" in thing for thing in new)
-assert all("cell_size" in thing for thing in new if thing.type == "MESH")
-assert all(thing.location.length < 1e-4 for thing in new if not thing.parent)
-for thing in new | set(parts.values()) | {root}:
+# The import adds a ball that it draws bones with.
+assert sum(thing.name.startswith("spider-") for thing in new) == 60 and len(bpy.data.actions) == 2 and not any("dungeon_enemy_part" in thing for thing in new)
+assert all("cell_size" in thing for thing in new if thing.name.startswith("spider-"))
+assert all(thing.location.length < 1e-4 for thing in new if thing.type == "EMPTY")
+scene.frame_set(1)
+found = next(thing for thing in new if thing.name.startswith("spider-head"))
+assert (found.matrix_world.translation - posed).length < 1e-3
+for thing in new | set(enemy_parts()) | {armature, root}:
     bpy.data.objects.remove(thing)
 
 master.name = "Pillar-mesh-sdf"

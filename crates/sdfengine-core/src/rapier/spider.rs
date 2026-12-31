@@ -1,0 +1,867 @@
+//! The spiderCreature walks: on the ground, up walls and along ceilings. A level that has her parts in it, as
+//! DungeonBuilder makes them, gets one that moves.
+//!
+//! `spider/gait.rs` says where her feet go and where that puts her body, `spider/neck.rs` how she holds her neck and
+//! head, and `spider/rig.rs` how a leg bends. All of that is a pose, and her parts are pulled there. They stay
+//! ordinary bodies, which hang together by links like the limbs of a ragdoll. So whatever is shot off falls, and she
+//! walks on with the legs that are left. With too few of them, she drops.
+
+mod gait;
+mod neck;
+mod rig;
+
+use super::{BODY, Engine, Pose as Place, SOLID, push};
+use crate::{
+    collections::{HashMap, HashSet},
+    physics::{Body, GRAVITY, World},
+    props::Link,
+    random::Random,
+    rig::{Bone, RigPart},
+    structure::Weld,
+};
+use gait::{Footing, Gait, Ground, Wish};
+use glam::{Quat, Vec3};
+use neck::Neck;
+use rapier3d::prelude::*;
+use rig::Rig;
+
+/// What a game can decide about her. Lengths and speeds are for the usual size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpiderRules {
+    /// How fast she walks, in metres a second, and turns, in radians a second.
+    pub speed: f32,
+    pub turn: f32,
+    /// She doesn't go further than about this from where she started, in metres.
+    pub strays: f32,
+    /// How long she walks before she stands still for a while, and how long that is, in seconds.
+    pub walks_for: f32,
+    pub rests_for: f32,
+}
+
+/// How far a joint bends in any direction, in radians. Only once she is limp does that matter.
+const BENDS: f32 = 3.1;
+/// How quickly a part goes back to its place: this share of the way in a second.
+const EAGER: f32 = 20.0;
+/// The most that her muscles can change in a second, for the speed and the spin of a part.
+const STRENGTH: (f32, f32) = (1800.0, 12000.0);
+/// She needs this many legs, and at least this share of each part of one.
+const NEEDS: usize = 4;
+const LEAST: f32 = 0.5;
+/// The abdomen hangs down by up to this much, in radians.
+const SAGS: f32 = 0.3;
+/// For how many seconds she turns the same way while she wanders about.
+const TURNS_FOR: f32 = 3.0;
+/// She turns away if this many feet find nothing to stand on.
+const AT_EDGE: usize = 3;
+
+/// Slower than this share of her speed she is stuck. After so many seconds of that she backs out, for this long.
+const STUCK: f32 = 0.2;
+const GIVES_UP: f32 = 0.6;
+const BACKS_OUT: f32 = 1.5;
+
+/// All of them in a level.
+#[derive(Default)]
+pub struct Spiders {
+    all: Vec<Spider>,
+}
+
+struct Spider {
+    creature: usize,
+    rig: Rig,
+    gait: Gait,
+    neck: Neck,
+    /// Where each segment should be by now, in the world.
+    places: Vec<Place>,
+    /// The mass that each segment had at first.
+    masses: Vec<f32>,
+    is_limp: bool,
+    home: Vec3,
+    random: Random,
+    /// The way that she turns now, from -1 to 1, and for how many more seconds.
+    turns: (f32, f32),
+    /// Whether she walks, and for how many more seconds.
+    walks: (bool, f32),
+    /// For how long she has been stuck, and for how many more seconds she backs out of there, in seconds.
+    stuck: f32,
+    backs_out: f32,
+}
+
+/// How one of them is doing.
+#[derive(Clone, Copy, Debug)]
+pub struct Stance {
+    /// The middle of her body, and which way is up for that.
+    pub at: Vec3,
+    pub up: Vec3,
+    pub head: Vec3,
+    pub head_up: Vec3,
+    pub is_limp: bool,
+    pub is_falling: bool,
+}
+
+/// The world, as her feet feel it: whatever is too heavy to be kicked aside, except herself.
+struct Feet<'a> {
+    engine: &'a Engine,
+    bodies: &'a [Body],
+    /// Where each body that she can stand on is in that list.
+    firm: &'a HashMap<u32, usize>,
+}
+
+impl Ground for Feet<'_> {
+    fn between(&self, from: Vec3, to: Vec3) -> Option<Footing> {
+        let firm = |_, collider: &Collider| match collider.user_data & !0xFFFF_FFFF {
+            SOLID => true,
+            BODY => self.firm.contains_key(&(collider.user_data as u32)),
+            _ => false,
+        };
+        let filter = QueryFilter::new().predicate(&firm);
+        let queries = self.engine.rapier.query_pipeline_with_filter(filter);
+        let ray = Ray::new(from, to - from);
+        let (collider, hit) = queries.cast_ray_and_get_normal(&ray, 1.0, true)?;
+        let (at, normal) = (ray.point_at(hit.time_of_impact), hit.normal);
+        let data = self.engine.rapier.colliders.get(collider)?.user_data;
+        let body = (data & !0xFFFF_FFFF == BODY)
+            .then(|| self.firm.get(&(data as u32)))
+            .flatten()
+            .map(|&i| &self.bodies[i])
+            .filter(|body| !body.anchored);
+        let on = body.map(|body| (body.id, body.to_local(at), body.rotation.inverse() * normal));
+        Some(Footing { at, normal, on })
+    }
+
+    fn moved(&self, footing: &Footing) -> Option<Footing> {
+        let Some((id, at, normal)) = footing.on else {
+            return Some(*footing);
+        };
+        let body = &self.bodies[*self.firm.get(&id)?];
+        Some(Footing {
+            at: body.to_world(at),
+            normal: body.rotation * normal,
+            on: footing.on,
+        })
+    }
+}
+
+/// The bodies that feet can stand on, by their ids.
+fn firm(world: &World) -> HashMap<u32, usize> {
+    let is_firm = |body: &Body| {
+        let light = !body.anchored && body.cluster == body.id && body.piece.mass < push::LIGHT;
+        !light && !body.is_limb() && !body.is_fading() && !world.bones.of.contains_key(&body.id)
+    };
+    let bodies = world.bodies.iter().enumerate();
+    bodies
+        .filter(|(_, body)| is_firm(body))
+        .map(|(i, body)| (body.id, i))
+        .collect()
+}
+
+impl Spiders {
+    /// Finds the creatures in a level that was just built, and takes them off whatever they were joined to. Only with
+    /// Rapier.
+    pub fn awaken(world: &mut World) -> Self {
+        let parts = std::mem::take(&mut world.rig_parts);
+        if world.engine.is_none() || parts.is_empty() {
+            return Self::default();
+        }
+        let mut creatures: Vec<usize> = parts.iter().map(|part| part.creature).collect();
+        creatures.sort_unstable();
+        creatures.dedup();
+        let all = (creatures.into_iter())
+            .filter_map(|creature| {
+                let parts: Vec<RigPart> = (parts.iter())
+                    .filter(|part| part.creature == creature)
+                    .cloned()
+                    .collect();
+                Spider::assemble(world, creature, &parts)
+            })
+            .collect();
+        world.regroup();
+        Self { all }
+    }
+
+    pub fn stances(&self) -> Vec<Stance> {
+        self.all.iter().map(Spider::stance).collect()
+    }
+
+    /// Moves them all by one step, before the physics.
+    pub fn step(&mut self, world: &mut World, rules: &SpiderRules, dt: f32) {
+        if self.all.is_empty() {
+            return;
+        }
+        let Some(engine) = world.engine.take() else {
+            return;
+        };
+        let firm = firm(world);
+        for spider in self.all.iter_mut().filter(|spider| !spider.is_limp) {
+            let held = spider.look_over(world);
+            if spider.is_limp {
+                continue;
+            }
+            let feet = Feet {
+                engine: &engine,
+                bodies: &world.bodies,
+                firm: &firm,
+            };
+            // Before the first step of the physics there is nothing yet for her feet to feel.
+            if !engine.groups.is_empty() {
+                let wish = spider.wander(rules, dt);
+                spider.gait.step(&spider.rig, wish, &feet, dt);
+            }
+            let places = spider.pose(dt);
+            for (i, bone) in held {
+                let (from, to) = (spider.places[bone.segment], places[bone.segment]);
+                pull(&mut world.bodies[i], bone, from, to, dt);
+            }
+            spider.places = places;
+        }
+        world.engine = Some(engine);
+        let up = self.all.iter().filter(|spider| !spider.is_limp);
+        world.bones.up = up.map(|spider| spider.creature).collect();
+    }
+}
+
+impl Spider {
+    /// Makes one of her parts, which are still wherever the level has them. Everything that moves as one stays joined,
+    /// and links hold the rest together.
+    fn assemble(world: &mut World, creature: usize, parts: &[RigPart]) -> Option<Self> {
+        let mut bodies: HashMap<usize, Vec<usize>> = HashMap::default();
+        for (i, body) in world.bodies.iter().enumerate() {
+            bodies.entry(body.tower as usize).or_default().push(i);
+        }
+        let of = |part: usize| {
+            bodies
+                .get(&parts[part].carvable)
+                .into_iter()
+                .flatten()
+                .copied()
+        };
+        let tip = |part: usize| {
+            let RigPart { at, .. } = parts[part];
+            let points = of(part).flat_map(|i| {
+                let body = &world.bodies[i];
+                body.piece.shell.iter().map(|&p| body.to_world(p))
+            });
+            points
+                .max_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+                .unwrap_or(at)
+        };
+        let (rig, segments) = Rig::new(parts, tip)?;
+        let root = parts.iter().find(|part| part.name == "body")?;
+        let root = Place::from_parts(root.at, root.turn);
+
+        let mut members: Vec<Vec<usize>> = vec![Vec::new(); rig.rest.len()];
+        let mut bones: HashMap<u32, Bone> = HashMap::default();
+        for (part, &segment) in segments.iter().enumerate() {
+            let place = root * rig.rest[segment];
+            for i in of(part) {
+                let body = &world.bodies[i];
+                let within = place.inv_mul(&super::pose_of(body));
+                let bone = Bone {
+                    creature,
+                    segment,
+                    at: within.translation,
+                    turn: within.rotation,
+                };
+                bones.insert(body.id, bone);
+                members[segment].push(i);
+            }
+        }
+        if members.iter().any(Vec::is_empty) {
+            return None;
+        }
+        // Whatever isn't in the same segment lets go, and doesn't make room for the other either.
+        let apart = |ids: [u32; 2]| {
+            let [a, b] = ids.map(|id| bones.get(&id).map(|bone| bone.segment));
+            (a.is_some() || b.is_some()) && a != b
+        };
+        world.welds.retain(|weld| !apart(weld.ids));
+        world
+            .overlaps
+            .retain(|overlap| !apart([overlap.gives_way, overlap.to]));
+        let mut masses = Vec::new();
+        let mut mains = Vec::new();
+        for segment in &mut members {
+            let mass = |&i: &usize| world.bodies[i].piece.mass;
+            segment.sort_by(|a, b| mass(b).total_cmp(&mass(a)));
+            masses.push(segment.iter().map(mass).sum());
+            mains.push(segment[0]);
+        }
+        for segment in &members {
+            let main = segment[0];
+            for &i in segment {
+                let ids = [main, i].map(|i| world.bodies[i].id);
+                let joined = (world.welds.iter())
+                    .any(|weld| weld.ids.contains(&ids[1]) && weld.ids[0] != weld.ids[1]);
+                if i != main && !joined {
+                    // It only just doesn't touch, as an eye might.
+                    let at = world.bodies[i].position;
+                    let points = [main, i].map(|i| at - world.bodies[i].position);
+                    world.welds.push(Weld::new(ids, vec![points]));
+                }
+                let cluster = world.bodies[main].id;
+                let body = &mut world.bodies[i];
+                body.cluster = cluster;
+                (body.anchored, body.founded, body.unmoved) = (false, false, false);
+                body.part.get_or_insert(crate::structure::Part::Cladding);
+                body.wake();
+                world.disturbed.push(body.id);
+            }
+        }
+        for (segment, holder) in rig.holders.iter().enumerate() {
+            let Some(holder) = holder else { continue };
+            let joint = root * rig.rest[segment].translation;
+            let ends = [mains[*holder], mains[segment]].map(|i| &world.bodies[i]);
+            let places = ends.map(|body| {
+                let back = body.rotation.inverse();
+                (body.to_local(joint), back * root.rotation)
+            });
+            let gap = |side: usize| ends[side].piece.distance(places[side].0).max(0.0);
+            let link = Link {
+                ids: ends.map(|body| body.id),
+                places,
+                gaps: [gap(0), gap(1)],
+                limits: [[-BENDS, BENDS]; 3],
+            };
+            world.links.push(link);
+        }
+        world.bones.of.extend(bones);
+        world.bones.up.push(creature);
+        let places = rig.rest.iter().map(|&place| root * place).collect();
+        Some(Self {
+            creature,
+            gait: Gait::new(&rig, root),
+            neck: Neck::new(creature as f32 * 1.7),
+            places,
+            masses,
+            is_limp: false,
+            home: root.translation,
+            random: Random::default(),
+            turns: (0.0, 1.0),
+            walks: (true, 2.0),
+            stuck: 0.0,
+            backs_out: 0.0,
+            rig,
+        })
+    }
+
+    fn stance(&self) -> Stance {
+        let head = self
+            .rig
+            .head
+            .map_or(self.gait.body, |head| self.places[head]);
+        Stance {
+            at: self.gait.body.translation,
+            up: self.gait.body.rotation * Vec3::Y,
+            head: head.translation,
+            head_up: head.rotation * Vec3::Y,
+            is_limp: self.is_limp,
+            is_falling: self.gait.is_falling(),
+        }
+    }
+
+    /// Finds everything that still hangs on her body, and which legs that leaves her with.
+    fn look_over(&mut self, world: &World) -> Vec<(usize, Bone)> {
+        let mut clusters: HashMap<u32, Vec<usize>> = HashMap::default();
+        let mut index: HashMap<u32, usize> = HashMap::default();
+        let mut root: Option<usize> = None;
+        for (i, body) in world.bodies.iter().enumerate() {
+            let bone = world.bones.of.get(&body.id);
+            let Some(bone) = bone.filter(|bone| bone.creature == self.creature) else {
+                continue;
+            };
+            clusters.entry(body.cluster).or_default().push(i);
+            index.insert(body.id, i);
+            let is_bigger = |root: usize| body.piece.mass > world.bodies[root].piece.mass;
+            if bone.segment == 0 && root.is_none_or(is_bigger) {
+                root = Some(i);
+            }
+        }
+        let mut held = Vec::new();
+        let mut seen: HashSet<u32> = HashSet::default();
+        let mut next: Vec<u32> = root.map(|i| world.bodies[i].cluster).into_iter().collect();
+        while let Some(cluster) = next.pop() {
+            if !seen.insert(cluster) {
+                continue;
+            }
+            for &i in clusters.get(&cluster).into_iter().flatten() {
+                let id = world.bodies[i].id;
+                held.push((i, world.bones.of[&id]));
+                let linked = world.linked_to(id).filter_map(|id| index.get(&id));
+                next.extend(linked.map(|&i| world.bodies[i].cluster));
+            }
+        }
+        let mut left = vec![0.0; self.masses.len()];
+        for &(i, bone) in &held {
+            left[bone.segment] += world.bodies[i].piece.mass;
+        }
+        let is_there = |segment: usize| left[segment] >= LEAST * self.masses[segment];
+        for (has, leg) in self.gait.has.iter_mut().zip(&self.rig.legs) {
+            *has = leg.segments.iter().all(|&segment| is_there(segment));
+        }
+        let legs = self.gait.has.iter().filter(|has| **has).count();
+        self.is_limp = !is_there(0) || legs < NEEDS;
+        held
+    }
+
+    /// Where she goes: here and there, not too far from where she started, and with a rest now and then.
+    fn wander(&mut self, rules: &SpiderRules, dt: f32) -> Wish {
+        self.walks.1 -= dt;
+        if self.walks.1 <= 0.0 {
+            let walks = !self.walks.0;
+            let usual = if walks {
+                rules.walks_for
+            } else {
+                rules.rests_for
+            };
+            self.walks = (walks, usual * self.random.range(0.6, 1.4));
+        }
+        self.turns.1 -= dt;
+        if self.turns.1 <= 0.0 {
+            // Straight on every other time, or she would only go in circles.
+            let turns = self.random.range(-1.0, 1.0) * self.random.range(0.0, 1.0).round();
+            self.turns = (turns, TURNS_FOR * self.random.range(0.5, 1.5));
+        }
+        let body = self.gait.body;
+        let to_home = self.home - body.translation;
+        let mut turn = self.turns.0;
+        if to_home.length() > rules.strays {
+            let way = body.rotation.inverse() * to_home;
+            turn = (2.0 * way.x.atan2(way.z)).clamp(-1.0, 1.0);
+        }
+        let mut speed = rules.speed;
+        if self.gait.dangling() >= AT_EDGE {
+            (turn, speed) = (if turn < 0.0 { -1.0 } else { 1.0 }, 0.3 * speed);
+        }
+        if !self.walks.0 {
+            return Wish::default();
+        }
+        // Wedged in somewhere, she backs out and goes another way.
+        let is_stuck = self.gait.pace() < STUCK * speed;
+        self.stuck = if is_stuck { self.stuck + dt } else { 0.0 };
+        if self.stuck > GIVES_UP && self.backs_out <= 0.0 {
+            self.backs_out = BACKS_OUT;
+            let side = if self.random.range(-1.0, 1.0) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            self.turns = (side, 2.0 * BACKS_OUT);
+        }
+        if self.backs_out > 0.0 {
+            self.backs_out -= dt;
+            (turn, speed) = (self.turns.0, -0.6 * speed);
+        }
+        Wish {
+            speed,
+            turn: turn * rules.turn,
+        }
+    }
+
+    /// Where all her segments are to be now.
+    fn pose(&mut self, dt: f32) -> Vec<Place> {
+        let body = self.gait.body;
+        let rig = &self.rig;
+        let mut places: Vec<Place> = rig.rest.iter().map(|&place| body * place).collect();
+        if let (Some(waist), Some(abdomen)) = (rig.waist, rig.abdomen) {
+            // It is heavy, so it hangs a little to wherever down is.
+            let back = body.rotation * Vec3::NEG_Z;
+            let sag = Quat::from_scaled_axis(back.cross(Vec3::NEG_Y) * SAGS);
+            let hinge = places[waist].translation;
+            let level = Quat::from_scaled_axis(Vec3::ZERO);
+            for (segment, share) in [(waist, 0.5), (abdomen, 1.0)] {
+                let turn = level.slerp(sag, share);
+                let from = places[segment];
+                let at = hinge + level.slerp(sag, 0.5) * (from.translation - hinge);
+                places[segment] = Place::from_parts(at, (turn * from.rotation).normalize());
+            }
+        }
+        let feet = self.gait.tips.iter().zip(&self.gait.curls);
+        for (leg, (&tip, &curl)) in rig.legs.iter().zip(feet) {
+            let solved = leg.solve(body.inverse_transform_point(tip), curl);
+            for (&segment, place) in leg.segments.iter().zip(solved) {
+                places[segment] = body * place;
+            }
+        }
+        self.neck.hold(rig, body, &mut places, dt);
+        places
+    }
+}
+
+/// Pulls a part along with the place where its segment should be, as hard as her muscles can.
+fn pull(body: &mut Body, bone: Bone, from: Place, to: Place, dt: f32) {
+    let place = |segment: Place| segment * Place::from_parts(bone.at, bone.turn);
+    let (from, to) = (place(from), place(to));
+    let turn = |from: Quat, to: Quat| {
+        let way = to * from.inverse();
+        let way = if way.w < 0.0 { -way } else { way };
+        way.to_scaled_axis()
+    };
+    let velocity =
+        (to.translation - from.translation) / dt + (from.translation - body.position) * EAGER;
+    let spin = turn(from.rotation, to.rotation) / dt + turn(body.rotation, from.rotation) * EAGER;
+    let (hard, twist) = STRENGTH;
+    body.wake();
+    body.velocity += (velocity - body.velocity).clamp_length_max(hard * dt);
+    body.spin += (spin - body.spin).clamp_length_max(twist * dt);
+    // She carries her own weight. The step adds this right away.
+    body.velocity -= GRAVITY * dt;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{level::Level, piece::Piece};
+
+    const DT: f32 = 1.0 / 60.0;
+    const RULES: SpiderRules = SpiderRules {
+        speed: 1.8,
+        turn: 0.7,
+        strays: 100.0,
+        walks_for: 1000.0,
+        rests_for: 0.1,
+    };
+
+    /// Where she stands at first.
+    const STARTS: Vec3 = Vec3::new(1.0, 0.0, 1.0);
+
+    struct Scene {
+        world: World,
+        spiders: Spiders,
+    }
+
+    impl Scene {
+        /// Her on the ground, in a room of these walls: the middle and the size of each.
+        fn new(walls: &[(Vec3, Vec3)]) -> Self {
+            let mut scene = Self::room();
+            let bones = &scene.world.bones.of;
+            scene.world.bodies.retain(|b| bones.contains_key(&b.id));
+            scene.world.solids.clear();
+            let mut world = scene.world;
+            world.ground = true;
+            for &(at, size) in walls {
+                let i = world.bodies.len();
+                world.place(Piece::cuboid(size), at + STARTS, Quat::IDENTITY, true);
+                world.bodies[i].anchored = true;
+            }
+            scene.spiders.all[0].turns = (0.0, 1e9);
+            Self { world, ..scene }
+        }
+
+        fn step(&mut self) {
+            self.spiders.step(&mut self.world, &RULES, DT);
+            self.world.step(DT);
+        }
+
+        fn at(&self) -> Stance {
+            self.spiders.stances()[0]
+        }
+
+        /// The room that she walks about in.
+        fn room() -> Self {
+            let file = include_bytes!("../../tests/data/spider-room.glb");
+            let mut level = Level::from_glb(file).unwrap();
+            assert_eq!(level.problems, Vec::<String>::new());
+            let mut world = World::from_level(&mut level);
+            world.use_rapier();
+            let spiders = Spiders::awaken(&mut world);
+            assert_eq!(spiders.all.len(), 1);
+            Self { world, spiders }
+        }
+
+        /// How far the part that is furthest from its place is.
+        fn off(&self) -> f32 {
+            let spider = &self.spiders.all[0];
+            let bodies = self.world.bodies.iter();
+            let parts = bodies.filter_map(|b| Some((b, self.world.bones.of.get(&b.id)?)));
+            parts
+                .map(|(body, bone)| (spider.places[bone.segment] * bone.at).distance(body.position))
+                .fold(0.0, f32::max)
+        }
+    }
+
+    #[test]
+    fn she_walks_on_the_ground_without_losing_anything() {
+        let mut scene = Scene::new(&[]);
+        let count = scene.world.bodies.len();
+        for _ in 0..480 {
+            scene.step();
+            assert!(
+                scene.off() < 0.12,
+                "{} off at {:?}",
+                scene.off(),
+                scene.at()
+            );
+        }
+        let stance = scene.at();
+        assert!(stance.at.z > 10.0, "{stance:?}");
+        assert!((1.0..1.6).contains(&stance.at.y), "{stance:?}");
+        assert!(stance.up.y > 0.97 && stance.head_up.y > 0.99, "{stance:?}");
+        assert_eq!(scene.world.bodies.len(), count);
+    }
+
+    #[test]
+    fn she_climbs_a_wall_and_crosses_the_ceiling_with_her_head_up() {
+        let mut scene = Scene::new(&[
+            (Vec3::new(0.0, 6.0, 9.0), Vec3::new(40.0, 12.0, 2.0)),
+            (Vec3::new(0.0, 13.0, -5.0), Vec3::new(40.0, 2.0, 30.0)),
+        ]);
+        let (mut on_wall, mut on_ceiling) = (0, 0);
+        for step in 0..60 * 24 {
+            scene.step();
+            let stance = scene.at();
+            if step % 60 == 0 {
+                println!("{:3} {stance:.2?} off {:.3}", step / 60, scene.off());
+            }
+            assert!(
+                !stance.is_falling && !stance.is_limp,
+                "{stance:?} at {step}"
+            );
+            assert!(stance.head_up.y > 0.98, "{stance:?} at {step}");
+            assert!(scene.off() < 0.15, "{} off at {step}", scene.off());
+            on_wall += i32::from(stance.up.z < -0.9);
+            on_ceiling += i32::from(stance.up.y < -0.95);
+        }
+        assert!(on_wall > 60 && on_ceiling > 120, "{on_wall} {on_ceiling}");
+    }
+
+    #[test]
+    fn she_steps_like_a_spider_with_two_sets_of_four_legs() {
+        let mut scene = Scene::new(&[]);
+        let in_air = |scene: &Scene, leg: usize| {
+            matches!(
+                scene.spiders.all[0].gait.feet[leg],
+                gait::Foot::Steps { .. }
+            )
+        };
+        let (mut both, mut most, mut lifts) = (0, 0, [const { Vec::new() }; 8]);
+        let mut was = [false; 8];
+        for step in 0..600 {
+            scene.step();
+            if step < 120 {
+                continue;
+            }
+            let is: [bool; 8] = std::array::from_fn(|leg| in_air(&scene, leg));
+            // The ring of legs has those that take turns next to each other.
+            both += (0..8).filter(|&n| is[n] && is[(n + 1) % 8]).count();
+            most = most.max(is.iter().filter(|&&is| is).count());
+            for n in 0..8 {
+                if is[n] && !was[n] {
+                    lifts[n].push(step as f32 * DT);
+                }
+            }
+            was = is;
+        }
+        println!("both {both} most {most} {lifts:.2?}");
+        assert!(most <= 4 && both <= 8, "{most} in the air, {both}");
+        let counts = lifts.each_ref().map(Vec::len);
+        assert!(counts.iter().all(|&count| (6..=9).contains(&count)));
+        // From the back to the front, legs of one set follow each other: L4, then R3, L2 and R1.
+        for lift in &lifts[3][1..4] {
+            let next = |leg: usize| lifts[leg].iter().find(|&at| at >= lift).unwrap() - lift;
+            let after = [5, 1, 7].map(next);
+            assert!(after.is_sorted() && after[2] < 0.45, "{after:?}");
+        }
+    }
+
+    /// How far a foot that stands on something is from there at most, given how far the leg gets.
+    fn slips(scene: &Scene) -> f32 {
+        let spider = &scene.spiders.all[0];
+        let feet = spider.rig.legs.iter().enumerate();
+        feet.filter(|&(n, _)| matches!(spider.gait.feet[n], gait::Foot::On(_)))
+            .map(|(n, leg)| {
+                let foot = spider.places[leg.segments[3]];
+                let rest = spider.rig.rest[leg.segments[3]];
+                (foot * rest.inverse_transform_point(leg.joints[4])).distance(spider.gait.tips[n])
+            })
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn she_climbs_over_the_top_of_a_wall_and_down_its_other_side() {
+        let wall = (Vec3::new(0.0, 3.5, 9.0), Vec3::new(40.0, 7.0, 4.0));
+        let mut scene = Scene::new(&[wall]);
+        let (mut slipped, mut sides) = (0, [0; 3]);
+        for step in 0..60 * 22 {
+            scene.step();
+            let stance = scene.at();
+            if step % 60 == 0 {
+                println!("{:3} {stance:.2?} {:.2}", step / 60, slips(&scene));
+            }
+            assert!(!stance.is_falling && !stance.is_limp, "{stance:?}");
+            assert!(stance.head_up.y > 0.95 && scene.off() < 0.2, "{stance:?}");
+            slipped += i32::from(slips(&scene) > 0.1);
+            sides[0] += i32::from(stance.up.z < -0.9);
+            sides[1] += i32::from(stance.at.y > 7.0 && stance.up.y > 0.9);
+            sides[2] += i32::from(stance.up.z > 0.9);
+        }
+        println!("{sides:?} slipped {slipped}");
+        assert!(sides.iter().all(|&side| side > 20), "{sides:?}");
+        assert!(slipped < 60, "{slipped}");
+    }
+
+    #[test]
+    fn she_walks_around_the_edge_between_two_walls() {
+        let pillar = (Vec3::new(0.0, 10.0, 9.0), Vec3::new(9.0, 20.0, 9.0));
+        let mut scene = Scene::new(&[pillar]);
+        let (mut slipped, mut sides) = (0, [0; 3]);
+        for step in 0..60 * 24 {
+            // Up, and then level around the pillar.
+            let up = scene.at();
+            let spider = &mut scene.spiders.all[0];
+            let front = spider.gait.body.rotation * Vec3::Z;
+            let is_on_wall = up.up.y.abs() < 0.3 && up.at.y > 5.0;
+            spider.turns.0 = if is_on_wall {
+                (3.0 * front.y).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            scene.step();
+            let stance = scene.at();
+            if step % 60 == 0 {
+                println!("{:3} {stance:.2?} {:.2}", step / 60, slips(&scene));
+            }
+            assert!(!stance.is_falling && !stance.is_limp, "{stance:?}");
+            assert!(stance.head_up.y > 0.95 && scene.off() < 0.2, "{stance:?}");
+            slipped += i32::from(slips(&scene) > 0.1);
+            sides[0] += i32::from(stance.up.z < -0.9);
+            sides[1] += i32::from(stance.up.x.abs() > 0.9);
+            sides[2] += i32::from(stance.up.z > 0.9);
+        }
+        println!("{sides:?} slipped {slipped}");
+        assert!(sides[0] > 60 && sides[1] > 60, "{sides:?}");
+        assert!(slipped < 60, "{slipped}");
+    }
+
+    #[test]
+    fn her_steps_are_sure_and_her_feet_unfold_on_the_way() {
+        let mut scene = Scene::room();
+        let rules = SpiderRules {
+            strays: 11.0,
+            ..RULES
+        };
+        let mut was = scene.spiders.all[0].gait.feet.clone();
+        let mut landed = [0; 8];
+        let (mut steps, mut again) = (0, 0);
+        // How far the last joints curl in, in the middle and at the end of a step.
+        let mut curls = [(0.0, 0.0); 2];
+        for step in 0..60 * 120 {
+            scene.spiders.step(&mut scene.world, &rules, DT);
+            scene.world.step(DT);
+            let gait = &scene.spiders.all[0].gait;
+            for n in 0..8 {
+                let stands = |foot: gait::Foot| matches!(foot, gait::Foot::On(_));
+                if let gait::Foot::Steps { share, .. } = gait.feet[n] {
+                    if stands(was[n]) {
+                        steps += 1;
+                        // Not in a new round, but right after the last one: it didn't trust that.
+                        again += i32::from(step - landed[n] < 15);
+                    }
+                    if share > 0.45 {
+                        let sum = &mut curls[usize::from(share > 0.65)];
+                        if !(0.65..0.9).contains(&share) {
+                            *sum = (sum.0 + gait.curls[n], sum.1 + 1.0);
+                        }
+                    }
+                } else if !stands(was[n]) {
+                    landed[n] = step;
+                }
+            }
+            was = gait.feet.clone();
+        }
+        let [middle, end] = curls.map(|(sum, count)| sum / count);
+        println!("{steps} steps, {again} again, curls {middle} {end}");
+        assert!(steps > 700 && again * 20 < steps, "{again} of {steps}");
+        assert!(middle < 0.3 && end > 0.7, "{middle} {end}");
+    }
+
+    #[test]
+    fn she_wanders_about_her_room() {
+        let mut scene = Scene::room();
+        let rules = SpiderRules {
+            strays: 11.0,
+            walks_for: 14.0,
+            rests_for: 3.0,
+            ..RULES
+        };
+        let count = scene.world.bodies.len();
+        let (mut falls, mut furthest, mut walls, mut upside) = (0, 0.0f32, 0, 0);
+        let start = std::time::Instant::now();
+        for step in 0..60 * 180 {
+            scene.spiders.step(&mut scene.world, &rules, DT);
+            scene.world.step(DT);
+            let stance = scene.at();
+            if step % 120 == 0 {
+                println!("{:3} {stance:.2?} off {:.3}", step / 60, scene.off());
+            }
+            falls += i32::from(stance.is_falling);
+            furthest = furthest.max(stance.at.length());
+            walls += i32::from(stance.up.y.abs() < 0.3);
+            upside += i32::from(stance.up.y < -0.9);
+            assert!(stance.head_up.y > 0.95, "{stance:?} at {step}");
+            assert!(!stance.is_limp && stance.at.is_finite());
+        }
+        println!(
+            "falls {falls} furthest {furthest} walls {walls} upside {upside}, {:?} a step",
+            start.elapsed() / (60 * 180)
+        );
+        assert_eq!(scene.world.bodies.len(), count);
+        assert!(falls < 60 && furthest < 25.0 && walls > 300 && upside > 300);
+    }
+
+    #[test]
+    fn she_rolls_up_on_the_side_of_a_wall_next_to_her() {
+        // It is on her left, within reach of the feet there.
+        let wall = (Vec3::new(3.0, 5.0, 0.0), Vec3::new(2.0, 10.0, 60.0));
+        let mut scene = Scene::new(&[wall]);
+        let mut most: f32 = 0.0;
+        for step in 0..360 {
+            // A little towards it.
+            scene.spiders.all[0].turns.0 = if step < 60 { 0.5 } else { 0.0 };
+            scene.step();
+            let stance = scene.at();
+            if step % 60 == 0 {
+                println!("{:3} {stance:.2?}", step / 60);
+            }
+            most = most.max(-stance.up.x);
+        }
+        assert!(most > 0.4, "{most}");
+    }
+
+    #[test]
+    fn she_goes_on_without_two_legs_and_drops_without_five() {
+        let mut scene = Scene::new(&[]);
+        let cut = |scene: &mut Scene, leg: usize| {
+            let segment = scene.spiders.all[0].rig.legs[leg].segments[1];
+            let bones = &scene.world.bones.of;
+            let part = bones.iter().find(|(_, bone)| bone.segment == segment);
+            let id = *part.unwrap().0;
+            scene.world.remove(id);
+        };
+        for leg in [0, 5] {
+            cut(&mut scene, leg);
+        }
+        for _ in 0..240 {
+            scene.step();
+        }
+        let stance = scene.at();
+        assert!(!stance.is_limp && stance.at.z > 4.0, "{stance:?}");
+        for leg in [2, 3, 7] {
+            cut(&mut scene, leg);
+        }
+        for _ in 0..240 {
+            scene.step();
+        }
+        assert!(scene.at().is_limp);
+        let body = scene.world.bodies.iter();
+        let body = body.filter(|b| {
+            scene
+                .world
+                .bones
+                .of
+                .get(&b.id)
+                .is_some_and(|b| b.segment == 0)
+        });
+        for part in body {
+            assert!(part.position.y < 1.0, "{}", part.position);
+        }
+    }
+}

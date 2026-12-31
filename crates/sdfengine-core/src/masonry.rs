@@ -1052,6 +1052,7 @@ mod tests {
             strength: None,
             crumble: None,
             flammable: 0.0,
+            is_leafy: false,
             friction: Some(friction),
             bonds: Bonds::default(),
             inset: false,

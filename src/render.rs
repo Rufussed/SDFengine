@@ -9,12 +9,13 @@ use bevy::{
     render::render_resource::{
         AsBindGroup, Buffer, BufferDescriptor, BufferUsages, Extent3d, Face,
         RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension,
-        TextureFormat, encase::StorageBuffer,
+        TextureFormat, TextureUsages, encase::StorageBuffer,
     },
     render::renderer::{RenderDevice, RenderQueue},
     shader::{ShaderRef, load_shader_library},
 };
 use sdfengine_core::{
+    foliage::Foliage,
     nets::Net,
     piece::{CELL, Piece, Skin},
     solid::Slab,
@@ -185,6 +186,26 @@ pub enum DrawnAs {
     Loose,
 }
 
+/// What there is to show of a fire.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Burnt {
+    #[default]
+    No,
+    /// It is or was on fire cell by cell, as the texture says.
+    Cells,
+    /// It burns as a whole, as leaves do. How far that is comes with each thing drawn, as [`leaf_tag`], so all of
+    /// them can share a material.
+    Whole,
+}
+
+/// What the shader has to know about the fire on a leaf, as a `MeshTag`. Nothing if there never was one. It changes in
+/// small steps, because each change means a little work.
+pub fn leaf_tag(id: u32, leaf: Option<Foliage>) -> Option<u32> {
+    let leaf = leaf.filter(|leaf| leaf.is_black)?;
+    // The last part makes every leaf look a little different.
+    Some((leaf.stage * 8.0) as u32 | (id & 0xfff) << 8)
+}
+
 /// See [`PieceMaterial::variant`].
 pub type Variant = (PieceKey, bool);
 
@@ -192,8 +213,7 @@ pub type Variant = (PieceKey, bool);
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PieceKey {
     drawn: DrawnAs,
-    /// Whether there is or was a fire on it.
-    burnt: bool,
+    burnt: Burnt,
     /// Whether any of its materials come from a file. Everything else is drawn faster without those.
     own: bool,
     /// Whether its surface is smooth or faceted.
@@ -235,7 +255,7 @@ pub struct PieceMaterial {
     /// What a fire did to it, or any other image if there was none. See `fires.rs`.
     #[texture(9, dimension = "3d")]
     burn: Handle<Image>,
-    burnt: bool,
+    burnt: Burnt,
     drawn: DrawnAs,
     style: SurfaceStyles,
 }
@@ -312,7 +332,7 @@ impl PieceMaterial {
             },
             skin: skin.unwrap_or_else(|| grid.clone()),
             burn: grid.clone(),
-            burnt: false,
+            burnt: Burnt::No,
             grid,
             sky,
             images: look.images,
@@ -349,7 +369,7 @@ impl PieceMaterial {
             },
             skin: blank.clone(),
             burn: blank.clone(),
-            burnt: false,
+            burnt: Burnt::No,
             grid: blank,
             sky,
             images: look.images,
@@ -371,7 +391,15 @@ impl PieceMaterial {
     pub fn burnt(&self, burn: Handle<Image>) -> Self {
         Self {
             burn,
-            burnt: true,
+            burnt: Burnt::Cells,
+            ..self.clone()
+        }
+    }
+
+    /// The same for something that burns as a whole.
+    pub fn burnt_whole(&self) -> Self {
+        Self {
+            burnt: Burnt::Whole,
             ..self.clone()
         }
     }
@@ -444,10 +472,15 @@ impl Material for PieceMaterial {
         {
             fragment.shader_defs.push("OWN_LOOK".into());
         }
-        if key.bind_group_data.burnt
-            && let Some(fragment) = &mut descriptor.fragment
-        {
-            fragment.shader_defs.push("BURNT".into());
+        if let Some(fragment) = &mut descriptor.fragment {
+            match key.bind_group_data.burnt {
+                Burnt::No => {}
+                Burnt::Cells => fragment.shader_defs.push("BURNT".into()),
+                Burnt::Whole => {
+                    let defs = ["BURNT", "BURNT_WHOLE"].map(Into::into);
+                    fragment.shader_defs.extend(defs);
+                }
+            }
         }
         let drawn = key.bind_group_data.drawn;
         if drawn == DrawnAs::Loose {
@@ -538,11 +571,15 @@ pub fn blank_grid() -> Image {
     image_of(UVec3::ONE, &[0.0])
 }
 
-fn image_of(dims: UVec3, grid: &[f32]) -> Image {
-    let data = grid
-        .iter()
+/// Distances as the texture holds them.
+pub fn grid_texels(grid: &[f32]) -> Vec<u8> {
+    grid.iter()
         .flat_map(|&d| half::f16::from_f32(d).to_le_bytes())
-        .collect();
+        .collect()
+}
+
+fn image_of(dims: UVec3, grid: &[f32]) -> Image {
+    let data = grid_texels(grid);
     let mut image = Image::new(
         Extent3d {
             width: dims.x,
@@ -554,6 +591,8 @@ fn image_of(dims: UVec3, grid: &[f32]) -> Image {
         TextureFormat::R16Float,
         RenderAssetUsages::RENDER_WORLD,
     );
+    // For `Uploads` in fires.rs.
+    image.texture_descriptor.usage |= TextureUsages::COPY_DST;
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,

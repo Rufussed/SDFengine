@@ -104,9 +104,10 @@ impl World {
         // Breaks close together damage the same layers. Each has to be looked at only once.
         layers.sort_unstable_by(f32::total_cmp);
         layers.dedup_by(|next, kept| *next - *kept < LAYER * 0.5);
+        let carriers: Vec<&Body> = members().filter(|b| carries(b)).collect();
         layers
             .into_iter()
-            .filter_map(|y| check_layer(members().filter(|b| carries(b)), &burdens, y))
+            .filter_map(|y| check_layer(carriers.iter().copied(), &burdens, y))
             .max_by(|a, b| a.overload.total_cmp(&b.overload))
     }
 

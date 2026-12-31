@@ -21,6 +21,7 @@
 //! break, and what they held up comes down.
 
 use crate::{
+    collections::HashSet,
     physics::{Body, Effect, World},
     piece::Piece,
     random::Random,
@@ -51,7 +52,7 @@ const UNEVEN: f32 = 0.35;
 /// How many balls of heat a body gives off in one step at most, for others to catch fire from.
 const MOST_HEATS: usize = 40;
 /// Leaves and the like burn down as if they were made of nodes this big, in metres.
-const LEAF_CELL: f32 = 0.15;
+pub(crate) const LEAF_CELL: f32 = 0.15;
 
 /// How flammable something is that has this word in the name of its material.
 const NAMES: [(&str, f32); 5] = [
@@ -67,6 +68,11 @@ pub fn named(material: &str) -> Option<f32> {
     let name = material.to_lowercase();
     let found = NAMES.iter().find(|(word, _)| name.contains(word));
     found.map(|(_, flammable)| *flammable)
+}
+
+/// Whether a material is that of leaves, by its name.
+pub fn is_leafy(material: &str) -> bool {
+    named(material).is_some_and(|flammable| flammable < 1.0)
 }
 
 /// How many stages something gets through in a second.
@@ -363,7 +369,7 @@ impl Piece {
 
 impl Body {
     pub fn is_burning(&self) -> bool {
-        self.burn.as_ref().is_some_and(|burn| !burn.is_out())
+        self.burn.as_ref().is_some_and(|burn| !burn.is_out()) || self.is_burning_leaf()
     }
 
     fn can_burn(&self) -> bool {
@@ -432,7 +438,12 @@ impl World {
 
         let (ticks, speed) = (self.fires.ticks, self.fires.speed);
         let mut wasting = Vec::new();
+        // Leaves go all at once, now and then.
+        let mut burnt_up = HashSet::default();
         for body in &mut self.bodies {
+            if !body.burn_as_leaf(speed, &mut self.fires.lit) && ticks % CARVE_EVERY == 0 {
+                burnt_up.insert(body.id);
+            }
             let Some(mut burn) = body.burn.take() else {
                 continue;
             };
@@ -468,6 +479,9 @@ impl World {
         for id in wasting {
             self.waste_away(id);
         }
+        if !burnt_up.is_empty() {
+            self.drop_leaves(&burnt_up);
+        }
     }
 
     fn catch_fire(&mut self, heats: &[Heat]) {
@@ -480,6 +494,10 @@ impl World {
             let (own_lo, own_hi) = body.bounds();
             let near = |lo: Vec3, hi: Vec3| lo.cmple(own_hi).all() && hi.cmpge(own_lo).all();
             if !near(lo, hi) {
+                continue;
+            }
+            if body.foliage.is_some() {
+                body.catch_fire_as_leaf(heats);
                 continue;
             }
             for heat in heats {
@@ -527,6 +545,7 @@ impl World {
     /// the fire, so call it after every [`World::step`].
     pub fn douse(&mut self, mut is_wet: impl FnMut(Vec3, Vec3, f32) -> bool) {
         let mut steam = Vec::new();
+        self.douse_leaves(&mut is_wet, &mut steam);
         for body in &mut self.bodies {
             let Some(mut burn) = body.burn.take() else {
                 continue;
@@ -556,11 +575,7 @@ impl World {
             let near = |(at, _): &(Vec3, Vec3)| at.distance_squared(heat.at) < heat.radius.powi(2);
             !steam.iter().any(near)
         });
-        // A few puffs stand for all.
-        let few = steam.len().div_ceil(4).max(1);
-        let puffs = steam.into_iter().step_by(few);
-        self.effects
-            .extend(puffs.map(|(point, out)| Effect::Steam { point, out }));
+        self.let_off_steam(steam);
     }
 
     /// Whether anything is on fire.
@@ -580,6 +595,9 @@ impl World {
             at -= body.burning_area();
             at < 0.0
         })?;
+        if body.foliage.is_some() {
+            return body.leaf_ember(random);
+        }
         let burn = body.burn.as_ref()?;
         let i = random.range(0.0, burn.active.len() as f32) as usize;
         let i = *burn.active.get(i)?;
@@ -599,7 +617,7 @@ impl World {
 impl Body {
     fn burning_area(&self) -> f32 {
         let nodes = self.burn.as_ref().map_or(0, |burn| burn.active.len());
-        nodes as f32 * self.piece.cell * self.piece.cell
+        nodes as f32 * self.piece.cell * self.piece.cell + self.burning_leaf_area()
     }
 }
 
@@ -857,5 +875,6 @@ mod tests {
         assert_eq!(named("Bark collars"), Some(1.0));
         assert_eq!(named("Leaves.003"), Some(0.5));
         assert_eq!(named("concrete"), None);
+        assert!(is_leafy("Quiver foliage") && !is_leafy("Quiver bark") && !is_leafy("stone"));
     }
 }

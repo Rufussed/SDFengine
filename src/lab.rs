@@ -19,6 +19,7 @@ use sdfengine_core::{
         enemies::Enemies,
         lab::{Lab, Stance},
         rapier3d::prelude::{QueryFilter, Ray},
+        spider::Spiders,
     },
 };
 use std::{
@@ -105,6 +106,7 @@ impl LabState {
             return;
         }
         physics.use_rapier();
+        self.lab.spiders = Spiders::awaken(physics);
         match name {
             SKYSCRAPER => self.lab.furnish_skyscraper(physics),
             GARDEN => self.lab.furnish_garden(physics),
@@ -180,6 +182,10 @@ impl LabState {
 
     pub fn enemies(&mut self) -> &mut Enemies {
         &mut self.lab.enemies
+    }
+
+    pub fn spiders(&mut self) -> &mut Spiders {
+        &mut self.lab.spiders
     }
 
     pub fn is_walking(&self) -> bool {

@@ -34,9 +34,10 @@ const SPARK_LIFE: (f32, f32) = (0.08, 0.3);
 const SPARK_SIZE: f32 = 0.018;
 const SPARK_STREAK: f32 = 0.03;
 const SPARK_COLOR: Vec3 = Vec3::new(1.0, 0.42, 0.06);
-/// Flames and the smoke of fires: at most so many of each.
+/// Flames and the smoke of fires: at most so many of each. Smoke covers the most of the screen, and many puffs behind
+/// each other were what cost a laptop's graphics chip the most in a burning tree.
 const MAX_FLAMES: usize = 170;
-const MAX_SMOKE: usize = 130;
+const MAX_SMOKE: usize = 55;
 /// How many flames or puffs of smoke a square metre of fire gives off in a second, as long as there is room.
 const FIRE_RATE: f32 = 45.0;
 /// How long those last, in seconds.
@@ -268,7 +269,7 @@ impl Particles {
         }
         let kind = Kind::Puff {
             of: Puff::Smoke,
-            growth: size * self.range(0.5, 0.9),
+            growth: size * self.range(0.35, 0.6),
             seed: self.range(0.0, 60.0).floor(),
             opacity,
         };
@@ -341,9 +342,9 @@ impl Particles {
         if self.range(0.0, 1.0) < smokes {
             // That of flames starts above them.
             let up = if burns { 0.5 } else { 0.0 };
-            let size = (0.12 + wide) * self.range(0.7, 1.2);
+            let size = (0.12 + 0.75 * wide) * self.range(0.7, 1.2);
             let velocity = Vec3::Y * self.range(0.6, 1.3) + out * 0.2 + self.in_ball() * 0.25;
-            let opacity = self.range(0.2, 0.4);
+            let opacity = self.range(0.3, 0.5);
             let at = at + out * size * 0.4 + Vec3::Y * up;
             self.add_smoke(at, velocity, size, SMOKE_COLOR, opacity);
         }
@@ -519,22 +520,29 @@ impl Particles {
                         push(corner, facing.z_axis, Vec2::NEG_ONE, p.color, left);
                     }
                 }
-                Kind::Puff { seed, opacity, .. } => {
-                    dust.push((p.position.distance_squared(eye), p, *seed, *opacity));
+                Kind::Puff {
+                    of, seed, opacity, ..
+                } => {
+                    // Smoke thins out from farther away, because it stays for as long as the fire does.
+                    let clears = if *of == Puff::Smoke { 6.0 } else { 2.0 };
+                    dust.push((p.position.distance_squared(eye), p, *seed, *opacity, clears));
                 }
                 Kind::Flame { seed } => {
                     let seed = seed + FLAME_SEED;
-                    dust.push((p.position.distance_squared(eye), p, seed, 1.0));
+                    dust.push((p.position.distance_squared(eye), p, seed, 1.0, 2.0));
                 }
             }
         }
 
         // See-through things have to be drawn from back to front.
         dust.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (distance_squared, p, seed, opacity) in dust {
+        for (distance_squared, p, seed, opacity, clears) in dust {
             let left = 1.0 - p.age / p.life;
             // Thins out close to the camera, where it would fill the screen.
-            let near = (distance_squared.sqrt() / (p.size * 2.0) - 0.5).clamp(0.0, 1.0);
+            let near = (distance_squared.sqrt() / (p.size * clears) - 0.5).clamp(0.0, 1.0);
+            if near == 0.0 {
+                continue;
+            }
             if seed >= FLAME_SEED {
                 // Upright, and taller than wide. The shader needs its age instead of a colour.
                 let alpha = (p.age * 14.0).min(1.0) * near;

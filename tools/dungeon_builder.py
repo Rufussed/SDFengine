@@ -2,7 +2,7 @@
 bl_info = {
     "name": "DungeonBuilder",
     "author": "SDFengine",
-    "version": (1, 5, 0),
+    "version": (1, 6, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > DungeonBuilder",
     "category": "Add Mesh",
@@ -1183,9 +1183,9 @@ class DUNGEON_OT_stairs(bpy.types.Operator):
         return {'FINISHED'}
 
 
-# Enemies. Each is an empty with one closed mesh per rigid part, named so that the game can carve them. A part has its
-# origin at the joint that it turns about, and is parented to the part it hangs on, ready for an armature. They face -Y,
-# which is the front in the game. All numbers below are in metres for a spider of size 1.
+# Enemies. Each is an empty with an armature and one closed mesh per rigid part, named so that the game can carve them. A
+# part has its origin at the joint that it turns about, and is parented to the bone that turns there. Nothing is skinned,
+# so parts never bend. They face -Y, which is the front in the game. All numbers below are in metres for a spider of size 1.
 ENEMY_MATERIALS = {
     # Base color, roughness, coat, metallic, and transmission. Their names avoid the words that make the game draw its
     # own glass, stone or iron.
@@ -1459,17 +1459,19 @@ def spider_parts(e):
             tip = .024*thick
             # The ball of the hip only just touches the body.
             outer = middle + out*(rim + (BALL if e.style == 'CARVED' else SLIM_BALL)*.085*thick*.85) + Vector((0, 0, .02))
-            joints = [outer, outer + out*.32 + Vector((0, 0, .14)),
-                      hip + out*(.24 + .36*reach) + Vector((0, 0, .1 + e.knees*(.45 + .55*long))),
-                      hip + out*(.24 + .8*reach), hip + out*(.24 + reach)]
-            joints[3].z, joints[4].z = .56*(.5 + .5*long), .7*tip
+            # A short joint at the body, up to the big knee, out and down from there, and the foot curls back in: its tip
+            # stands closer to the body than the joint above it.
+            joints = [outer, outer + out*.27 + Vector((0, 0, .13)),
+                      hip + out*(.24 + .38*reach) + Vector((0, 0, .1 + e.knees*(.45 + .55*long))),
+                      hip + out*(.24 + .98*reach), hip + out*(.24 + .8*reach)]
+            joints[3].z, joints[4].z = .3 + .36*long, .7*tip
             above = f"{name}{pair}"
             hangs_on = "body"
-            # An arch from the hip over the knee to the tip. Joints lie on it, so nothing has a kink there.
+            # One arch from the hip over the knee to the tip. Joints lie on it, so nothing has a kink there.
             femur, tibia, foot = ((b-a).normalized() for a, b in zip(joints[1:], joints[2:]))
             up = Vector((0, 0, 1))
-            ways = [(out + up*.25).normalized(), (femur + up*.35).normalized(), (out - up*.35).normalized(),
-                    (tibia + foot).normalized(), (foot - up*.2).normalized()]
+            ways = [(out + up*.25).normalized(), (femur + up*.35).normalized(), (out - up*.3).normalized(),
+                    (tibia*.6 + foot).normalized(), (foot - out*.35).normalized()]
             widths = ((.085, .092), (.088, .072), (.08, .05), (.05, .024))
             for n, bone in enumerate(("coxa", "femur", "tibia", "foot")):
                 part, start, end = f"{bone}-{above}", joints[n], joints[n+1]
@@ -1744,7 +1746,10 @@ def spider_mouth(e, face, middle, place):
         yield f"bite-{name}", "head", "spider fang", cell, place @ Matrix.Translation(root), points, faces
 
 
-ENEMIES = {"SPIDER": ("spiderCreature", "spider", spider_parts)}
+# Parts that sit still on the one they hang on, so they have no bone of their own.
+SPIDER_FIXED = ("hourglass", "eye", "lip", "mouth", "bite")
+# What each is called, how the names of its parts start, what makes them, and which of them have no bone.
+ENEMIES = {"SPIDER": ("spiderCreature", "spider", spider_parts, SPIDER_FIXED)}
 
 
 def enemy_material(name):
@@ -1857,8 +1862,13 @@ def clear_as(material, looks):
     shader.inputs["Transmission Weight"].default_value = sum(ENEMY_MATERIALS[look][4] for look in looks)/2
 
 
-def enemy_mesh(name, points, faces, size):
-    mesh = bpy.data.meshes.new(name)
+def enemy_mesh(name, points, faces, size, old=None):
+    """A mesh with this shape: the old one, if nothing else uses it."""
+    if old and old.users == 1 and not old.library and not old.shape_keys:
+        mesh = old
+        mesh.clear_geometry()
+    else:
+        mesh = bpy.data.meshes.new(name)
     mesh.from_pydata([p*size for p in points], [], faces)
     # Round parts are smooth, unless they are cut like gems. Prisms keep their edges.
     mesh.polygons.foreach_set("use_smooth", [len(points) > 100] * len(faces))
@@ -1879,32 +1889,130 @@ def enemy_root(obj):
     return obj
 
 
+def bone_name(key):
+    """`femur-L1` becomes `femur1.L`: Blender mirrors poses between bones whose names end in .L and .R."""
+    kind, _, rest = key.partition("-")
+    return f"{kind}{rest[1:]}.{rest[0]}" if rest[:1] in ("L", "R") else key
+
+
+def enemy_bones(made, places, fixed, size):
+    """The bones that turn the parts: name, parent, matrix at the joint with Y along the bone, length, and whether it
+    starts right where its parent ends."""
+    moving = {key: (above, points) for key, above, _, _, _, points, _ in made if not key.startswith(fixed)}
+    below = {key: [k for k, (above, _) in moving.items() if above == key] for key in moving}
+    bones = []
+    for key, (above, points) in moving.items():
+        place = places[key]
+        joint = place.translation
+        middle = sum(points, Vector()) / len(points) * size
+        if len(below[key]) == 1:
+            # To the next joint.
+            along = places[below[key][0]].translation - joint
+        elif middle.length < .01*size:
+            # It turns about its middle, so its bone only shows where its front is.
+            along = Vector((0, .6*min(p.y for p in points)*size, 0))
+        else:
+            # Through the middle to the far end.
+            way = middle.normalized()
+            along = place.to_3x3() @ (way * max(p.dot(way) for p in points) * size)
+        y = along.normalized()
+        z = place.col[0].to_3d().cross(y).normalized()
+        turn = Matrix((y.cross(z), y, z)).transposed().to_4x4()
+        bones.append((bone_name(key), bone_name(above) if above else None, Matrix.Translation(joint) @ turn,
+                      along.length, bool(above) and len(below[above]) == 1))
+    return bones
+
+
+def enemy_armature(root):
+    return next((thing for thing in root.children if "dungeon_enemy_armature" in thing), None)
+
+
+def shape_armature(root, bones):
+    """Gives an enemy its bones, or moves those that it has to where its joints are now. Poses, animations, constraints
+    and bones that somebody added stay."""
+    armature = enemy_armature(root)
+    if not armature:
+        name = f"{root.name}-armature"
+        armature = bpy.data.objects.new(name, bpy.data.armatures.new(name))
+        root.users_collection[0].objects.link(armature)
+        armature["dungeon_enemy_armature"] = True
+        armature.parent = root
+        # The bones are inside of the parts.
+        armature.show_in_front = True
+        armature.data.display_type = 'STICK'
+    elif armature.data.users > 1:
+        # A linked copy of an enemy has sliders of its own.
+        armature.data = armature.data.copy()
+    old, new = set(root.get("dungeon_enemy_bones", "").split()), [bone[0] for bone in bones]
+    known = set(armature.data.bones.keys())
+    layer = bpy.context.view_layer
+    active, mode = layer.objects.active, bpy.context.mode
+    hidden = armature.hide_get(), armature.hide_viewport
+    if mode == 'POSE':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    # Bones can only be changed in the edit mode of a visible armature.
+    armature.hide_viewport = False
+    armature.hide_set(False)
+    layer.objects.active = armature
+    bpy.ops.object.mode_set(mode='EDIT')
+    try:
+        edit = armature.data.edit_bones
+        for name in old - set(new):
+            if name in edit:
+                edit.remove(edit[name])
+        for name in new:
+            if name in edit:
+                edit[name].use_connect = False
+            else:
+                edit.new(name)
+        for name, _, place, long, _ in bones:
+            bone = edit[name]
+            bone.head, bone.tail = (0, 0, 0), (0, long, 0)
+            bone.matrix = place
+        for name, above, _, _, joined in bones:
+            edit[name].parent = edit[above] if above else None
+            edit[name].use_connect = joined
+    finally:
+        bpy.ops.object.mode_set(mode='OBJECT')
+        armature.hide_set(hidden[0])
+        armature.hide_viewport = hidden[1]
+        layer.objects.active = active
+        if mode == 'POSE' and active:
+            bpy.ops.object.mode_set(mode='POSE')
+    for name, above, _, _, joined in bones:
+        if name not in known and above and not joined:
+            # Parts turn in their sockets, and only the body can be pulled away, which takes all the others along.
+            armature.pose.bones[name].lock_location = (True, True, True)
+    root["dungeon_enemy_bones"] = " ".join(new)
+    return armature
+
+
 def build_enemy(root):
     """Makes the parts of an enemy, or gives those that it has their new shape. What somebody deleted stays deleted."""
     e = root.dungeon_enemy
-    _, prefix, parts = ENEMIES[root["dungeon_enemy_kind"]]
+    _, prefix, parts, fixed = ENEMIES[root["dungeon_enemy_kind"]]
     _, dark, pale, breaks_like = ENEMY_SUBSTANCES[e.substance]
     looks = {"spider shell": dark, "spider skin": pale}
     known = {thing["dungeon_enemy_part"]: thing for thing in root.children_recursive if "dungeon_enemy_part" in thing}
     before = set(root.get("dungeon_enemy_parts", " ".join(known)).split())
     made = list(parts(e))
-    places = {}
-    for key, above, material, cell, place, points, faces in made:
-        place = Matrix.Translation(place.translation*e.size) @ place.to_quaternion().to_matrix().to_4x4()
-        places[key] = place
+    places = {key: Matrix.Translation(place.translation*e.size) @ place.to_quaternion().to_matrix().to_4x4()
+              for key, _, _, _, place, _, _ in made}
+    # Fewer pieces of neck than before.
+    for key in known.keys() - places.keys():
+        bpy.data.objects.remove(known.pop(key))
+    armature = shape_armature(root, enemy_bones(made, places, fixed, e.size))
+    for key, above, material, cell, _, points, faces in made:
         thing = known.get(key)
         if not thing and key in before:
             continue
         name = f"{prefix}-{key}-mesh-sdf" if not key.endswith("-inset") else f"{prefix}-{key[:-6]}-mesh-sdf-inset"
-        mesh = enemy_mesh(name, points, faces, e.size)
-        if thing:
-            old = thing.data
-            for one in old.materials:
+        mesh = enemy_mesh(name, points, faces, e.size, thing and thing.data)
+        if thing and thing.data != mesh:
+            for one in thing.data.materials:
                 mesh.materials.append(one)
             thing.data = mesh
-            if not old.users:
-                bpy.data.meshes.remove(old)
-        else:
+        if not thing:
             thing = bpy.data.objects.new(name, mesh)
             root.users_collection[0].objects.link(thing)
             thing["dungeon_enemy_part"] = key
@@ -1915,15 +2023,12 @@ def build_enemy(root):
         else:
             fade(thing, f"{prefix} {key}", (dark, pale), material, thing["cell_size"])
         behave(thing, breaks_like)
-        while above and above not in known:
-            above = next(one[1] for one in made if one[0] == above)
-        thing.parent = known[above] if above else root
+        bone = armature.data.bones[bone_name(above if key.startswith(fixed) else key)]
+        thing.parent, thing.parent_type, thing.parent_bone = armature, 'BONE', bone.name
         thing.matrix_parent_inverse.identity()
-        thing.matrix_basis = places[above].inverted() @ place if above else place
+        # What is parented to a bone counts from its far end.
+        thing.matrix_basis = (bone.matrix_local @ Matrix.Translation((0, bone.length, 0))).inverted() @ places[key]
         known[key] = thing
-    # Fewer pieces of neck than before.
-    for key in known.keys() - places.keys():
-        bpy.data.objects.remove(known[key])
     root["dungeon_enemy_parts"] = " ".join(places)
 
 
@@ -1961,19 +2066,33 @@ pending_enemies = set()
 
 
 def update_enemies():
-    if bpy.context.mode != 'OBJECT' or bpy.app.is_job_running('RENDER'):
+    if bpy.context.mode not in ('OBJECT', 'POSE') or bpy.app.is_job_running('RENDER'):
         return .2
     for obj in bpy.context.scene.objects:
         if obj.session_uid in pending_enemies:
             build_enemy(obj)
     pending_enemies.clear()
+    # Once a slider has come to rest, and not for each step on its way.
+    if bpy.app.timers.is_registered(remember_enemies):
+        bpy.app.timers.unregister(remember_enemies)
+    bpy.app.timers.register(remember_enemies, first_interval=.2)
+    return None
+
+
+def remember_enemies():
+    """Adds an undo step for what the timer changed. Without one, Ctrl+Z after moving a slider can crash Blender."""
+    windows = bpy.context.window_manager.windows
+    if windows:
+        with bpy.context.temp_override(window=windows[0]):
+            bpy.ops.ed.undo_push(message="Reshape Enemy")
     return None
 
 
 class EnemySettings(bpy.types.PropertyGroup):
     kind: EnumProperty(name="Enemy", items=[(key, label, "") for key, (label, *_) in ENEMIES.items()])
     live: BoolProperty(name="Live Update", default=True, update=schedule_enemy,
-        description="Reshape the enemy when a number changes. This puts all its parts back in their usual pose")
+        description="Reshape the enemy when a number changes. Its bones keep their pose, but parts that were "
+                    "moved without their bones go back to them")
     substance: EnumProperty(name="Made of", update=schedule_enemy,
         items=[(key, label, "") for key, (label, *_) in ENEMY_SUBSTANCES.items()])
     faceted: BoolProperty(name="Faceted body", default=False, update=schedule_enemy,
@@ -2026,6 +2145,22 @@ class DUNGEON_OT_enemy(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class DUNGEON_OT_enemy_armature(bpy.types.Operator):
+    """Give an enemy from before there were armatures its bones. Its parts get the shape and place that the sliders say"""
+    bl_idname = "dungeon.enemy_armature"
+    bl_label = "Add Armature"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        root = enemy_root(context.object)
+        return context.mode == 'OBJECT' and root and not enemy_armature(root)
+
+    def execute(self, context):
+        build_enemy(enemy_root(context.object))
+        return {'FINISHED'}
+
+
 class DUNGEON_OT_export_enemy(bpy.types.Operator, ExportHelper):
     """Save the selected enemy as a GLB file of its own, standing at the origin"""
     bl_idname = "dungeon.export_enemy"
@@ -2044,7 +2179,8 @@ class DUNGEON_OT_export_enemy(bpy.types.Operator, ExportHelper):
         # What ties the parts to these sliders stays out of the file, or sliders with other numbers would reshape them
         # once they are imported into a level.
         marks = [(thing, key, thing[key]) for thing in (root, *root.children_recursive)
-                 for key in ("dungeon_enemy_kind", "dungeon_enemy_part", "dungeon_enemy_parts") if key in thing]
+                 for key in ("dungeon_enemy_kind", "dungeon_enemy_part", "dungeon_enemy_parts",
+                             "dungeon_enemy_bones", "dungeon_enemy_armature") if key in thing]
         try:
             for thing, key, _ in marks:
                 del thing[key]
@@ -2054,7 +2190,8 @@ class DUNGEON_OT_export_enemy(bpy.types.Operator, ExportHelper):
                 thing.select_set(True)
             context.view_layer.update()
             return bpy.ops.export_scene.gltf(filepath=self.filepath, export_format='GLB', use_selection=True,
-                                             export_extras=True, export_apply=False)
+                                             export_extras=True, export_apply=False,
+                                             export_rest_position_armature=False)
         finally:
             for thing, key, value in marks:
                 thing[key] = value
@@ -2108,6 +2245,8 @@ class DUNGEON_PT_field(bpy.types.Panel):
             box.prop(enemy, "name", text="Name", icon='ARMATURE_DATA')
             box.prop(enemy.dungeon_enemy, "live", toggle=True, icon='FILE_REFRESH')
             self.draw_enemy(box, enemy.dungeon_enemy)
+            if not enemy_armature(enemy):
+                box.operator("dungeon.enemy_armature", icon='ARMATURE_DATA')
             box.operator("dungeon.export_enemy", icon='EXPORT')
         for i, s in enumerate(grids(context.scene)):
             if active and active == s.origin:
@@ -2240,7 +2379,7 @@ class DUNGEON_PT_field(bpy.types.Panel):
 classes = (DUNGEON_OT_bind, DungeonSettings, LayoutRecord, BridgeSettings, StairSettings, DUNGEON_OT_stairs, DUNGEON_OT_convert,
            DUNGEON_OT_pavers, DUNGEON_OT_flatten, DUNGEON_OT_build,
            DUNGEON_OT_origin, DUNGEON_OT_layout, DUNGEON_OT_bridge,
-           EnemySettings, DUNGEON_OT_enemy, DUNGEON_OT_export_enemy, DUNGEON_PT_field)
+           EnemySettings, DUNGEON_OT_enemy, DUNGEON_OT_enemy_armature, DUNGEON_OT_export_enemy, DUNGEON_PT_field)
 
 def register():
     for cls in classes:
@@ -2263,6 +2402,8 @@ def unregister():
         bpy.app.timers.unregister(update_parts)
     if bpy.app.timers.is_registered(update_enemies):
         bpy.app.timers.unregister(update_enemies)
+    if bpy.app.timers.is_registered(remember_enemies):
+        bpy.app.timers.unregister(remember_enemies)
     del bpy.types.Object.dungeon_enemy
     del bpy.types.Scene.dungeon_enemy
     del bpy.types.Object.dungeon_bridge

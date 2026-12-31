@@ -11,6 +11,7 @@ use crate::{
     chunks,
     elastic::{Elastic, Elasticity},
     fade::FadeRule,
+    foliage::Foliage,
     glazing,
     hinges::Hanging,
     level::{BoxShape, Carvable, Cut, Level},
@@ -126,6 +127,8 @@ pub struct Block {
     pub crumble: Option<f32>,
     /// How fast it burns, where wood has 1. See `fire.rs`.
     pub flammable: f32,
+    /// Whether it is made of leaves. Thin ones burn as a whole, see `foliage.rs`.
+    pub is_leafy: bool,
     /// How much it resists sliding, if it is laid on others and not fused to them. See `masonry.rs`.
     pub friction: Option<f32>,
     /// Which of its sides are fused to what they touch.
@@ -232,6 +235,7 @@ impl World {
         world.solids = std::mem::take(&mut level.solids);
         world.fade_rule = level.fade.change(FadeRule::USUAL);
         world.patch_limits = level.patch_limits;
+        world.rig_parts = std::mem::take(&mut level.rig_parts);
         for (shape, cell, color) in &level.snow {
             world.snow.add_layer(shape, *cell, *color);
         }
@@ -249,6 +253,7 @@ impl World {
             strength: carvable.strength,
             crumble: carvable.crumble,
             flammable: carvable.flammable,
+            is_leafy: carvable.surface.is_leafy,
             friction: carvable.friction,
             bonds: carvable.bonds,
             inset: carvable.inset,
@@ -591,6 +596,7 @@ impl World {
                         body.strength = block.strength;
                         body.crumble = block.crumble;
                         body.flammable = block.flammable;
+                        body.foliage = (block.is_leafy.then(|| Foliage::of(&body.piece))).flatten();
                         body.unbreakable = block.unbreakable;
                         body.has_opening = has_opening;
                         if block.friction.is_some() {
@@ -1765,6 +1771,7 @@ pub mod tests {
             strength: None,
             crumble: None,
             flammable: 0.0,
+            is_leafy: false,
             friction: None,
             bonds: Bonds::default(),
             inset,
@@ -1871,6 +1878,7 @@ pub mod tests {
             strength: None,
             crumble: None,
             flammable: 0.0,
+            is_leafy: false,
             friction: None,
             bonds,
             inset: false,
@@ -1955,6 +1963,7 @@ pub mod tests {
                 strength: None,
                 crumble: None,
                 flammable: 0.0,
+                is_leafy: false,
                 friction: None,
                 bonds,
                 inset: false,

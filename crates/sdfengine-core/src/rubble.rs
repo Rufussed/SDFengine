@@ -179,6 +179,7 @@ mod tests {
             strength: None,
             crumble: None,
             flammable: 0.0,
+            is_leafy: false,
             friction: None,
             bonds: Bonds::default(),
             inset: false,
