@@ -18,9 +18,13 @@ use std::collections::VecDeque;
 const CELL: f32 = 0.01;
 /// Size of a block.
 const BLOCK: f32 = CELL * CHUNK as f32;
-/// Blocks that are worked out again per step, at most: those that something flies through, and those with puddles, which
-/// change slowly. The others wait for their turn.
-const MOST_FLYING: usize = 20;
+/// Blocks that are worked out again per step, at most: those that something flies or moves fast through, and those
+/// with puddles, which change slowly. The others wait for their turn. If many of the first kind wait, it is one in
+/// [`HURRY`] of them, up to `MOST_HURRIED`, so that what is drawn doesn't trail behind. Blocks that all blood has left don't wait, or it would seem to hang
+/// in the air there.
+const MOST_MOVING: usize = 20;
+const MOST_HURRIED: usize = 60;
+const HURRY: usize = 4;
 const MOST_LYING: usize = 8;
 /// Distances are only tracked this close to the surface.
 const BAND: f32 = 2.0 * CELL;
@@ -41,8 +45,8 @@ pub type BlockId = IVec3;
 
 #[derive(Default)]
 pub(super) struct Film {
-    /// Blocks in which something flies, and in which something lies, that moved.
-    flying: Queue,
+    /// Blocks in which something flies or moves fast, and in which something lies, that moved.
+    moving: Queue,
     lying: Queue,
     /// Blocks with something in them.
     filled: HashSet<BlockId>,
@@ -62,6 +66,12 @@ impl Queue {
         if self.known.insert(block) {
             self.order.push_back(block);
         }
+    }
+
+    /// Leaves out all blocks but those.
+    fn keep(&mut self, stays: impl Fn(&BlockId) -> bool) {
+        self.order.retain(&stays);
+        self.known.retain(&stays);
     }
 
     fn take(&mut self, most: usize) -> impl Iterator<Item = BlockId> {
@@ -110,10 +120,20 @@ fn blocks_of(drop: &Drop) -> impl Iterator<Item = BlockId> + use<> {
 impl Film {
     /// Has the surface around a drop worked out again.
     pub fn note(&mut self, drop: &Drop) {
-        let queue = if drop.footing.is_some() {
-            &mut self.lying
+        let is_flying = drop.footing.is_none();
+        self.add(drop, is_flying);
+    }
+
+    /// The same for a drop that lies on something, but moves too fast to wait for its turn among the puddles.
+    pub fn note_moving(&mut self, drop: &Drop) {
+        self.add(drop, true);
+    }
+
+    fn add(&mut self, drop: &Drop, is_moving: bool) {
+        let queue = if is_moving {
+            &mut self.moving
         } else {
-            &mut self.flying
+            &mut self.lying
         };
         for block in blocks_of(drop) {
             queue.add(block);
@@ -123,45 +143,59 @@ impl Film {
     /// Whether nothing waits to be worked out.
     #[cfg(test)]
     pub fn is_done(&self) -> bool {
-        self.flying.order.is_empty() && self.lying.order.is_empty()
+        self.moving.order.is_empty() && self.lying.order.is_empty()
     }
 
     pub fn take_changes(&mut self) -> Vec<(BlockId, Surface)> {
         self.changes.drain().collect()
     }
 
-    /// Works out the blocks whose turn it is.
+    /// Works out the blocks whose turn it is, and clears those with nothing left in them.
     pub fn rebuild(&mut self, drops: &[Drop]) {
-        let turn = self.flying.take(MOST_FLYING);
-        let turn = turn.chain(self.lying.take(MOST_LYING));
-        let mut blocks: HashMap<BlockId, Vec<u32>> =
-            turn.map(|block| (block, Vec::new())).collect();
-        if blocks.is_empty() {
+        let waiting = self.moving.order.iter().chain(&self.lying.order);
+        let mut inside: HashMap<BlockId, Vec<u32>> =
+            waiting.map(|&block| (block, Vec::new())).collect();
+        if inside.is_empty() {
             return;
         }
         for (i, drop) in drops.iter().enumerate() {
             for block in blocks_of(drop) {
-                if let Some(inside) = blocks.get_mut(&block) {
+                if let Some(inside) = inside.get_mut(&block) {
                     inside.push(i as u32);
                 }
             }
         }
-        for (block, inside) in blocks {
-            let surface = if inside.is_empty() {
-                Surface::default()
-            } else {
-                let inside = inside.iter().map(|&i| &drops[i as usize]);
-                let first = block.as_vec3() * BLOCK + (0.5 - RIM as f32) * CELL;
-                water_surface::build(samples(block, inside), first, CELL)
-            };
-            if surface.positions.is_empty() {
-                if self.filled.remove(&block) {
-                    self.changes.insert(block, surface);
-                }
-            } else {
-                self.filled.insert(block);
-                self.changes.insert(block, surface);
-            }
+        // That takes no time, so all of them get their turn at once. Whatever runs leaves a long trail of them.
+        for block in inside.iter().filter(|(_, drops)| drops.is_empty()) {
+            self.show(*block.0, Surface::default());
+        }
+        inside.retain(|_, drops| !drops.is_empty());
+        self.moving.keep(|block| inside.contains_key(block));
+        self.lying.keep(|block| inside.contains_key(block));
+
+        let hurried = (self.moving.order.len() / HURRY).clamp(MOST_MOVING, MOST_HURRIED);
+        let turn = self.moving.take(hurried);
+        let turn: HashSet<BlockId> = turn.chain(self.lying.take(MOST_LYING)).collect();
+        for block in turn {
+            let inside = inside[&block].iter().map(|&i| &drops[i as usize]);
+            let first = block.as_vec3() * BLOCK + (0.5 - RIM as f32) * CELL;
+            self.show(
+                block,
+                water_surface::build(samples(block, inside), first, CELL),
+            );
+        }
+    }
+
+    /// Replaces the mesh of a block.
+    fn show(&mut self, block: BlockId, surface: Surface) {
+        let was_filled = if surface.positions.is_empty() {
+            self.filled.remove(&block)
+        } else {
+            self.filled.insert(block);
+            true
+        };
+        if was_filled {
+            self.changes.insert(block, surface);
         }
     }
 }

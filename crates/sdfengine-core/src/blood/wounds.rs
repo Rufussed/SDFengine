@@ -2,7 +2,7 @@
 //!
 //! A wound is a connected patch of such a surface. A blade takes a few steps to go through a limb, and changes the
 //! patch in each of them, so a patch takes over what an earlier one close by has bled already. When a limb comes
-//! apart, there is a wound on both sides, and each has its own litre.
+//! apart, there is a wound on both sides, and each has its own share.
 
 use super::{BloodRule, DROP, Drop, Random};
 use crate::{
@@ -29,7 +29,7 @@ pub(super) struct Wound {
     spots: Vec<(Vec3, Vec3)>,
     /// Its middle in the limb as it was at first.
     middle: Vec3,
-    /// How much of a whole litre it gives off, from 0 to 1.
+    /// How much of what a whole wound gives off comes out of it, from 0 to 1.
     size: f32,
     /// The share of that which came out already.
     done: f32,
