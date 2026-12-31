@@ -17,7 +17,7 @@ from typing import Callable, NamedTuple
 
 import bpy
 
-from . import components
+from . import components, names
 from .nodes import Builder
 from .scene_settings import FOLLOWS, GIVEN_INSIDE, GIVEN_OUTSIDE, SUBSTANCES
 
@@ -403,6 +403,16 @@ class glTF2ExportUserExtension:
             made.nodes.sort(key=lambda node: node.name != camera.name)
 
     def gather_node_hook(self, made, thing, export_settings):
+        # Blender puts the collection mesh and the instance's children side by side.
+        # With an identity component transform they can keep their local coordinates
+        # under the solid, where the engine will find the right attachment point.
+        if isinstance(thing, bpy.types.Object) and components.is_instance(thing) and len(made.children or []) > 1:
+            master = components.behind(thing)
+            solid = next((child for child in made.children if child.name == master.name and child.mesh is not None), None)
+            if (solid and master != thing and names.use(master.name) == "solid"
+                    and not any((solid.matrix, solid.rotation, solid.translation, solid.scale))):
+                solid.children = (solid.children or []) + [child for child in made.children if child is not solid]
+                made.children = [solid]
         if made.extras:
             for name in (FOLLOWS, GIVEN_OUTSIDE, GIVEN_INSIDE):
                 made.extras.pop(name, None)  # Only Blender needs them.

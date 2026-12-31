@@ -1075,6 +1075,37 @@ assert leaf.parent.parent.parent.name == "Tree" and not settings.modifier(leaf)
 assert settings.modifier(leaf.parent) and settings.modifier(leaf.parent.parent)
 assert near(leaf.matrix_world.translation, spot, 0.0001)
 
+# Blender exports an instance's children beside its master. Each visual must
+# instead attach to the corresponding copy of the solid, keeping its local pose.
+start_again()
+scene = bpy.context.scene
+home = components.new_home(scene.collection)
+branch = cube("twig", 1, 0)
+branch.location = (0, 0, 0)
+own = components.add(home, branch)
+for collection in list(branch.users_collection):
+    if collection != own:
+        collection.objects.unlink(branch)
+components.show(bpy.context, home, False)
+for i in range(2):
+    placement = components.instance(f"joint {i}", own)
+    scene.collection.objects.link(placement)
+    placement.location.x = i * 2
+    bpy.ops.mesh.primitive_plane_add(size=0.2)
+    leaf = bpy.context.object
+    leaf.name = f"cluster {i}"
+    leaf.parent = placement
+    leaf.location.z = 0.5
+path = str(FOLDER / "twigs.glb")
+bpy.ops.export_scene.sdfengine(filepath=path, bake=False)
+tree = contents(path)["nodes"]
+for i in range(2):
+    joint = next(node for node in tree if node["name"] == f"joint {i}")
+    solid, = [tree[n] for n in joint["children"]]
+    assert solid["name"] == branch.name
+    cluster, = [tree[n] for n in solid["children"]]
+    assert cluster["name"] == f"cluster {i}" and near(cluster["translation"], (0, 0.5, 0))
+
 bpy.ops.preferences.addon_disable(module="sdfify")
 if len(sys.argv) > 1:
     pack("sdfify", sys.argv[1])

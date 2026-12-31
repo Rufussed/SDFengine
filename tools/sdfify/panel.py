@@ -311,6 +311,15 @@ class SDFIFY_OT_check(NeedsMesh, bpy.types.Operator):
         return {"FINISHED"}
 
 
+def fallback_options():
+    """Keep a core glTF texture source for the game when an image is WebP."""
+    props = bpy.ops.export_scene.gltf.get_rna_type().properties
+    for key in ("export_compressed_images_fallback", "export_image_webp_fallback"):
+        if key in props:
+            return {key: True}
+    return {}
+
+
 class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
     """Save the scene as a GLB file, with everything that the game needs switched on"""
     bl_idname = "export_scene.sdfengine"
@@ -361,7 +370,8 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
             filepath=self.filepath, export_format="GLB", export_extras=True, export_cameras=True,
             export_apply=self.needs_applying(), export_yup=True, export_animations=False,
             export_materials="EXPORT", export_image_format="AUTO", export_texcoords=True,
-            use_selection=self.selected, export_hierarchy_flatten_objs=False)
+            use_selection=self.selected, export_hierarchy_flatten_objs=False,
+            **fallback_options())
 
 
 class SDFIFY_PT_main(bpy.types.Panel):
