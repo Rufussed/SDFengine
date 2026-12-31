@@ -148,3 +148,18 @@ fn sources_and_removers_work_as_on_the_processor() {
         }
     }
 }
+
+/// Water that falls into a pool that has gone to sleep. A pool like that has no sources.
+#[test]
+fn water_can_be_added_to_a_sleeping_pool() {
+    let Some(chip) = chip() else { return };
+    let (mut world, mut flip) = scene(&chip);
+    flow(&mut world, &mut flip, 8.0);
+    assert!(flip.is_asleep());
+    let before = flip.count();
+    flip.add(Vec3::new(-14.0, 15.0, 0.0), Vec3::NEG_Y * 40.0, 10.0);
+    assert!(!flip.is_asleep());
+    flow(&mut world, &mut flip, 1.0);
+    let added = flip.count() - before;
+    assert!((76..=80).contains(&added), "{added}");
+}
