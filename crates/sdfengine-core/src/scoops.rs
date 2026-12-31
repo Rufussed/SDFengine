@@ -207,6 +207,7 @@ impl World {
                     .iter()
                     .map(|&p| p * scoop.radius)
                     .map(|p| [p, other.to_local(scoop.to_world(p))])
+                    .map(|[p, q]| [scoop.piece.grip_point(p), other.piece.grip_point(q)])
                     .filter(|[p, q]| {
                         other.piece.distance(*q) <= 0.0
                             && scoop.piece.holds_at(*p)
