@@ -316,7 +316,7 @@ Use `cuboid-sdf` and `cylinder-sdf` where they fit. They keep perfectly sharp ed
 
 - **Shape:** any mesh without dents or holes (convex), such as a box, ramp, pyramid or cylinder. Split anything else into convex parts, or put a few simple `-col` objects around an unmarked mesh.
 - **Flat meshes** such as a ground plane are solid on the side they face, and count as 4 m thick behind it. Use a box for a thin platform that things can go under.
-- **There is no ground unless you add one.** Whatever falls off the edge is gone.
+- **There is no ground unless you add one.** Whatever falls off the edge is gone, and a player who does comes back to where they started. The scenes of the game stand on hexagonal platforms, as thick as a quarter of their radius. `python3 tools/hexagon.py my-level.glb --radius 60` puts one in place of the object `ground-colvis` in an exported file.
 
 ## Materials
 

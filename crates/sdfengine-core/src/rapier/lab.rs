@@ -13,6 +13,7 @@ use crate::{
     physics::World,
     props::{DOLL, FALLEN_PLAYER, HEAD, SPINE2},
     snow::Foot,
+    solid::Solid,
 };
 use glam::{Quat, Vec2, Vec3};
 use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
@@ -47,6 +48,10 @@ const TREAD: f32 = 80.0 * FALLS / push::CONCRETE;
 /// A ball around the sole of a foot that does so, and how far the body reaches into something elastic, in metres.
 const SOLE: f32 = 0.12;
 const LEANS: f32 = 0.06;
+
+/// Below this height, in metres, somebody who fell off the level is back where they started. Low enough to see them
+/// fall for four seconds.
+const LOST: f32 = -80.0;
 
 /// What the walker is able to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +89,8 @@ pub struct Walker {
     forearms: Forearms,
     shins: Shins,
     strides: Strides,
+    /// Where they were put first, which is where they come back to.
+    home: Vec3,
     /// Where they face, as an angle about y from +z.
     faces: f32,
     /// What is left for the arms once the body has pushed.
@@ -196,11 +203,56 @@ impl Lab {
             forearms: Forearms::new(engine),
             shins: Shins::new(engine),
             strides,
+            home: feet,
             faces: PI,
             strength: Strength::default(),
             speed: 0.0,
             down: None,
         });
+    }
+
+    /// The place to drop somebody from who should be at `at`: that is it, unless there is nothing below. Then it is
+    /// as close to that as the widest floor of the level goes, less a few steps.
+    pub fn above_floor(world: &World, at: Vec3) -> Vec3 {
+        const FROM_EDGE: f32 = 3.0;
+        let is_below = |solid: &Solid| solid.stops_ball(at, Vec3::NEG_Y, 0.0).is_some();
+        if world.ground || world.solids.iter().any(is_below) {
+            return at;
+        }
+        let floors = world.solids.iter().filter_map(|solid| {
+            let slab = solid.slab()?;
+            Some(((solid.min + solid.max) * 0.5, slab))
+        });
+        let widest = floors.max_by(|a, b| a.1.width.total_cmp(&b.1.width));
+        let Some((middle, slab)) = widest else {
+            return at;
+        };
+        let middle = middle.with_y(at.y.max(slab.top));
+        let way = at.with_y(middle.y) - middle;
+        // How far along the way there the first side is.
+        let shares = slab.sides.iter().filter_map(|side| {
+            let along = |p: Vec3| side.x * p.x + side.y * p.z;
+            let room = (side.z - along(middle) - FROM_EDGE).max(0.0);
+            (along(way) > 1e-6).then(|| room / along(way))
+        });
+        middle + way * shares.fold(1.0, f32::min)
+    }
+
+    /// Whether the walker fell off the level. They are back where they started then.
+    fn catch_fallen(&mut self, world: &mut World) -> bool {
+        let Some(walker) = self.walker.as_mut().filter(|w| w.strides.at.y < LOST) else {
+            return false;
+        };
+        if let Some((limbs, _)) = walker.down.take() {
+            for limb in limbs {
+                world.remove(limb);
+            }
+        }
+        walker.strides.at = walker.home;
+        if let Some(engine) = &mut world.engine {
+            walker.get_up(engine);
+        }
+        true
     }
 
     /// The head of the ragdoll that lies in place of the walker, if they were knocked over.
@@ -254,6 +306,9 @@ impl Lab {
     /// Moves the walker by one step, before the physics. `go` is the way on the ground: 1 long
     /// to walk, and up to [`Abilities::running`] to run.
     pub fn walk(&mut self, world: &mut World, go: Vec2, jump: bool, dt: f32) {
+        if self.catch_fallen(world) {
+            return;
+        }
         // One after the other, as the engine has to go back to the world.
         let Some(walker) = &mut self.walker else {
             return;
@@ -510,6 +565,7 @@ mod tests {
     use crate::{
         level::Level,
         saber::{Blade, Slash},
+        solid::tests::hexagon,
     };
     use std::f32::consts::FRAC_PI_2;
 
@@ -570,6 +626,53 @@ mod tests {
             }
             run(&mut world, &mut lab, Vec2::ZERO, 4.0);
             assert!((height(&lab) - ground).abs() < 0.05);
+        }
+    }
+
+    #[test]
+    fn somebody_who_falls_off_a_platform_is_back_at_the_start() {
+        let mut world = World::default();
+        world.ground = false;
+        world.solids = vec![Solid::from_triangles(&hexagon(20.0, 5.0)).unwrap()];
+        world.use_rapier();
+        let mut lab = Lab::default();
+        let home = Vec3::new(10.0, 0.0, 0.0);
+        assert_eq!(Lab::above_floor(&world, home + Vec3::Y), home + Vec3::Y);
+        lab.add_walker(&mut world, home);
+        let mut lowest = 0.0_f32;
+        let mut back = false;
+        for _ in 0..900 {
+            // They run off the edge, and stand still once they are back.
+            let go = if back { Vec2::ZERO } else { Vec2::X };
+            lab.walk(&mut world, go, false, DT);
+            world.step(DT);
+            let y = lab.stance().unwrap().at.y;
+            back |= lowest < -50.0 && y > -1.0;
+            lowest = lowest.min(y);
+        }
+        assert!(back && lowest > LOST - 5.0, "{lowest}");
+        let stance = lab.stance().unwrap();
+        assert!(
+            stance.at.distance(home + Vec3::Y) < 0.1 && stance.upright,
+            "{}",
+            stance.at
+        );
+
+        // Somebody who is dropped from outside lands on the platform, on the side where they were.
+        for at in [
+            Vec3::new(0.0, 14.0, 62.0),
+            Vec3::new(-81.0, 30.0, 129.0),
+            Vec3::new(50.0, -9.0, 0.0),
+        ] {
+            let to = Lab::above_floor(&world, at);
+            assert!(
+                world.solids[0].slab().unwrap().spans(to) && to.y >= 0.0,
+                "{to}"
+            );
+            assert!(
+                to.dot(at.with_y(0.0)) > 0.0 && to.with_y(0.0).length() > 10.0,
+                "{to}"
+            );
         }
     }
 

@@ -9,6 +9,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector, noise
 
+from hexagon import put_on_platform
 from output import scene_file
 
 OUTPUT = scene_file("scene12-odd-shapes.glb")
@@ -153,3 +154,4 @@ camera.rotation_euler = (Vector((-1, 0, 9)) - camera.location).to_track_quat("-Z
 
 bpy.ops.export_scene.gltf(filepath=str(OUTPUT), export_format="GLB", export_extras=True,
                           export_cameras=True, export_texcoords=False)
+put_on_platform(OUTPUT, 70)

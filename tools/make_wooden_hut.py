@@ -10,6 +10,7 @@ Everything whose material is called wood, bark or leaves burns, see "Fire" in do
 import math
 
 from glb import Scene
+from hexagon import put_on_platform
 from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
@@ -114,4 +115,5 @@ scene.box("water-complex", (inside[0], depth, inside[2]), (cx, low + TANK_WALL +
 
 scene.camera("start", (4.5, 3.6, 11.5), (1.6, 1.9, 0))
 scene.save(OUTPUT)
+put_on_platform(OUTPUT, 30)
 print(f"wrote {OUTPUT}")
