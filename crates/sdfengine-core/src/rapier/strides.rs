@@ -95,6 +95,8 @@ const WAIST: f32 = 1.11;
 /// How quickly the body goes to the height of its feet, without a jolt at either end: it is most of the way there after
 /// four times one over this, in seconds.
 const RISES: f32 = 20.0;
+/// Knees give way no faster than this, in metres a second.
+const BENDS: f32 = 3.0;
 /// The body is never this much lower than the ground right below it, wherever the feet are, in metres.
 const BEHIND: f32 = 0.2;
 /// Only something as level as this can be stood on, as the height of its normal.
@@ -890,8 +892,10 @@ impl Strides {
             HIP[1] - gap.y - ANKLE - (leg * leg - far * far).sqrt()
         });
         let needs = needs.fold(0.0, f32::max).min(0.3);
-        self.crouch += (needs - self.crouch) * (10.0 * dt).min(1.0);
-        self.crouch = self.crouch.max(needs);
+        let was = self.crouch;
+        self.crouch += (needs - was) * (10.0 * dt).min(1.0);
+        // On rubble a foot can suddenly be much lower. Then its leg is too short for a moment.
+        self.crouch = self.crouch.max(needs.min(was + BENDS * dt));
     }
 
     /// Moves a foot through the air, and puts it down where it meets the ground.
