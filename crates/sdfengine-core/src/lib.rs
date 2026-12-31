@@ -58,6 +58,7 @@ mod support;
 pub mod balls;
 pub mod boot;
 pub mod bullets;
+pub mod fire;
 pub mod patch_gun;
 pub mod props;
 pub mod saber;

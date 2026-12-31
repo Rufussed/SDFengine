@@ -234,6 +234,8 @@ impl Chunks {
             Effect::Chip { tower: None, .. }
             | Effect::Thud { .. }
             | Effect::Spray { .. }
+            | Effect::Blaze { .. }
+            | Effect::Steam { .. }
             | Effect::Spark { .. } => {}
         }
     }

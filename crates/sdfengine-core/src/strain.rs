@@ -1165,6 +1165,7 @@ mod tests {
             style: SurfaceStyles::default(),
             hinge: None,
             unbreakable: false,
+            flammable: 0.0,
             attached_to: None,
             cell: 0.5,
             strength: None,

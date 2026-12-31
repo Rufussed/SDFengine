@@ -6,6 +6,7 @@ use crate::{
     beam::BeamSize,
     city::Simulation,
     controls, enemies,
+    fireball::FireballSize,
     saber::SaberSize,
     shortcuts::{self, json_text},
     weapons::{self, Weapon},
@@ -113,6 +114,9 @@ pub struct Settings {
     pub blood: BloodRule,
     pub saber: SaberSize,
     pub beam: BeamSize,
+    pub fireball: FireballSize,
+    /// How many times as fast as usual fires burn.
+    pub burning: f32,
 }
 
 impl Default for Settings {
@@ -140,6 +144,8 @@ impl Default for Settings {
             blood: BloodRule::default(),
             saber: SaberSize::default(),
             beam: BeamSize::default(),
+            fireball: FireballSize::default(),
+            burning: 1.0,
         }
     }
 }
@@ -714,6 +720,38 @@ pub const GROUPS: &[Group] = &[
             .note(CUT),
         ],
     },
+    Group {
+        about: About::Weapon(Weapon::Fireball),
+        settings: &[
+            setting(
+                "fireball_diameter",
+                "Diameter",
+                METRES,
+                (0.2, 6.0, 0.1),
+                |s| s.fireball.radius * 2.0,
+                |s, to| s.fireball.radius = to * 0.5,
+            )
+            .wide(),
+            setting(
+                "fireball_speed",
+                "Launch speed",
+                SPEED,
+                (5.0, 150.0, 1.0),
+                |s| s.fireball.speed,
+                |s, to| s.fireball.speed = to,
+            ),
+            setting(
+                "burning",
+                "Fires burn, times faster",
+                "x",
+                (0.1, 10.0, 0.1),
+                |s| s.burning,
+                |s, to| s.burning = to,
+            )
+            .wide()
+            .note("How fast fire spreads and burns through things. Water puts it out"),
+        ],
+    },
 ];
 
 /// Takes over what was changed on the page.
@@ -736,6 +774,7 @@ fn use_in_scene(settings: Res<Settings>, mut simulation: ResMut<Simulation>) {
     }
     let (world, scene) = (&mut simulation.0, &settings.scene);
     (world.fade_rule.volume, world.fade_rule.seconds) = (scene.fade_volume, scene.fade_seconds);
+    world.fires.speed = settings.burning;
     world.patch_limits.radius = scene.patch_radius;
     world.patch_limits.depth = scene.patch_depth;
 }

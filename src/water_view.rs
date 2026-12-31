@@ -37,11 +37,18 @@ impl Plugin for WaterPlugin {
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .init_resource::<Flood>()
             .add_systems(Startup, (prepare_look, prepare_chip))
-            .add_systems(FixedUpdate, (flow_simple, flow_complex).after(city::step))
+            .add_systems(
+                FixedUpdate,
+                (flow_simple, flow_complex).in_set(Flows).after(city::step),
+            )
             .add_systems(Update, (draw_simple, draw_complex).after(city::draw_pieces))
             .add_systems(PostUpdate, show_haze);
     }
 }
+
+/// When the water moves.
+#[derive(SystemSet, Clone, Debug, Hash, PartialEq, Eq)]
+pub struct Flows;
 
 /// The water in the current scene, if it has any.
 #[derive(Resource, Default)]
@@ -66,6 +73,20 @@ pub struct Flood {
     rested: Option<Instant>,
     /// Where something was cut in that time.
     changed: Vec<(Vec3, Vec3)>,
+}
+
+impl Flood {
+    /// How wide a cell of the water is, in metres, or `None` if there is no water.
+    pub fn cell_size(&self) -> Option<f32> {
+        let complex = self.complex.as_ref().map(|water| water.cell);
+        complex.or(self.simple.as_ref().map(|_| 0.5))
+    }
+
+    /// Takes away a little of the water at a point in the world. Returns whether there was any.
+    pub fn use_up(&mut self, p: Vec3) -> bool {
+        self.simple.as_mut().is_some_and(|water| water.use_up(p))
+            || self.complex.as_mut().is_some_and(|water| water.use_up(p))
+    }
 }
 
 /// How long the steps take. This is shown on screen, to find out how phones cope.

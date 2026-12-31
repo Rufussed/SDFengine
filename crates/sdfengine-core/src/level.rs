@@ -157,6 +157,16 @@ impl Finish {
         let found = known.into_iter().find(|(word, _)| name.contains(word));
         found.map_or(Self::Plain, |(_, finish)| finish)
     }
+
+    /// What something that looks like this is made of, as far as the physics is concerned.
+    fn substance(self) -> Substance {
+        match self {
+            Self::Glass => Substance::Glass,
+            Self::Wood => Substance::Wood,
+            Self::Iron => Substance::Iron,
+            _ => Substance::Concrete,
+        }
+    }
 }
 
 /// What an object says about where it is cut or broken.
@@ -193,6 +203,8 @@ pub struct Carvable {
     /// What it can carry and how it breaks, if that isn't up to its substance. See `Properties`.
     pub strength: Option<f32>,
     pub crumble: Option<f32>,
+    /// How fast it burns, where wood has 1. See `fire.rs`.
+    pub flammable: f32,
     /// How much it resists sliding, if it is a block of a dry-stacked wall.
     pub friction: Option<f32>,
     /// Which of its sides are fused to what they touch.
@@ -219,12 +231,7 @@ impl Carvable {
         if let Some(substance) = self.breaks_like {
             return substance;
         }
-        match self.finish {
-            Finish::Glass => Substance::Glass,
-            Finish::Wood => Substance::Wood,
-            Finish::Iron => Substance::Iron,
-            _ => Substance::Concrete,
-        }
+        self.finish.substance()
     }
 }
 
@@ -259,6 +266,8 @@ pub struct Visual {
     /// The carvable object that it is parented to, directly or through others, by its number in
     /// [`Level::carvables`]. It goes wherever that goes. See `attached.rs`.
     pub attached_to: Option<usize>,
+    /// How fast it burns if it is attached to something, where wood has 1. See `fire.rs`.
+    pub flammable: f32,
 }
 
 /// The triangles of one mesh that share a material. Every three corners make a triangle.
@@ -531,6 +540,7 @@ impl Level {
         }
         let local: Vec<Vec3> = parts.iter().flat_map(|p| p.positions.clone()).collect();
         let normals: Vec<Vec3> = parts.iter().flat_map(|p| p.normals.clone()).collect();
+        let flammable = how_flammable(&properties, &surface);
         let mut role = role(name);
         // A collider that can't move is a list of triangles. One that hangs on a hinge moves, so it is a
         // grid like anything carvable, except that nothing carves it.
@@ -587,6 +597,7 @@ impl Level {
                         density: properties.density,
                         strength: properties.strength,
                         crumble: properties.crumble,
+                        flammable,
                         friction: properties.friction,
                         bonds,
                         inset,
@@ -653,6 +664,7 @@ impl Level {
                             density: properties.density,
                             strength: properties.strength,
                             crumble: properties.crumble,
+                            flammable,
                             friction: properties.friction,
                             bonds,
                             inset,
@@ -720,7 +732,9 @@ impl Level {
         if role != (Role::Collider { visible: false }) {
             let mirrored = shape.ok().filter(|_| parts.len() == 1);
             for part in parts {
-                self.visuals.push(place(part, matrix, mirrored));
+                let mut visual = place(part, matrix, mirrored);
+                visual.flammable = how_flammable(&properties, &visual.surface);
+                self.visuals.push(visual);
             }
         }
     }
@@ -903,7 +917,16 @@ fn place(part: Part, matrix: Mat4, mirrored: Option<BoxShape>) -> Visual {
         surface: part.surface,
         mirrored,
         attached_to: None,
+        flammable: 0.0,
     }
+}
+
+/// How fast something burns. What the object says counts for the most, then the name of its material, and then
+/// what it breaks like.
+fn how_flammable(properties: &Properties, surface: &Surface) -> f32 {
+    let named = properties.flammable.or(surface.flammable);
+    let substance = || properties.breaks_like.unwrap_or(surface.finish.substance());
+    named.unwrap_or_else(|| substance().flammable())
 }
 
 /// Works out the box that a mesh fills, or why it isn't one.

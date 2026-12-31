@@ -15,6 +15,8 @@ mod eyes;
 mod facades;
 mod figure;
 mod files;
+mod fireball;
+mod fires;
 mod glow;
 mod ground;
 mod lab;
@@ -95,12 +97,14 @@ fn main() {
                 figure::FigurePlugin,
                 saber::SaberPlugin,
                 beam::BeamPlugin,
+                fireball::FireballPlugin,
                 cast::CastPlugin,
             ),
             settings::SettingsPlugin,
         ),
         (
             effects::EffectsPlugin,
+            fires::FiresPlugin,
             debris::DebrisPlugin,
             rehearsal::RehearsalPlugin,
         ),

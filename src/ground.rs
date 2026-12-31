@@ -78,6 +78,16 @@ impl MatteMaterial {
     }
 }
 
+impl MatteMaterial {
+    /// The same with another colour, which `change` makes of the one it has.
+    pub fn recolored(&self, change: impl FnOnce(Vec3) -> Vec3) -> Self {
+        let mut other = self.clone();
+        let color = change(self.uniform.color.truncate());
+        other.uniform.color = color.extend(self.uniform.color.w);
+        other
+    }
+}
+
 impl Material for MatteMaterial {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()

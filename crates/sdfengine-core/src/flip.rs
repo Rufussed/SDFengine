@@ -254,7 +254,8 @@ impl Flip {
 
     /// Moves the water by one step, and lets it push on the bodies. Returns whether anything changed.
     pub fn step(&mut self, world: &mut World, changed: &[(Vec3, Vec3)]) -> bool {
-        if self.walls.update(world, changed, &self.busy.near) {
+        let sips = self.walls.start_sipping();
+        if self.walls.update(world, changed, &self.busy.near) || sips {
             self.still_for = 0;
         }
         let new = self.pour(world, self.positions.len());
@@ -311,7 +312,8 @@ impl Flip {
             steps += 1;
         }
         self.look_ahead(&gpu);
-        if self.walls.update(world, changed, &self.busy.near) {
+        let sips = self.walls.start_sipping();
+        if self.walls.update(world, changed, &self.busy.near) || sips {
             self.still_for = 0;
         }
         if !self.is_asleep() {
@@ -495,6 +497,23 @@ impl Flip {
         !self.walls.fills(cell) && self.density[cell] >= 0.5
     }
 
+    /// Takes away the cell of water at a point in the world. Returns whether there was any. What burns does this,
+    /// see `fire.rs`.
+    pub fn use_up(&mut self, p: Vec3) -> bool {
+        /// How full a cell has to be to put anything out.
+        const ENOUGH: f32 = 0.15;
+        let p = (p - self.origin) / self.cell;
+        if p.min_element() < 0.0 || p.cmpge(self.dims.as_vec3()).any() {
+            return false;
+        }
+        let cell = self.index(p.as_uvec3());
+        let is_wet = !self.walls.fills(cell) && self.density[cell] >= ENOUGH;
+        if is_wet {
+            self.walls.sip(cell);
+        }
+        is_wet
+    }
+
     /// The particles that fly on their own: where they are in the world, and how fast.
     pub fn loose(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
         let picked = self.gpu.iter().flat_map(|gpu| gpu.loose.iter().copied());
@@ -674,6 +693,18 @@ pub mod tests {
         let inside = |p: &&Vec3| (left..right).contains(&(p.x + flip.origin.x));
         let count = flip.positions.iter().filter(inside).count();
         (count, count as f32 / PER_CELL / ((right - left) * 16.0))
+    }
+
+    #[test]
+    fn a_fire_uses_up_a_cell_of_water_once() {
+        let (mut world, mut flip) = scene();
+        flow(&mut world, &mut flip, 1.0);
+        let before = flip.positions.len();
+        let at = Vec3::new(-14.0, 8.0, 0.0);
+        assert!(flip.use_up(at) && flip.use_up(at) && !flip.use_up(at + Vec3::X * 16.0));
+        flow(&mut world, &mut flip, 1.0);
+        let used = before - flip.positions.len();
+        assert!((3..=24).contains(&used), "{used}");
     }
 
     #[test]

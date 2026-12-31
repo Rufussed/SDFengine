@@ -1360,7 +1360,7 @@ impl Piece {
 
     /// Smooths out the jump in distance left around nodes whose chunk was deleted, working outwards
     /// from them. Never changes which nodes are solid.
-    fn repair_distances(&mut self, mut pending: Vec<UVec3>) {
+    pub(crate) fn repair_distances(&mut self, mut pending: Vec<UVec3>) {
         let mut grid = std::mem::take(Arc::make_mut(&mut self.grid));
         while let Some(n) = pending.pop() {
             let d = grid[self.index(n)];

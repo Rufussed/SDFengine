@@ -1,6 +1,7 @@
 //! Shows dust, spray and sparks. How they move is in `particles.rs`. The loose chunks are in `debris.rs`.
 
 use crate::{
+    attached::Attachments,
     camera::Pov,
     city::{self, SceneLook, Simulation},
     debris::Debris,
@@ -22,16 +23,24 @@ use sdfengine_core::particles::{Particles, Vertices};
 
 const SHADER: &str = "embedded://sdfengine/particle.wesl";
 
+/// The area in square metres that each ember of burning leaves stands for.
+const LEAF_AREA: f32 = 0.15;
+
 pub struct EffectsPlugin;
 
 impl Plugin for EffectsPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "particle.wesl");
         app.add_plugins(MaterialPlugin::<ParticleMaterial>::default())
+            .init_resource::<Trails>()
             .add_systems(Startup, spawn_cloud)
             .add_systems(Update, update_cloud.after(city::draw_pieces));
     }
 }
+
+/// Bits of the tails of fireballs that are still to be made: where, the velocity of the ball and its radius.
+#[derive(Resource, Default)]
+pub struct Trails(pub Vec<(Vec3, Vec3, f32)>);
 
 /// The single mesh that shows all particles.
 #[derive(Component)]
@@ -105,6 +114,8 @@ pub fn update_cloud(
     mut debris: ResMut<Debris>,
     mut simulation: ResMut<Simulation>,
     look: Res<SceneLook>,
+    attachments: Res<Attachments>,
+    mut trails: ResMut<Trails>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     cloud: Single<(Entity, &mut Visibility), With<ParticleCloud>>,
@@ -124,6 +135,11 @@ pub fn update_cloud(
     // Capped so that particles don't jump after a slow frame.
     let dt = time.delta_secs().min(0.05);
     particles.trickle(dt, &simulation.0, |tower| look.dust_color(tower));
+    for (at, velocity, radius) in trails.0.drain(..) {
+        particles.trail(at, velocity, radius);
+    }
+    let leaves = attachments.embers();
+    particles.burn(dt, &simulation.0, &leaves, leaves.len() as f32 * LEAF_AREA);
     particles.step(dt, &simulation.0);
 
     let (entity, mut visibility) = cloud.into_inner();

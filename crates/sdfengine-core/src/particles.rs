@@ -2,6 +2,7 @@
 //! is rebuilt every frame.
 
 use crate::{
+    fire::{self, Ember},
     physics::{Effect, World},
     random::Random,
 };
@@ -33,6 +34,17 @@ const SPARK_LIFE: (f32, f32) = (0.08, 0.3);
 const SPARK_SIZE: f32 = 0.018;
 const SPARK_STREAK: f32 = 0.03;
 const SPARK_COLOR: Vec3 = Vec3::new(1.0, 0.42, 0.06);
+/// Flames and the smoke of fires: at most so many of each.
+const MAX_FLAMES: usize = 170;
+const MAX_SMOKE: usize = 130;
+/// How many flames or puffs of smoke a square metre of fire gives off in a second, as long as there is room.
+const FIRE_RATE: f32 = 45.0;
+/// How long those last, in seconds.
+const FLAME_LIFE: (f32, f32) = (0.35, 0.8);
+const SMOKE_LIFE: (f32, f32) = (1.6, 3.4);
+const SMOKE_COLOR: Vec3 = Vec3::new(0.075, 0.07, 0.068);
+/// Added to the seed of a flame, to tell the shader that it is one.
+const FLAME_SEED: f32 = 100.0;
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const DUST_COLOR: Vec3 = Vec3::new(0.50, 0.48, 0.45);
 const SPRAY_COLOR: Vec3 = Vec3::new(0.80, 0.88, 0.92);
@@ -46,6 +58,8 @@ enum Puff {
     Spray,
     /// The same as dust, but from debris that fades.
     Crumbs,
+    /// Rises from fires.
+    Smoke,
 }
 
 enum Kind {
@@ -58,6 +72,8 @@ enum Kind {
     },
     /// A bright streak that falls.
     Spark,
+    /// Licks upwards and shrinks.
+    Flame { seed: f32 },
 }
 
 struct Particle {
@@ -228,6 +244,124 @@ impl Particles {
         }
     }
 
+    fn add_flame(&mut self, at: Vec3, velocity: Vec3, size: f32) {
+        let is_flame = |p: &&Particle| matches!(p.kind, Kind::Flame { .. });
+        if self.particles.iter().filter(is_flame).count() >= MAX_FLAMES {
+            return;
+        }
+        let seed = self.range(0.0, 60.0).floor();
+        let life = self.range(FLAME_LIFE.0, FLAME_LIFE.1);
+        self.particles.push(Particle {
+            kind: Kind::Flame { seed },
+            position: at,
+            velocity,
+            color: Vec3::ZERO,
+            size,
+            age: 0.0,
+            life,
+        });
+    }
+
+    fn add_smoke(&mut self, at: Vec3, velocity: Vec3, size: f32, color: Vec3, opacity: f32) {
+        if self.count(Puff::Smoke) >= MAX_SMOKE {
+            return;
+        }
+        let kind = Kind::Puff {
+            of: Puff::Smoke,
+            growth: size * self.range(0.5, 0.9),
+            seed: self.range(0.0, 60.0).floor(),
+            opacity,
+        };
+        let shade = self.range(0.8, 1.3);
+        let life = self.range(SMOKE_LIFE.0, SMOKE_LIFE.1);
+        self.particles.push(Particle {
+            kind,
+            position: at,
+            velocity,
+            color: color * shade,
+            size,
+            age: 0.0,
+            life,
+        });
+    }
+
+    /// Lets everything that is on fire give off flames and smoke. `leaves` are bits of what burns outside of the
+    /// world, see `attached.rs`, all of which has the area `leaf_area`. Call it once a frame.
+    pub fn burn(&mut self, dt: f32, world: &World, leaves: &[Ember], leaf_area: f32) {
+        let area = world.burning_area();
+        let all = area + leaf_area;
+        if all <= 0.0 {
+            return;
+        }
+        // Big fires have to share what there is.
+        let most = (MAX_FLAMES + MAX_SMOKE) as f32;
+        let wanted = (all * FIRE_RATE).clamp(4.0, most) * dt;
+        let count = wanted.floor() + f32::from(self.range(0.0, 1.0) < wanted.fract());
+        for _ in 0..count as usize {
+            let ember = if self.range(0.0, all) < area {
+                world.ember(area, &mut self.random)
+            } else {
+                let i = self.range(0.0, leaves.len() as f32) as usize;
+                leaves.get(i).copied()
+            };
+            if let Some(ember) = ember {
+                self.smoulder(ember);
+            }
+        }
+    }
+
+    /// What a single bit of a fire gives off, as far as it is its turn. That depends on its stage.
+    fn smoulder(&mut self, ember: Ember) {
+        let Ember {
+            at,
+            out,
+            stage,
+            size,
+        } = ember;
+        let wide = 0.55 * size.max(0.02).sqrt();
+        let burns = (fire::BURNS..fire::DIES_DOWN).contains(&stage);
+        if burns {
+            // It is biggest in the middle.
+            let big = if stage.floor() == fire::BURNS + 1.0 {
+                1.5
+            } else {
+                1.0
+            };
+            let size = (0.1 + wide) * big * self.range(0.7, 1.25);
+            let rise = Vec3::Y * self.range(0.7, 1.6) * big;
+            let velocity = rise + out * 0.35 + self.in_ball() * 0.25;
+            self.add_flame(at + out * size * 0.3, velocity, size);
+        }
+        let smokes = match stage.floor() {
+            fire::BLACK => 0.12,
+            fire::SMOULDERS | fire::DIES_DOWN => 0.35,
+            _ if burns => 0.22,
+            _ => 0.04,
+        };
+        if self.range(0.0, 1.0) < smokes {
+            // That of flames starts above them.
+            let up = if burns { 0.5 } else { 0.0 };
+            let size = (0.12 + wide) * self.range(0.7, 1.2);
+            let velocity = Vec3::Y * self.range(0.6, 1.3) + out * 0.2 + self.in_ball() * 0.25;
+            let opacity = self.range(0.2, 0.4);
+            let at = at + out * size * 0.4 + Vec3::Y * up;
+            self.add_smoke(at, velocity, size, SMOKE_COLOR, opacity);
+        }
+    }
+
+    /// The tail of a fireball.
+    pub fn trail(&mut self, at: Vec3, velocity: Vec3, radius: f32) {
+        let place = at + self.in_ball() * radius * 0.6;
+        let size = radius * self.range(0.5, 0.95);
+        let speed = velocity * 0.12 + self.in_ball() * 0.8 + Vec3::Y * 0.5;
+        self.add_flame(place, speed, size);
+        if self.range(0.0, 1.0) < 0.3 {
+            let opacity = self.range(0.15, 0.3);
+            let size = radius * 0.7;
+            self.add_smoke(place, speed * 0.4, size, SMOKE_COLOR, opacity);
+        }
+    }
+
     /// Starts the particles for something that happened.
     pub fn burst(&mut self, effect: &Effect) {
         match *effect {
@@ -282,6 +416,27 @@ impl Particles {
             }),
             Effect::Spray { point, velocity } => self.add_spray(3, point, velocity),
             Effect::Spark { point, out, .. } => self.add_sparks(point, out),
+            Effect::Blaze { point, out, radius } => {
+                for _ in 0..34 {
+                    // Splashes out sideways over the surface.
+                    let side = self.in_ball();
+                    let velocity = side.reject_from(out) * 7.0 * radius.sqrt()
+                        + out * self.range(0.3, 3.0)
+                        + Vec3::Y;
+                    let size = radius * self.range(0.6, 1.3);
+                    self.add_flame(point + (out + side) * radius * 0.5, velocity, size);
+                }
+                for _ in 0..8 {
+                    let at = point + (out + self.in_ball()) * radius;
+                    let velocity = out + self.in_ball() + Vec3::Y;
+                    self.add_smoke(at, velocity, radius * 1.2, SMOKE_COLOR, 0.3);
+                }
+            }
+            Effect::Steam { point, out } => {
+                let velocity = out * 0.3 + self.in_ball() * 0.3 + Vec3::Y * 1.3;
+                let size = self.range(0.15, 0.3);
+                self.add_smoke(point + out * 0.1, velocity, size, SPRAY_COLOR, 0.45);
+            }
             Effect::Chip { point, out, .. } => {
                 let velocity = |s: &mut Self| (out + s.in_ball() * 0.7) * s.range(2.0, 9.0);
                 self.add_dust(2, 0.8, |s| (point + out * 0.3, velocity(s) * 0.3));
@@ -308,6 +463,22 @@ impl Particles {
                     if world.surface_at(p.position).is_some() {
                         return false;
                     }
+                }
+                Kind::Flame { .. } => {
+                    p.velocity *= (1.0 - 1.5 * dt).max(0.0);
+                    p.velocity.y += 2.2 * dt;
+                    p.position += p.velocity * dt;
+                }
+                Kind::Puff {
+                    growth,
+                    of: Puff::Smoke,
+                    ..
+                } => {
+                    // Goes through ceilings, because looking for those would cost too much.
+                    p.velocity *= (1.0 - 0.7 * dt).max(0.0);
+                    p.velocity.y += 0.7 * dt;
+                    p.position += p.velocity * dt;
+                    p.size += *growth * dt;
                 }
                 Kind::Puff { growth, .. } => {
                     p.velocity *= (1.0 - 1.6 * dt).max(0.0);
@@ -351,6 +522,10 @@ impl Particles {
                 Kind::Puff { seed, opacity, .. } => {
                     dust.push((p.position.distance_squared(eye), p, *seed, *opacity));
                 }
+                Kind::Flame { seed } => {
+                    let seed = seed + FLAME_SEED;
+                    dust.push((p.position.distance_squared(eye), p, seed, 1.0));
+                }
             }
         }
 
@@ -360,6 +535,19 @@ impl Particles {
             let left = 1.0 - p.age / p.life;
             // Thins out close to the camera, where it would fill the screen.
             let near = (distance_squared.sqrt() / (p.size * 2.0) - 0.5).clamp(0.0, 1.0);
+            if seed >= FLAME_SEED {
+                // Upright, and taller than wide. The shader needs its age instead of a colour.
+                let alpha = (p.age * 14.0).min(1.0) * near;
+                let up = (Vec3::Y * 0.8 + facing.y_axis * 0.4).normalize() * p.size * 1.6;
+                let right = facing.x_axis * p.size;
+                for (x, y) in [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)] {
+                    let (x, y) = (x as f32, y as f32);
+                    let corner = p.position + right * x + up * (y + 0.5);
+                    let uv = Vec2::new(seed + 0.5 + 0.4 * x, 0.5 + 0.4 * y);
+                    push(corner, facing.z_axis, uv, Vec3::splat(1.0 - left), alpha);
+                }
+                continue;
+            }
             let alpha = opacity * left * (p.age * 8.0).min(1.0) * near;
             for (x, y) in [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)] {
                 let (x, y) = (x as f32, y as f32);
@@ -427,6 +615,34 @@ mod tests {
         assert_eq!(after(1), 0, "the only piece is invisible");
         assert!((1..=30).contains(&after(6)));
         assert!(after(200) > MAX_CRUMBS / 2);
+    }
+
+    #[test]
+    fn fires_give_off_smoke_first_and_then_flames() {
+        let mut particles = Particles::default();
+        let world = World::default();
+        let flames = |particles: &Particles| {
+            let is_one = |p: &&Particle| matches!(p.kind, Kind::Flame { .. });
+            particles.particles.iter().filter(is_one).count()
+        };
+        let mut give = |stage: f32| {
+            particles.particles.clear();
+            let ember = Ember {
+                at: Vec3::Y,
+                out: Vec3::Y,
+                stage,
+                size: 0.1,
+            };
+            for _ in 0..180 {
+                particles.burn(1.0 / 60.0, &world, &[ember], 3.0);
+                particles.step(1.0 / 60.0, &world);
+            }
+            (particles.count(Puff::Smoke), flames(&particles))
+        };
+        let [black, glows, burns, dies, ash] = [1.5, 2.5, 4.5, 6.5, 7.5].map(&mut give);
+        assert!(black.0 > 0 && black.0 < glows.0, "{black:?} {glows:?}");
+        assert!(black.1 + glows.1 + dies.1 + ash.1 == 0 && burns.1 > 20);
+        assert!(burns.1 <= MAX_FLAMES && ash.0 < glows.0);
     }
 
     #[test]

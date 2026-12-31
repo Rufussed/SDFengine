@@ -78,6 +78,13 @@ class Scene:
             self.others[shape, material] = len(self.meshes) - 1
         return self.others[shape, material]
 
+    def hang(self, node, on):
+        """Parents an object to another one, which must not be turned. It stays where it is."""
+        node["translation"] = [
+            (a - b) / size for a, b, size in zip(node["translation"], on["translation"], on["scale"])]
+        node["scale"] = [a / b for a, b in zip(node["scale"], on["scale"])]
+        on.setdefault("children", []).append(self.nodes.index(node))
+
     def camera(self, name, position, target):
         """A camera at `position` that looks at `target`."""
         x, y, z = (t - p for t, p in zip(target, position))
@@ -111,10 +118,11 @@ class Scene:
                 })
                 views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(packed)})
                 data += packed
+        held = {child for node in self.nodes for child in node.get("children", [])}
         document = {
             "asset": {"version": "2.0", "generator": "SDFengine tools/glb.py"},
             "scene": 0,
-            "scenes": [{"nodes": list(range(len(self.nodes)))}],
+            "scenes": [{"nodes": [n for n in range(len(self.nodes)) if n not in held]}],
             "nodes": self.nodes,
             "meshes": self.meshes,
             "materials": self.materials,

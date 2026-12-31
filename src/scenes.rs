@@ -586,6 +586,7 @@ mod tests {
     fn images_go_across_and_up() {
         // Images start at their upper left corner, so v goes down.
         let mut visual = Visual {
+            flammable: 0.0,
             positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
             normals: vec![Vec3::Z; 3],
             uvs: vec![Vec2::Y, Vec2::ONE, Vec2::ZERO],

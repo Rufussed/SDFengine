@@ -13,6 +13,8 @@
 //
 // OWN_LOOK is for pieces with a material that comes from a file.
 //
+// BURNT is for pieces that are on fire, or were.
+//
 // OUTSIDE_FLAT lights each cell of the grid as if its surface were flat. OUTSIDE_FACETED draws flat triangles
 // instead of a smooth surface. Both are for the surface that a piece had at first. INSIDE_FLAT and INSIDE_FACETED
 // do the same where it was cut or broken. None of them is ever on together with PLAIN. With MODEL they only
@@ -20,6 +22,8 @@
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
+@if(BURNT && !PREPASS_PIPELINE)
+import bevy_pbr::render::mesh_view_bindings::globals;
 import sdfengine::sky::{HAZE, sky_uv, unpack_sky, to_screen};
 import sdfengine::haze::under_water;
 import sdfengine::noise::{hash, noise};
@@ -84,6 +88,10 @@ struct Piece {
 
 // What all mirrors show, which is the same for every piece. 6 and 7 are in surface.wesl.
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var<storage, read> mirrored_boxes: MirroredBoxes;
+
+// What a fire did to it. See `burnt_at`.
+@if(BURNT)
+@group(constants::MATERIAL_BIND_GROUP) @binding(9) var burn: texture_3d<f32>;
 
 // Rays that run along a wall take many short steps. Few others take more than 20.
 const MAX_STEPS: i32 = 128;
@@ -845,6 +853,55 @@ fn chunk_turn(rotation: vec4<f32>) -> mat4x4<f32> {
     );
 }
 
+// The stage of the fire at a point, as in the engine's `fire.rs`, and how black it is there, from 0 to 1.
+@if(BURNT && !PREPASS_PIPELINE)
+fn burnt_at(p: vec3<f32>) -> vec2<f32> {
+    let node = (p + piece.half_size) / piece.cell;
+    return textureSampleLevel(burn, grid_sampler, (node + 0.5) / piece.dims, 0.0).rg * vec2(9.0, 1.0);
+}
+
+// What a colour turns into where there is or was a fire: black, with glowing cracks, under flames, or ash. `light` is
+// what falls on it, and `burnt` is from above.
+@if(BURNT && !PREPASS_PIPELINE)
+fn scorched(color: vec3<f32>, light: vec3<f32>, pattern: vec3<f32>, world_p: vec3<f32>, burnt: vec2<f32>) -> vec3<f32> {
+    let stage = burnt.x;
+    let t = globals.time;
+    let coarse = noise(pattern * 7.0);
+    let fine = noise(pattern * 31.0 + 9.0);
+    // Black creeps ahead in uneven patches.
+    let black = smoothstep(0.25, 0.75, burnt.y + (coarse - 0.5) * 0.45);
+    let coal = to_screen(vec3(0.020, 0.018, 0.017) * (0.5 + 1.2 * fine) * light * 1.6);
+    var result = mix(color, coal, black * 0.95);
+
+    // Embers: cracks that glow, and slowly come and go.
+    let heat = smoothstep(1.4, 2.7, stage) * (1.0 - smoothstep(6.4, 7.2, stage));
+    if heat > 0.0 {
+        let cracks = 1.0 - smoothstep(0.02, 0.17, abs(noise(pattern * 17.0 + 3.0) - 0.5));
+        let breath = 0.45 + 0.75 * noise(pattern * 4.0 + vec3(0.0, -t * 0.7, t * 0.35));
+        let glow = heat * black * breath * (cracks + 0.28 * fine);
+        result += vec3(1.0, 0.27, 0.03) * glow;
+    }
+
+    // Flames lick up over the surface, highest in the middle of it all.
+    let burns = smoothstep(2.75, 3.3, stage) * (1.0 - smoothstep(5.6, 6.2, stage));
+    if burns > 0.0 {
+        let big = smoothstep(3.7, 4.3, stage) * (1.0 - smoothstep(4.7, 5.3, stage));
+        let rise = world_p * vec3(5.5, 2.4, 5.5) - vec3(0.0, t * 3.4, 0.0);
+        let bend = noise(rise * 0.7 + vec3(0.0, 0.0, t * 0.8)) - 0.5;
+        let lick = 0.62 * noise(rise + bend * 1.8) + 0.38 * noise(rise * 2.3 - vec3(0.0, t * 2.6, 0.0));
+        let edge = mix(0.54, 0.38, big);
+        let flame = smoothstep(edge, edge + 0.17, lick) * burns;
+        let hot = smoothstep(edge + 0.12, edge + 0.36, lick);
+        let fire = mix(vec3(0.98, 0.25, 0.02), vec3(1.0, 0.80, 0.28), hot);
+        result = mix(result, fire, flame * 0.88);
+    }
+
+    // Ash.
+    let grey = smoothstep(6.6, 7.4, stage + (coarse - 0.5) * 0.6);
+    let ash = to_screen(vec3(0.30, 0.29, 0.28) * (0.55 + 0.7 * fine) * light * 1.6);
+    return mix(result, ash, grey);
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> ColorOutput {
@@ -988,6 +1045,16 @@ fn fragment(in: VertexOutput) -> ColorOutput {
         // Glass that is filled with something else is only a pane in front of that.
         let filled = piece.inside.a >= 0.0 && piece.inside.a < 0.5;
         opacity = select(mix(1.0 - clear, 1.0, frame), 1.0, filled);
+    }
+
+    @if(BURNT && !LOOSE) {
+        let burnt = burnt_at(p);
+        if burnt.y > 0.01 {
+            let normal = (m * vec4(select(hit.face_normal, carved_normal(p), hit.carved), 0.0)).xyz;
+            let direct = max(dot(normal, piece.sun), 0.0) * sunlight(world_p, normal, in.position.xy);
+            let light = ambient_light(normal) + vec3(1.0, 0.95, 0.85) * direct * 1.5;
+            color = scorched(color, light, pattern, world_p, burnt);
+        }
     }
 
     var out: ColorOutput;

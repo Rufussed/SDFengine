@@ -34,6 +34,8 @@ const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
 /// Litres per minute of a water source, and how fast they can come out, in metres per second.
 const FLOWS: std::ops::RangeInclusive<f64> = 1.0..=1e7;
 const WATER_SPEEDS: std::ops::RangeInclusive<f64> = 0.1..=30.0;
+/// How many times as fast as wood something can burn.
+const FLAMMABILITIES: std::ops::RangeInclusive<f64> = 0.0..=20.0;
 const DENSITIES: std::ops::RangeInclusive<f64> = 0.01..=20.0;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -45,6 +47,8 @@ pub struct Properties {
     pub strength: Option<f32>,
     /// `crumble`: how it breaks, from 0 for one clean break to 1 for many small pieces.
     pub crumble: Option<f32>,
+    /// `flammable`: how fast it burns, where wood has 1. It can't burn at 0. See `fire.rs`.
+    pub flammable: Option<f32>,
     /// `breaks_like`: what it is made of as far as the physics is concerned, if that isn't up to the name of
     /// its material.
     pub breaks_like: Option<Substance>,
@@ -104,6 +108,11 @@ impl Properties {
         if let Some(crumble) = all.get("crumble") {
             let crumble = crumble.as_f64().filter(|c| CRUMBLES.contains(c));
             properties.crumble = Some(crumble.ok_or("needs a crumble between 0 and 1")? as f32);
+        }
+        if let Some(flammable) = all.get("flammable") {
+            let flammable = flammable.as_f64().filter(|f| FLAMMABILITIES.contains(f));
+            let flammable = flammable.ok_or("needs a flammable between 0 and 20")?;
+            properties.flammable = Some(flammable as f32);
         }
         if let Some(friction) = all.get("friction") {
             let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));
@@ -376,6 +385,8 @@ mod tests {
         assert!(read(r#"{"strength": -1}"#).is_err());
         assert_eq!(read(r#"{"crumble": 0}"#).unwrap().crumble, Some(0.0));
         assert!(read(r#"{"crumble": 1.5}"#).is_err());
+        assert_eq!(read(r#"{"flammable": 0.5}"#).unwrap().flammable, Some(0.5));
+        assert!(read(r#"{"flammable": -1}"#).is_err());
         assert_eq!(read(r#"{"friction": 0.6}"#).unwrap().friction, Some(0.6));
         assert!(read(r#"{"friction": -1}"#).is_err());
         let style = |text| read(text).map(|p| p.style);

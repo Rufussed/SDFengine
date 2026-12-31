@@ -37,7 +37,7 @@ impl Tiling {
         super::walls::all(lo, hi).map(move |n| self.index(n))
     }
 
-    fn tile_of(self, cell: UVec3) -> usize {
+    pub fn tile_of(self, cell: UVec3) -> usize {
         self.index(cell / TILE)
     }
 
