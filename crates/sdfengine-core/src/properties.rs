@@ -44,6 +44,8 @@ const DENSITIES: std::ops::RangeInclusive<f64> = 0.01..=20.0;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Properties {
+    /// `substance`: the name of what it is made of. What that says is in the others already. See `own_substances.rs`.
+    pub substance: Option<String>,
     /// `cell_size`: how fine the object's grid is, in metres. For water, that of the simulation.
     pub cell_size: Option<f32>,
     /// `strength`: how much it can carry, as the height in metres of a pillar of the same stuff that
@@ -101,6 +103,8 @@ impl Properties {
     pub fn from_json(all: &Value) -> Result<Self, String> {
         let mut properties = Self::default();
         properties.cell_size = cell_size(all)?;
+        let substance = all.get("substance").and_then(Value::as_str);
+        properties.substance = substance.map(str::to_owned);
         if let Some(like) = all.get("breaks_like") {
             let known = like.as_str().and_then(Substance::named);
             let names = Substance::names();

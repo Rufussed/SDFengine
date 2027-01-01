@@ -93,6 +93,7 @@ pub mod water_surface;
 
 // Levels from Blender.
 pub mod attached;
+pub mod behaviour;
 pub mod fluid;
 pub mod level;
 pub mod lights;

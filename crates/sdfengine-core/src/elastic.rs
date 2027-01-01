@@ -48,7 +48,7 @@ const MAX_SAMPLES: f32 = 150_000.0;
 /// Masses are in cubic metres of concrete, which weigh this much, in kilograms.
 const CONCRETE: f32 = 2400.0;
 /// Mass of a cubic metre of jelly, which is mostly water.
-const DENSITY: f32 = 1000.0 / CONCRETE;
+pub(crate) const DENSITY: f32 = 1000.0 / CONCRETE;
 /// Something slower than this for that long falls asleep, in metres a second and seconds.
 const SLEEP_SPEED: f32 = 0.03;
 const SLEEP_DELAY: f32 = 1.0;
@@ -282,6 +282,15 @@ impl Elastic {
             node.pinned = held;
         }
         self.weigh();
+    }
+
+    /// Makes it softer, stiffer or heavier.
+    pub(crate) fn become_like(&mut self, elasticity: Elasticity, density: f32) {
+        if (self.elasticity, self.density) != (elasticity, density) {
+            (self.elasticity, self.density) = (elasticity, density);
+            self.weigh();
+            self.wake();
+        }
     }
 
     /// Lets go of what sleeps.

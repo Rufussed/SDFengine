@@ -2,6 +2,7 @@
 //! look like. The names decide, as described in `names.rs`. Nothing here depends on the renderer.
 
 use crate::{
+    behaviour,
     bonds::Bonds,
     elastic::Elasticity,
     fade::OwnFade,
@@ -204,6 +205,8 @@ pub struct Inside {
 
 /// A carvable box, cylinder or mesh.
 pub struct Carvable {
+    /// What objects that are changed together have in common. See `behaviour.rs`.
+    pub kind: String,
     /// For a mesh, the box around it.
     pub shape: BoxShape,
     /// The solid mesh, with the middle of that box as its origin.
@@ -305,6 +308,8 @@ struct Part {
     /// Where each corner lies on the images of the material. Empty if the mesh doesn't say.
     uvs: Vec<Vec2>,
     surface: Surface,
+    /// The name of that material.
+    material: String,
 }
 
 impl Level {
@@ -591,6 +596,11 @@ impl Level {
             .texture_size
             .or_else(|| surface::mapped_size(&widest.positions, &widest.uvs, matrix));
         let mut surface = widest.surface;
+        // Something without either is called after what it breaks like.
+        let named = [properties.substance.as_deref(), Some(&*widest.material)];
+        let named = named.into_iter().flatten().map(behaviour::kind_of);
+        let kind = named.into_iter().find(|name| !name.is_empty());
+        let kind = kind.unwrap_or_else(|| "plain".into());
         let mut inside = properties.inside.as_ref().map(|inside| self.inside(inside));
         for surface in [Some(&mut surface), inside.as_mut()].into_iter().flatten() {
             if let Some(metres) = metres {
@@ -654,6 +664,7 @@ impl Level {
                     let volume = shape.size.element_product();
                     let cell = self.choose_cell(name, volume, &properties);
                     return self.carvables.push(Carvable {
+                        kind,
                         style: properties.style,
                         cell,
                         breaks_like: properties.breaks_like,
@@ -722,6 +733,7 @@ impl Level {
                             self.report(name, GAPS);
                         }
                         self.carvables.push(Carvable {
+                            kind,
                             style: properties.style,
                             cell,
                             breaks_like: properties.breaks_like,
@@ -865,6 +877,7 @@ fn read_parts(mesh: &gltf::Mesh, blob: &[u8]) -> Vec<Part> {
                 positions,
                 uvs,
                 surface: Surface::read(&primitive.material()),
+                material: primitive.material().name().unwrap_or_default().to_owned(),
             })
         })
         .collect()
@@ -1081,6 +1094,7 @@ mod tests {
             positions,
             uvs: Vec::new(),
             surface: Surface::default(),
+            material: String::new(),
         }
     }
 
