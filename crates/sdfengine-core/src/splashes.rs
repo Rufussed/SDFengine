@@ -1,7 +1,7 @@
 //! Balls of water: how the waterStrike's shots fly, and what becomes of them where they hit something.
 //!
-//! In flight, a ball is only a point that moves straight on: nothing pulls it down until it bursts. When it
-//! touches something, it turns into real water in a small simulation of its own, see `flip/pool.rs`. So it works
+//! In flight, a ball is only a point that moves straight on: nothing pulls it down until it bursts. Just
+//! before it touches something it slows down, so that it doesn't come apart into hundreds of drops. Then it turns into real water in a small simulation of its own, see `flip/pool.rs`. So it works
 //! in any scene, with or without water. Water that gets out of that flies on as drops, until those hit something.
 //! What falls into the water of the scene is handed over to that.
 //!
@@ -17,8 +17,8 @@ use crate::{
 use glam::Vec3;
 
 /// The size of the cells of a pool, as a share of the radius of the ball, and its limits in metres. In any
-/// size, a ball is about as much work.
-const CELL: f32 = 0.25;
+/// size, a ball is about as much work. Smaller cells make more and finer drops.
+const CELL: f32 = 0.5;
 const CELLS: std::ops::RangeInclusive<f32> = 0.1..=0.6;
 /// Pools at once, at most. The one that has the least water left makes room.
 const MOST_POOLS: usize = 3;
@@ -26,6 +26,10 @@ const MOST_POOLS: usize = 3;
 const MOST_DROPS: usize = 500;
 /// How much of their speed drops lose to the air per second.
 const DRAG: f32 = 1.0;
+/// A ball slows down over this distance before it hits something, as a multiple of its radius, and looks ahead in
+/// steps of this share of its radius.
+const BRAKES: f32 = 3.0;
+const LOOKS: f32 = 0.25;
 /// Balls are checked this often along their way, in metres.
 const STRIDE: f32 = 0.15;
 /// Whatever fell into nothing is gone below this height.
@@ -45,6 +49,8 @@ const FLIES_FOR: f32 = 15.0;
 pub struct WaterBall {
     pub radius: f32,
     pub speed: f32,
+    /// How fast it is at most when it hits something. The slower, the quieter the splash.
+    pub lands: f32,
     /// How long its water stays before it dries up.
     pub lasts: f32,
 }
@@ -54,6 +60,7 @@ impl Default for WaterBall {
         Self {
             radius: 0.75,
             speed: 15.0,
+            lands: 5.0,
             lasts: 8.0,
         }
     }
@@ -78,6 +85,17 @@ impl Flight {
             age: 0.0,
             finished: false,
         }
+    }
+
+    /// Sets its speed by how far it is from what it is about to hit.
+    fn brake(&mut self, is_hit: impl Fn(Vec3) -> bool) {
+        let dir = self.velocity.normalize_or_zero();
+        let (full, radius) = (self.ball.speed, self.ball.radius);
+        let mut looks = (0..=(BRAKES / LOOKS) as u32).map(|n| n as f32 * LOOKS);
+        let clear = looks.find(|far| is_hit(self.position + dir * far * radius));
+        let share = clear.map_or(1.0, |far| far / BRAKES);
+        let lands = self.ball.lands.min(full);
+        self.velocity = dir * (lands + (full - lands) * share);
     }
 
     /// Whether it has burst, or is gone.
@@ -117,6 +135,12 @@ impl Splashes {
     ) -> Option<Spill> {
         let radius = flight.ball.radius;
         flight.age += dt;
+        let touches = |at: Vec3| {
+            let mut bodies = world.bodies.iter();
+            world.touches_fixed(at, radius)
+                || bodies.any(|b| !b.piece.touches_ball(b.to_local(at), radius).is_empty())
+        };
+        flight.brake(|at| is_water(at) || touches(at));
         let strides = (flight.velocity.length() * dt / STRIDE).ceil().max(1.0);
         for _ in 0..strides as u32 {
             if flight.finished {
@@ -131,10 +155,7 @@ impl Splashes {
                 let volume = std::f32::consts::PI * 4.0 / 3.0 * radius.powi(3);
                 return Some((at, flight.velocity, volume));
             }
-            let mut bodies = world.bodies.iter();
-            if world.touches_fixed(at, radius)
-                || bodies.any(|b| !b.piece.touches_ball(b.to_local(at), radius).is_empty())
-            {
+            if touches(at) {
                 flight.finished = true;
                 self.burst(world, &flight.ball, before, flight.velocity);
             }
@@ -345,7 +366,7 @@ mod tests {
             water(&splashes),
             splashes.drops.len()
         );
-        assert!(far > 2.5, "{far}");
+        assert!(far > 1.5, "{far}");
         run(&mut world, &mut splashes, 13.0);
         assert!(splashes.is_empty(), "{}", water(&splashes));
     }
@@ -399,7 +420,7 @@ mod tests {
         let (speed, _) = velocity(&world);
         println!("{speed}");
         assert!(
-            speed.z < -2.0 && speed.length() < WaterBall::default().speed,
+            speed.z < -1.0 && speed.length() < WaterBall::default().speed,
             "{speed}"
         );
     }
@@ -442,6 +463,30 @@ mod tests {
             splashes.advance(&world, &mut flight, DT, dry);
         }
         assert!(flight.finished() && splashes.is_empty());
+    }
+
+    #[test]
+    fn it_slows_down_before_a_wall_and_makes_few_drops() {
+        let mut world = World::default();
+        world.add_tower(0.0, -6.0, Vec3::new(12.0, 20.0, 12.0), 0.0);
+        let mut splashes = Splashes::default();
+        let ball = WaterBall::default();
+        let mut flight = Flight::launch(ball, Vec3::new(0.0, 5.0, 12.0), Vec3::NEG_Z);
+        splashes.advance(&world, &mut flight, DT, dry);
+        assert_eq!(flight.velocity.length(), ball.speed);
+        while !flight.finished() {
+            splashes.advance(&world, &mut flight, DT, dry);
+        }
+        assert!(flight.velocity.length() < 1.3 * ball.lands);
+        let mut most = 0;
+        for _ in 0..(2.0 * RATE) as u32 {
+            splashes.step(&mut world, &[], dry);
+            let pools = splashes.pools.iter();
+            let loose: usize = pools.map(|(_, pool)| pool.flip.loose().count()).sum();
+            most = most.max(loose + splashes.drops.len());
+        }
+        println!("{most} drops at most");
+        assert!(most < 150, "{most}");
     }
 
     #[test]

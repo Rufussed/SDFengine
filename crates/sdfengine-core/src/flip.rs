@@ -70,6 +70,8 @@ const MAX_CELLS: f32 = 1_300_000.0;
 /// around them, which calms them down. The less there is going on, the calmer they get.
 const LIVELY: f32 = 0.95;
 const CALM: f32 = 0.5;
+/// The most that they keep in a pool, where a ball would otherwise come apart into single drops as it bursts.
+const LIVELY_POOL: f32 = 0.7;
 /// Average speed at which the water is as lively as it gets, in metres per second.
 const BUSY_SPEED: f32 = 0.6;
 /// Water that is slower than this on average for this many steps goes to sleep...
@@ -513,7 +515,12 @@ impl Flip {
 
     /// Lets the particles take over what changed on the grid.
     fn from_grid(&mut self) {
-        let keep = CALM + (LIVELY - CALM) * self.liveliness();
+        let lively = if self.pool.is_some() {
+            LIVELY_POOL
+        } else {
+            LIVELY
+        };
+        let keep = CALM + (lively - CALM) * self.liveliness();
         for (&p, velocity) in self.positions.iter().zip(&mut self.velocities) {
             for axis in 0..3 {
                 let Some((new, change)) = grid::read(&self.faces[axis], p, axis, self.dims) else {

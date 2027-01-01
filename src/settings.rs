@@ -824,6 +824,15 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.water_ball.speed = to,
             ),
             setting(
+                "water_lands",
+                "Speed where it hits",
+                SPEED,
+                (1.0, 40.0, 1.0),
+                |s| s.water_ball.lands,
+                |s, to| s.water_ball.lands = to,
+            )
+            .note("It slows down to this just before. Slower makes a quieter splash"),
+            setting(
                 "water_lasts",
                 "Water dries up after",
                 "s",
