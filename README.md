@@ -94,6 +94,10 @@ Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`), and in sce
   turn by up to 45 degrees and the torso doesn't. The panel (C) has the stride, the step height and the lean.
   Only the torso, from 60 cm above the ground, is a capsule that walls stop.
   Ragdolls that run away walk in the same way. It's all in the engine's `rapier/strides.rs`.
+- Nothing goes through anything else: loose things, ragdolls, enemies and the player's own arms and legs all collide by the
+  shape that you see, however fast they fly (`rapier/dispatch.rs`, `rapier/parts.rs` and `LEAPS` in `rapier.rs`). Limbs in a heap or a squeeze may
+  still sink in by a few centimetres for a moment. Exceptions are both sides of a
+  joint, which overlap when it bends, leaves that still hang on a tree, and what was joined or overlapped when the level started.
 - Tab goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
   `lightsaber`. That one swings from below to above with I, from above to below with K, from left to right with
   L and back with J, or another way with each tap. H holds it straight ahead at the height of the shoulders, and

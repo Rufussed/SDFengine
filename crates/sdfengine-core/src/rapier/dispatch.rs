@@ -19,6 +19,13 @@ use std::f32::consts::FRAC_PI_4;
 const SAME_PATCH: f32 = 0.95;
 /// At most this many places are looked at in two shapes that touch. The rest adds nothing but time.
 const MOST_POINTS: usize = 9;
+/// Two things are deep in each other from this share of the thickness of the thinner one on. Ways out that are less alike
+/// than this, as a cosine, don't agree then.
+const DEEP: f32 = 0.2;
+const AGREES: f32 = 0.3;
+/// Of two things that don't touch yet, places that are further apart than the nearest by more than this are left out, in
+/// metres. Rapier only asks for less than that, unless they are fast.
+const AS_NEAR: f32 = 0.05;
 /// Distance between the points on the surface of a box, in metres.
 const BOX_SPACING: f32 = 0.25;
 
@@ -187,6 +194,35 @@ fn box_surface(cuboid: &Cuboid, p: Vec3) -> (f32, Vec3) {
     (out[axis], normal)
 }
 
+/// When two fields are deep in each other, some of their points are past the middle, and the nearest way out for those
+/// is the opposite one. Then both would hold each other there. So this keeps only those that agree with the most.
+fn take_one_way_out(found: &mut Vec<Touch>, g1: &dyn Shape, g2: &dyn Shape) {
+    let thin = |shape: &dyn Shape| {
+        let (lo, hi) = shape.as_shape::<Field>()?.bounds();
+        Some((hi - lo).min_element())
+    };
+    let (Some(one), Some(other)) = (thin(g1), thin(g2)) else {
+        return;
+    };
+    let deepest = found.iter().map(|t| -t.distance).fold(0.0, f32::max);
+    if deepest < DEEP * one.min(other) {
+        return;
+    }
+    let way: Vec3 = (found.iter())
+        .map(|t| t.normal * (-t.distance).max(0.0))
+        .sum();
+    if let Some(way) = way.try_normalize() {
+        found.retain(|t| t.normal.dot(way) > AGREES);
+    }
+}
+
+/// Something fast is looked for further ahead. What it reaches first counts then, and not what is beside that.
+fn keep_nearest(found: &mut Vec<Touch>) {
+    let nearest = found.iter().map(|t| t.distance);
+    let nearest = nearest.fold(f32::INFINITY, f32::min).max(0.0);
+    found.retain(|t| t.distance < nearest + AS_NEAR);
+}
+
 /// Leaves the touches that matter: the outermost in eight directions, which decide whether something
 /// balances, and the deepest.
 fn thin_out(found: &mut Vec<Touch>) {
@@ -238,6 +274,8 @@ impl<M: Default + Clone, C: Default + Copy> PersistentQueryDispatcher<M, C> for 
         _: &mut Option<ContactManifoldsWorkspace>,
     ) -> Result<(), Unsupported> {
         let mut found = find(pos12, g1, g2, prediction).ok_or(Unsupported)?;
+        take_one_way_out(&mut found, g1, g2);
+        keep_nearest(&mut found);
         thin_out(&mut found);
         // One manifold for each side that is touched.
         let mut patches: Vec<Vec<Touch>> = Vec::new();

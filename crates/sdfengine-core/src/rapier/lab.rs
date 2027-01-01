@@ -3,8 +3,10 @@
 
 use super::{
     BODY, Engine, Pose,
-    arms::{self, Arm, Forearms},
+    arms::{self, Arm},
     enemies::Enemies,
+    figure,
+    parts::{self, Parts},
     push::{self, Strength},
     spider::Spiders,
     strides::{self, Footing, Strides, Style},
@@ -87,8 +89,7 @@ pub struct Walker {
     /// The torso, which is all of them that walls stop.
     body: RigidBodyHandle,
     collider: ColliderHandle,
-    forearms: Forearms,
-    shins: Shins,
+    parts: Parts,
     strides: Strides,
     /// Where they were put first, which is where they come back to.
     home: Vec3,
@@ -205,8 +206,7 @@ impl Lab {
         self.walker = Some(Walker {
             body,
             collider,
-            forearms: Forearms::new(engine),
-            shins: Shins::new(engine),
+            parts: Parts::new(engine),
             strides,
             home: feet,
             faces: PI,
@@ -221,13 +221,8 @@ impl Lab {
         let (Some(walker), Some(engine)) = (self.walker.take(), &mut world.engine) else {
             return;
         };
-        let parts = [walker.body]
-            .into_iter()
-            .chain(walker.shins.bodies)
-            .chain(walker.forearms.handles());
-        for part in parts {
-            engine.rapier.remove_body_with_colliders(part, true);
-        }
+        walker.parts.remove(engine);
+        engine.rapier.remove_body_with_colliders(walker.body, true);
     }
 
     /// The place to drop somebody from who should be at `at`: that is it, unless there is nothing below. Then it is
@@ -281,17 +276,7 @@ impl Lab {
     }
 
     pub fn stance(&self) -> Option<Stance> {
-        let walker = self.walker.as_ref()?;
-        Some(Stance {
-            at: walker.strides.middle(),
-            upright: walker.down.is_none(),
-            grounded: walker.is_grounded(),
-            speed: walker.speed,
-            legs: walker.strides.footing(),
-            hips: walker.strides.hips(),
-            lean: walker.strides.lean(),
-            turns: walker.strides.turns(),
-        })
+        self.walker.as_ref().map(Walker::stance)
     }
 
     /// Has the walker reach for these places with the left and the right hand, after they moved. `facing` turns
@@ -303,18 +288,28 @@ impl Lab {
         let feet = walker.strides.middle() - Vec3::Y * MIDDLE;
         let lean = walker.strides.lean();
         let arms = walker.down.is_none().then(|| {
-            let sides = [(-1.0, hands[0]), (1.0, hands[1])];
-            sides.map(|(side, hand)| {
+            let stance = walker.stance();
+            let mut own: Vec<_> = figure::torso(&stance, facing).into();
+            own.extend(figure::legs(&stance));
+            let mut reach = |side: f32, hand: Vec3| {
                 let shoulder = facing * (arms::SHOULDER * Vec3::new(side, 1.0, 1.0));
                 let shoulder = feet + Strides::leaned(lean, shoulder);
-                world.reach(shoulder, hand, facing, side)
-            })
+                let arm = world.reach(shoulder, hand, facing, side, &own);
+                own.extend(figure::arm(usize::from(side > 0.0), &arm));
+                arm
+            };
+            // The right one holds the weapon, so the left one makes room for it.
+            let right = reach(1.0, hands[1]);
+            [reach(-1.0, hands[0]), right]
         });
         for arm in arms.iter().flatten() {
             world.wake_touched(arm);
         }
         if let Some(engine) = &mut world.engine {
-            walker.forearms.follow(engine, arms.as_ref());
+            if let Some([left, right]) = &arms {
+                walker.parts.follow(engine, &figure::arm(0, left));
+                walker.parts.follow(engine, &figure::arm(1, right));
+            }
             for (arm, wanted) in arms.iter().flatten().zip(hands) {
                 arms::press(engine, &world.bodies, arm, wanted, &mut walker.strength);
             }
@@ -349,7 +344,7 @@ impl Lab {
             }
         } else if let Some(blow) = blow(&engine, walker).filter(|_| self.soft_body.is_none()) {
             engine.rapier.bodies[walker.body].set_enabled(false);
-            walker.shins.follow(&mut engine, None);
+            walker.parts.hide(&mut engine);
             let feet = walker.strides.at + Vec3::Y * 0.03;
             let limbs = world.add_doll(feet, Quat::IDENTITY, FALLEN_PLAYER, blow * 0.5);
             walker.down = Some((limbs, DOWN_FOR));
@@ -387,9 +382,27 @@ pub fn stack_crates(world: &mut World, foot: Vec3, rows: usize) {
 }
 
 impl Walker {
+    fn stance(&self) -> Stance {
+        Stance {
+            at: self.strides.middle(),
+            upright: self.down.is_none(),
+            grounded: self.is_grounded(),
+            speed: self.speed,
+            legs: self.strides.footing(),
+            hips: self.strides.hips(),
+            lean: self.strides.lean(),
+            turns: self.strides.turns(),
+        }
+    }
+
     /// This lasts for a moment, as somebody who runs over rubble is in the air all the time.
     fn is_grounded(&self) -> bool {
         self.strides.in_air < GROUNDED_FOR
+    }
+
+    /// Everything of them that others bump into.
+    fn colliders(&self) -> impl Iterator<Item = ColliderHandle> {
+        std::iter::once(self.collider).chain(self.parts.colliders())
     }
 
     /// Where the middle of the torso is.
@@ -434,61 +447,10 @@ impl Walker {
     }
 }
 
-/// The colliders of the shins. They kick light things about, and feel what rolls against them.
-struct Shins {
-    bodies: [RigidBodyHandle; 2],
-    colliders: [ColliderHandle; 2],
-}
-
-impl Shins {
-    const RADIUS: f32 = 0.06;
-    /// Half the length of the straight part.
-    const HALF: f32 = 0.15;
-
-    fn new(engine: &mut Engine) -> Self {
-        let made = [(); 2].map(|()| {
-            let body = RigidBodyBuilder::kinematic_position_based().enabled(false);
-            let body = engine.rapier.insert_body(body);
-            // Like the arms, they don't stop the walker.
-            let groups = InteractionGroups::new(arms::ARMS, Group::ALL, InteractionTestMode::And);
-            let shape = ColliderBuilder::capsule_y(Self::HALF, Self::RADIUS)
-                .collision_groups(groups)
-                .solver_groups(push::gentle());
-            (body, engine.rapier.insert_collider(shape, Some(body)))
-        });
-        Self {
-            bodies: made.map(|(body, _)| body),
-            colliders: made.map(|(_, collider)| collider),
-        }
-    }
-
-    /// Moves them along with the legs, or takes them away while there are none.
-    fn follow(&self, engine: &mut Engine, legs: Option<&[Footing; 2]>) {
-        for (n, handle) in self.bodies.iter().enumerate() {
-            let body = &mut engine.rapier.bodies[*handle];
-            let Some(leg) = legs.map(|legs| legs[n]) else {
-                body.set_enabled(false);
-                continue;
-            };
-            let way = (leg.knee - leg.ankle).normalize_or(Vec3::Y);
-            let turn = Quat::from_rotation_arc(Vec3::Y, way);
-            let place = Pose::from_parts((leg.knee + leg.ankle) * 0.5, turn);
-            if body.is_enabled() {
-                body.set_next_kinematic_position(place);
-            } else {
-                body.set_enabled(true);
-                body.set_position(place, true);
-            }
-        }
-    }
-}
-
 /// How fast something goes that hits the walker hard enough to knock them over.
 fn blow(engine: &Engine, walker: &Walker) -> Option<Vec3> {
     let rapier = &engine.rapier;
-    let [right, left] = walker.shins.colliders;
-    let own = [walker.collider, right, left];
-    let pairs = own.into_iter().flat_map(|collider| {
+    let pairs = walker.colliders().flat_map(|collider| {
         let pairs = rapier.narrow_phase.contact_pairs_with(collider);
         pairs.map(move |pair| (collider, pair))
     });
@@ -552,11 +514,11 @@ fn step_walker(
         .groups(not_limbs);
     let mut hits = Vec::new();
     let from = walker.strides.at;
+    let aside = parts::pushed_out(engine, walker.colliders());
     let queries = engine.rapier.query_pipeline_with_filter(filter);
     let wish = ahead * able.walk_speed;
-    (walker.strides).go(&queries, wish, Vec3::ZERO, walker.faces, dt, &mut hits);
-    let legs = walker.strides.footing();
-    walker.shins.follow(engine, Some(&legs));
+    (walker.strides).go(&queries, wish, aside, walker.faces, dt, &mut hits);
+    walker.parts.follow(engine, &figure::legs(&walker.stance()));
     let rapier = &mut engine.rapier;
     walker.strength = Strength::fresh(able.push, dt);
     if let Some(dir) = ahead.try_normalize() {
@@ -746,7 +708,8 @@ mod tests {
             // Slowly, from beside the hip to straight ahead.
             let at = Vec3::new(0.24, 1.55, -0.62 * (step as f32 / 30.0).min(1.0));
             let arms = lab.hold(&mut world, Quat::IDENTITY, [Vec3::new(-0.3, 1.0, 0.0), at]);
-            assert!(arms.unwrap()[1].hand.distance(at) < 0.02);
+            // At first it would be in their own shoulder.
+            assert!(step < 4 || arms.unwrap()[1].hand.distance(at) < 0.02);
             world.step(DT);
             top = top.max(-world.bodies[0].to_world(Vec3::ZERO).z);
         }

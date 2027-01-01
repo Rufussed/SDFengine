@@ -2,16 +2,20 @@
 //! hand slides along whatever is in its way, and the elbow bends to where there is room. That way an arm never
 //! gets into a wall, however it is animated.
 //!
-//! Each forearm has a collider too, which pushes light things about, such as ragdolls. Heavier ones hold the arm
-//! back, and are pushed with the strength of the player: see `push.rs`.
+//! Nor does it get into the rest of the player, or into the other arm.
+//!
+//! Each arm has colliders too, which push light things about, such as ragdolls: see `parts.rs`. Heavier ones hold the
+//! arm back, and so does somebody who is on their feet. Those are pushed with the strength of the player: see `push.rs`.
 
 use super::{
-    Engine, Pose,
+    Engine,
+    figure::Place,
     push::{self, Strength},
 };
 use crate::{
     physics::{Body, World},
-    piece::Bounds,
+    piece::{Bounds, Piece},
+    props,
 };
 use glam::{Quat, Vec3};
 use rapier3d::prelude::*;
@@ -34,6 +38,12 @@ const ELBOWS: [Vec3; 5] = [
     Vec3::new(1.0, 0.0, 0.5),
     Vec3::new(-0.3, -1.0, 0.5),
 ];
+/// The places where an arm is checked while its elbow looks for room, as shares of its two halves.
+const UPPER: [f32; 2] = [0.5, 0.8];
+const FORE: [f32; 4] = [0.0, 0.3, 0.6, 0.85];
+/// It has enough room with this share of its thickness, and its hand is pushed around at most so many times for that.
+const ENOUGH: f32 = 0.85;
+const MOST_PUSHES: usize = 8;
 /// A hand touches what is this much further away than an arm is thick, in metres.
 const TOUCHES: f32 = 0.03;
 /// The places along a forearm where it is checked against things, from the elbow to the hand.
@@ -64,8 +74,10 @@ impl Arm {
 }
 
 /// Whether an arm just pushes it aside, and isn't held back.
-fn gives_way(body: &Body) -> bool {
-    !body.anchored && !body.unbreakable && body.piece.mass < push::LIGHT
+fn gives_way(world: &World, body: &Body) -> bool {
+    let limb = world.limbs.get(&body.id);
+    let stands = limb.is_some_and(|part| world.on_feet.contains(&part.doll));
+    !stands && !body.anchored && !body.unbreakable && body.piece.mass < push::LIGHT
 }
 
 fn overlap((lo, hi): Bounds, (other_lo, other_hi): Bounds) -> bool {
@@ -76,24 +88,44 @@ fn overlap((lo, hi): Bounds, (other_lo, other_hi): Bounds) -> bool {
 struct Obstacles<'a> {
     world: &'a World,
     bodies: Vec<&'a Body>,
+    /// The rest of the one whose arm it is.
+    own: Vec<(Piece, Place)>,
 }
 
 impl<'a> Obstacles<'a> {
-    fn near(world: &'a World, shoulder: Vec3) -> Self {
+    fn near(world: &'a World, shoulder: Vec3, own: &[(usize, Place)]) -> Self {
         let reach = 2.0 * BONE + 2.0 * RADIUS;
         let area = (shoulder - reach, shoulder + reach);
-        let holds = |b: &&Body| !gives_way(b) && overlap(area, b.bounds());
+        let holds = |b: &&Body| !gives_way(world, b) && overlap(area, b.bounds());
         let bodies = world.bodies.iter().filter(holds).collect();
-        Self { world, bodies }
+        let pieces = props::limb_pieces(1.0);
+        let own = own
+            .iter()
+            .map(|&(limb, place)| (pieces[limb].clone(), place));
+        Self {
+            world,
+            bodies,
+            own: own.collect(),
+        }
     }
 
     /// The nearest thing within `reach` of a point: how far off, and the way out.
     fn nearest(&self, p: Vec3, reach: f32) -> Option<(f32, Vec3)> {
         let bodies = self.bodies.iter().filter_map(|body| {
+            if body.is_limb() {
+                // Round, with a fine grid, so this is enough and much faster.
+                let (distance, out) = body.piece.near_surface(body.to_local(p), reach)?;
+                return Some((distance, body.rotation * out));
+            }
             let touches = body.piece.touches_ball(body.to_local(p), reach);
             let touch = touches.first()?;
             Some((touch.distance, body.rotation * touch.normal))
         });
+        let own = self.own.iter().filter_map(|(piece, (at, turn))| {
+            let (distance, out) = piece.near_surface(turn.inverse() * (p - at), reach)?;
+            Some((distance, turn * out))
+        });
+        let bodies = bodies.chain(own);
         let solids = self.world.solids.iter().map(|solid| solid.surface(p));
         let ground = self.world.ground.then_some((p.y, Vec3::Y));
         let all = bodies.chain(solids).chain(ground);
@@ -130,11 +162,6 @@ impl<'a> Obstacles<'a> {
         }
         at
     }
-
-    /// How much room there is around a point, up to the thickness of an arm.
-    fn room(&self, p: Vec3) -> f32 {
-        self.nearest(p, RADIUS).map_or(RADIUS, |(room, _)| room)
-    }
 }
 
 /// The elbow of an arm of the usual length, on this side of the line from the shoulder to the hand.
@@ -146,31 +173,85 @@ fn elbow(shoulder: Vec3, hand: Vec3, side: Vec3) -> Vec3 {
     shoulder + way * 0.5 + aside.normalize_or(Vec3::NEG_Y) * out
 }
 
-impl World {
-    /// How far an arm gets that reaches for something. `facing` turns from the player to the world, and `side`
-    /// is -1 for the left arm.
-    pub fn reach(&self, shoulder: Vec3, wanted: Vec3, facing: Quat, side: f32) -> Arm {
-        let obstacles = Obstacles::near(self, shoulder);
-        let hand = obstacles.slide(shoulder, shoulder + longest(wanted - shoulder));
-        let mut best = (f32::NEG_INFINITY, shoulder);
+/// A way to hold an arm.
+struct Bent {
+    arm: Arm,
+    /// How much room there is around it, up to its thickness.
+    room: f32,
+    /// How to move the hand for more of that.
+    push: Option<Vec3>,
+}
+
+impl Obstacles<'_> {
+    /// Finds a place for the elbow of an arm whose hand is here.
+    fn bend(&self, shoulder: Vec3, hand: Vec3, facing: Quat, side: f32) -> Bent {
+        let mut best: Option<Bent> = None;
         for way in ELBOWS {
             let elbow = elbow(shoulder, hand, facing * (way * Vec3::new(side, 1.0, 1.0)));
-            let parts = [elbow, (elbow + hand) * 0.5, (elbow + shoulder) * 0.5];
-            let room = parts.map(|p| obstacles.room(p));
-            let room = room.into_iter().fold(RADIUS, f32::min);
-            if room > best.0 + 0.005 {
-                best = (room, elbow);
+            // Each with how much of the way of the hand it goes along with.
+            let upper = UPPER.map(|share| (shoulder.lerp(elbow, share), 0.5 * share));
+            let fore = FORE.map(|share| (elbow.lerp(hand, share), 0.5 + 0.5 * share));
+            let (mut room, mut push) = (RADIUS, None);
+            for (p, share) in upper.into_iter().chain(fore) {
+                if let Some((distance, out)) = self.nearest(p, room) {
+                    room = distance;
+                    push = Some(out * ((RADIUS - distance) / share.max(0.4)));
+                }
             }
-            if room > 0.8 * RADIUS {
+            let is_enough = room > ENOUGH * RADIUS;
+            if best.as_ref().is_none_or(|best| room > best.room + 0.005) {
+                let arm = Arm {
+                    shoulder,
+                    elbow,
+                    hand,
+                };
+                let push = push.filter(|_| !is_enough);
+                best = Some(Bent { arm, room, push });
+            }
+            if is_enough {
                 break;
             }
         }
-        let elbow = best.1;
-        Arm {
-            shoulder,
-            elbow,
-            hand,
+        // There is always a first one.
+        best.unwrap_or(Bent {
+            arm: Arm {
+                shoulder,
+                elbow: shoulder,
+                hand,
+            },
+            room: 0.0,
+            push: None,
+        })
+    }
+}
+
+impl World {
+    /// How far an arm gets that reaches for something. `facing` turns from the player to the world, and `side`
+    /// is -1 for the left arm. `own` are the limbs of the player that are in the way, see `figure.rs`.
+    pub fn reach(
+        &self,
+        shoulder: Vec3,
+        wanted: Vec3,
+        facing: Quat,
+        side: f32,
+        own: &[(usize, Place)],
+    ) -> Arm {
+        let obstacles = Obstacles::near(self, shoulder, own);
+        let mut hand = obstacles.slide(shoulder, shoulder + longest(wanted - shoulder));
+        let mut best = obstacles.bend(shoulder, hand, facing, side);
+        // The hand has room, but the rest of the arm may not, if it reaches around something. Then that pushes the
+        // hand along.
+        for _ in 0..MOST_PUSHES {
+            let Some(push) = best.push else { break };
+            hand = shoulder + longest(hand + push - shoulder);
+            let next = obstacles.bend(shoulder, hand, facing, side);
+            if next.room > best.room {
+                best = next;
+            } else {
+                best.push = next.push;
+            }
         }
+        best.arm
     }
 
     /// Wakes things that an arm is about to push.
@@ -245,49 +326,6 @@ fn longest(reach: Vec3) -> Vec3 {
     reach.clamp_length_max(2.0 * BONE - 0.01)
 }
 
-/// The colliders of the forearms.
-pub(super) struct Forearms([RigidBodyHandle; 2]);
-
-impl Forearms {
-    pub fn new(engine: &mut Engine) -> Self {
-        Self([(); 2].map(|()| {
-            let body = RigidBodyBuilder::kinematic_position_based().enabled(false);
-            let body = engine.rapier.insert_body(body);
-            let shape = ColliderBuilder::capsule_y(BONE * 0.5 - RADIUS, RADIUS);
-            let groups = InteractionGroups::new(ARMS, Group::ALL, InteractionTestMode::And);
-            engine.rapier.insert_collider(
-                shape.collision_groups(groups).solver_groups(push::gentle()),
-                Some(body),
-            );
-            body
-        }))
-    }
-
-    pub fn handles(&self) -> [RigidBodyHandle; 2] {
-        self.0
-    }
-
-    /// Moves them along with the arms, or takes them away while there are none.
-    pub fn follow(&self, engine: &mut Engine, arms: Option<&[Arm; 2]>) {
-        for (n, handle) in self.0.iter().enumerate() {
-            let body = &mut engine.rapier.bodies[*handle];
-            let Some(arm) = arms.map(|arms| arms[n]) else {
-                body.set_enabled(false);
-                continue;
-            };
-            let way = (arm.hand - arm.elbow).normalize_or(Vec3::Y);
-            let turn = Quat::from_rotation_arc(Vec3::Y, way);
-            let pose = Pose::from_parts((arm.elbow + arm.hand) * 0.5, turn);
-            if body.is_enabled() {
-                body.set_next_kinematic_position(pose);
-            } else {
-                body.set_enabled(true);
-                body.set_position(pose, true);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,7 +343,7 @@ mod tests {
             let angle = n as f32 * 0.1;
             let dir = Quat::from_rotation_y(angle * 0.37) * Quat::from_rotation_x(angle) * Vec3::Z;
             let wanted = shoulder + dir * 0.6;
-            let arm = world.reach(shoulder, wanted, Quat::IDENTITY, 1.0);
+            let arm = world.reach(shoulder, wanted, Quat::IDENTITY, 1.0, &[]);
             for share in 0..=10 {
                 let share = share as f32 * 0.1;
                 let forearm = arm.elbow.lerp(arm.hand, share).z;

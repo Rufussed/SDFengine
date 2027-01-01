@@ -101,6 +101,18 @@ const BENDS: f32 = 3.0;
 const BEHIND: f32 = 0.2;
 /// Only something as level as this can be stood on, as the height of its normal.
 const LEVEL: f32 = 0.5;
+/// How thick the legs are: a thigh, a shin and a foot, as a radius in metres. A foot is as long as from its heel to its
+/// ball, as seen from the ankle.
+const THICK: [f32; 3] = [0.085, 0.07, 0.058];
+const FOOT: [Vec3; 2] = [Vec3::new(0.0, -0.06, -0.055), Vec3::new(0.0, -0.06, 0.147)];
+/// The legs stay this far from each other, in metres, and it takes so many tries at most to get there.
+const APART: f32 = 0.015;
+const UNCROSSES: usize = 6;
+/// If there is no room for a knee that is lifted this far, its foot is lifted less: by these shares of that.
+const LOWER: [f32; 4] = [0.75, 0.5, 0.25, 0.0];
+/// A foot that would go into a wall comes back towards the body, by this much at a time and in all, in metres.
+const BACK: f32 = 0.02;
+const MOST_BACK: f32 = 0.2;
 const FALLS: f32 = 9.81;
 const FASTEST_FALL: f32 = 50.0;
 
@@ -309,6 +321,15 @@ pub(super) fn bend(hip: Vec3, sole: Vec3, front: Vec3, size: f32) -> (Vec3, Vec3
     (hip + dir * along + front * out, hip + way)
 }
 
+/// The distance between two lines, each given by its ends.
+fn apart(one: (Vec3, Vec3), other: (Vec3, Vec3)) -> f32 {
+    use rapier3d::parry::query::details::closest_points_segment_segment_with_locations as closest;
+    let (one, other) = (Segment::new(one.0, one.1), Segment::new(other.0, other.1));
+    let (on_one, on_other) = closest(&Pose::IDENTITY, &one, &other);
+    let point = |line: &Segment, at| line.point_at(&at);
+    point(&one, on_one).distance(point(&other, on_other))
+}
+
 impl Strides {
     /// Somebody who is in the air until they find ground under their feet.
     pub fn new(at: Vec3, size: f32, yaw: f32) -> Self {
@@ -431,6 +452,8 @@ impl Strides {
             self.fly(queries, wish, aside, dt, hits);
             self.hang(queries, dt);
         }
+        self.uncross();
+        self.keep_out(queries);
         let lean = self.speed / self.size * (LEANS * self.style.lean);
         self.lean += (lean.clamp_length_max(LEANS_MOST * self.style.lean.max(1.0)) - self.lean)
             * (LEANS_IN * dt).min(1.0);
@@ -874,6 +897,83 @@ impl Strides {
         }
     }
 
+    /// How far the legs are from each other, in metres for the usual size.
+    fn between_legs(&self) -> f32 {
+        let parts = self.footing().map(|leg| {
+            let [heel, ball] = FOOT.map(|p| leg.ankle + leg.turn * p * self.size);
+            [(leg.hip, leg.knee), (leg.knee, leg.ankle), (heel, ball)]
+        });
+        let [right, left] = parts;
+        let mut least = f32::INFINITY;
+        for (one, thick) in right.into_iter().zip(THICK) {
+            for (other, as_thick) in left.into_iter().zip(THICK) {
+                let gap = apart(one, other) / self.size - thick - as_thick;
+                least = least.min(gap);
+            }
+        }
+        least
+    }
+
+    /// Moves a foot that is in the air to its side if its leg would go through the other one.
+    fn uncross(&mut self) {
+        for _ in 0..UNCROSSES {
+            let missing = APART - self.between_legs();
+            if missing <= 1e-3 {
+                break;
+            }
+            let in_air = [0, 1].map(|n| self.feet[n].swing.is_some() || !self.is_held());
+            let share = if in_air == [true; 2] { 0.5 } else { 1.0 };
+            for n in (0..2).filter(|&n| in_air[n]) {
+                self.feet[n].at += side(self.yaw, n) * (1.5 * missing * share * self.size);
+            }
+            if in_air == [false; 2] {
+                break;
+            }
+        }
+    }
+
+    /// Moves a foot that is in the air, or just came down, back from a wall that its heel or its toes would go into.
+    fn keep_out(&mut self, queries: &QueryPipeline) {
+        let ball = Ball::new((THICK[2] - 0.5 * BACK) * self.size);
+        for n in 0..2 {
+            let foot = self.feet[n];
+            if foot.swing.is_none() && !foot.landed && self.is_held() {
+                continue;
+            }
+            let turn = self.footing()[n].turn;
+            // A little above the sole, so that the ground isn't in the way.
+            let ends = FOOT.map(|p| turn * (p + Vec3::Y * (ANKLE + BACK)) * self.size);
+            let is_free = |back: Vec3| {
+                ends.iter().all(|end| {
+                    let place = Pose::from_translation(foot.at + end + back);
+                    queries.intersect_shape(place, &ball).next().is_none()
+                })
+            };
+            let way = (self.at - foot.at).with_y(0.0).normalize_or_zero() * (BACK * self.size);
+            let steps = (MOST_BACK / BACK) as usize;
+            let back = (0..=steps).map(|n| way * n as f32);
+            if let Some(back) = back.into_iter().find(|&back| is_free(back)) {
+                self.feet[n].at += back;
+            }
+        }
+    }
+
+    /// Whether there is room for the knee if this foot is here.
+    fn has_room(&self, queries: &QueryPipeline, n: usize, at: Vec3) -> bool {
+        let hip = self.hip(n);
+        let (knee, ankle) = bend(
+            hip,
+            at + Vec3::Y * (ANKLE * self.size),
+            ahead(self.yaw),
+            self.size,
+        );
+        let ball = Ball::new(THICK[1] * self.size);
+        [knee, (knee + ankle) * 0.5].into_iter().all(|p| {
+            let place = Pose::from_translation(p);
+            queries.intersect_shape(place, &ball).next().is_none()
+        })
+    }
+
     /// The foot that is further behind.
     fn trailing(&self, wish: Vec3) -> usize {
         let along = |n: usize| (self.feet[n].at - self.at).dot(wish);
@@ -952,6 +1052,15 @@ impl Strides {
             }
         }
         y = y.max(self.at.y - HIGHEST_STEP * size);
+        // A knee that is lifted in front of a wall would go into it.
+        let low = ground.unwrap_or(plan.to.y).min(y);
+        if y > low + 0.02 * size && !self.has_room(queries, n, level.with_y(y)) {
+            let lower = LOWER.map(|share| low + (y - low) * share);
+            let free = lower
+                .into_iter()
+                .find(|&y| self.has_room(queries, n, level.with_y(y)));
+            y = free.unwrap_or(low);
+        }
         (foot.at, foot.swing) = (level.with_y(y), swing);
         self.feet[n] = foot;
     }
@@ -1015,15 +1124,19 @@ impl Strides {
             .max_by(|a, b| a.y.total_cmp(&b.y))
     }
 
+    /// The joint that a leg hangs from.
+    fn hip(&self, n: usize) -> Vec3 {
+        let [wide, high] = HIP;
+        let up = Vec3::Y * ((high - self.crouch) * self.size);
+        self.at + side(self.yaw, n) * (wide * self.size) + up
+    }
+
     /// Where the legs are, with their knees ahead of them.
     pub fn footing(&self) -> [Footing; 2] {
         let size = self.size;
-        let [wide, high] = HIP;
         std::array::from_fn(|n| {
             let foot = &self.feet[n];
-            let hip = self.at
-                + side(self.yaw, n) * (wide * size)
-                + Vec3::Y * ((high - self.crouch) * size);
+            let hip = self.hip(n);
             let sole = foot.at + Vec3::Y * (ANKLE * size);
             let (knee, ankle) = bend(hip, sole, ahead(self.yaw), size);
             Footing {
