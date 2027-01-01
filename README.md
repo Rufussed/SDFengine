@@ -178,7 +178,7 @@ On the web, the game draws fewer pixels when the graphics chip can't keep up, an
 
 ## How it works
 
-The code is in two parts. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. The game on top of it does the drawing, the camera and the controls with Bevy.
+Which code belongs where, and the rules for changing it, are in [CLAUDE.md](CLAUDE.md). The code is in two parts. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. The game on top of it does the drawing, the camera and the controls with Bevy.
 
 The engine, in `crates/sdfengine-core`:
 
@@ -384,7 +384,7 @@ cargo test
 trunk serve
 ```
 
-`cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Add `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
+`cargo test -p sdfengine-core --features rapier` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Use `--features rapier,gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
 
 `cargo run --release -p sdfengine-core --example collapse` brings down the skyscraper without drawing it, and times the physics. Run it before and after a change to the physics to see whether collapses still run smoothly and the rubble still comes to rest.
 
