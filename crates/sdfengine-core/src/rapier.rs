@@ -482,10 +482,25 @@ impl Engine {
                 };
                 // Ours point towards `a`.
                 let normal = body.rotation * -normal;
-                for point in &manifold.points {
-                    if solved && point.data.impulse == 0.0 {
-                        continue;
-                    }
+                // Rapier solves only the few points of a flat side that matter most. The others keep the push of the
+                // last step in which they were among those, so they would count for more than there is.
+                let solver = &manifold.data.solver_contacts;
+                let was_solved =
+                    |n: usize| solver.iter().any(|c| c.contact_indices()[0] as usize == n);
+                let points = manifold.points.iter().enumerate();
+                let points =
+                    points.filter(|&(n, p)| !solved || p.data.impulse != 0.0 && was_solved(n));
+                let points: Vec<_> = points.map(|(_, point)| point).collect();
+                // It tells the friction of the whole side, and only that of the last substep. What rests gets the same
+                // from all of them. In a blow they differ, so that says little then.
+                let last: f32 = points.iter().map(|p| p.data.warmstart_impulse).sum();
+                let whole: f32 = points.iter().map(|p| p.data.impulse).sum();
+                let steady = last * SUBSTEPS as f32 / whole.max(1e-6);
+                let steady = steady.min(1.0 / steady.max(1e-6));
+                let along = points.first().filter(|_| last > 0.0);
+                let along = along.map_or(Vec3::ZERO, |p| p.data.warmstart_tangent_world / last);
+                let along = along * if swapped { -steady } else { steady };
+                for point in points {
                     let on_a = if swapped {
                         point.local_p2
                     } else {
@@ -499,7 +514,7 @@ impl Engine {
                         normal,
                         depth: -point.dist,
                     });
-                    impulses.push(normal * point.data.impulse);
+                    impulses.push((normal + along) * point.data.impulse);
                 }
             }
         }
