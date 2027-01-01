@@ -189,7 +189,7 @@ impl World {
         self.disturbed.push(id);
     }
 
-    pub(crate) fn remove(&mut self, id: u32) {
+    pub fn remove(&mut self, id: u32) {
         if let Some(i) = self.bodies.iter().position(|b| b.id == id) {
             let body = self.bodies.swap_remove(i);
             self.changed.push(body.bounds());

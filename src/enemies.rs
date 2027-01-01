@@ -6,12 +6,12 @@
 
 use crate::{camera::Pov, city::Simulation, lab::LabState, settings::Settings};
 use bevy::prelude::*;
-use sdfengine_core::{
-    physics::World as Physics,
-    props::{Build, DOLL},
-    random::Random,
-    rapier::{enemies::EnemyRules, spider::SpiderRules},
+use sdfengine_characters::{
+    enemies::EnemyRules,
+    ragdoll::{Build, DOLL, Ragdolls},
+    spider::SpiderRules,
 };
+use sdfengine_core::{physics::World as Physics, random::Random};
 
 /// How tall the ones are that the ragdollThrower fires, from the smallest to the biggest, in metres. All sizes
 /// in between are as likely, in steps of 25 cm. Everything about them grows along: a giant of 5 m

@@ -337,7 +337,7 @@ impl Piece {
 
     /// The points of its surface that a cut laid open, as for [`Self::surface_points`], each with the way out of
     /// the material. None if it doesn't remember its [`Skin`].
-    pub(crate) fn fresh_points(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
+    pub fn fresh_points(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
         /// How far below the old outside a point has to be, in grid cells.
         const BELOW: f32 = 0.5;
         let skin = self.skin.as_deref();
@@ -352,7 +352,7 @@ impl Piece {
     }
 
     /// Where a point is in the tower that it was cut from. That stays the same when the piece breaks up.
-    pub(crate) fn to_pattern(&self, p: Vec3) -> Vec3 {
+    pub fn to_pattern(&self, p: Vec3) -> Vec3 {
         p - self.min + self.tower_corner
     }
 
@@ -708,7 +708,7 @@ impl Piece {
     }
 
     /// [`Self::carve_shape`] all over the piece.
-    pub(crate) fn carve_everywhere(&mut self, shape: impl Fn(Vec3) -> f32) -> bool {
+    pub fn carve_everywhere(&mut self, shape: impl Fn(Vec3) -> f32) -> bool {
         self.carve_shape(EVERYWHERE, shape)
     }
 

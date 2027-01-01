@@ -25,6 +25,7 @@ use bevy::{
     mesh::PrimitiveTopology,
     prelude::*,
 };
+use sdfengine_characters::CREATURES;
 use sdfengine_core::{
     attached::Attached,
     chunks::Makeup,
@@ -370,7 +371,7 @@ fn change_scene(
     let is_same = (showing.built.as_ref()).is_some_and(|(built, _)| *built == scene);
     let mut cell_factor = if is_same { settings.cell_factor() } else { 1.0 };
     let level = (file.contents).and_then(|bytes| {
-        let level = Level::from_glb_with(&bytes, cell_factor)?;
+        let level = Level::from_glb_with(&bytes, cell_factor, CREATURES)?;
         let own = SceneSettings {
             cell: level.own_cell,
             ..default()
@@ -381,7 +382,7 @@ fn change_scene(
         }
         // Only now is it known how big its own cells are.
         cell_factor = saved / own.cell;
-        Level::from_glb_with(&bytes, cell_factor)
+        Level::from_glb_with(&bytes, cell_factor, CREATURES)
     });
     let level = level.map_err(|problem| format!("{} can't be read: {problem}", scene.title()));
     if showing.again
@@ -471,6 +472,7 @@ fn change_scene(
     let removers = std::mem::take(&mut level.removers);
     let (simple, water_cell) = (level.simple_water, level.water_cell);
     let own_cell = level.own_cell;
+    let creatures = std::mem::take(&mut level.rig_parts);
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
     let attached = Attached::new(hanging, &simulation.0);
     *attachments = Attachments::new(attached, hanging_materials, &mut commands, &mut meshes);
@@ -478,7 +480,7 @@ fn change_scene(
         Choice::Listed(scene) => scene.name(),
         Choice::Opened(_) => "",
     };
-    lab.open(&mut simulation.0, name, keep_view);
+    lab.open(&mut simulation.0, &creatures, name, keep_view);
     if !spaces.is_empty() || !sources.is_empty() {
         let made = if simple {
             Water::new(&spaces, &simulation.0).map(|water| flood.simple = Some(water))

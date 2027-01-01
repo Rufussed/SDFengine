@@ -10,7 +10,7 @@ use bevy::{
     asset::embedded_asset, light::NotShadowCaster, platform::collections::HashMap, prelude::*,
     render::render_resource::AsBindGroup, shader::ShaderRef,
 };
-use sdfengine_core::blood::{BlockId, Blood};
+use sdfengine_characters::blood::{BlockId, Blood};
 
 const SHADER: &str = "embedded://sdfengine/blood.wesl";
 

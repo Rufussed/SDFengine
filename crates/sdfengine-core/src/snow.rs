@@ -16,12 +16,10 @@
 //! bottom.
 
 use crate::{
-    boot::Boot,
     collections::HashMap,
     level::BoxShape,
     nets::{self, Net},
     physics::{Body, World},
-    props::FEET,
     substance::noise,
 };
 use glam::{IVec3, Quat, UVec2, UVec3, Vec3, Vec3Swizzles, Vec4};
@@ -58,13 +56,70 @@ const PRESSED_AREA: f32 = 1.5;
 /// At most so many tiles get a new mesh each time that somebody asks.
 const MOST_MESHES: usize = 8;
 
+/// The shape of a boot, or of anything else that leaves prints. All of this is in metres, for the usual size, with the toes
+/// towards +z and the sole at height zero.
+#[derive(Debug)]
+pub struct Sole {
+    /// The distance to its surface, negative inside.
+    pub distance: fn(Vec3) -> f32,
+    /// Where the leg meets it.
+    pub ankle: Vec3,
+    /// Two corners of the box around it.
+    pub low: Vec3,
+    pub high: Vec3,
+    /// The heel and the ball of the foot: the place of each along the foot, and its radius.
+    pub ends: [(f32, f32); 2],
+}
+
+/// Where a boot is.
+#[derive(Clone, Copy, Debug)]
+pub struct Boot {
+    pub sole: &'static Sole,
+    pub ankle: Vec3,
+    /// From a boot whose toes point to +z.
+    pub turn: Quat,
+    /// How many times bigger than its sole.
+    pub size: f32,
+}
+
+impl Boot {
+    /// The distance from a point to it.
+    pub fn distance(&self, p: Vec3) -> f32 {
+        (self.sole.distance)(self.turn.inverse() * (p - self.ankle) / self.size + self.sole.ankle)
+            * self.size
+    }
+
+    /// The corners of the box around it.
+    pub fn corners(&self) -> [Vec3; 8] {
+        std::array::from_fn(|n| {
+            let pick = |axis: usize| if n >> axis & 1 == 0 { self.sole.low } else { self.sole.high }[axis];
+            let corner = Vec3::new(pick(0), pick(1), pick(2));
+            self.ankle + self.turn * (corner - self.sole.ankle) * self.size
+        })
+    }
+
+    /// Its lowest point: that of the heel or the toes.
+    pub fn lowest(&self) -> Vec3 {
+        let ends = self.sole.ends.map(|(along, radius)| {
+            // Over the edge, as it can lean to all sides.
+            let end = Vec3::new(0.0, 0.0, along + radius.copysign(along) * 0.8);
+            self.ankle + self.turn * (end - self.sole.ankle) * self.size
+        });
+        if ends[0].y < ends[1].y {
+            ends[0]
+        } else {
+            ends[1]
+        }
+    }
+}
+
 /// Whose boot it is, and which.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Foot {
-    /// 0 is the right one, as in [`crate::props::FEET`].
-    Player(usize),
-    /// A limb of a ragdoll, by its id.
-    Limb(u32),
+    /// That of somebody who isn't made of bodies. 0 is the right one.
+    Walker(usize),
+    /// A body, by its id.
+    Body(u32),
 }
 
 /// What a boot was doing last.
@@ -87,8 +142,8 @@ pub type PatchId = (usize, Option<usize>);
 pub struct Snow {
     layers: Vec<Layer>,
     treads: HashMap<Foot, Tread>,
-    /// Boxes in which it changed since `blood.rs` last looked, which takes them out.
-    pub(crate) changed: Vec<(Vec3, Vec3)>,
+    /// Boxes in which it changed, for whoever takes them out.
+    pub changed: Vec<(Vec3, Vec3)>,
     /// Counts the steps.
     steps: u32,
 }
@@ -463,6 +518,7 @@ impl Snow {
             };
             let back = layer.turn.inverse();
             let local = Boot {
+                sole: boot.sole,
                 ankle: layer.to_local(boot.ankle),
                 turn: back * boot.turn,
                 size: boot.size,
@@ -496,7 +552,7 @@ impl Snow {
     }
 
     /// The distance from a point to the nearest snow, negative inside, and the way out of it, if it is within `reach`.
-    pub(crate) fn surface(&self, p: Vec3, reach: f32) -> Option<(f32, Vec3)> {
+    pub fn surface(&self, p: Vec3, reach: f32) -> Option<(f32, Vec3)> {
         let layers = self.layers.iter().filter_map(|layer| {
             let at = layer.to_local(p);
             let top = layer.size + Vec3::Y * HIGHEST_RIM;
@@ -517,7 +573,7 @@ impl Snow {
 }
 
 impl World {
-    /// Presses everything that moves into the snow, and has the ragdolls that are on their feet leave prints.
+    /// Presses everything that moves into the snow, and has the feet of those who walk leave prints.
     pub(crate) fn press_snow(&mut self) {
         if self.snow.is_empty() {
             return;
@@ -525,17 +581,22 @@ impl World {
         let snow = &mut self.snow;
         snow.steps = snow.steps.wrapping_add(1);
         snow.treads.retain(|foot, _| match foot {
-            Foot::Player(_) => true,
-            Foot::Limb(id) => self.limbs.contains_key(id),
+            Foot::Walker(_) => true,
+            Foot::Body(id) => self.members.contains_key(id),
         });
         for body in self.bodies.iter().filter(|b| !b.asleep) {
-            if let Some(part) = self.limbs.get(&body.id)
-                && self.on_feet.contains(&part.doll)
+            if let Some(part) = self.members.get(&body.id)
+                && self.treading.contains(&part.whole)
             {
-                if FEET.contains(&part.limb) {
-                    let middle = body.position - body.rotation * part.shift;
-                    let boot = Boot::of_limb(part.limb, middle, body.rotation, part.size);
-                    snow.tread(Foot::Limb(body.id), boot);
+                if let Some((sole, to_ankle)) = part.sole {
+                    let middle = body.position - body.rotation * part.at;
+                    let boot = Boot {
+                        sole,
+                        ankle: middle + body.rotation * to_ankle * part.size,
+                        turn: body.rotation,
+                        size: part.size,
+                    };
+                    snow.tread(Foot::Body(body.id), boot);
                 }
                 continue;
             }

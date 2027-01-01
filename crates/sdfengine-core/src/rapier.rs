@@ -8,28 +8,16 @@
 //! `rapier/joints.rs`.
 
 pub mod afloat;
-pub mod arms;
 mod dispatch;
-pub mod enemies;
-pub mod figure;
-pub mod jelly_man;
 mod joints;
-pub mod lab;
-mod parts;
-#[cfg(test)]
-mod passing_tests;
-mod pose;
-mod push;
+pub mod push;
 pub mod shape;
-pub mod spider;
-pub mod strides;
 
 use crate::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     elastic::Elastic,
     movers::{self, Mover},
     physics::{Body, Contact, GRAVITY, World},
-    rig::Bones,
     solid::Solid,
 };
 use dispatch::FieldDispatcher;
@@ -54,7 +42,7 @@ const SAME: f32 = 1e-5;
 /// this share of it.
 const MANY: usize = 16;
 const SAME_MASS: f32 = 0.02;
-/// How quickly the limbs of ragdolls stop turning, as a share of their spin per second.
+/// How quickly limbs stop turning, as a share of their spin per second.
 const LIMB_DAMPING: f32 = 0.5;
 /// Something that moves further than this in one step is stopped before it gets into anything, or it could be on the
 /// other side of a thin wall by then. For crates and ragdolls in metres, and for everything else, which is heavier and
@@ -63,12 +51,10 @@ const LEAPS: f32 = 0.08;
 const LEAPS_THIN: f32 = 0.4;
 /// A contact further apart than this was only found because of that, in metres.
 const AHEAD: f32 = 0.02;
-/// How deep a limb has to be in something for its muscles to give way, in metres.
-const IN_IT: f32 = 0.005;
 
 /// What a collider stands for, in its `user_data`. Anything that isn't ours has 0.
-const BODY: u128 = 1 << 40;
-const SOLID: u128 = 2 << 40;
+pub const BODY: u128 = 1 << 40;
+pub const SOLID: u128 = 2 << 40;
 
 /// One collider of a rigid body.
 struct Member {
@@ -110,6 +96,25 @@ pub struct Engine {
     pub times: [f32; 3],
 }
 
+impl Engine {
+    /// Whether it has seen the bodies yet, which takes a first step.
+    pub fn has_started(&self) -> bool {
+        !self.groups.is_empty()
+    }
+
+    /// The collider of a body, if it has one.
+    pub fn collider_of(&self, body: &Body) -> Option<ColliderHandle> {
+        let group = self.groups.get(&body.cluster)?;
+        let member = group.members.iter().find(|m| m.id == body.id)?;
+        Some(member.collider)
+    }
+
+    /// The rigid body that moves a body, and everything that is one with it.
+    pub fn rigid_of(&self, body: &Body) -> Option<RigidBodyHandle> {
+        Some(self.groups.get(&body.cluster)?.handle)
+    }
+}
+
 impl Default for Engine {
     fn default() -> Self {
         let mut rapier = PhysicsWorld::new();
@@ -141,7 +146,7 @@ fn clock() -> f32 {
     0.0
 }
 
-fn pose_of(body: &Body) -> Pose {
+pub fn pose_of(body: &Body) -> Pose {
     Pose::from_parts(body.position, body.rotation)
 }
 
@@ -151,7 +156,14 @@ fn is_close(a: Vec3, b: Vec3) -> bool {
 
 impl Engine {
     /// Makes Rapier's world the same as ours.
-    fn follow(&mut self, bodies: &[Body], bones: &Bones, solids: &[Solid], ground: bool, dt: f32) {
+    fn follow(
+        &mut self,
+        bodies: &[Body],
+        held_up: &HashSet<u32>,
+        solids: &[Solid],
+        ground: bool,
+        dt: f32,
+    ) {
         if self.solids == 0 {
             self.add_solids(solids, ground);
         }
@@ -178,7 +190,7 @@ impl Engine {
                 None => None,
             };
             let group = group.unwrap_or_else(|| self.add_group(mover, bodies));
-            let group = self.update(group, mover, bodies, bones, dt);
+            let group = self.update(group, mover, bodies, held_up, dt);
             self.groups.insert(cluster, group);
         }
         // Whatever is left has gone, or lost or gained a part and was made anew.
@@ -361,7 +373,7 @@ impl Engine {
         mut group: Group,
         mover: &Mover,
         bodies: &[Body],
-        bones: &Bones,
+        held_up: &HashSet<u32>,
         dt: f32,
     ) -> Group {
         let is_new = group.friction.is_nan();
@@ -380,7 +392,7 @@ impl Engine {
                 collider.set_shape(shape_of(body));
             }
         }
-        let kind = if bones.is_held(first.id) {
+        let kind = if held_up.contains(&first.id) {
             Kind::Creature
         } else if group.is_heavy && mover.inv_mass == 0.0 {
             Kind::Standing
@@ -519,26 +531,6 @@ impl Engine {
             }
         }
         (contacts, impulses)
-    }
-
-    /// Takes away the part of the speed of a limb with which its muscles press it into something that it is in already.
-    /// It may still press against its surface.
-    fn hold_back(&self, body: &mut Body) {
-        let group = self.groups.get(&body.cluster);
-        let member = group.and_then(|group| group.members.iter().find(|m| m.id == body.id));
-        let Some(member) = member else { return };
-        for pair in self.rapier.narrow_phase.contact_pairs_with(member.collider) {
-            let Some((manifold, contact)) = pair.find_deepest_contact() else {
-                continue;
-            };
-            if contact.dist > -IN_IT {
-                continue;
-            }
-            let is_first = pair.collider1 == member.collider;
-            let out = manifold.data.normal * if is_first { -1.0 } else { 1.0 };
-            let into = body.velocity.dot(out).min(0.0);
-            body.velocity -= out * into;
-        }
     }
 
     /// Whether anything that isn't ours touches a body and moves.
@@ -716,7 +708,7 @@ impl World {
             return Vec::new();
         };
         let start = clock();
-        engine.follow(&self.bodies, &self.bones, &self.solids, self.ground, dt);
+        engine.follow(&self.bodies, &self.held, &self.solids, self.ground, dt);
         engine.follow_joints(&self.bodies, &self.hinges, &self.links);
         engine.follow_elastics(&self.elastics);
         let followed = clock();
@@ -739,7 +731,7 @@ impl World {
             return;
         };
         let start = clock();
-        engine.follow(&self.bodies, &self.bones, &self.solids, self.ground, dt);
+        engine.follow(&self.bodies, &self.held, &self.solids, self.ground, dt);
         engine.follow_joints(&self.bodies, &self.hinges, &self.links);
         engine.follow_elastics(&self.elastics);
         let followed = clock();

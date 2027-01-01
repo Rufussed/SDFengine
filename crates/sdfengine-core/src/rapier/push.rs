@@ -6,32 +6,32 @@ use rapier3d::{geometry::Group, prelude::*};
 
 /// How hard they push unless something else is asked for, with their body and arms together, in newtons. About three times what a strong person
 /// manages.
-pub(super) const NEWTONS: f32 = 2000.0;
+pub const NEWTONS: f32 = 2000.0;
 /// Masses are in cubic metres of concrete, which weigh this much, in kilograms.
-pub(super) const CONCRETE: f32 = 2400.0;
+pub const CONCRETE: f32 = 2400.0;
 /// Things under 120 kg are light: a person can slide those along the ground.
-pub(super) const LIGHT: f32 = 120.0 / CONCRETE;
+pub const LIGHT: f32 = 120.0 / CONCRETE;
 /// A push wakes whatever sleeps and has less than this mass. Heavier things wouldn't move noticeably.
-pub(super) const STIRS: f32 = 1.0;
+pub const STIRS: f32 = 1.0;
 
 /// Colliders of everything that isn't light are in this group.
 const HEAVY_GROUP: Group = Group::GROUP_3;
 const LIGHT_GROUP: Group = Group::GROUP_4;
 
 /// The group for the colliders of something with this mass.
-pub(super) fn groups_of(is_heavy: bool) -> InteractionGroups {
+pub fn groups_of(is_heavy: bool) -> InteractionGroups {
     let group = if is_heavy { HEAVY_GROUP } else { LIGHT_GROUP };
     InteractionGroups::new(group, Group::ALL, InteractionTestMode::And)
 }
 
 /// For the colliders of the one who walks: they touch everything, but heavy things don't feel it.
-pub(super) fn gentle() -> InteractionGroups {
+pub fn gentle() -> InteractionGroups {
     InteractionGroups::new(Group::ALL, !HEAVY_GROUP, InteractionTestMode::And)
 }
 
 /// The strength that is left in a step, for the body and both arms together. As an impulse.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Strength(f32);
+pub struct Strength(f32);
 
 impl Strength {
     /// All of it, in newtons, for a step of this length.

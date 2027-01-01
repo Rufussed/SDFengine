@@ -143,7 +143,7 @@ impl World {
                 if sizes[&body.cluster] > 1 {
                     return false;
                 }
-                let buried = self.limbs.get(&body.id).is_some_and(|part| part.fades);
+                let buried = self.members.get(&body.id).is_some_and(|part| part.fades);
                 // What is on fire burns down instead, unless it had started to fade.
                 let burns = body.is_burning() && !body.is_fading();
                 buried && !body.anchored || !burns && body.is_debris() && rule.covers(&body.piece)

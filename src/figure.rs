@@ -13,10 +13,9 @@ use crate::{
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::{
-    boot,
-    props::{HEAD, LIMBS},
-    rapier::figure,
+use sdfengine_characters::{
+    boot, figure,
+    ragdoll::{HEAD, LIMBS},
 };
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);

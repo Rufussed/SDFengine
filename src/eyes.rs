@@ -5,7 +5,7 @@ use crate::{
     lab::LabState,
 };
 use bevy::{light::NotShadowCaster, prelude::*};
-use sdfengine_core::props::{EYE_RADIUS, EYES};
+use sdfengine_characters::ragdoll::{EYE_RADIUS, EYES, Ragdolls};
 use std::collections::HashMap;
 
 pub struct EyesPlugin;

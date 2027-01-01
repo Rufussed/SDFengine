@@ -87,6 +87,12 @@ impl Piece {
 }
 
 impl World {
+    /// Objects that were modelled inside each other stay as they are after this, if `apart` says so about the two ids.
+    pub fn ignore_overlaps(&mut self, apart: impl Fn([u32; 2]) -> bool) {
+        self.overlaps
+            .retain(|overlap| !apart([overlap.gives_way, overlap.to]));
+    }
+
     /// Cuts what overlaps something that it isn't joined to any more. Returns whether it cut anything.
     pub(crate) fn part_overlaps(&mut self) -> bool {
         if self.overlaps.is_empty() {

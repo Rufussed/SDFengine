@@ -1,0 +1,11 @@
+[package]
+name = "sdfengine-characters"
+version = "0.1.0"
+edition = "2024"
+description = "How anything alive moves and comes apart in the worlds of sdfengine-core, for any game engine"
+publish = false
+
+[dependencies]
+# The version that Bevy uses, so that vectors pass between the two without converting them.
+glam = { version = "0.33", default-features = false, features = ["std", "i32", "u32"] }
+sdfengine-core = { path = "../sdfengine-core" }

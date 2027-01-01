@@ -21,6 +21,7 @@ use bevy::{
     prelude::*,
     render::renderer::RenderQueue,
 };
+use sdfengine_characters::ragdoll;
 use sdfengine_core::{
     chunks::Makeup,
     patch_gun,
@@ -118,8 +119,8 @@ impl SceneLook {
         }
         match tower {
             props::CRATE => return Some(CRATE_WOOD),
-            props::DOLL => return Some(DOLL),
-            props::FALLEN_PLAYER => return Some(figure::COLOR.with_alpha(ICE_CREAM.alpha())),
+            ragdoll::DOLL => return Some(DOLL),
+            ragdoll::FALLEN_PLAYER => return Some(figure::COLOR.with_alpha(ICE_CREAM.alpha())),
             _ => {}
         }
         self.tints.get(tower as usize).copied().flatten()
@@ -140,7 +141,7 @@ impl SceneLook {
         };
         match tower {
             props::CRATE => Some(of(Substance::Wood)),
-            props::DOLL | props::FALLEN_PLAYER => None,
+            ragdoll::DOLL | ragdoll::FALLEN_PLAYER => None,
             _ if tower == scoops::TOWER || patch_gun::is_patch(tower) => {
                 Some(of(Substance::Concrete))
             }
@@ -158,7 +159,7 @@ impl SceneLook {
 
     /// What a tower looks like where it is cut or broken, if that isn't up to its tint.
     fn inside(&self, tower: u32) -> Option<Color> {
-        if matches!(tower, props::DOLL | props::FALLEN_PLAYER) {
+        if matches!(tower, ragdoll::DOLL | ragdoll::FALLEN_PLAYER) {
             return Some(FLESH);
         }
         self.insides.get(tower as usize).copied().flatten()

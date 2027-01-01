@@ -14,17 +14,10 @@ use crate::{
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
+use sdfengine_characters::{blood::BloodRule, enemies::EnemyRules, lab::Abilities, ragdoll};
 use sdfengine_core::{
-    balls::Ball,
-    blood::BloodRule,
-    bullets::Hole,
-    level::Level,
-    physics::World as Physics,
-    props::{self, Cube},
-    rapier::{enemies::EnemyRules, lab::Abilities},
-    scoops,
-    splashes::WaterBall,
-    trebuchet,
+    balls::Ball, bullets::Hole, level::Level, physics::World as Physics, props::Cube, scoops,
+    splashes::WaterBall, trebuchet,
 };
 
 /// The mass of a cubic metre of concrete, which is what the engine measures masses in, in kilograms.
@@ -138,7 +131,7 @@ impl Default for Settings {
             stone: trebuchet::usual(),
             cube: Cube::default(),
             cube_speed: 30.0,
-            doll_density: props::USUAL_DOLL_DENSITY,
+            doll_density: ragdoll::USUAL_DOLL_DENSITY,
             doll_speed: 30.0,
             blood: BloodRule::default(),
             saber: SaberSize::default(),
@@ -684,8 +677,8 @@ pub const GROUPS: &[Group] = &[
                 "Weight",
                 "kg",
                 (10.0, 1000.0, 1.0),
-                |s| s.doll_density * props::doll_volume() * CONCRETE,
-                |s, to| s.doll_density = density(to, props::doll_volume()),
+                |s| s.doll_density * ragdoll::doll_volume() * CONCRETE,
+                |s, to| s.doll_density = density(to, ragdoll::doll_volume()),
             )
             .wide(),
             setting(

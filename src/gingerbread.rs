@@ -11,16 +11,13 @@ use crate::{
     settings::Settings,
 };
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
-use sdfengine_core::{
-    physics::World as Physics,
-    random::Random,
-    rapier::{
-        arms::{Arm, SHOULDER},
-        jelly_man::{JellyMan, Joints, facing},
-        lab::Lab,
-        strides::Strides,
-    },
+use sdfengine_characters::{
+    arms::{Arm, SHOULDER},
+    jelly_man::{JellyMan, Joints, facing},
+    lab::Lab,
+    strides::Strides,
 };
+use sdfengine_core::{physics::World as Physics, random::Random};
 use std::f32::consts::PI;
 
 /// How thick their bones are, as a radius in metres. Thicker ones make a firmer body.

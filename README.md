@@ -93,9 +93,9 @@ Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`), and in sce
   one step: one at a time walking, two running. Good ones are 20 to 26 cm high and 30 cm deep. To the side, the hips
   turn by up to 45 degrees and the torso doesn't. The panel (C) has the stride, the step height and the lean.
   Only the torso, from 60 cm above the ground, is a capsule that walls stop.
-  Ragdolls that run away walk in the same way. It's all in the engine's `rapier/strides.rs`.
+  Ragdolls that run away walk in the same way. It's all in `crates/sdfengine-characters/src/strides.rs`.
 - Nothing goes through anything else: loose things, ragdolls, enemies and the player's own arms and legs all collide by the
-  shape that you see, however fast they fly (`rapier/dispatch.rs`, `rapier/parts.rs` and `LEAPS` in `rapier.rs`). Limbs in a heap or a squeeze may
+  shape that you see, however fast they fly (`rapier/dispatch.rs` and `LEAPS` in `rapier.rs` in the engine, and `parts.rs` of the characters). Limbs in a heap or a squeeze may
   still sink in by a few centimetres for a moment. Exceptions are both sides of a
   joint, which overlap when it bends, leaves that still hang on a tree, and what was joined or overlapped when the level started.
 - Tab goes through the weapons. After the usual ones come a `crateThrower`, a `ragdollThrower` and a
@@ -122,8 +122,8 @@ Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`), and in sce
 - Any cut in an enemy's head or chest brings it to its knees, where it sways for 5 seconds before it drops dead. It
   runs on without an arm, but without a leg it lies there and dies after 10 seconds. The dead fade after 30 seconds,
   with everything that was cut off them and their blood.
-- All of these numbers are in `src/enemies.rs`, and three of them also in the panel (C). How enemies move is in the
-  engine's `rapier/enemies.rs` and `rapier/pose.rs`.
+- All of these numbers are in `src/enemies.rs`, and three of them also in the panel (C). How enemies move is in
+  `enemies.rs` and `pose.rs` in `crates/sdfengine-characters/src/`.
 - Ragdolls are red and white inside, and every surface that a cut lays open gives off 1.5 litres of blood over 15
   seconds. It drips, runs down whatever it lands on and makes puddles about 4 mm deep. How much and how fast can be
   changed in the panel, under ragdollThrower. There are never more than 12 litres; the oldest dries up first.
@@ -137,9 +137,9 @@ shapes. Carving, cracking and what holds what are our own.
 - The title bar of the Linux app tells how long the steps take. On the page, `?timings` in the address shows
   that and a button for B.
 
-The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, and in
-`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs`, `src/saber.rs`, `src/beam.rs` and `src/glow.rs`. Crates, ragdolls and the cuts of the lightsaber are in the
-engine's `props.rs` and `saber.rs`. `cargo run --release -p sdfengine-core --example measure -- skyscraper`
+The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, in `crates/sdfengine-characters/src/`, and in
+`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs`, `src/saber.rs`, `src/beam.rs` and `src/glow.rs`. Crates and the cuts of the lightsaber are in the
+engine's `props.rs` and `saber.rs`, and ragdolls in the characters' `ragdoll.rs`. `cargo run --release -p sdfengine-characters --example measure -- skyscraper`
 plays a collapse without drawing it and measures it.
 `--example blade -- assets/scenes/scene04-castle.glb` measures what it costs that the lightsaber cuts all the time.
 
@@ -179,7 +179,7 @@ On the web, the game draws fewer pixels when the graphics chip can't keep up, an
 
 ## How it works
 
-Which code belongs where, and the rules for changing it, are in [CLAUDE.md](CLAUDE.md). The code is in two parts. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. The game on top of it does the drawing, the camera and the controls with Bevy.
+Which code belongs where, and the rules for changing it, are in [CLAUDE.md](CLAUDE.md). The code is in three crates. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. `sdfengine-characters` is everything alive: how it walks, climbs, falls over and bleeds. It doesn't use Bevy either. The game on top of both does the drawing, the camera and the controls with Bevy.
 
 The engine, in `crates/sdfengine-core`:
 
@@ -192,7 +192,6 @@ The engine, in `crates/sdfengine-core`:
 | `src/surface_style.rs` | The five ways a surface can look, from smooth to faceted. |
 | `src/chisel.rs` | Cuts with big flat sides, or jagged as in glass, for objects that ask for them. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
-| `src/blood.rs`, `src/blood/` | What ragdolls give off where they are cut: finding the wounds, drops that fly, flow and spread, and the fine grid of distances (1 cm) that they are drawn from. |
 | `src/level.rs`, `src/names.rs`, `src/properties.rs` | Reading a scene from a GLB file, and what the names and custom properties in it mean. |
 | `src/mesh.rs` | Turns any closed mesh into a grid of distances, so that it can be carved. |
 | `src/attached.rs` | Ordinary meshes that are parented to something carvable, and go wherever that goes. |
@@ -228,15 +227,29 @@ The engine, in `crates/sdfengine-core`:
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
-| `src/boot.rs` | The shape of the boots that the player and ragdolls have, and that leaves the prints. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
-| `src/rapier/spider.rs`, `src/rapier/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). |
-| `src/rapier/jelly_man.rs` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. |
-| `src/rig.rs` | Which objects of a level are parts of her, by their names. |
+| `src/links.rs` | What belongs together without being one piece: links between bodies, and which part of what each one is. |
+| `src/props.rs` | Crates, and what small things have in common: how big the holes in them are, and what is left as scrap. |
+| `src/saber.rs` | What a blade cuts as it moves. |
+| `src/rapier.rs`, `src/rapier/` | Collisions and joints, by the Rapier engine. |
+| `src/rig.rs` | Which objects of a level are parts of a creature, by their names. |
 | `src/nets.rs` | Turns distances on a grid into a mesh, for the snow and the boots. |
 | `src/particles.rs` | How dust, spray and sparks move. |
 | `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable. |
+
+Everything alive, in `crates/sdfengine-characters`:
+
+| File | What it does |
+| --- | --- |
+| `src/ragdoll.rs` | Ragdolls: the limbs of a human, their sizes, and how they hang together. |
+| `src/boot.rs` | The shape of the boots that the player and ragdolls have, and that leaves the prints. |
+| `src/blood.rs`, `src/blood/` | What ragdolls give off where they are cut: finding the wounds, drops that fly, flow and spread, and the fine grid of distances (1 cm) that they are drawn from. |
+| `src/strides.rs`, `src/figure.rs` | How two legs walk and run, and where that puts the rest of the body. |
+| `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
+| `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
+| `src/jelly_man.rs` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. |
+| `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). |
 
 The game, at the top of the repository:
 
@@ -358,7 +371,7 @@ Their fine grid never changes its shape: it says what there is at rest. A coarse
 
 Nothing about her walk is an animation. She steps like real spiders do, on two sets of four legs that take turns: the first and third on one side go with the second and fourth on the other. Within a set they follow each other from the back to the front, like a wave. To go faster, she takes quicker steps and not longer ones. A foot whose turn it is reaches up and out in an arc with its last joint straight, and curls in as it comes down, and the first surface that it touches there is its new footing, whatever that is. If there is nothing where it should stand, it curls in deeper until there is. That makes a shorter step, and the next round is another try. A foot that finds nothing by the end of its arc is pulled back up to where the arc is highest, and waits there for its next turn. With fewer than six feet on something she walks more slowly, so that the others have time to find a hold. Wedged in somewhere, she backs out. On flat ground the last section of a leg points 5 degrees further out than the one above it. The body is as high above its feet as when she stands, and tilted like the surface between them. Its last joint curls in as far as it takes to grip whatever it is on, also the far side of an edge, so she walks around the corner between two walls and over the top of one. So if the feet on one side stand higher, that side goes up, and in a corner she turns onto the wall by herself. Feet follow what they stand on if that moves, and look for something else if it is gone. With fewer than three on anything, she falls. The neck bends from wherever the body is to upright, which makes a U under a ceiling, while the head slides from side to side. Her face turns and tilts to wherever the player is, or the camera while that flies, and the neck leans along. Every 14 seconds she looks around to both sides, with her head level. No part of her goes through another. Before anything moves, the distance between its new place and every part near it is read from their SDF grids, and a movement that would bring two closer than 3 cm doesn't happen. A leg that is blocked tries to go around, curls down to whatever footing it can get, or is held up until its next turn. Her legs don't go through walls and blocks either: the grids of those are read in the same way, for the whole leg but the last bit of a foot that holds on to something. She doesn't step to where her leg would be in a corner, a foot that stands around one curls another way or lets go as she moves on, and her body waits for a leg that is in the way. If that takes too long it pushes on, so a leg can still be in a block by some centimetres for a moment. A neck that is caught on a leg wriggles free, and until then her head may tilt. All of this is a pose, and her parts are ordinary bodies on joints that are pulled there. They can be shot and cut. Each part hangs on one other, in the same order as her bones: when that is gone, the part comes off with everything that hangs on it, and when it is cut in two, the part stays with the piece that it touches. She walks on until she has fewer than four legs. Then she drops. Any level that has her in it gets one that walks. She watches the player, but does nothing to them yet. How fast she is and how far she strays is in `src/enemies.rs`.
 
-**17, gingerbread.** Two gingerbread men of jelly. You walk with one, and the other goes round in a circle by himself, walking, running and jumping at random. Each is a single mesh, like a big cutout, and elastic like the jelly in scene 15. Inside are the 13 bones of a human, which go wherever those of the usual walker go. What a bone runs through follows it exactly, and everything else hangs on that and wobbles (`elastic/bones.rs`). Bones stop short of the joints, so the jelly between them bends into a knee or an elbow. `flex` is measured from the nearest bones here, and not from the shape of the whole thing. Cut a hand off the other one and it lies there as a lump of jelly while he walks on. Without a leg or his head, he collapses. Your own weapons go past your own body. How thick the bones are and how he goes round is at the top of `src/gingerbread.rs`, and how soft the jelly is, in the scene: `elastic` and `flex`. `tools/make_gingerbread.py` made it. `cargo run --release -p sdfengine-core --example gingerbread` measures both: about 4 ms a step together. In a file that is opened by its path they just lie there, as for now only the scene of that name puts bones in.
+**17, gingerbread.** Two gingerbread men of jelly. You walk with one, and the other goes round in a circle by himself, walking, running and jumping at random. Each is a single mesh, like a big cutout, and elastic like the jelly in scene 15. Inside are the 13 bones of a human, which go wherever those of the usual walker go. What a bone runs through follows it exactly, and everything else hangs on that and wobbles (`elastic/bones.rs`). Bones stop short of the joints, so the jelly between them bends into a knee or an elbow. `flex` is measured from the nearest bones here, and not from the shape of the whole thing. Cut a hand off the other one and it lies there as a lump of jelly while he walks on. Without a leg or his head, he collapses. Your own weapons go past your own body. How thick the bones are and how he goes round is at the top of `src/gingerbread.rs`, and how soft the jelly is, in the scene: `elastic` and `flex`. `tools/make_gingerbread.py` made it. `cargo run --release -p sdfengine-characters --example gingerbread` measures both: about 4 ms a step together. In a file that is opened by its path they just lie there, as for now only the scene of that name puts bones in.
 
 **The spiderCreature.** The first enemy, a black widow with a long human neck, a face with eight eyes, red lips and white fangs. The `Enemies` menu of [DungeonBuilder](tools/dungeon_builder.py) generates it, in a level or on its own, and exports it as a GLB file. It has 61 rigid parts with balls in sockets between the sections of its legs and neck, each with a grid of its own. `assets/blender/spider creature.blend` has it, and `assets/blender/spiderCreature.glb` is an export. It comes with an armature: 47 bones that follow the sliders, one for each part that turns at a joint, while eyes, lips and teeth sit on the head's. Nothing is skinned, so the parts stay rigid and carvable. Their names end in `.L` and `.R`, so Blender can mirror a pose. The .blend file is from before there were bones: `Add Armature` in the panel gives it some. `Export as GLB` saves the pose it is in, and any animation. In the game she walks by herself, see scene 16, and animations aren't played yet.
 
@@ -389,7 +402,7 @@ cargo test
 trunk serve
 ```
 
-`cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Use `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
+`cargo test -p sdfengine-core -p sdfengine-characters` tests only the engine and the characters. That doesn't have to compile Bevy, so it is much quicker to start. Use `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
 
 `cargo run --release -p sdfengine-core --example collapse` brings down the skyscraper without drawing it, and times the physics. Run it before and after a change to the physics to see whether collapses still run smoothly and the rubble still comes to rest.
 

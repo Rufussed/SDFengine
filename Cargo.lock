@@ -4950,9 +4950,18 @@ dependencies = [
  "bevy_egui",
  "half",
  "image",
+ "sdfengine-characters",
  "sdfengine-core",
  "wasm-bindgen",
  "winit",
+]
+
+[[package]]
+name = "sdfengine-characters"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "sdfengine-core",
 ]
 
 [[package]]

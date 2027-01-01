@@ -351,10 +351,7 @@ fn overlap((lo, hi): Bounds, (other_lo, other_hi): Bounds) -> Option<Bounds> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        piece::Piece,
-        props::{DOLL, LIMBS},
-    };
+    use crate::piece::Piece;
 
     const LENGTH: f32 = 2.0;
     const THICKNESS: f32 = 0.1;
@@ -441,21 +438,13 @@ mod tests {
     }
 
     #[test]
-    fn it_cuts_a_ragdoll_with_a_slot_as_thin_as_the_blade_and_no_iron_door() {
+    fn it_cuts_no_iron_door() {
         let mut world = World::default();
-        world.add_doll(Vec3::new(0.0, 0.0, -1.5), Quat::IDENTITY, DOLL, Vec3::ZERO);
         let door = Piece::cuboid(Vec3::new(1.0, 2.0, 0.5));
         world.place(door, Vec3::new(1.8, 1.0, -0.8), Quat::IDENTITY, false);
-        world.bodies[LIMBS.len()].unbreakable = true;
-        let mass = |world: &World| world.bodies.iter().map(|b| b.piece.mass).sum::<f32>();
-        let before = mass(&world);
-        // Through both thighs.
+        world.bodies[0].unbreakable = true;
         swing(&mut world, Vec3::Y * 0.76, 0.0);
-        assert_eq!(world.bodies.len(), LIMBS.len() + 3);
-        let lost = (before - mass(&world)) / 0.45;
-        let expected = 2.0 * std::f32::consts::PI * 0.085 * 0.085 * IN_LIMBS;
-        assert!((lost / expected - 1.0).abs() < 0.3, "{lost} of {expected}");
-        assert_eq!(world.links.len(), 12);
+        assert_eq!((world.bodies.len(), world.bodies[0].version), (1, 0));
     }
 
     /// Walking up to a wall with the blade straight ahead leaves a hole that starts at its front, in any grid.

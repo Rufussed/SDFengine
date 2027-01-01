@@ -26,7 +26,7 @@
 //! Levels come from GLB files, with [`level::Level::from_glb`] and [`physics::World::from_level`].
 //! Sizes are in metres and y is up.
 
-mod collections;
+pub mod collections;
 
 // Carving.
 mod chisel;
@@ -43,6 +43,7 @@ mod frame;
 mod glazing;
 pub mod hinges;
 mod impact;
+pub mod links;
 mod masonry;
 mod movers;
 mod overlaps;
@@ -58,7 +59,6 @@ mod support;
 
 // What weapons shoot besides the plain cut of `physics::Shot`.
 pub mod balls;
-pub mod boot;
 pub mod bullets;
 pub mod fire;
 pub mod patch_gun;
@@ -78,9 +78,6 @@ pub mod own_substances;
 pub mod particles;
 pub mod random;
 pub mod rig;
-
-// What comes out of ragdolls that are cut.
-pub mod blood;
 
 // The two kinds of water, and the meshes to draw them with.
 pub mod flip;

@@ -5,8 +5,8 @@ use super::{Engine, Group};
 use crate::{
     collections::{HashMap, HashSet},
     hinges::{HOLDS, Hinge, WIDEST},
+    links::Link,
     physics::{Body, GRAVITY},
-    props::Link,
 };
 use glam::{Quat, Vec3};
 use rapier3d::prelude::*;
@@ -192,11 +192,9 @@ fn link_joint(link: &Link) -> GenericJoint {
 #[cfg(test)]
 mod tests {
     use crate::{
-        bullets::Hole,
         hinges::{Hanging, Side},
         physics::World,
         piece::Piece,
-        props::{self, DOLL},
     };
     use glam::{Quat, Vec3};
 
@@ -276,42 +274,5 @@ mod tests {
         assert!(world.is_door(id));
         let turned = body(&world, id).rotation.to_axis_angle().1;
         assert!((1.3..1.7).contains(&turned), "it opened by {turned}");
-    }
-
-    #[test]
-    fn a_doll_loses_what_is_shot_off_and_comes_to_rest() {
-        let mut world = World::default();
-        let limbs = world.add_doll(Vec3::Y * 0.02, Quat::IDENTITY, DOLL, Vec3::ZERO);
-        assert_eq!(world.links.len(), 12);
-        // Three rounds next to each other through the middle of the right upper arm.
-        let arm = props::LIMBS[props::ARMS[1]].at;
-        for up in [-0.05, 0.0, 0.05] {
-            let from = Vec3::new(arm.x, arm.y + up, 5.0);
-            let mut bullet = world.launch_bullet(from, Vec3::NEG_Z, 50.0, Hole::default());
-            while !bullet.finished() {
-                world.advance_bullet(&mut bullet, 1.0);
-            }
-        }
-        // Both halves of the arm are still there, and each holds on to its end.
-        assert_eq!(world.bodies.len(), 14);
-        assert_eq!(world.links.len(), 12);
-        run(&mut world, 12.0);
-        // Everything that the chest is still joined to.
-        let mut seen = vec![limbs[props::SPINE2]];
-        let mut next = 0;
-        while let Some(&id) = seen.get(next) {
-            let more: Vec<u32> = world.linked_to(id).filter(|n| !seen.contains(n)).collect();
-            seen.extend(more);
-            next += 1;
-        }
-        assert!(seen.contains(&limbs[props::HEAD]));
-        assert!(!seen.contains(&limbs[props::FORE_ARMS[1]]));
-        for body in &world.bodies {
-            let at = body.position;
-            assert!(at.y > 0.0 && at.y < 0.6, "at {at}");
-            // The part that was shot off slides for a few metres after it lands.
-            assert!(at.with_y(0.0).length() < 4.5, "at {at}");
-            assert!(body.asleep, "{} {}", body.velocity, body.spin);
-        }
     }
 }

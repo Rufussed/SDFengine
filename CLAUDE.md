@@ -29,12 +29,14 @@ If you still can't tell, ask. Don't pick one silently.
 
 ### Where they are now
 
-The folders don't match the four parts yet. That is being worked on, one move at a time. **Don't start a move as part of another job.**
+The folders don't quite match the four parts yet. That is being worked on, one move at a time. **Don't start a move as part of another job.**
 
-- `crates/sdfengine-core/` is the engine core, but still has the characters in it:
-  - `props.rs` (ragdolls), `boot.rs`, `rig.rs`, `blood.rs`, `blood/`
-  - in `rapier/`: `strides.rs`, `enemies.rs`, `pose.rs`, `spider.rs`, `spider/`, `arms.rs`, `parts.rs`, `figure.rs`, `lab.rs`, `jelly_man.rs`
-  - in `World`, in `physics.rs`: `limbs`, `rig_parts`, `bones`, `severed`, `buried`, `on_feet`
+- `crates/sdfengine-core/` is the engine core.
+- `crates/sdfengine-characters/` is the characters. The core knows no ragdoll, no enemy and no spider. It only offers general hooks:
+  - `links.rs`: links between bodies, and `World::members`, which says of a body what kind of thing it is a part of, and which part
+  - `Body::prop` for small things: how big holes in them are, and what becomes of their scraps
+  - `snow.rs`: any shape of sole can leave prints
+  - `Level::from_glb_with`: a level hands out the parts of those kinds of creatures that it is asked for, as `CREATURES` lists them
 - `src/` has the engine drawing and the game side by side. Engine drawing is mainly:
   - `render.rs`, `surfaces.rs`, `facades.rs`, `ground.rs`, `lamps.rs`, `attached.rs`, `debris.rs`, `effects.rs`
   - `water_view.rs`, `fires.rs`, `soot.rs`, `snow.rs`, `jelly.rs`, and the shaders that these use
@@ -42,14 +44,13 @@ The folders don't match the four parts yet. That is being worked on, one move at
 - `docs/blender-naming.md` is the contract between Blender and the engine core. SDFify writes those names and properties,
   and `names.rs` and `properties.rs` read them. Change all of them together, or none.
 
-Fixing bugs in misplaced files is fine. Just don't make it worse: no new characters in the engine core, no engine code
-that starts to depend on them, and no weapons or characters in the drawing files.
+Fixing bugs in misplaced files is fine. Just don't make it worse: no characters in the engine core, and no weapons or characters in the drawing files.
 
 ## Rules
 
 - **Do what was asked, and no more.** Don't restructure, rename or move files between the parts unless that is the job.
 - **Don't add fields to `World` for the game.** It holds far too much already. Keep state in a struct of your own,
-  and pass `&mut World` to it, as `Blood` in `blood.rs` does.
+  and pass `&mut World` to it, as `Blood` of the characters does.
 - Small modules with one subject, each starting with a `//!` comment that says what it is for. Comments explain
   why, in plain words. Numbers somebody may want to tune are named constants at the top, with their unit.
 - **Substance** means how a thing behaves, **material** only how it looks. Don't mix up the words.
@@ -78,7 +79,7 @@ that starts to depend on them, and no weapons or characters in the drawing files
 
 ```
 cargo fmt --all
-cargo test -p sdfengine-core    # the engine, without compiling Bevy
+cargo test -p sdfengine-core -p sdfengine-characters    # without compiling Bevy
 cargo test --locked                               # everything, as GitHub does
 ```
 

@@ -12,13 +12,13 @@ use crate::{
     fire::{Burn, Fires},
     foliage::Foliage,
     hinges::Hinge,
+    links::{Link, Member},
     masonry::Masonry,
     movers::{self, Mover},
     overlaps::Overlap,
     patch_gun::{self, PatchLimits},
     piece::{Piece, Snap, points_in_groups, points_within},
-    props::{LimbPart, Link},
-    rig::{Bones, RigPart},
+    props::Prop,
     snow::Snow,
     solid::{PLANTED, Solid},
     soot::Soot,
@@ -126,6 +126,8 @@ pub struct Body {
     pub unbreakable: bool,
     /// How fast it burns, where wood has 1. It can't at 0. See `fire.rs`.
     pub flammable: f32,
+    /// Set for crates and limbs. See `props.rs`.
+    pub prop: Option<Prop>,
     /// The fire on it, or what one left behind.
     pub burn: Option<Box<Burn>>,
     /// The same for a leaf, which has this instead.
@@ -526,19 +528,16 @@ pub struct World {
     pub(crate) planned: Vec<Break>,
     /// What doors hang on. See `hinges.rs`.
     pub(crate) hinges: Vec<Hinge>,
-    /// What holds ragdolls together. See `props.rs`.
-    pub(crate) links: Vec<Link>,
-    /// Which limb of which ragdoll a body is or was part of, by its id.
-    pub(crate) limbs: HashMap<u32, LimbPart>,
-    /// The parts of the creatures that the level has, and of which of those each body is one. See `rig.rs`.
-    pub(crate) rig_parts: Vec<RigPart>,
-    pub(crate) bones: Bones,
-    /// Which limbs broke since `blood.rs` last looked, and the new bodies that came of that.
-    pub(crate) severed: Vec<(u32, u32)>,
-    /// Ragdolls that fade now, for `blood.rs`, which takes them out.
-    pub(crate) buried: Vec<u32>,
-    /// The ragdolls that are on their feet, for `snow.rs`.
-    pub(crate) on_feet: HashSet<u32>,
+    /// What holds things like ragdolls together, and which part of what a body is, by its id. See `links.rs`.
+    pub links: Vec<Link>,
+    pub members: HashMap<u32, Member>,
+    /// The bodies of creatures that hold themselves up, without what came off: that is rubble like any other. Buildings and
+    /// the ground don't get in the way of their limbs, as whatever moves them knows where it put them.
+    pub held: HashSet<u32>,
+    /// The numbers of those [wholes](Member::whole) that are on their feet. They leave prints in the snow, and no trench.
+    pub treading: HashSet<u32>,
+    /// Which limbs broke, and the new bodies that came of that, for whoever takes them out.
+    pub severed: Vec<(u32, u32)>,
     /// Soft snow, which everything goes right through.
     pub snow: Snow,
     /// The walls of blocks.
@@ -579,12 +578,10 @@ impl Default for World {
             planned: Vec::new(),
             hinges: Vec::new(),
             links: Vec::new(),
-            limbs: HashMap::default(),
-            rig_parts: Vec::new(),
-            bones: Bones::default(),
+            members: HashMap::default(),
+            held: HashSet::default(),
+            treading: HashSet::default(),
             severed: Vec::new(),
-            buried: Vec::new(),
-            on_feet: HashSet::default(),
             snow: Snow::default(),
             masonry: Masonry::default(),
             last_looked_at: 0,
@@ -635,6 +632,7 @@ impl World {
             unbreakable: false,
             flammable: 0.0,
             foliage: None,
+            prop: None,
             burn: None,
             borne: 0.0,
             blocks: OnceLock::new(),
@@ -924,6 +922,7 @@ impl World {
                 unbreakable: old.unbreakable,
                 flammable: old.flammable,
                 foliage: old.foliage,
+                prop: old.prop,
                 burn,
                 borne: 0.0,
                 blocks: OnceLock::new(),
@@ -968,7 +967,7 @@ impl World {
         self.pass_on_overlaps(old.id, &placed);
         self.pass_on_hinges(old.id, &placed);
         self.pass_on_links(old.id, &placed);
-        self.pass_on_bones(old.id, &placed);
+        self.pass_on_members(old.id, &placed);
         if old.part.is_some() || self.welds.iter().any(|w| w.ids.contains(&old.id)) {
             let cut_from = (old.part == Some(Part::Cladding) && old.anchored && placed.len() > 1)
                 .then(|| self.away_from_building(&old, Vec3::ZERO))
@@ -1235,7 +1234,7 @@ impl World {
         }
     }
 
-    pub(crate) fn wake_cluster(&mut self, cluster: u32) {
+    pub fn wake_cluster(&mut self, cluster: u32) {
         for body in &mut self.bodies {
             if body.cluster == cluster && body.asleep {
                 body.wake();

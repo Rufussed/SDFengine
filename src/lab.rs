@@ -11,16 +11,17 @@ use crate::{
     weapons::Weapon,
 };
 use bevy::prelude::*;
+use sdfengine_characters::{
+    arms::Arm,
+    enemies::Enemies,
+    lab::{Lab, Stance},
+    spider::Spiders,
+};
 use sdfengine_core::{
     physics::World as Physics,
     random::Random,
-    rapier::{
-        arms::Arm,
-        enemies::Enemies,
-        lab::{Lab, Stance},
-        rapier3d::prelude::{QueryFilter, Ray},
-        spider::Spiders,
-    },
+    rapier::rapier3d::prelude::{QueryFilter, Ray},
+    rig::RigPart,
 };
 use std::f32::consts::{PI, TAU};
 
@@ -83,16 +84,22 @@ pub struct LabState {
 }
 
 impl LabState {
-    /// Called for each new scene. Some of the game's own get things to play with, by their `name`. If it is a new version of the one
+    /// Called for each new scene, with the parts of the creatures in it. Some of the game's own get things to play with, by their `name`. If it is a new version of the one
     /// that was showing, whoever walks there stays where they are.
-    pub fn open(&mut self, physics: &mut Physics, name: &str, is_again: bool) {
+    pub fn open(
+        &mut self,
+        physics: &mut Physics,
+        creatures: &[RigPart],
+        name: &str,
+        is_again: bool,
+    ) {
         let walked = self.stance().map(|stance| stance.at - Vec3::Y);
         let (walks, flew_at) = (self.walks, self.flew_at.take());
         *self = Self {
             scene: self.scene + 1,
             ..default()
         };
-        self.lab.spiders = Spiders::awaken(physics);
+        self.lab.spiders = Spiders::awaken(physics, creatures);
         match name {
             SKYSCRAPER => self.lab.furnish_skyscraper(physics),
             GARDEN => self.lab.furnish_garden(physics),

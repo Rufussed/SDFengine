@@ -211,7 +211,7 @@ pub(crate) fn zigzag(x: f32) -> f32 {
 }
 
 /// Smooth noise from -1 to 1 that changes over a distance of about 1.
-pub(crate) fn noise(p: Vec3) -> f32 {
+pub fn noise(p: Vec3) -> f32 {
     let cell = p.floor();
     let f = p - cell;
     let f = f * f * (3.0 - 2.0 * f);

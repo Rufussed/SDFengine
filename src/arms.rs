@@ -6,7 +6,7 @@ use crate::{
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_core::rapier::{
+use sdfengine_characters::{
     arms::{Arm, BONE, SHOULDER},
     lab::Stance,
     strides::Strides,

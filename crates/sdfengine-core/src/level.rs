@@ -94,6 +94,8 @@ pub struct Level {
     /// What each of them has there, and how many times as big it is to be. See [`Level::from_glb_with`].
     asked_cells: Vec<f32>,
     cell_factor: f32,
+    /// The kinds of creatures that it may have. See `rig.rs`.
+    kinds: &'static [&'static str],
     /// How many creatures there are.
     creatures: usize,
 }
@@ -136,6 +138,7 @@ impl Default for Level {
             own_cell: CELL,
             asked_cells: Vec::new(),
             cell_factor: 1.0,
+            kinds: &[],
             creatures: 0,
         }
     }
@@ -315,12 +318,17 @@ struct Part {
 impl Level {
     /// Reads the contents of a GLB file. Fails only if the file itself is unusable.
     pub fn from_glb(bytes: &[u8]) -> Result<Self, String> {
-        Self::from_glb_with(bytes, 1.0)
+        Self::from_glb_with(bytes, 1.0, &[])
     }
 
     /// The same, but with the cells of all carvable objects this many times as big as the file says. Those of
-    /// water stay as they are.
-    pub fn from_glb_with(bytes: &[u8], cell_factor: f32) -> Result<Self, String> {
+    /// water stay as they are. `creatures` are the kinds of creatures that it may have, such as `spider`: their parts end up
+    /// in [`Level::rig_parts`].
+    pub fn from_glb_with(
+        bytes: &[u8],
+        cell_factor: f32,
+        creatures: &'static [&'static str],
+    ) -> Result<Self, String> {
         let gltf::Gltf { document, blob } =
             gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
         let blob = blob.ok_or("the file has no data in it. Export it as GLB")?;
@@ -335,6 +343,7 @@ impl Level {
         let mut level = Self {
             images: surface::read_images(&document, &blob),
             materials: document.materials().map(named).collect(),
+            kinds: creatures,
             ..Default::default()
         };
         level.fade = read_fade(scene.extras()).unwrap_or_else(|problem| {
@@ -389,7 +398,7 @@ impl Level {
     ) {
         let mut below = held_by;
         let held_by = held_by.carvable;
-        if below.creature.is_none() && rig::is_root(node.name().unwrap_or_default()) {
+        if below.creature.is_none() && rig::is_root(node.name().unwrap_or_default(), self.kinds) {
             self.creatures += 1;
             below.creature = Some(self.creatures);
         }
@@ -421,10 +430,10 @@ impl Level {
             self.add_object(name, matrix, parts, properties, held_by, copies);
             if self.carvables.len() > before {
                 below.carvable = Some(before);
-                if let Some(part) = rig::part_name(name) {
+                if let Some((kind, part)) = rig::part_name(name, self.kinds) {
                     let creature = below.creature.unwrap_or_default();
                     self.rig_parts
-                        .push(RigPart::new(creature, part, before, matrix));
+                        .push(RigPart::new(kind, creature, part, before, matrix));
                 }
             }
             // Colliders never move, and neither does what they look like.
@@ -1227,7 +1236,7 @@ mod tests {
     fn a_level_can_be_read_with_other_cells() {
         let tower = include_bytes!("../tests/data/skyscraper.glb");
         let cells = |factor| {
-            let level = Level::from_glb_with(tower, factor).unwrap();
+            let level = Level::from_glb_with(tower, factor, &[]).unwrap();
             assert_eq!(level.own_cell, CELL);
             let cells = level.carvables.iter().map(|one| one.cell);
             cells.collect::<Vec<_>>()

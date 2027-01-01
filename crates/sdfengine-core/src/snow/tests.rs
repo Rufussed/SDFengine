@@ -1,8 +1,4 @@
 use super::*;
-use crate::{
-    boot::ANKLE,
-    props::{DOLL, HIPS},
-};
 
 const DEPTH: f32 = 0.2;
 const DT: f32 = 1.0 / 60.0;
@@ -36,9 +32,23 @@ fn height(snow: &Snow, x: f32, z: f32) -> f32 {
     low
 }
 
+/// A simple shoe: a box with rounded edges.
+static SHOE: Sole = Sole {
+    distance: |p| {
+        let half = Vec3::new(0.056, 0.08, 0.15);
+        let out = (p - Vec3::new(0.0, 0.08, 0.052)).abs() - half + 0.01;
+        out.max(Vec3::ZERO).length() + out.max_element().min(0.0) - 0.01
+    },
+    ankle: Vec3::new(0.0, 0.1, 0.0),
+    low: Vec3::new(-0.056, 0.0, -0.098),
+    high: Vec3::new(0.056, 0.16, 0.202),
+    ends: [(-0.055, 0.043), (0.147, 0.055)],
+};
+
 fn standing(at: Vec3) -> Boot {
     Boot {
-        ankle: at + ANKLE,
+        sole: &SHOE,
+        ankle: at + SHOE.ankle,
         turn: Quat::IDENTITY,
         size: 1.0,
     }
@@ -120,7 +130,7 @@ fn each_step_leaves_one_print() {
         let along = 0.8 * (nth as f32 + swing);
         let up = 0.3 * (swing * std::f32::consts::PI).sin();
         let boot = standing(Vec3::new(0.0, 0.01 + up, along - 1.0));
-        snow.tread(Foot::Player(0), boot);
+        snow.tread(Foot::Walker(0), boot);
         if !std::mem::take(&mut snow.changed).is_empty() {
             printed.push(boot.ankle.z);
         }
@@ -132,18 +142,12 @@ fn each_step_leaves_one_print() {
 }
 
 #[test]
-fn a_crate_and_a_ragdoll_sink_in() {
+fn a_crate_sinks_in() {
     let mut world = snowy(8.0);
     world.add_crate(
         Vec3::new(-2.0, 1.0, 0.0),
         Quat::IDENTITY,
         Vec3::ONE,
-        Vec3::ZERO,
-    );
-    world.add_doll(
-        Vec3::new(1.5, 0.5, 0.0),
-        Quat::from_rotation_x(1.0),
-        DOLL,
         Vec3::ZERO,
     );
     for _ in 0..240 {
@@ -154,62 +158,12 @@ fn a_crate_and_a_ragdoll_sink_in() {
         (on_ground - 0.5).abs() < 0.03,
         "it lies on the ground: {on_ground}"
     );
-    let belly = world.bodies[1 + HIPS].position;
-    for (x, z) in [(-2.0, 0.0), (-1.6, 0.4), (belly.x, belly.z)] {
+    for (x, z) in [(-2.0, 0.0), (-1.6, 0.4)] {
         let height = height(&world.snow, x, z);
-        assert!(height < belly.y.max(PACKED) + 0.01, "{height} at {x}, {z}");
+        assert!(height < PACKED + 0.01, "{height} at {x}, {z}");
     }
     assert!((height(&world.snow, 0.0, 3.0) - DEPTH).abs() < 1e-3);
     check_closed(&mut world.snow);
-}
-
-#[test]
-fn enemies_leave_prints_and_no_trench() {
-    use crate::rapier::{enemies::Enemies, enemies::EnemyRules, lab};
-    let rules = EnemyRules {
-        flee_distance: 30.0,
-        run_factor: 1.5,
-        walk_speed: lab::RUNNING * 3.5,
-        lie_for: 0.2,
-        look_every: 6.0,
-        look_for: 1.0,
-        cornered_for: 4.0,
-        jump_chance: 0.0,
-        jump: 2.0,
-        dash_for: 2.0,
-        kneel_for: 5.0,
-        sway: 0.2,
-        lame_for: 10.0,
-        dead_for: 30.0,
-    };
-    let mut world = snowy(24.0);
-    world.add_doll(Vec3::new(0.0, 0.1, 9.0), Quat::IDENTITY, DOLL, Vec3::ZERO);
-    let mut enemies = Enemies::default();
-    let mut prints = 0;
-    for _ in 0..200 {
-        enemies.step(&mut world, Some(Vec3::new(0.0, 1.0, 14.0)), &rules, DT);
-        world.step(DT);
-        let changed = std::mem::take(&mut world.snow.changed);
-        prints += if world.on_feet.is_empty() {
-            0
-        } else {
-            changed.len()
-        };
-    }
-    let belly = world.bodies[HIPS].position;
-    assert!(belly.z < 0.0, "{belly}");
-    // One for each half of 4.4 m.
-    assert!((3..20).contains(&prints), "{prints} prints");
-    // Somewhere along the way there are prints, and snow between them.
-    let along: Vec<f32> = (0..300)
-        .map(|n| {
-            let z = 5.0 - n as f32 * 0.02;
-            let across = (-20..=20).map(|n| height(&world.snow, n as f32 * 0.04, z));
-            across.fold(1.0, f32::min)
-        })
-        .collect();
-    let trodden = along.iter().filter(|h| **h < 0.12).count();
-    assert!((10..150).contains(&trodden), "{trodden} of 300");
 }
 
 #[test]
