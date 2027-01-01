@@ -32,6 +32,18 @@ player and each weapon, those of the weapon in hand first. Numbers can be typed 
 once, for what is fired from then on, and stays until the page or the app is closed. Those of the scene go back to
 the scene's own when another one opens.
 
+In the Linux app, each section can be saved with the two buttons below it:
+
+- **per scene** saves it for the scene that is showing, and **global** for all scenes that have nothing saved of their
+  own. The button has a green border while what is saved there is what you see.
+- Both write into `assets/settings.txt`, which belongs to the project like the scenes do: commit and push it, and the
+  web page has the same settings after the next build. It is plain text and can be changed by hand.
+- **Reset** goes back to what is saved. **Forget**, next to the two buttons, takes a section out of the file again.
+- What is saved counts more than the settings in a scene's file from Blender. Scenes go by their names there, so they
+  can get other numbers.
+
+Some things to know:
+
 - A new **grid cell size** starts the scene again, since the pieces of a building have to share the same cells. You
   stay where you are, but the damage is gone. Objects with cells of their own size keep their proportion to the
   others. Half the size means eight times as many cells, so cuts take longer. An object that would need too much memory gets
@@ -251,6 +263,7 @@ The game, at the top of the repository:
 | `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
 | `src/main.rs` | Puts the parts together. |
 | `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |
+| `src/saved.rs`, `assets/settings.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
 | `src/shortcuts.rs` | The list of keys that the panel shows. |
 | `src/panel.rs`, `web/panel.js`, `web/panel.css` | That panel, in the Linux app and on the web page. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |

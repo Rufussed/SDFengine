@@ -1,8 +1,12 @@
 /* The Controls button and the panel that it opens. See panel.js. */
 #controls { position: fixed; z-index: 2; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); height: 40px; padding: 0 14px; border: 2px solid #fffc; border-radius: 14px; background: #1b2a3a88; color: #fff; font: 600 14px system-ui, sans-serif; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
 #controls[hidden], #panel[hidden] { display: none; }
-#panel { --accent: #ffb254; --faint: #9eaebe; --key: #344456; position: fixed; z-index: 2; box-sizing: border-box; left: max(14px, env(safe-area-inset-left)); top: max(62px, calc(env(safe-area-inset-top) + 50px)); width: min(840px, calc(100vw - 28px)); max-height: calc(100dvh - 62px - 14px); overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; border-radius: 14px; background: #121b25f2; color: #e8eef4; font: 14px/1.35 system-ui, sans-serif; color-scheme: dark; touch-action: pan-y; }
-#panel .columns { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 32px; }
+#panel { --accent: #ffb254; --faint: #9eaebe; --key: #344456; position: fixed; z-index: 2; box-sizing: border-box; left: max(14px, env(safe-area-inset-left)); top: max(62px, calc(env(safe-area-inset-top) + 50px)); display: flex; flex-direction: column; align-items: stretch; width: min(920px, calc(100vw - 28px)); max-height: calc(100dvh - 62px - 14px); overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; border-radius: 14px; background: #121b25f2; color: #e8eef4; font: 14px/1.35 system-ui, sans-serif; color-scheme: dark; touch-action: pan-y; }
+#panel > * { flex: none; }
+/* The topics of the keys go across, in as many columns as fit. */
+#panel .topics { columns: 240px; column-gap: 24px; }
+#panel .topic { break-inside: avoid; padding-top: 12px; }
+#panel .topic h3 { margin-top: 0; }
 #panel h2 { margin: 0; font-size: 19px; }
 #panel h3 { margin: 16px 0 6px; font-size: 14px; color: var(--accent); }
 #panel h3 small { margin-left: 6px; font-weight: 400; color: var(--faint); }
@@ -11,20 +15,20 @@
 #panel .group.in-hand { order: -1; }
 #panel .group:not(.in-hand) h3 small { display: none; }
 #panel header { display: flex; justify-content: space-between; align-items: center; min-height: 30px; }
-#panel dl { display: grid; grid-template-columns: 112px 1fr; gap: 6px 10px; align-items: center; margin: 0; }
+#panel dl { display: grid; grid-template-columns: 104px 1fr; gap: 6px 10px; align-items: center; margin: 0; }
 #panel dt { display: flex; flex-wrap: wrap; gap: 4px; }
 #panel dd { margin: 0; }
 #panel kbd { padding: 2px 7px; border-radius: 5px; background: var(--key); font: 12.5px ui-monospace, monospace; }
 #panel button { padding: 4px 10px; border: 0; border-radius: 7px; background: var(--key); color: inherit; font: inherit; }
 /* The player's button, above everything else. */
-#panel .player { margin-bottom: 16px; padding: 8px 14px; font-weight: 600; }
+#panel .player { align-self: start; margin-bottom: 16px; padding: 8px 14px; font-weight: 600; }
 /* All weapons, with a green border around the one in hand. */
-#panel .weapons { margin-bottom: 20px; }
+#panel .weapons { margin: 20px 0; }
 #panel .weapon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 8px; margin-top: 10px; }
 #panel .weapon-grid button { min-height: 40px; padding: 4px 2px; font-size: 13px; border: 2px solid transparent; overflow-wrap: anywhere; touch-action: manipulation; }
 #panel .weapon-grid button[aria-pressed=true] { border-color: #4be36b; }
 /* One line for each setting: its name, a slider, the number and its unit, and a way back. */
-#panel .setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 1fr) 82px 26px 30px; gap: 8px; align-items: center; min-height: 32px; }
+#panel .setting { display: grid; grid-template-columns: minmax(0, 4fr) minmax(80px, 8fr) 82px 26px 30px; gap: 8px; align-items: center; min-height: 32px; }
 #panel .setting input { box-sizing: border-box; width: 100%; margin: 0; accent-color: var(--accent); }
 #panel .setting input[type=range] { height: 28px; }
 #panel .setting input[type=number] { padding: 4px 6px; border: 1px solid #56697d; border-radius: 6px; background: #0c131b; color: inherit; font: inherit; }
@@ -32,16 +36,17 @@
 #panel .setting .back { padding: 2px 0; }
 #panel .setting .back[hidden] { display: block; visibility: hidden; }
 /* A setting with a few choices has a button for each. */
-#panel .setting.choice { grid-template-columns: minmax(0, 1fr) auto 30px; }
+#panel .setting.choice { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr) 124px 30px; }
 #panel .choices { display: flex; gap: 6px; }
 #panel .choices button { padding: 5px 10px; border: 2px solid transparent; }
 #panel .choices button[aria-pressed=true] { border-color: #4be36b; }
 #panel .note { margin: 0 0 4px; font-size: 12px; color: var(--faint); }
 @media (max-width: 720px) {
   /* On a phone the weapons and settings come first, since there are hardly any keys to know. */
-  #panel .columns { grid-template-columns: minmax(0, 1fr); gap: 22px 0; }
-  .touch #panel .right { order: -1; }
+  .touch #panel .keys { order: 1; margin-top: 22px; }
+  .touch #panel .weapons { margin-top: 0; }
   #panel { padding: 14px; }
+  #panel .setting { grid-template-columns: minmax(0, 1fr) minmax(80px, 1fr) 82px 26px 30px; }
   /* Numbers this big keep iPhones from zooming in when one is typed. */
   #panel .setting input[type=number] { font-size: 16px; }
 }
