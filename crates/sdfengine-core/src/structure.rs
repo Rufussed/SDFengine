@@ -1127,9 +1127,12 @@ impl World {
         let mut props = props;
         let out = |point: Vec3| (point - middle).dot(towards);
         props.sort_by(|(a, _), (b, _)| out(*b).total_cmp(&out(*a)));
+        let is_behind = |point: Vec3| (point - centre).dot(towards) < -BUCKLE_PAST;
+        // If all of it is, then it would have fallen by now, unless its rough end is hooked into the stump.
+        let is_hooked = props.iter().all(|(point, _)| is_behind(*point));
         for (point, ids) in props {
             // Only what is well behind its centre of mass may go on carrying it, so it tips over that.
-            if (point - centre).dot(towards) < -BUCKLE_PAST {
+            if is_behind(point) && !is_hooked {
                 continue;
             }
             for id in ids.into_iter().flatten() {
@@ -1652,9 +1655,16 @@ pub mod tests {
         clusters.sort_unstable();
         clusters.dedup();
         assert_eq!(clusters.len(), 1);
-        // The glass crumbles bit by bit, so it takes most of a minute before the top goes.
+        // It grinds itself down on the glass, floor by floor, and sometimes topples. Cut anywhere between 200 and
+        // 207 m, 30 to 100% of it is gone after a minute.
+        let high_up = |world: &World| -> f32 {
+            let bodies = world.bodies.iter().filter(|b| b.position.y > 215.0);
+            bodies.map(|b| b.piece.mass).sum()
+        };
+        let whole = high_up(&world);
         collapse(&mut world, 60);
-        assert!(top(&world) < 330.0);
+        let left = high_up(&world) / whole;
+        assert!(left < 0.75, "{left}");
     }
 
     #[test]
