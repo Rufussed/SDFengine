@@ -23,8 +23,8 @@ const DRIES_IN: f32 = 4.0;
 const BURSTS_FOR: u32 = 8;
 /// How much of the speed that it loses there it gets back at most: along the wall, at the rim of the ball, and away
 /// from the wall.
-const ASIDE: f32 = 0.6;
-const BACK: f32 = 0.25;
+const ASIDE: f32 = 0.35;
+const BACK: f32 = 0.1;
 
 /// What a pool keeps track of where its water meets something. In cells, like all in `flip.rs`.
 #[derive(Default)]

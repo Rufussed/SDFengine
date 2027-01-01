@@ -1,9 +1,9 @@
 //! Balls of water: how the waterStrike's shots fly, and what becomes of them where they hit something.
 //!
-//! In flight, a ball is only a point with a speed. When it touches something, it turns into real water in a
-//! small simulation of its own, see `flip/pool.rs`. So it works in any scene, with or without water. Water that
-//! gets out of that flies on as drops, until those hit something. What falls into the water of the scene is
-//! handed over to that.
+//! In flight, a ball is only a point that moves straight on: nothing pulls it down until it bursts. When it
+//! touches something, it turns into real water in a small simulation of its own, see `flip/pool.rs`. So it works
+//! in any scene, with or without water. Water that gets out of that flies on as drops, until those hit something.
+//! What falls into the water of the scene is handed over to that.
 //!
 //! What it does to fires is in `fire.rs`, which asks [`Splashes::use_up`].
 
@@ -34,9 +34,11 @@ const ABYSS: f32 = -300.0;
 /// long, in seconds. Water that hits something that hard is hardly there long enough to be noticed.
 const SOAKS: f32 = 2.5;
 const SOAKED_FOR: f32 = 0.25;
-/// Drops that fly up where a ball falls into water, and how fast they are, in metres per second.
+/// Drops that fly up where a ball falls into water, and how fast they are, as a share of its speed.
 const CROWN: usize = 70;
-const CROWN_SPEED: f32 = 7.0;
+const CROWN_SPEED: f32 = 0.3;
+/// A ball that has met nothing after this long is gone, in seconds, as it never comes down.
+const FLIES_FOR: f32 = 15.0;
 
 /// The numbers of a ball of water, in metres, metres per second and seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,7 +53,7 @@ impl Default for WaterBall {
     fn default() -> Self {
         Self {
             radius: 0.75,
-            speed: 40.0,
+            speed: 15.0,
             lasts: 8.0,
         }
     }
@@ -62,6 +64,8 @@ pub struct Flight {
     pub ball: WaterBall,
     pub position: Vec3,
     pub velocity: Vec3,
+    /// Seconds since it was launched.
+    age: f32,
     finished: bool,
 }
 
@@ -71,6 +75,7 @@ impl Flight {
             ball,
             position,
             velocity: dir * ball.speed,
+            age: 0.0,
             finished: false,
         }
     }
@@ -111,17 +116,18 @@ impl Splashes {
         is_water: impl Fn(Vec3) -> bool,
     ) -> Option<Spill> {
         let radius = flight.ball.radius;
+        flight.age += dt;
         let strides = (flight.velocity.length() * dt / STRIDE).ceil().max(1.0);
         for _ in 0..strides as u32 {
             if flight.finished {
                 return None;
             }
             let before = flight.position;
-            fall(&mut flight.position, &mut flight.velocity, dt / strides);
+            flight.position += flight.velocity * dt / strides;
             let at = flight.position;
             if is_water(at) {
                 flight.finished = true;
-                self.throw_crown(at, radius);
+                self.throw_crown(at, radius, flight.velocity.length());
                 let volume = std::f32::consts::PI * 4.0 / 3.0 * radius.powi(3);
                 return Some((at, flight.velocity, volume));
             }
@@ -132,7 +138,7 @@ impl Splashes {
                 flight.finished = true;
                 self.burst(world, &flight.ball, before, flight.velocity);
             }
-            flight.finished |= at.y < ABYSS;
+            flight.finished |= at.y < ABYSS || flight.age > FLIES_FOR;
         }
         None
     }
@@ -159,14 +165,14 @@ impl Splashes {
     }
 
     /// Drops that fly up in a ring where a ball falls into water. They are only for show.
-    fn throw_crown(&mut self, at: Vec3, radius: f32) {
+    fn throw_crown(&mut self, at: Vec3, radius: f32, speed: f32) {
         for _ in 0..CROWN {
             let out = self.random.in_ball();
             let flat = out.with_y(0.0).normalize_or(Vec3::X);
             let up = self.random.range(0.5, 1.2);
             self.drops.push(Drop {
                 position: at + flat * radius + Vec3::Y * radius,
-                velocity: (flat * self.random.range(0.2, 0.7) + Vec3::Y * up) * CROWN_SPEED,
+                velocity: (flat * self.random.range(0.2, 0.7) + Vec3::Y * up) * CROWN_SPEED * speed,
                 volume: (radius * 0.12).powi(3),
                 age: 0.3,
             });
@@ -392,7 +398,10 @@ mod tests {
         shoot(&mut world, Vec3::new(0.0, 1.2, 6.0), Vec3::NEG_Z, 0.1);
         let (speed, _) = velocity(&world);
         println!("{speed}");
-        assert!(speed.z < -2.0 && speed.length() < 40.0, "{speed}");
+        assert!(
+            speed.z < -2.0 && speed.length() < WaterBall::default().speed,
+            "{speed}"
+        );
     }
 
     #[test]
@@ -409,13 +418,30 @@ mod tests {
         let before = world.burning_area();
         let ball = WaterBall::default();
         let mut splashes = Splashes::default();
-        splashes.burst(&world, &ball, Vec3::new(0.0, 1.5, 1.1), Vec3::NEG_Z * 40.0);
+        let velocity = Vec3::NEG_Z * ball.speed;
+        splashes.burst(&world, &ball, Vec3::new(0.0, 1.5, 1.1), velocity);
         for _ in 0..10 {
             run(&mut world, &mut splashes, 0.1);
             world.douse(|at, out, cell| splashes.use_up(at, out, 0.5 * cell));
         }
         println!("{before} m² burnt, {} m² are left", world.burning_area());
         assert!(world.burning_area() < 0.1 * before);
+    }
+
+    #[test]
+    fn a_ball_flies_straight_on_and_is_gone_if_it_meets_nothing() {
+        let world = World::default();
+        let mut splashes = Splashes::default();
+        let mut flight = Flight::launch(WaterBall::default(), Vec3::Y * 2.0, Vec3::X);
+        for _ in 0..(3.0 * RATE) as u32 {
+            splashes.advance(&world, &mut flight, DT, dry);
+        }
+        let there = Vec3::new(3.0 * WaterBall::default().speed, 2.0, 0.0);
+        assert!(!flight.finished() && flight.position.distance(there) < 0.1);
+        for _ in 0..(FLIES_FOR * RATE) as u32 {
+            splashes.advance(&world, &mut flight, DT, dry);
+        }
+        assert!(flight.finished() && splashes.is_empty());
     }
 
     #[test]
