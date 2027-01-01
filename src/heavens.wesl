@@ -186,9 +186,19 @@ fn sun_disc(h: Heavens, dir: vec3<f32>, px: f32, behind: vec3<f32>) -> vec3<f32>
     if off > 1.5 { return behind; }
     let soft = px / h.sun.w;
     let edge = smoothstep(1.0 + soft, 1.0 - soft, off);
-    // So bright that only its rim still looks orange.
     let middle = sqrt(max(1.0 - off * off, 0.0));
-    let face = mix(vec3(11.0, 0.95, 0.03), vec3(20.0, 1.9, 0.14), smoothstep(0.0, 0.75, middle));
+    // The side of the ball that faces us, with swirls of orange and yellow that flow into each other.
+    let normal = normalize((dir - h.sun.xyz * dot(dir, h.sun.xyz)) / h.sun.w - h.sun.xyz * middle);
+    let t = h.more.y;
+    let q = normal * 2.3 + vec3(0.0, t * 0.012, 0.0);
+    let one = noise(q);
+    let two = noise(q * 1.8 + vec3(one * 3.2, t * 0.02, one * 2.2));
+    let fine = noise(normal * 9.0 + vec3(two * 4.0, t * 0.05, 0.0)) - 0.5;
+    let pattern = clamp(0.5 + 0.36 * sin(two * 12.0 + one * 5.0) + 0.55 * fine, 0.0, 1.0);
+    // So bright that little of the red is left to see. The rim is deeper orange.
+    let orange = vec3(11.0, 0.50, 0.01);
+    let yellow = vec3(20.0, 2.0, 0.14);
+    let face = mix(orange, yellow, pattern * sqrt(pattern) * smoothstep(0.0, 0.6, middle));
     return mix(behind, face, edge);
 }
 
