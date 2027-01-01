@@ -11,7 +11,7 @@ other. The game may use all three. Nothing ever uses the game, and the core uses
 
 | | Part | What belongs there | Blender addon |
 | --- | --- | --- | --- |
-| 1 | **Engine core** | Solids, carving, grids, substances, strength, breaking, collapses, hinges, rigid bodies. Fire and how it spreads. Water of both kinds, its sources, and how it puts out fire. Snow. Elastic things. Reading levels from GLB files. Draws nothing and **never uses Bevy** | **SDFify** (`tools/sdfify/`) prepares any object and its substance |
+| 1 | **Engine core** | Solids, carving (by shots, blasts and blades), grids, substances, strength, breaking, collapses, hinges, rigid bodies. Fire and how it spreads. Water of both kinds, its sources, and how it puts out fire. Snow. Elastic things. Reading levels from GLB files. Draws nothing and **never uses Bevy** | **SDFify** (`tools/sdfify/`) prepares any object and its substance |
 | 2 | **Engine drawing** | How all of that looks, in Bevy: shaders, materials, lamps, dust. With Godot, Godot would do this instead, so nothing may be decided here that changes what happens | |
 | 3 | **Characters** | How anything alive moves: walking, climbing, arms, ragdolls, blood. All procedural animation, for the player, the enemies and the spiderCreature. No Bevy | |
 | 4 | **Game** | Levels, weapons and what they feel like, how enemies behave, the sky, settings, menus, controls | **DungeonBuilder** (`tools/dungeon_builder.py`) makes this game's dungeons, objects and creatures |
@@ -32,7 +32,7 @@ If you still can't tell, ask. Don't pick one silently.
 The folders don't match the four parts yet. That is being worked on, one move at a time. **Don't start a move as part of another job.**
 
 - `crates/sdfengine-core/` is the engine core, but still has the characters in it:
-  - `props.rs` (ragdolls), `boot.rs`, `rig.rs`, `blood.rs`, `blood/`, `saber.rs`
+  - `props.rs` (ragdolls), `boot.rs`, `rig.rs`, `blood.rs`, `blood/`
   - in `rapier/`: `strides.rs`, `enemies.rs`, `pose.rs`, `spider.rs`, `spider/`, `arms.rs`, `lab.rs`
   - in `World`, in `physics.rs`: `limbs`, `rig_parts`, `bones`, `severed`, `buried`, `on_feet`
 - `src/` has the engine drawing and the game side by side. Engine drawing is mainly:
