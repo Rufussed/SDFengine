@@ -3,6 +3,7 @@
 use glam::Vec3;
 use std::f32::consts::TAU;
 
+#[derive(Clone, Debug)]
 pub struct Random(u32);
 
 impl Default for Random {
