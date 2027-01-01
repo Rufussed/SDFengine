@@ -2,7 +2,10 @@
 //! objects, whose names say what they are: `spider-femur-L1-mesh-sdf`. Each has its origin at the joint that it
 //! turns about. This only remembers which body is which part. What moves them is in `rapier/spider.rs`.
 
-use crate::{collections::HashMap, physics::World};
+use crate::{
+    collections::{HashMap, HashSet},
+    physics::World,
+};
 use glam::{Mat4, Quat, Vec3};
 
 /// The word that the names of her parts start with, and the name of the object that all of one hang on.
@@ -38,16 +41,15 @@ pub(crate) struct Bone {
 #[derive(Default)]
 pub(crate) struct Bones {
     pub of: HashMap<u32, Bone>,
-    /// The creatures that hold themselves up now. Buildings and the ground don't get in the way of their
-    /// limbs, as they know where they put them.
-    pub up: Vec<usize>,
+    /// The bodies of the creatures that hold themselves up now, without what came off: that is rubble like any other.
+    /// Buildings and the ground don't get in the way of their limbs, as they know where they put them.
+    pub held: HashSet<u32>,
 }
 
 impl Bones {
-    /// Whether a body is part of a creature that holds itself up.
+    /// Whether a body is part of a creature that holds itself up, and still hangs on it.
     pub fn is_held(&self, id: u32) -> bool {
-        !self.up.is_empty()
-            && (self.of.get(&id)).is_some_and(|bone| self.up.contains(&bone.creature))
+        self.held.contains(&id)
     }
 }
 

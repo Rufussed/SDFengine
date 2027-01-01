@@ -648,6 +648,11 @@ impl World {
                     });
                 }
             }
+            if side == 0 && self.bones.of.contains_key(&weld.ids[1]) {
+                // A part of a creature hangs on one thing only: the chunk that it touches most.
+                kept.sort_by_key(Weld::strength);
+                kept.drain(..kept.len().saturating_sub(1));
+            }
             if kept.len() < 2 {
                 // Nearly always. Those without points go below, all at once.
                 match kept.pop() {
@@ -1368,7 +1373,7 @@ fn join_walls(blocks: &[Block]) -> Vec<Block> {
 
 /// Whether two bodies both hold on to a point of a weld, which is `p` for the one and `q` for the other. The two
 /// have to be so close to each other that no slot of a blade fits in between.
-fn is_firm(a: &Body, b: &Body, &[p, q]: &[Vec3; 2]) -> bool {
+pub(crate) fn is_firm(a: &Body, b: &Body, &[p, q]: &[Vec3; 2]) -> bool {
     // The slot takes half a cell to each side, and nothing holds in the first fifth of a cell beside it.
     const CLOSEST: f32 = 0.7;
     let apart = a.to_world(p).distance(b.to_world(q));

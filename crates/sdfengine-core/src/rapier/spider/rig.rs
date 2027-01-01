@@ -167,6 +167,12 @@ impl Rig {
     }
 }
 
+/// The name of the part that a part without a joint of its own hangs on, or none if that is whatever its segment is made
+/// of. Her armature has the same order.
+pub(super) fn hangs_on(name: &str) -> Option<String> {
+    name.strip_prefix("fang").map(|rest| format!("jaw{rest}"))
+}
+
 impl Leg {
     fn new(which: usize, segments: [usize; 4], joints: [Vec3; 5], turns: [Quat; 4]) -> Self {
         let [hip, one, _, three, tip] = joints;

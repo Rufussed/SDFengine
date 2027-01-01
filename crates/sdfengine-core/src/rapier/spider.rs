@@ -19,7 +19,7 @@ use crate::{
     props::Link,
     random::Random,
     rig::{Bone, RigPart},
-    structure::Weld,
+    structure::{Weld, is_firm},
 };
 use gait::{Footing, Gait, Ground, Wish};
 use glam::{Quat, Vec3};
@@ -193,11 +193,14 @@ impl Spiders {
             return;
         };
         let firm = firm(world);
+        world.bones.held.clear();
         for spider in self.all.iter_mut().filter(|spider| !spider.is_limp) {
             let held = spider.look_over(world);
             if spider.is_limp {
                 continue;
             }
+            let ids = held.iter().map(|&(i, _)| world.bodies[i].id);
+            world.bones.held.extend(ids);
             let feet = Feet {
                 engine: &engine,
                 bodies: &world.bodies,
@@ -222,8 +225,6 @@ impl Spiders {
             spider.places = places;
         }
         world.engine = Some(engine);
-        let up = self.all.iter().filter(|spider| !spider.is_limp);
-        world.bones.up = up.map(|spider| spider.creature).collect();
     }
 }
 
@@ -281,7 +282,6 @@ impl Spider {
             let [a, b] = ids.map(|id| bones.get(&id).map(|bone| bone.segment));
             (a.is_some() || b.is_some()) && a != b
         };
-        world.welds.retain(|weld| !apart(weld.ids));
         world
             .overlaps
             .retain(|overlap| !apart([overlap.gives_way, overlap.to]));
@@ -293,19 +293,31 @@ impl Spider {
             masses.push(segment.iter().map(mass).sum());
             mains.push(segment[0]);
         }
-        for segment in &members {
-            let main = segment[0];
-            for &i in segment {
-                let ids = [main, i].map(|i| world.bodies[i].id);
-                let joined = (world.welds.iter())
-                    .any(|weld| weld.ids.contains(&ids[1]) && weld.ids[0] != weld.ids[1]);
-                if i != main && !joined {
-                    // It only just doesn't touch, as an eye might.
-                    let at = world.bodies[i].position;
-                    let points = [main, i].map(|i| at - world.bodies[i].position);
-                    world.welds.push(Weld::new(ids, vec![points]));
+        // Each part hangs on one other, whatever else it touches. Else small ones would hold on to each other when what
+        // they are on is gone.
+        world
+            .welds
+            .retain(|weld| !weld.ids.iter().any(|id| bones.contains_key(id)));
+        for (segment, members) in members.iter().enumerate() {
+            let main = members[0];
+            for (part, _) in segments
+                .iter()
+                .enumerate()
+                .filter(|(_, of)| **of == segment)
+            {
+                let above = rig::hangs_on(&parts[part].name)
+                    .and_then(|name| parts.iter().position(|part| part.name == name))
+                    .and_then(|above| of(above).next());
+                for i in of(part) {
+                    let above = above.unwrap_or(main);
+                    if i != main && i != above {
+                        let weld = tie(&world.bodies[above], &world.bodies[i]);
+                        world.welds.push(weld);
+                    }
                 }
-                let cluster = world.bodies[main].id;
+            }
+            let cluster = world.bodies[main].id;
+            for &i in members {
                 let body = &mut world.bodies[i];
                 body.cluster = cluster;
                 (body.anchored, body.founded, body.unmoved) = (false, false, false);
@@ -342,8 +354,8 @@ impl Spider {
             })
             .collect();
         let shapes = Shapes::new(&rig, pieces);
+        world.bones.held.extend(bones.keys());
         world.bones.of.extend(bones);
-        world.bones.up.push(creature);
         let places = rig.rest.iter().map(|&place| root * place).collect();
         Some(Self {
             creature,
@@ -479,6 +491,28 @@ impl Spider {
     }
 }
 
+/// Joins a part to the one that it hangs on, wherever its surface is at the surface of that.
+fn tie(above: &Body, part: &Body) -> Weld {
+    let near = 0.7 * above.piece.cell.max(part.piece.cell);
+    let pair = |p: Vec3| {
+        let q = above.to_local(part.to_world(p));
+        [above.piece.grip_point(q), part.piece.grip_point(p)]
+    };
+    let gap = |p: Vec3| {
+        let q = above.to_local(part.to_world(p));
+        above.piece.distance(q).abs()
+    };
+    let shell = || part.piece.shell.iter().copied();
+    let touching = shell().filter(|&p| gap(p) < near).map(pair);
+    let mut points: Vec<_> = touching.filter(|pair| is_firm(above, part, pair)).collect();
+    if points.is_empty() {
+        // It only just doesn't touch, as an eye might.
+        let nearest = shell().min_by(|&a, &b| gap(a).total_cmp(&gap(b)));
+        points.push(pair(nearest.unwrap_or(Vec3::ZERO)));
+    }
+    Weld::new([above.id, part.id], points)
+}
+
 /// Pulls a part along with the place where its segment should be, as hard as her muscles can.
 fn pull(body: &mut Body, bone: Bone, from: Place, to: Place, dt: f32) {
     let place = |segment: Place| segment * Place::from_parts(bone.at, bone.turn);
@@ -502,7 +536,11 @@ fn pull(body: &mut Body, bone: Bone, from: Place, to: Place, dt: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{level::Level, piece::Piece};
+    use crate::{
+        level::Level,
+        piece::Piece,
+        saber::{Blade, Slash},
+    };
 
     const DT: f32 = 1.0 / 60.0;
     const RULES: SpiderRules = SpiderRules {
@@ -879,6 +917,132 @@ mod tests {
             off_side * 20 > steps && level * 2 > off_side,
             "{level} of {off_side}"
         );
+    }
+
+    /// What a part hangs on, by their names.
+    fn above(name: &str) -> Option<String> {
+        let (kind, rest) = name.split_once('-').unwrap_or((name, ""));
+        Some(match kind {
+            "body" => return None,
+            "waist" | "coxa" | "jaw" => "body".into(),
+            "femur" => format!("coxa-{rest}"),
+            "tibia" => format!("femur-{rest}"),
+            "foot" => format!("tibia-{rest}"),
+            "abdomen" => "waist".into(),
+            "spinneret" | "hourglass" => "abdomen".into(),
+            "fang" => format!("jaw-{rest}"),
+            "neck" if rest == "1" => "body".into(),
+            "neck" => format!("neck-{}", rest.parse::<u32>().unwrap() - 1),
+            "head" => "neck-12".into(),
+            _ => "head".into(),
+        })
+    }
+
+    /// Whether a part hangs on another one, or on something that does.
+    fn is_below(name: &str, other: &str) -> bool {
+        std::iter::successors(Some(name.to_string()), |name| above(name)).any(|it| it == other)
+    }
+
+    /// Her in a room of nothing but the ground, standing still, and the name of each part by the tower of its body.
+    fn standing() -> (Scene, HashMap<u32, String>) {
+        let file = include_bytes!("../../tests/data/spider-room.glb");
+        let level = Level::from_glb(file).unwrap();
+        let names = (level.rig_parts.iter())
+            .map(|part| (part.carvable as u32, part.name.clone()))
+            .collect();
+        let mut scene = Scene::new(&[]);
+        scene.spiders.all[0].walks = (false, 1e9);
+        (0..3).for_each(|_| scene.step());
+        (scene, names)
+    }
+
+    fn body_of(scene: &Scene, names: &HashMap<u32, String>, name: &str) -> u32 {
+        let bodies = scene.world.bodies.iter();
+        let mut hers = bodies.filter(|b| scene.world.bones.of.contains_key(&b.id));
+        hers.find(|b| names[&b.tower] == name).unwrap().id
+    }
+
+    #[test]
+    fn what_hangs_on_a_part_comes_off_with_it_and_nothing_else_does() {
+        let (_, names) = standing();
+        let parts: Vec<&String> = names.values().filter(|name| *name != "body").collect();
+        assert_eq!(parts.len(), 67);
+        // Those on her left are like those on her right.
+        for name in parts.into_iter().filter(|name| !name.contains("-R")) {
+            let (mut scene, names) = standing();
+            let gone = body_of(&scene, &names, name);
+            scene.world.remove(gone);
+            (0..2).for_each(|_| scene.step());
+            for body in &scene.world.bodies {
+                if let Some(other) = names.get(&body.tower) {
+                    let is_held = scene.world.bones.is_held(body.id);
+                    assert_eq!(is_held, !is_below(other, name), "{other} without {name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_hangs_on_a_part_that_is_cut_stays_with_the_piece_that_it_touches() {
+        // Across its middle. What is below that hangs on the lower piece, and both of them land on the ground.
+        for (name, below) in [
+            ("femur-L1", "tibia-L1"),
+            ("jaw-L", "fang-L"),
+            ("abdomen", "hourglass"),
+        ] {
+            let (mut scene, names) = standing();
+            let id = body_of(&scene, &names, name);
+            let body = scene.world.bodies.iter().find(|b| b.id == id).unwrap();
+            let (at, size) = (body.to_world(body.piece.box_centre()), body.piece.size());
+            let along = body.rotation * Vec3::AXES[size.max_position()];
+            let side = along.any_orthonormal_vector();
+            let reach = 0.5 * size.length();
+            let blade = |far: f32| Blade {
+                hilt: at - side * reach + along.cross(side) * far,
+                dir: side,
+                length: 2.0 * reach,
+                thickness: 0.02,
+                in_limbs: 0.02,
+            };
+            let slash = Slash {
+                from: blade(-reach),
+                to: blade(reach),
+            };
+            assert!(scene.world.slash(&slash));
+            (0..90).for_each(|_| scene.step());
+            let of = |name: &str| -> Vec<&Body> {
+                let bodies = scene.world.bodies.iter();
+                bodies
+                    .filter(|b| names.get(&b.tower).is_some_and(|it| it == name))
+                    .collect()
+            };
+            let pieces = of(name);
+            let held = pieces
+                .iter()
+                .filter(|b| scene.world.bones.is_held(b.id))
+                .count();
+            assert!(
+                pieces.len() >= 2 && held == 1,
+                "{name}: {held} of {}",
+                pieces.len()
+            );
+            for part in of(below) {
+                assert!(!scene.world.bones.is_held(part.id), "{below}");
+                assert!(
+                    (-0.05..0.8).contains(&part.position.y),
+                    "{below} at {}",
+                    part.position
+                );
+                // It hangs on one thing only.
+                let links = scene
+                    .world
+                    .linked_to(part.id)
+                    .filter(|&id| pieces.iter().any(|b| b.id == id));
+                let welds = (scene.world.welds.iter()).filter(|weld| weld.ids[1] == part.id);
+                assert!(links.count() + welds.count() <= 1);
+            }
+            assert!(!scene.at().is_limp && !scene.at().is_falling);
+        }
     }
 
     #[test]
