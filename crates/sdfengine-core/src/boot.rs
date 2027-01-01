@@ -13,7 +13,7 @@ use glam::{Quat, Vec2, Vec3};
 /// Where the shin turns.
 pub const ANKLE: Vec3 = Vec3::new(0.0, 0.10, 0.0);
 /// The centre of mass, and the volume in cubic metres.
-pub(crate) const MIDDLE: Vec3 = Vec3::new(0.0, 0.0540, 0.0336);
+pub const MIDDLE: Vec3 = Vec3::new(0.0, 0.0540, 0.0336);
 pub(crate) const VOLUME: f32 = 0.002_87;
 /// Two corners of the box around it.
 pub const LOW: Vec3 = Vec3::new(-0.058, 0.0, -0.10);

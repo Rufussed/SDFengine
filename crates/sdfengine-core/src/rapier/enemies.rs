@@ -657,6 +657,7 @@ impl Runner {
                 (body.velocity, body.spin, body.asleep) = (Vec3::ZERO, Vec3::ZERO, true);
             } else {
                 pull(body, part, from, to, dt);
+                around.engine.hold_back(body);
             }
         }
         self.places = places;

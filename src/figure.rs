@@ -1,5 +1,5 @@
-//! What the player looks like: the simple shape of a ragdoll. Where the legs go is up to the engine's
-//! `rapier/strides.rs`, and what the arms do to `arms.rs`.
+//! What the player looks like: the simple shape of a ragdoll. Where its limbs are is up to the engine's
+//! `rapier/figure.rs`, and what the arms do to `arms.rs`.
 
 use crate::{
     arms::Arms,
@@ -15,8 +15,8 @@ use crate::{
 use bevy::prelude::*;
 use sdfengine_core::{
     boot,
-    props::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, LEGS, LIMBS, SPINE2, UP_LEGS},
-    rapier::strides::Strides,
+    props::{HEAD, LIMBS},
+    rapier::figure,
 };
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
@@ -24,9 +24,6 @@ pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
 const MIDDLE: f32 = 1.0;
 /// The arms swing all the way from this speed on, in metres a second.
 const BRISK: f32 = 5.0;
-/// How high the hips and knees of a ragdoll are that stands, in metres.
-const HIP: f32 = 1.02;
-const KNEE: f32 = 0.52;
 
 pub struct FigurePlugin;
 
@@ -48,20 +45,6 @@ struct OnScreen {
     blade: Vec<(Entity, Layer)>,
     /// What the blade was drawn for.
     size: SaberSize,
-}
-
-/// Places a limb, which is a capsule along its y axis, between two joints.
-fn between(a: Vec3, b: Vec3) -> Transform {
-    let way = (b - a).normalize_or(Vec3::Y);
-    Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, way))
-}
-
-/// Places a limb that hangs from a joint and points to the next one. `high` is how high that joint is in a ragdoll
-/// that stands.
-fn hangs(limb: usize, high: f32, from: Vec3, to: Vec3) -> Transform {
-    let way = (to - from).normalize_or(Vec3::NEG_Y);
-    Transform::from_translation(from + way * (high - LIMBS[limb].at.y))
-        .with_rotation(Quat::from_rotation_arc(Vec3::NEG_Y, way))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -132,34 +115,31 @@ fn draw(
         commands.entity(on_screen.limbs[limb]).insert(at);
     };
     let back = place.rotation.inverse();
-    for (n, leg) in stance.legs.iter().enumerate() {
-        let [hip, knee, ankle] =
-            [leg.hip, leg.knee, leg.ankle].map(|p| back * (p - place.translation));
-        set(UP_LEGS[n], hangs(UP_LEGS[n], HIP, hip, knee));
-        set(LEGS[n], hangs(LEGS[n], KNEE, knee, ankle));
-        let boot = Transform::from_translation(ankle).with_rotation(back * leg.turn);
-        set(FEET[n], boot);
+    // As the root sees it.
+    let seen = |(at, turn): (Vec3, Quat)| {
+        Transform::from_translation(back * (at - place.translation)).with_rotation(back * turn)
+    };
+    for (limb, at) in figure::legs(&stance) {
+        let at = seen(at);
+        // The mesh of a boot begins at the ankle, and the limb in its middle.
+        let to_ankle = if LIMBS[limb].is_boot() {
+            boot::ANKLE - boot::MIDDLE
+        } else {
+            Vec3::ZERO
+        };
+        set(limb, at * Transform::from_translation(to_ankle));
     }
-    // The hips turn to where the legs go, and the torso leans that way but keeps facing ahead.
-    let hips = back * Quat::from_rotation_y(stance.hips) * Quat::from_rotation_z(LIMBS[HIPS].lies);
-    set(
-        HIPS,
-        Transform::from_translation(LIMBS[HIPS].at).with_rotation(hips),
-    );
-    let lean = back * stance.lean * place.rotation;
-    for (limb, share) in [(SPINE2, 1.0), (HEAD, 0.4)] {
-        // The head stays more upright.
-        let at = Strides::leaned(lean, LIMBS[limb].at);
-        let turn = Quat::IDENTITY.slerp(lean, share);
-        set(limb, Transform::from_translation(at).with_rotation(turn));
+    for (limb, at) in figure::torso(&stance, place.rotation) {
+        set(limb, seen(at));
     }
     let holds = *weapon == Weapon::Lightsaber;
     let Some((now, dir)) = arms.seen(share_of_step) else {
         return;
     };
     for (n, arm) in now.iter().enumerate() {
-        set(ARMS[n], between(arm.shoulder, arm.elbow));
-        set(FORE_ARMS[n], between(arm.elbow, arm.hand));
+        for (limb, (at, turn)) in figure::arm(n, arm) {
+            set(limb, Transform::from_translation(at).with_rotation(turn));
+        }
     }
     // From where the hand got to, as something may be in its way.
     let at = glow::place(now[1].hand, dir, size.length);

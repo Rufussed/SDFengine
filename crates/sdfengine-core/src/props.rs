@@ -347,7 +347,7 @@ impl Piece {
 }
 
 /// The limbs, each with its middle as its origin. All ragdolls of the same size share their grids.
-fn limb_pieces(size: f32) -> Vec<Piece> {
+pub(crate) fn limb_pieces(size: f32) -> Vec<Piece> {
     static KNOWN: Mutex<Vec<(f32, Vec<Piece>)>> = Mutex::new(Vec::new());
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, pieces)) = known.iter().find(|(s, _)| *s == size) {

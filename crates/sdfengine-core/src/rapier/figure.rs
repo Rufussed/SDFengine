@@ -1,0 +1,73 @@
+//! Where the limbs of the one who walks are: the same [`LIMBS`] as those of a ragdoll, held by the legs, hips and arms
+//! of a [`Stance`]. The game draws them there.
+
+use super::{arms::Arm, lab::Stance, strides::Strides};
+use crate::{
+    boot,
+    props::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, LEGS, LIMBS, SPINE2, UP_LEGS},
+};
+use glam::{Quat, Vec3};
+
+/// How high the hips and knees of a ragdoll are that stands, in metres.
+const HIP: f32 = 1.02;
+const KNEE: f32 = 0.52;
+/// How much of the lean of the torso the head goes along with. It stays more upright.
+const NODS: f32 = 0.4;
+
+/// Where the middle of a limb is in the world, and how it is turned.
+pub type Place = (Vec3, Quat);
+
+/// A limb between two joints, which lies along its y axis.
+fn between(a: Vec3, b: Vec3) -> Place {
+    let way = (b - a).normalize_or(Vec3::Y);
+    ((a + b) * 0.5, Quat::from_rotation_arc(Vec3::Y, way))
+}
+
+/// A limb that hangs from a joint and points to the next one. `high` is how high that joint is in a ragdoll that
+/// stands.
+fn hangs(limb: usize, high: f32, from: Vec3, to: Vec3) -> Place {
+    let way = (to - from).normalize_or(Vec3::NEG_Y);
+    let at = from + way * (high - LIMBS[limb].at.y);
+    (at, Quat::from_rotation_arc(Vec3::NEG_Y, way))
+}
+
+/// The thighs, shins and feet, for the right and the left leg, with the number of each in [`LIMBS`].
+pub fn legs(stance: &Stance) -> [(usize, Place); 6] {
+    let of = |n: usize| {
+        let leg = &stance.legs[n];
+        // The origin of a boot is its middle.
+        let foot = leg.ankle + leg.turn * (boot::MIDDLE - boot::ANKLE);
+        [
+            (UP_LEGS[n], hangs(UP_LEGS[n], HIP, leg.hip, leg.knee)),
+            (LEGS[n], hangs(LEGS[n], KNEE, leg.knee, leg.ankle)),
+            (FEET[n], (foot, leg.turn)),
+        ]
+    };
+    let ([a, b, c], [d, e, f]) = (of(0), of(1));
+    [a, b, c, d, e, f]
+}
+
+/// The hips, the chest and the head. `facing` turns from the player, who looks along -z, to the world.
+pub fn torso(stance: &Stance, facing: Quat) -> [(usize, Place); 3] {
+    let feet = stance.at - Vec3::Y;
+    // The hips turn to where the legs go, and the torso leans that way but keeps facing ahead.
+    let hips = Quat::from_rotation_y(stance.hips) * Quat::from_rotation_z(LIMBS[HIPS].lies);
+    let leans = |limb: usize, share: f32| {
+        let at = feet + Strides::leaned(stance.lean, LIMBS[limb].at);
+        let turn = Quat::IDENTITY.slerp(stance.lean, share) * facing;
+        (limb, (at, turn))
+    };
+    [
+        (HIPS, (feet + LIMBS[HIPS].at, hips)),
+        leans(SPINE2, 1.0),
+        leans(HEAD, NODS),
+    ]
+}
+
+/// The upper arm and the forearm of the left (0) or the right (1) arm.
+pub fn arm(n: usize, arm: &Arm) -> [(usize, Place); 2] {
+    [
+        (ARMS[n], between(arm.shoulder, arm.elbow)),
+        (FORE_ARMS[n], between(arm.elbow, arm.hand)),
+    ]
+}

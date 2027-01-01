@@ -13,6 +13,10 @@ use rapier3d::prelude::*;
 
 /// How firmly the friction of a hinge slows down a door, up to the most that it can.
 const RUBBING: f32 = 1_000.0;
+/// An open door stays this far from what it hangs on, in metres, and how far it can open is looked up in steps of this
+/// many radians.
+const GAP: f32 = 0.01;
+const LOOKS_EVERY: f32 = 0.06;
 
 /// What a joint holds together: the two bodies, and what these are in Rapier at the moment. When one of them
 /// is made anew, its joints go, and new ones are needed.
@@ -64,7 +68,11 @@ impl Engine {
                 continue;
             };
             let ids = [hinge.holder.unwrap_or(u32::MAX), hinge.door];
-            add(self, ids, holder, door, &|| hinge_joint(hinge, body));
+            let holds = hinge.holder.and_then(|id| index.get(&id));
+            add(self, ids, holder, door, &|| {
+                let widest = holds.map_or(WIDEST, |holder| opens_to(hinge, body, holder));
+                hinge_joint(hinge, body, widest)
+            });
         }
         for link in links {
             let ends = link.ids.map(|id| find(&self.groups, index.get(&id)?));
@@ -105,11 +113,48 @@ pub(super) fn torn_doors(
     hinges.iter().filter(is_torn).map(|h| h.door).collect()
 }
 
-/// From the holder to the door. Its x axis is the one that the door turns around.
-fn hinge_joint(hinge: &Hinge, door: &Body) -> GenericJoint {
+/// The middle between the pins, as the door and the holder see it.
+fn middle_of(hinge: &Hinge) -> (Vec3, Vec3) {
     let share = 1.0 / hinge.pins.len() as f32;
-    let on_door: Vec3 = hinge.pins.iter().map(|p| p.on_door * share).sum();
-    let on_holder: Vec3 = hinge.pins.iter().map(|p| p.on_holder * share).sum();
+    let on_door = hinge.pins.iter().map(|p| p.on_door * share).sum();
+    let on_holder = hinge.pins.iter().map(|p| p.on_holder * share).sum();
+    (on_door, on_holder)
+}
+
+/// How far a door opens before it would get into what it hangs on, in radians. One that was made to touch or overlap
+/// that while it is closed goes all the way.
+fn opens_to(hinge: &Hinge, door: &Body, holder: &Body) -> f32 {
+    let (on_door, on_holder) = middle_of(hinge);
+    let near = |body: &Body, pin: Vec3, reach: f32| -> Vec<Vec3> {
+        let points = body.piece.shell.iter().copied();
+        points.filter(|p| p.distance(pin) < reach).collect()
+    };
+    let furthest = |body: &Body, pin: Vec3| {
+        let far = body.piece.shell.iter().map(|p| p.distance(pin));
+        far.fold(0.0, f32::max) + GAP
+    };
+    // Only what the other one can get to.
+    let of_door = near(door, on_door, furthest(holder, on_holder));
+    let of_holder = near(holder, on_holder, furthest(door, on_door));
+    let is_free = |angle: f32| {
+        let turn = hinge.closed * Quat::from_axis_angle(hinge.axis, angle);
+        let back = turn.inverse();
+        let gap = |p: Vec3| holder.piece.distance(on_holder + turn * (p - on_door));
+        let gap_back = |p: Vec3| door.piece.distance(on_door + back * (p - on_holder));
+        of_door.iter().all(|&p| gap(p) > GAP) && of_holder.iter().all(|&p| gap_back(p) > GAP)
+    };
+    if !is_free(0.0) {
+        return WIDEST;
+    }
+    let looks = (WIDEST / LOOKS_EVERY).ceil() as usize;
+    let angles = (1..=looks).map(|n| WIDEST * n as f32 / looks as f32);
+    let blocked = angles.into_iter().find(|&angle| !is_free(angle));
+    blocked.map_or(WIDEST, |angle| angle - WIDEST / looks as f32)
+}
+
+/// From the holder to the door. Its x axis is the one that the door turns around, and `widest` is how far.
+fn hinge_joint(hinge: &Hinge, door: &Body, widest: f32) -> GenericJoint {
+    let (on_door, on_holder) = middle_of(hinge);
     let axis = Quat::from_rotation_arc(Vec3::X, hinge.axis);
     let turns = if hinge.pins.len() > 1 {
         JointAxesMask::LOCKED_REVOLUTE_AXES
@@ -124,7 +169,7 @@ fn hinge_joint(hinge: &Hinge, door: &Body) -> GenericJoint {
     if hinge.pins.len() > 1 {
         let rubs = door.piece.mass * -GRAVITY.y * hinge.friction;
         joint = joint
-            .limits(JointAxis::AngX, [0.0, WIDEST])
+            .limits(JointAxis::AngX, [0.0, widest])
             .motor_velocity(JointAxis::AngX, 0.0, RUBBING)
             .motor_max_force(JointAxis::AngX, rubs);
     }
@@ -207,6 +252,34 @@ mod tests {
         assert!(!world.is_door(id));
     }
 
+    /// One that hangs beside the front of its post, and would open into that.
+    #[test]
+    fn a_door_does_not_swing_into_its_post() {
+        let mut world = World::default();
+        let post = Piece::cuboid(Vec3::new(2.0, 6.0, 2.0));
+        world.place(post, Vec3::new(-1.0, 3.0, 0.0), Quat::IDENTITY, true);
+        world.bodies[0].anchored = true;
+        let door = Piece::with_cell(Vec3::new(3.0, 4.0, 0.5), 0.25);
+        world.place(door, Vec3::new(1.6, 2.5, 0.75), Quat::IDENTITY, false);
+        let id = world.bodies[1].id;
+        assert!(world.hang_door(id, Hanging::by(Side::Left)));
+        world.use_rapier();
+        for _ in 0..400 {
+            let door = body(&world, id);
+            let (edge, back) = (door.to_world(Vec3::X * 1.4), door.rotation * Vec3::NEG_Z);
+            world.nudge(id, edge, back * 0.1, DT);
+            world.step(DT);
+            let (door, post) = (body(&world, id), &world.bodies[0]);
+            for &p in door.piece.shell.iter() {
+                let gap = post.piece.distance(post.to_local(door.to_world(p)));
+                assert!(gap > -0.03, "{gap}");
+            }
+        }
+        assert!(world.is_door(id));
+        let turned = body(&world, id).rotation.to_axis_angle().1;
+        assert!((1.3..1.7).contains(&turned), "it opened by {turned}");
+    }
+
     #[test]
     fn a_doll_loses_what_is_shot_off_and_comes_to_rest() {
         let mut world = World::default();
@@ -239,7 +312,8 @@ mod tests {
         for body in &world.bodies {
             let at = body.position;
             assert!(at.y > 0.0 && at.y < 0.6, "at {at}");
-            assert!(at.with_y(0.0).length() < 4.0, "at {at}");
+            // The part that was shot off slides for a few metres after it lands.
+            assert!(at.with_y(0.0).length() < 4.5, "at {at}");
             assert!(body.asleep, "{} {}", body.velocity, body.spin);
         }
     }

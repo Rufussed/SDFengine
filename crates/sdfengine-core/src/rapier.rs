@@ -11,8 +11,12 @@ pub mod afloat;
 pub mod arms;
 mod dispatch;
 pub mod enemies;
+pub mod figure;
 mod joints;
 pub mod lab;
+mod parts;
+#[cfg(test)]
+mod passing_tests;
 mod pose;
 mod push;
 pub mod shape;
@@ -51,6 +55,15 @@ const MANY: usize = 16;
 const SAME_MASS: f32 = 0.02;
 /// How quickly the limbs of ragdolls stop turning, as a share of their spin per second.
 const LIMB_DAMPING: f32 = 0.5;
+/// Something that moves further than this in one step is stopped before it gets into anything, or it could be on the
+/// other side of a thin wall by then. For crates and ragdolls in metres, and for everything else, which is heavier and
+/// breaks what it hits, as a share of how thin it is.
+const LEAPS: f32 = 0.08;
+const LEAPS_THIN: f32 = 0.4;
+/// A contact further apart than this was only found because of that, in metres.
+const AHEAD: f32 = 0.02;
+/// How deep a limb has to be in something for its muscles to give way, in metres.
+const IN_IT: f32 = 0.005;
 
 /// What a collider stands for, in its `user_data`. Anything that isn't ours has 0.
 const BODY: u128 = 1 << 40;
@@ -409,6 +422,15 @@ impl Engine {
                 rigid.set_linvel(velocity, true);
                 rigid.set_angvel(spin, true);
             }
+            let leap = mover.velocity.length() * dt;
+            let looks_ahead = leap > leaps(mover, bodies);
+            rigid.set_soft_ccd_prediction(if looks_ahead { leap } else { 0.0 });
+            if looks_ahead {
+                // Has Rapier look at all of its way for what could be there.
+                for member in &group.members {
+                    self.rapier.colliders.get_mut(member.collider);
+                }
+            }
         }
         group.friction = first.friction();
         group
@@ -480,6 +502,26 @@ impl Engine {
             }
         }
         (contacts, impulses)
+    }
+
+    /// Takes away the part of the speed of a limb with which its muscles press it into something that it is in already.
+    /// It may still press against its surface.
+    fn hold_back(&self, body: &mut Body) {
+        let group = self.groups.get(&body.cluster);
+        let member = group.and_then(|group| group.members.iter().find(|m| m.id == body.id));
+        let Some(member) = member else { return };
+        for pair in self.rapier.narrow_phase.contact_pairs_with(member.collider) {
+            let Some((manifold, contact)) = pair.find_deepest_contact() else {
+                continue;
+            };
+            if contact.dist > -IN_IT {
+                continue;
+            }
+            let is_first = pair.collider1 == member.collider;
+            let out = manifold.data.normal * if is_first { -1.0 } else { 1.0 };
+            let into = body.velocity.dot(out).min(0.0);
+            body.velocity -= out * into;
+        }
     }
 
     /// Whether anything that isn't ours touches a body and moves.
@@ -558,6 +600,18 @@ fn mass_of(mover: &Mover, bodies: &[Body]) -> f32 {
     mover.members.iter().map(|&i| bodies[i].piece.mass).sum()
 }
 
+/// How far something may move in one step before it has to look ahead, in metres.
+fn leaps(mover: &Mover, bodies: &[Body]) -> f32 {
+    let of = |&i: &usize| {
+        let body = &bodies[i];
+        if body.is_prop() {
+            return LEAPS;
+        }
+        LEAPS_THIN * body.piece.size().min_element()
+    };
+    mover.members.iter().map(of).fold(0.0, f32::max)
+}
+
 /// Whether a body bumps into things. Leaves that hang on a branch give way to everything, and a tree can have
 /// thousands. Once they are loose they do, or they would fall through the ground.
 fn collides(body: &Body, is_firm: bool) -> bool {
@@ -573,6 +627,72 @@ fn shape_of(body: &Body) -> SharedShape {
 }
 
 impl World {
+    /// What was stopped just before it got into something hits it in the next step. That has to be with all of its
+    /// speed, or nothing would break, so this gives that back, and moves it up to where they touch. Props never break
+    /// anything. Returns which movers those are.
+    fn hit_later(
+        &mut self,
+        movers: &mut [Mover],
+        mover_of: &[usize],
+        before: &[(Vec3, Vec3)],
+        contacts: &[Contact],
+        impulses: &mut [Vec3],
+        dt: f32,
+    ) -> Vec<usize> {
+        let is_early = |c: &Contact| {
+            let mut sides = [Some(c.a), c.b].into_iter().flatten();
+            c.depth < -AHEAD && !sides.any(|i| self.bodies[i].is_prop())
+        };
+        if !contacts.iter().any(is_early) {
+            return Vec::new();
+        }
+        // Those that touch nothing yet, and for which share of this step they can go on like that.
+        let mut free = vec![1.0_f32; movers.len()];
+        let mut flies = vec![false; movers.len()];
+        for c in contacts.iter().filter(|c| is_early(c)) {
+            let velocity = |m: usize| {
+                let (velocity, spin) = before[m];
+                velocity + spin.cross(c.point - movers[m].position)
+            };
+            let (a, b) = (mover_of[c.a], c.b.map(|b| mover_of[b]));
+            let closing = (b.map_or(Vec3::ZERO, velocity) - velocity(a)).dot(c.normal) * dt;
+            let share = (-c.depth / closing.max(1e-6)).min(1.0);
+            for m in [Some(a), b].into_iter().flatten() {
+                (flies[m], free[m]) = (true, free[m].min(share));
+            }
+        }
+        for c in contacts.iter().filter(|c| !is_early(c)) {
+            for i in [Some(c.a), c.b].into_iter().flatten() {
+                flies[mover_of[i]] = false;
+            }
+        }
+        for (c, impulse) in contacts.iter().zip(impulses) {
+            if !is_early(c) {
+                continue;
+            }
+            *impulse = Vec3::ZERO;
+            let (a, b) = (mover_of[c.a], c.b.map(|b| mover_of[b]));
+            for (one, other) in [(Some(a), b), (b, Some(a))] {
+                let Some(one) = one.filter(|&m| flies[m] && movers[m].inv_mass > 0.0) else {
+                    continue;
+                };
+                // What it pushed feels that in the next step too.
+                let lost = (before[one].0 - movers[one].velocity) / movers[one].inv_mass;
+                (movers[one].velocity, movers[one].spin) = before[one];
+                if let Some(other) = other.filter(|&m| !flies[m]) {
+                    let by = lost * movers[other].inv_mass;
+                    movers[other].velocity -= by;
+                }
+            }
+        }
+        let waits = (0..movers.len()).filter(|&m| flies[m] && movers[m].inv_mass > 0.0);
+        let waits: Vec<usize> = waits.collect();
+        for &m in &waits {
+            movers[m].carry(&mut self.bodies, free[m] * dt);
+        }
+        waits
+    }
+
     /// Lets Rapier move everything from now on.
     pub fn use_rapier(&mut self) {
         self.engine = Some(Box::default());
@@ -616,7 +736,7 @@ impl World {
         engine.times[0] += followed - start;
         engine.times[2] += clock() - followed;
 
-        let (contacts, impulses) = engine.contacts(&self.bodies, true);
+        let (contacts, mut impulses) = engine.contacts(&self.bodies, true);
         let (mut movers, mover_of) = movers::gather(&self.bodies);
         let before: Vec<(Vec3, Vec3)> = movers.iter().map(|m| (m.velocity, m.spin)).collect();
         let mut after = Vec::with_capacity(movers.len());
@@ -633,6 +753,14 @@ impl World {
             }
             after.push(Some((*rigid.position(), rigid.center_of_mass())));
         }
+        let waits = self.hit_later(
+            &mut movers,
+            &mover_of,
+            &before,
+            &contacts,
+            &mut impulses,
+            dt,
+        );
         let pushed = |id: u32| {
             let i = self.bodies.iter().position(|b| b.id == id)?;
             let (mover, (velocity, _)) = (&movers[mover_of[i]], before[mover_of[i]]);
@@ -653,7 +781,9 @@ impl World {
         let (breaks, stopped) =
             self.find_breaks(&movers, &mover_of, &before, &contacts, &impulses, dt);
         for (m, mover) in movers.iter_mut().enumerate() {
-            let Some((pose, centre)) = after[m].filter(|_| !stopped.contains(&m)) else {
+            let Some((pose, centre)) =
+                after[m].filter(|_| !stopped.contains(&m) && !waits.contains(&m))
+            else {
                 continue;
             };
             if mover.inv_mass > 0.0 {
