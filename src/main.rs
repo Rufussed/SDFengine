@@ -44,6 +44,7 @@ mod sky;
 mod sky_map;
 mod sky_settings;
 mod snow;
+mod soot;
 #[cfg(not(target_arch = "wasm32"))]
 mod substance_editor;
 mod substances;
@@ -121,7 +122,7 @@ fn main() {
         ),
         water_view::WaterPlugin,
         blood::BloodPlugin,
-        (snow::SnowPlugin, jelly::JellyPlugin),
+        (snow::SnowPlugin, jelly::JellyPlugin, soot::SootPlugin),
     ))
     .insert_resource(RenderErrorHandler(stop_drawing));
     #[cfg(target_arch = "wasm32")]

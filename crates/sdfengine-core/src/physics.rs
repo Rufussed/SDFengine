@@ -21,6 +21,7 @@ use crate::{
     rig::{Bones, RigPart},
     snow::Snow,
     solid::{PLANTED, Solid},
+    soot::Soot,
     strain::Break,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
@@ -599,6 +600,8 @@ pub struct World {
     pub effects: Vec<Effect>,
     /// Boxes in which something was cut since this was last emptied, so that water can get through.
     pub changed: Vec<(Vec3, Vec3)>,
+    /// What fireballs left on solids. That on bodies is in their `burn`.
+    pub soot: Soot,
     /// What joins the bodies of buildings, and which of those bodies were damaged since the last
     /// time that was worked out. See `structure.rs`.
     pub welds: Vec<Weld>,
@@ -658,6 +661,7 @@ impl Default for World {
             ground: true,
             effects: Vec::new(),
             changed: Vec::new(),
+            soot: Soot::default(),
             welds: Vec::new(),
             overlaps: Vec::new(),
             disturbed: Vec::new(),

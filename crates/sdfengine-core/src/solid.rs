@@ -31,6 +31,37 @@ impl Plane {
     }
 }
 
+/// Where a plane cuts through a ball, as a polygon. `far` is how far the middle of the ball is in front of the plane.
+pub(crate) fn disc(normal: Vec3, far: f32, centre: Vec3, radius: f32) -> Option<Vec<Vec3>> {
+    const CORNERS: u32 = 20;
+    let wide = (far.abs() < radius).then(|| (radius * radius - far * far).sqrt())?;
+    let middle = centre - normal * far;
+    let (a, b) = normal.any_orthonormal_pair();
+    // Anticlockwise, seen from the side that the normal points to.
+    let b = if a.cross(b).dot(normal) > 0.0 { b } else { -b };
+    let corner = |n| {
+        let (sin, cos) = (n as f32 / CORNERS as f32 * std::f32::consts::TAU).sin_cos();
+        middle + (a * cos + b * sin) * wide
+    };
+    Some((0..CORNERS).map(corner).collect())
+}
+
+/// What of a convex polygon is behind a plane, or less than `past` in front of it.
+fn cut_off(corners: &[Vec3], plane: &Plane, past: f32) -> Vec<Vec3> {
+    let mut left = Vec::with_capacity(corners.len() + 1);
+    for (i, &p) in corners.iter().enumerate() {
+        let q = corners[(i + 1) % corners.len()];
+        let (here, there) = (plane.distance(p) - past, plane.distance(q) - past);
+        if here <= 0.0 {
+            left.push(p);
+        }
+        if (here > 0.0) != (there > 0.0) {
+            left.push(p.lerp(q, here / (here - there)));
+        }
+    }
+    left
+}
+
 /// The space behind a set of planes, in world space.
 #[derive(Clone)]
 pub struct Solid {
@@ -117,6 +148,38 @@ impl Solid {
         if !known {
             self.planes.push(plane);
         }
+    }
+
+    /// What of its surface is inside of a ball: the corners of each face, anticlockwise seen from outside, and the way
+    /// out there. Only faces that don't look away from `out`. They go on for `past` at the edges.
+    pub fn faces_in_ball(
+        &self,
+        centre: Vec3,
+        radius: f32,
+        out: Vec3,
+        past: f32,
+    ) -> Vec<(Vec<Vec3>, Vec3)> {
+        if (self.min - radius).cmpgt(centre).any() || (self.max + radius).cmplt(centre).any() {
+            return Vec::new();
+        }
+        // Of a flat mesh only the front is really there. It comes last.
+        let hidden = match self.points.is_empty() {
+            true => self.planes.len().saturating_sub(1),
+            false => 0,
+        };
+        let faces = self.planes.iter().enumerate().skip(hidden);
+        let faces = faces.filter_map(|(i, plane)| {
+            if plane.normal.dot(out) < -0.1 {
+                return None;
+            }
+            let others = self.planes.iter().enumerate().filter(|(j, _)| *j != i);
+            let mut corners = disc(plane.normal, plane.distance(centre), centre, radius)?;
+            for (_, other) in others {
+                corners = cut_off(&corners, other, past);
+            }
+            (corners.len() >= 3).then_some((corners, plane.normal))
+        });
+        faces.collect()
     }
 
     /// Distance to the surface, negative inside, and the direction of the nearest way out.

@@ -95,8 +95,8 @@ pub struct Burn {
     corner: Vec3,
     cell: f32,
     stages: Vec<f32>,
-    /// Which nodes have been on fire. They stay black.
-    black: Vec<bool>,
+    /// How black each node is. Those that have been on fire are as black as can be, and stay that way.
+    black: Vec<u8>,
     /// The nodes that are on fire now.
     active: Vec<u32>,
     /// Goes up whenever it looks different.
@@ -201,6 +201,22 @@ fn is_on_surface(piece: &Piece, n: UVec3) -> bool {
     piece.grid[piece.index(n)] <= 0.0 && openings(piece, n).0
 }
 
+/// The nodes on the surface of a piece that are this close to a point, in the piece's own space, with how far they are.
+fn surface_near(piece: &Piece, at: Vec3, radius: f32) -> impl Iterator<Item = (UVec3, f32)> {
+    let at = (at - piece.min) / piece.cell;
+    let reach = radius / piece.cell;
+    let last = (piece.dims - 1).as_vec3();
+    let (lo, hi) = ((at - reach).ceil(), (at + reach).floor());
+    let is_near = lo.cmple(last).all() && hi.cmpge(Vec3::ZERO).all();
+    let lo = lo.max(Vec3::ZERO).as_uvec3();
+    let hi = hi.max(Vec3::ZERO).min(last).as_uvec3();
+    let layers = (lo.z..=hi.z).filter(move |_| is_near);
+    let rows = layers.flat_map(move |z| (lo.y..=hi.y).map(move |y| (y, z)));
+    rows.flat_map(move |(y, z)| (lo.x..=hi.x).map(move |x| UVec3::new(x, y, z)))
+        .map(move |n| (n, n.as_vec3().distance(at) * piece.cell))
+        .filter(move |&(n, far)| far <= radius && is_on_surface(piece, n))
+}
+
 impl Burn {
     /// For a body that isn't on fire yet, at its full size.
     fn new(piece: &Piece) -> Self {
@@ -210,7 +226,7 @@ impl Burn {
             corner: piece.tower_corner,
             cell: piece.cell,
             stages: vec![0.0; nodes],
-            black: vec![false; nodes],
+            black: vec![0; nodes],
             active: Vec::new(),
             version: 0,
         }
@@ -256,7 +272,7 @@ impl Burn {
 
     /// Whether a node was ever on fire.
     pub fn is_black(&self, i: usize) -> bool {
-        self.black[i]
+        self.black[i] == u8::MAX
     }
 
     fn light(&mut self, i: usize) -> bool {
@@ -264,7 +280,7 @@ impl Burn {
             return false;
         }
         self.stages[i] = BLACK;
-        self.black[i] = true;
+        self.black[i] = u8::MAX;
         self.active.push(i as u32);
         true
     }
@@ -308,18 +324,23 @@ impl Burn {
     /// just outside of the material get those of what is next to them, so that it can look between nodes.
     pub fn texels(&self, piece: &Piece) -> Vec<u8> {
         let mut texels = vec![0; self.stages.len() * 2];
-        for (i, _) in self.black.iter().enumerate().filter(|(_, black)| **black) {
+        for (i, &black) in self
+            .black
+            .iter()
+            .enumerate()
+            .filter(|(_, black)| **black > 0)
+        {
             if piece.grid[i] > 0.0 {
                 continue;
             }
             let stage = (self.stages[i] / GONE * 255.0).round() as u8;
             texels[2 * i] = stage;
-            texels[2 * i + 1] = 255;
+            texels[2 * i + 1] = black;
             for m in around(self.dims, node_at(self.dims, i as u32)) {
                 let m = piece.index(m);
                 if piece.grid[m] > 0.0 {
                     texels[2 * m] = texels[2 * m].max(stage);
-                    texels[2 * m + 1] = 255;
+                    texels[2 * m + 1] = texels[2 * m + 1].max(black);
                 }
             }
         }
@@ -395,31 +416,37 @@ impl Body {
             return false;
         }
         let piece = &self.piece;
-        let at = (self.to_local(heat.at) - piece.min) / piece.cell;
-        let radius = heat.radius / piece.cell;
-        let last = (piece.dims - 1).as_vec3();
-        let (lo, hi) = ((at - radius).ceil(), (at + radius).floor());
-        if lo.cmpgt(last).any() || hi.cmplt(Vec3::ZERO).any() {
-            return false;
-        }
-        let lo = lo.max(Vec3::ZERO).as_uvec3();
-        let hi = hi.max(Vec3::ZERO).min(last).as_uvec3();
         let mut caught = false;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let n = UVec3::new(x, y, z);
-                    if n.as_vec3().distance_squared(at) > radius * radius
-                        || !is_on_surface(piece, n)
-                    {
-                        continue;
-                    }
-                    let burn = self.burn.get_or_insert_with(|| Box::new(Burn::new(piece)));
-                    caught |= burn.light(piece.index(n));
-                }
-            }
+        for (n, _) in surface_near(piece, self.to_local(heat.at), heat.radius) {
+            let burn = self.burn.get_or_insert_with(|| Box::new(Burn::new(piece)));
+            caught |= burn.light(piece.index(n));
         }
         caught
+    }
+
+    /// Leaves soot around a point in the world, on something that can't burn. Nothing else happens to it.
+    fn scorch(&mut self, at: Vec3, radius: f32) {
+        if self.is_fading() || self.is_stone() {
+            return;
+        }
+        let is_near = self.piece.distance(self.to_local(at)) < 0.5 * radius;
+        if let Some(leaf) = &mut self.foliage {
+            leaf.is_black |= is_near;
+            return;
+        }
+        let piece = &self.piece;
+        // It thins out towards the edge, which also hides how coarse the grid is.
+        let faint = radius.max(piece.cell);
+        for (n, far) in surface_near(piece, self.to_local(at), faint) {
+            let soot = (1.6 * (1.0 - far / faint)).min(1.0);
+            let burn = self.burn.get_or_insert_with(|| Box::new(Burn::new(piece)));
+            let black = &mut burn.black[piece.index(n)];
+            // Never quite as black as what was on fire.
+            *black = (*black).max((soot * 254.0) as u8);
+        }
+        if let Some(burn) = &mut self.burn {
+            burn.version += 1;
+        }
     }
 
     /// Where a node is in the world, and the way out of the material there.
@@ -434,6 +461,18 @@ impl World {
     /// Sets fire to everything flammable around a point.
     pub fn ignite(&mut self, at: Vec3, radius: f32) {
         self.fires.lit.push(Heat { at, radius });
+    }
+
+    /// Blackens everything around a point that a fireball hit, as far as it doesn't catch fire. `out` is the way out of
+    /// what it hit.
+    pub fn scorch(&mut self, at: Vec3, out: Vec3, radius: f32) {
+        for body in self.bodies.iter_mut().filter(|body| !body.can_burn()) {
+            let (lo, hi) = body.bounds();
+            if (at - radius).cmple(hi).all() && (at + radius).cmpge(lo).all() {
+                body.scorch(at, radius);
+            }
+        }
+        self.soot.add(at, out, radius, &self.solids, self.ground);
     }
 
     /// Lets everything burn on for a while.
@@ -647,6 +686,8 @@ pub struct Fireball {
 
 /// How far from where it hits a fireball sets things on fire, as a multiple of its radius.
 const SPLASH: f32 = 1.7;
+/// The same for how far it leaves soot on what doesn't burn.
+const SOOT: f32 = 2.8;
 
 impl World {
     /// Moves a fireball. Returns false once it has hit something or gone out.
@@ -671,6 +712,7 @@ impl World {
         if let Some((_, normal)) = hit {
             let point = ball.position - normal * ball.radius;
             self.ignite(point, ball.radius * SPLASH);
+            self.scorch(point, normal, ball.radius * SOOT);
             self.effects.push(Effect::Blaze {
                 point,
                 out: normal,
@@ -798,7 +840,7 @@ mod tests {
         assert!(world.effects.iter().filter(steam).count() > 0);
         let is_black = |world: &World| {
             let burn = world.bodies[0].burn.as_ref().unwrap();
-            burn.black.iter().filter(|black| **black).count()
+            burn.black.iter().filter(|black| **black == u8::MAX).count()
         };
         assert!(is_black(&world) >= burning);
         let black = is_black(&world);
@@ -889,5 +931,36 @@ mod tests {
         assert_eq!(named("Leaves.003"), Some(0.5));
         assert_eq!(named("concrete"), None);
         assert!(is_leafy("Quiver foliage") && !is_leafy("Quiver bark") && !is_leafy("stone"));
+    }
+
+    #[test]
+    fn a_fireball_only_blackens_what_does_not_burn() {
+        // Once it has hit a box: how many nodes are as black as on fire, how many a little, and how many burn.
+        let after = |flammable: f32, cell: f32| {
+            let mut world = World::default();
+            world.ground = true;
+            add(&mut world, 0.0, Vec3::splat(4.0), cell, flammable);
+            let grid = world.bodies[0].piece.grid.clone();
+            let mut ball = Fireball {
+                position: Vec3::new(0.0, 2.0, 10.0),
+                dir: Vec3::NEG_Z,
+                radius: 0.4,
+                speed: 35.0,
+                range: 100.0,
+            };
+            while world.advance_fireball(&mut ball, 1.0 / 60.0) {}
+            run(&mut world, 0.5);
+            let body = &world.bodies[0];
+            assert!(std::sync::Arc::ptr_eq(&grid, &body.piece.grid));
+            let burn = body.burn.as_ref().unwrap();
+            let black = burn.black.iter().filter(|b| **b == 255).count();
+            let sooty = burn.black.iter().filter(|b| (1..255).contains(*b)).count();
+            (black, sooty, burn.active.len())
+        };
+        let (black, sooty, burning) = after(0.0, 0.25);
+        assert!(black == 0 && sooty > 20 && burning == 0);
+        assert!(after(0.0, 1.0).1 > 0, "in a coarse grid too");
+        let (black, sooty, burning) = after(1.0, 0.25);
+        assert!(black > 0 && sooty == 0 && burning > 0);
     }
 }

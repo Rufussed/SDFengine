@@ -81,10 +81,8 @@ fn rehearse_pieces(
         .map(|material| material.drawn_as(DrawnAs::Grid))
         .collect();
     cut.push(plain.drawn_as(DrawnAs::Grid));
-    // What can catch fire looks different then, cut or not. Crates can turn up anywhere.
-    let flammable = (simulation.0.bodies.iter()).filter(|body| body.flammable > 0.0);
-    let flammable = flammable.filter_map(|body| on_screen.0.get(&body.id));
-    let whole = flammable.filter_map(|drawn| materials.get(&drawn.material));
+    // What was on fire or was hit by a fireball looks different, cut or not. Crates can turn up anywhere.
+    let whole = (on_screen.0.values()).filter_map(|drawn| materials.get(&drawn.material));
     let whole = whole.flat_map(|m| [m.clone(), m.drawn_as(DrawnAs::Grid)]);
     let crates = [DrawnAs::Box, DrawnAs::Grid].map(|drawn| plain.drawn_as(drawn));
     let burnt: Vec<_> = whole

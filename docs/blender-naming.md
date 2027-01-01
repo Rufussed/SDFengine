@@ -206,7 +206,7 @@ With an `elastic` above 0, an object is not rigid: it sags, wobbles, bulges unde
 
 ### Fire
 
-Fireballs set fire to anything with a `flammable` above 0. It spreads over the surface, then inwards, until nothing is left.
+Fireballs set fire to anything with a `flammable` above 0, and only blacken everything else. It spreads over the surface, then inwards, until nothing is left.
 
 - **Wood** has 1. An object at 2 burns twice as fast, and one at 0.5 half as fast.
 - **Leaves** that are [parented to something carvable](#parented-objects) burn as a whole, together with what they hang on or by themselves. If `flammable` is left out, the name of their material decides: 0.5 for `leaf`, `leaves`, `foliage` and `needles`, 1 for `wood` and `bark`.

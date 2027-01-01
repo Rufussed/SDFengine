@@ -164,6 +164,8 @@ How fast depends on `flammable`, which is 1 for wood, 0.5 for leaves and 0 for c
 
 A thin leaf goes through the same stages as a whole, instead of cell by cell. Its grid is never cut by fire, so thousands can burn at once: they go on sharing a few meshes, and the shader makes each of them char, burn and crumble in its own way. Leaves that hang on a branch don't get in the way of anything. Once they come loose, they do.
 
+Whatever a fireball hits turns black there, also if its `flammable` is 0. Then that is all that happens: it doesn't burn, and is as strong as before.
+
 Flames stop at whatever is above them, except for leaves, and lick around its edges. Smoke still goes through.
 
 The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.rs`.
@@ -200,6 +202,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/fade.rs` | The fade rule: which debris shrinks away, and how fast. |
 | `src/fire.rs` | Fire: the stages, how it spreads from cell to cell and between things, how water puts it out, and what a fireball hits. |
 | `src/foliage.rs` | Carvable leaves, which burn as a whole. |
+| `src/soot.rs` | The soot that fireballs leave on what can't be carved. |
 | `src/refine.rs` | Finer grids for small pieces that a blade cuts. |
 | `src/rubble.rs` | The lumps that crushed columns leave. |
 | `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |
@@ -257,6 +260,7 @@ The game, at the top of the repository:
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
 | `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
+| `src/soot.rs`, `src/soot.wesl` | Draws the soot of fireballs on what can't be carved. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/haze.wesl` | The haze while the camera is under water. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
