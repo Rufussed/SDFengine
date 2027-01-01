@@ -396,7 +396,7 @@ Glass with another inside isn't see-through: it is a pane in front of that. If b
 
 ## The spiderCreature
 
-The enemy that DungeonBuilder makes walks by herself in any level. The game knows her parts by their names, such as `spider-body-mesh-sdf` or `spider-femur-L1-mesh-sdf`, and which belong together by the object called `spiderCreature` that they hang on. So keep those names, and the origins at the joints. Put her with all her feet on the ground, in her standing pose. She may be turned and scaled evenly. Give her about ten neck pieces if she is to walk under ceilings, as her neck makes a U there.
+The enemy that DungeonBuilder makes walks by herself in any level. The game knows her parts by their names, such as `spider-body-mesh-sdf` or `spider-femur-L1-mesh-sdf`, and which belong together by the object called `spiderCreature` that they hang on. So keep those names, and the origins at the joints. Put her with all her feet on the ground, in her standing pose. She may be turned and scaled evenly. Give her about twelve neck pieces and a neck of 1.5 if she is to walk under ceilings, as it makes a U there that has to go around the front of her body.
 
 ## When an object doesn't fit
 

@@ -22,7 +22,8 @@ from output import scene_file
 ROOM = (20.0, 9.0, 15.0)    # Inside.
 THICK = 2.5                 # So that she can walk around the end of a wall.
 CELL_SIZE = 0.5
-NECK_PIECES = 10            # Enough for a U under the ceiling.
+NECK_PIECES = 12            # Enough for a U under the ceiling,
+NECK_LENGTH = 1.5           # which has to go around the front of her body.
 SHE_STARTS = (1.0, 0.0, 1.0)
 
 # ---------------------------------------------------------------------------------------------
@@ -40,6 +41,7 @@ def make_her(path):
     assert bpy.ops.dungeon.enemy() == {"FINISHED"}
     root = dungeon_builder.enemy_root(bpy.context.object)
     root.dungeon_enemy.neck_pieces = NECK_PIECES
+    root.dungeon_enemy.neck = NECK_LENGTH
     dungeon_builder.update_enemies()
     assert bpy.ops.dungeon.export_enemy(filepath=str(path)) == {"FINISHED"}
 

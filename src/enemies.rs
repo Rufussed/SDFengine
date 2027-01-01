@@ -55,8 +55,8 @@ pub const RULES: EnemyRules = EnemyRules {
 /// How the spiderCreature gets about. She doesn't mind the player yet.
 pub const SPIDER: SpiderRules = SpiderRules {
     // In metres and radians a second.
-    speed: 1.7,
-    turn: 0.6,
+    speed: 1.0,
+    turn: 0.35,
     // She turns back when she is this far from where she started, in metres.
     strays: 11.0,
     // About how long she walks and then stands still, in seconds.

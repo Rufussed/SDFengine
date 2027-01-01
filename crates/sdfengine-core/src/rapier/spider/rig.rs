@@ -20,6 +20,14 @@ const CURLS: [f32; 2] = [-0.25, 2.1];
 const EASE: f32 = 0.15;
 /// The tip stays this much further from the second joint than where the knee would be folded all the way.
 const FOLDED: f32 = 1.1;
+/// The section above the knee always points outwards at least this much, as the cosine of an angle.
+const KNEE_OUT: f32 = 0.0;
+/// How much higher a leg holds its knee when it is at home but not on the ground, in radians.
+const LIFTS: f32 = 0.3;
+/// How far out a straight leg has its tip, as a share of where the knee would be right above the hip.
+const OPEN: f32 = 1.05;
+/// The hip swings by up to this much to either side, in radians.
+const SWINGS: f32 = 0.6;
 /// A leg turns to the side as if its foot was at least this far out from the hip, in metres.
 const OUTWARD: f32 = 0.25;
 
@@ -195,8 +203,11 @@ impl Leg {
     /// like that, and never through it. The straighter its last joint is to be, from 0 to 1, the further out that is.
     pub fn around(&self, foot: Vec3, straight: f32) -> Vec3 {
         let [_, one, two, ..] = self.joints;
-        let curl = CURLS[1] * (1.0 - straight);
-        let least = FOLDED * 1.05 * (one.distance(two) - self.lower(curl).0).abs();
+        let (upper, long) = (one.distance(two), self.lower(CURLS[1] * (1.0 - straight)).0);
+        let least = FOLDED * 1.05 * (upper - long).abs();
+        // Any closer, a straight leg would have its knee over the hip.
+        let open = (long * long - upper * upper).max(0.0).sqrt();
+        let least = least.max(OPEN * open * straight);
         let way = foot - one;
         let out = way.dot(self.out);
         let aside = way - self.out * out;
@@ -211,6 +222,9 @@ impl Leg {
         let level = (foot - hip).with_y(0.0);
         let inward = (OUTWARD - level.dot(self.out)).max(0.0);
         let dir = (level + self.out * inward).normalize_or(self.out);
+        // It also swings less and less the further it has to, or it would run into the next one.
+        let angle = angle(self.out, dir, Vec3::Y);
+        let dir = Quat::from_rotation_y(SWINGS * (angle / SWINGS).tanh()) * self.out;
         // The hip swings from side to side, and the knee does the rest.
         let first = one - hip;
         let at = hip + dir * first.with_y(0.0).length() + Vec3::Y * first.y;
@@ -237,6 +251,27 @@ impl Leg {
         let shin = lower * aside.cos() + axis.cross(lower) * aside.sin();
         let new_three = new_two + shin * two.distance(three);
         ([hip, new_one, new_two, new_three, new_tip], axis)
+    }
+
+    /// The tip and the curl of a leg that is on its way home from there, with each of its joints turned by this much at
+    /// most, in radians. Home is how she stands, with the knee a little higher, where no other leg gets.
+    pub fn homeward(&self, foot: Vec3, curl: f32, most: f32) -> (Vec3, f32) {
+        let (now, _) = self.bend(foot, curl);
+        let lift = Quat::from_axis_angle(self.out.cross(Vec3::Y), LIFTS);
+        let mut joints = now;
+        let mut ways = [Vec3::ZERO; 4];
+        for n in 0..4 {
+            let home = self.joints[n + 1] - self.joints[n];
+            let long = home.length();
+            let home = if n == 0 { home } else { lift * home };
+            let is = (now[n + 1] - now[n]).normalize_or(home);
+            let to = Quat::from_rotation_arc(is, home.normalize_or(is));
+            let angle = to.to_axis_angle().1;
+            ways[n] = Quat::IDENTITY.slerp(to, (most / angle.max(1e-4)).min(1.0)) * is;
+            joints[n + 1] = joints[n] + ways[n] * long;
+        }
+        let (axis, _) = bends(joints[4] - joints[1], self.out);
+        (joints[4], -angle(ways[2], ways[3], axis))
     }
 
     /// How far the foot joint curls in best so that the foot points in this direction with its tip there, without
@@ -268,6 +303,14 @@ impl Leg {
         while curl < CURLS[1] && (upper - self.lower(curl).0).abs() * FOLDED > far {
             curl += 0.02;
         }
+        // Otherwise the knee would go over the hip and into her body.
+        let leans_in = |curl: f32| {
+            let ([_, one, two, ..], _) = self.bend(foot, curl);
+            (two - one).normalize_or(self.out).dot(self.out) < KNEE_OUT
+        };
+        while curl < CURLS[1] && leans_in(curl) {
+            curl += 0.04;
+        }
         curl
     }
 
@@ -296,8 +339,8 @@ pub(super) mod tests {
             Vec3::new(0.5, 0.0, 0.0),
             Vec3::new(0.87, 0.16, 0.0),
             Vec3::new(1.5, 1.1, 0.0),
-            Vec3::new(2.9, -0.6, 0.0),
-            Vec3::new(2.5, -1.36, 0.0),
+            Vec3::new(2.15, -0.72, 0.0),
+            Vec3::new(2.42, -1.36, 0.0),
         ];
         let turns = std::array::from_fn(|n| basis(joints[n + 1] - joints[n], Vec3::Z));
         Leg::new(0, [1, 2, 3, 4], joints, turns)
@@ -347,9 +390,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_foot_curls_in_when_she_stands_and_more_to_grip_the_far_side_of_an_edge() {
+    fn a_foot_points_outwards_when_she_stands_and_curls_in_to_grip_the_far_side_of_an_edge() {
         let leg = leg();
-        assert!(leg.curl > 0.2 && leg.leans > 0.2, "{leg:?}");
+        assert!(leg.curl < 0.0 && leg.leans < -0.2, "{leg:?}");
         let tip = leg.joints[4];
         let points = |leans: f32| Vec3::new(-leans.sin(), -leans.cos(), 0.0);
         let stands = leg.curl_for(tip, points(leg.leans));

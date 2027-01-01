@@ -1216,6 +1216,10 @@ ENEMY_INSIDE = ("spider flesh", (.38, .012, .03))
 # Where each pair of legs goes, in degrees from the front, and how long it is. The first is the longest, like that of
 # a black widow, and the third the shortest.
 SPIDER_LEGS = ((32, 1), (68, .78), (108, .62), (150, .94))
+# The part of a leg below the knee: how much of it is above the foot joint, and by how many degrees the foot points
+# further outwards than that.
+SHIN = .74
+FOOT_WIDENS = 5
 SPIDER_BODY = Vector((0, 0, 1.18))
 SPIDER_BODY_RADII = Vector((.44, .58, .3))
 # Where the neck comes out of the body, and what everything from there up is multiplied by.
@@ -1459,19 +1463,23 @@ def spider_parts(e):
             tip = .024*thick
             # The ball of the hip only just touches the body.
             outer = middle + out*(rim + (BALL if e.style == 'CARVED' else SLIM_BALL)*.085*thick*.85) + Vector((0, 0, .02))
-            # A short joint at the body, up to the big knee, out and down from there, and the foot curls back in: its tip
-            # stands closer to the body than the joint above it.
-            joints = [outer, outer + out*.27 + Vector((0, 0, .13)),
-                      hip + out*(.24 + .38*reach) + Vector((0, 0, .1 + e.knees*(.45 + .55*long))),
-                      hip + out*(.24 + .98*reach), hip + out*(.24 + .8*reach)]
-            joints[3].z, joints[4].z = .3 + .36*long, .7*tip
+            # A short joint at the body, up to the big knee, and out and down from there.
+            knee = hip + out*(.24 + .38*reach) + Vector((0, 0, .1 + e.knees*(.45 + .55*long)))
+            end = hip + out*(.24 + .92*reach)
+            end.z = .7*tip
+            # The foot goes on almost like the section above it, a little wider: the joint is inside of the straight line.
+            lower = end - knee
+            inside = (lower.cross(across)).normalized()
+            inside = inside if inside.dot(out) < 0 else -inside
+            bow = lower.length * math.radians(FOOT_WIDENS) * SHIN*(1 - SHIN)
+            joints = [outer, outer + out*.27 + Vector((0, 0, .13)), knee, knee + lower*SHIN + inside*bow, end]
             above = f"{name}{pair}"
             hangs_on = "body"
             # One arch from the hip over the knee to the tip. Joints lie on it, so nothing has a kink there.
             femur, tibia, foot = ((b-a).normalized() for a, b in zip(joints[1:], joints[2:]))
             up = Vector((0, 0, 1))
             ways = [(out + up*.25).normalized(), (femur + up*.35).normalized(), (out - up*.3).normalized(),
-                    (tibia*.6 + foot).normalized(), (foot - out*.35).normalized()]
+                    (tibia + foot).normalized(), (foot - up*.2).normalized()]
             widths = ((.085, .092), (.088, .072), (.08, .05), (.05, .024))
             for n, bone in enumerate(("coxa", "femur", "tibia", "foot")):
                 part, start, end = f"{bone}-{above}", joints[n], joints[n+1]
