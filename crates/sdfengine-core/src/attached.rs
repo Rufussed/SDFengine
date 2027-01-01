@@ -272,17 +272,12 @@ mod tests {
     use super::*;
     use crate::{level::Level, structure::tests::run};
 
-    fn scene(rapier: bool) -> (World, Attached) {
+    fn scene() -> (World, Attached) {
         let mut level = Level::from_glb(include_bytes!("../tests/data/attached.glb")).unwrap();
         assert_eq!(level.problems, [""; 0]);
         let visuals = level.take_attached();
         assert_eq!((visuals.len(), level.visuals.len()), (6, 1));
-        let mut world = World::from_level(&mut level);
-        #[cfg(feature = "rapier")]
-        if rapier {
-            world.use_rapier();
-        }
-        let _ = rapier;
+        let world = World::from_level(&mut level);
         let attached = Attached::new(visuals, &world);
         (world, attached)
     }
@@ -309,47 +304,43 @@ mod tests {
 
     #[test]
     fn everything_stays_where_it_was_modelled() {
-        for rapier in [false, true] {
-            let (mut world, mut attached) = scene(rapier);
-            for _ in 0..2 {
-                for (at, place) in middles(&mut attached, &world).iter().zip(PLACES) {
-                    assert!(at.unwrap().distance(place) < 0.05, "{at:?} {place}");
-                }
-                run(&mut world, 2.0);
+        let (mut world, mut attached) = scene();
+        for _ in 0..2 {
+            for (at, place) in middles(&mut attached, &world).iter().zip(PLACES) {
+                assert!(at.unwrap().distance(place) < 0.05, "{at:?} {place}");
             }
+            run(&mut world, 2.0);
         }
     }
 
     #[test]
     fn it_goes_with_the_part_of_the_post_that_it_is_on() {
-        for rapier in [false, true] {
-            let (mut world, mut attached) = scene(rapier);
-            let mut shot = world.launch(Vec3::new(0.0, 4.0, 20.0), Vec3::NEG_Z, 0.9, 40.0);
-            while !shot.finished() {
-                world.advance_shot(&mut shot, 4.0);
-            }
-            run(&mut world, 4.0);
-            let after = middles(&mut attached, &world);
-            assert!(
-                after[1].unwrap().distance(PLACES[1]) < 0.05,
-                "the sign fell"
-            );
-            for n in [0, 2, 3] {
-                assert!(after[n].unwrap().y < 5.0, "{n} hangs in the air");
-            }
-            // The collider of the lamp is where it is drawn, and the same distance from the bell.
-            let colliders = world.bodies.iter().filter(|b| b.unbreakable);
-            let mut gaps = colliders.map(|b| b.position.distance(after[2].unwrap()));
-            assert!(gaps.any(|gap| gap < 0.05));
-            let apart = |at: [Vec3; 2]| at[0].distance(at[1]);
-            let now = apart([2, 3].map(|n| after[n].unwrap()));
-            assert!((now - apart([PLACES[2], PLACES[3]])).abs() < 0.05);
+        let (mut world, mut attached) = scene();
+        let mut shot = world.launch(Vec3::new(0.0, 4.0, 20.0), Vec3::NEG_Z, 0.9, 40.0);
+        while !shot.finished() {
+            world.advance_shot(&mut shot, 4.0);
         }
+        run(&mut world, 4.0);
+        let after = middles(&mut attached, &world);
+        assert!(
+            after[1].unwrap().distance(PLACES[1]) < 0.05,
+            "the sign fell"
+        );
+        for n in [0, 2, 3] {
+            assert!(after[n].unwrap().y < 5.0, "{n} hangs in the air");
+        }
+        // The collider of the lamp is where it is drawn, and the same distance from the bell.
+        let colliders = world.bodies.iter().filter(|b| b.unbreakable);
+        let mut gaps = colliders.map(|b| b.position.distance(after[2].unwrap()));
+        assert!(gaps.any(|gap| gap < 0.05));
+        let apart = |at: [Vec3; 2]| at[0].distance(at[1]);
+        let now = apart([2, 3].map(|n| after[n].unwrap()));
+        assert!((now - apart([PLACES[2], PLACES[3]])).abs() < 0.05);
     }
 
     #[test]
     fn it_goes_when_the_material_below_it_goes() {
-        let (mut world, mut attached) = scene(false);
+        let (mut world, mut attached) = scene();
         // Wide enough to take away the foot of the post and all that is on it.
         let mut shot = world.launch(Vec3::new(0.0, 2.0, 20.0), Vec3::NEG_Z, 3.0, 40.0);
         while !shot.finished() {
@@ -361,7 +352,7 @@ mod tests {
 
     #[test]
     fn leaves_burn_as_a_whole_and_are_gone_then() {
-        let (mut world, mut attached) = scene(false);
+        let (mut world, mut attached) = scene();
         // The post, which is stone, doesn't.
         attached.all[0].visual.flammable = 0.5;
         world.ignite(PLACES[0], 0.4);
@@ -380,7 +371,7 @@ mod tests {
 
     #[test]
     fn water_puts_leaves_out() {
-        let (mut world, mut attached) = scene(false);
+        let (mut world, mut attached) = scene();
         attached.all[0].visual.flammable = 0.5;
         world.ignite(PLACES[0], 0.4);
         run(&mut world, 0.15);
@@ -393,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_crate_with_a_handle_is_still_a_crate() {
-        let (world, _) = scene(false);
+        let (world, _) = scene();
         let crates = world.bodies.iter().filter(|b| b.position.x > 5.0);
         assert!(crates.filter(|b| !b.anchored).count() == 2);
     }
@@ -432,17 +423,15 @@ mod tests {
 
     #[test]
     fn a_knob_turns_with_its_door() {
-        for rapier in [false, true] {
-            let (mut world, mut attached) = scene(rapier);
-            for body in world.bodies.iter_mut() {
-                if (-9.5..-7.5).contains(&body.position.x) {
-                    body.wake();
-                    body.velocity = Vec3::NEG_Z * 2.0;
-                }
+        let (mut world, mut attached) = scene();
+        for body in world.bodies.iter_mut() {
+            if (-9.5..-7.5).contains(&body.position.x) {
+                body.wake();
+                body.velocity = Vec3::NEG_Z * 2.0;
             }
-            run(&mut world, 1.0);
-            let knob = middles(&mut attached, &world)[5].unwrap();
-            assert!(knob.distance(PLACES[5]) > 0.3 && (knob.y - 1.7).abs() < 0.1);
         }
+        run(&mut world, 1.0);
+        let knob = middles(&mut attached, &world)[5].unwrap();
+        assert!(knob.distance(PLACES[5]) > 0.3 && (knob.y - 1.7).abs() < 0.1);
     }
 }

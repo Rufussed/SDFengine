@@ -12,7 +12,6 @@ const DT: f32 = 1.0 / 60.0;
 fn gingerbread() -> (World, JellyMan, Lab) {
     let level = include_bytes!("../../../tests/data/gingerbread.glb");
     let mut world = World::from_level(&mut Level::from_glb(level).unwrap());
-    world.use_rapier();
     let id = world.elastics[0].id;
     let (man, feet) = JellyMan::with_bones(&mut world, id, 0.03).unwrap();
     assert!(feet.distance(Vec3::Z * 2.5) < 0.01, "{feet}");

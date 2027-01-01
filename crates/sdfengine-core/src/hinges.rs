@@ -7,11 +7,10 @@
 //! can't be broken.
 
 use crate::{
-    movers::Mover,
-    physics::{Body, GRAVITY, World},
+    physics::{Body, World},
     piece::Piece,
 };
-use glam::{Mat3, Quat, Vec3};
+use glam::{Quat, Vec3};
 use std::f32::consts::PI;
 
 /// How far a door opens, in radians.
@@ -20,8 +19,6 @@ pub(crate) const WIDEST: f32 = 110.0 / 180.0 * PI;
 const NEAR: f32 = 0.5;
 /// The force that tears off a pin, in the weight of cubic metres of concrete.
 pub(crate) const HOLDS: f32 = 150.0;
-/// How much of its place a pin gets back in each step.
-const PULL_BACK: f32 = 0.2;
 /// The friction of a hinge that doesn't say. See [`Hanging::friction`].
 const RUBS: f32 = 0.02;
 
@@ -94,35 +91,6 @@ impl Hinge {
 pub(crate) struct Pin {
     pub(crate) on_door: Vec3,
     pub(crate) on_holder: Vec3,
-}
-
-/// A pin or a limit of a hinge in the solver, which works with movers and not with bodies.
-pub struct HingeRow {
-    hinge: usize,
-    movers: [Option<usize>; 2],
-    kind: Kind,
-}
-
-enum Kind {
-    Pin {
-        pin: usize,
-        arms: [Vec3; 2],
-        /// The speed that brings it back to its place.
-        wanted: Vec3,
-        /// Turns a difference in speed into the impulse that undoes it.
-        mass: Mat3,
-        impulse: Vec3,
-    },
-    /// Keeps the speed at which the door opens between two limits, or slows it down if both are the same.
-    Turn {
-        axis: Vec3,
-        mass: f32,
-        least: f32,
-        most: f32,
-        /// The strongest impulse. Endless for a limit.
-        strongest: f32,
-        impulse: f32,
-    },
 }
 
 impl World {
@@ -243,174 +211,11 @@ impl World {
         }
     }
 
-    /// What the solver has to do for all hinges.
-    pub(crate) fn hinge_rows(
-        &self,
-        movers: &[Mover],
-        mover_of: &[usize],
-        dt: f32,
-    ) -> Vec<HingeRow> {
-        let mut rows = Vec::new();
-        for (n, hinge) in self.hinges.iter().enumerate() {
-            let index = |id: u32| self.bodies.iter().position(|b| b.id == id);
-            let Some(door) = index(hinge.door) else {
-                continue;
-            };
-            let holder = hinge.holder.and_then(index);
-            let sides = [Some(mover_of[door]), holder.map(|i| mover_of[i])];
-            let moves = |m: &Option<usize>| m.is_some_and(|m| movers[m].inv_mass > 0.0);
-            if !sides.iter().any(moves) {
-                continue;
-            }
-            let door = &self.bodies[door];
-            let holder = holder.map(|i| &self.bodies[i]);
-            // Limits go first, so that the pins have the last word.
-            if hinge.pins.len() > 1 {
-                let axis = door.rotation * hinge.axis;
-                let give =
-                    |m: &Option<usize>| m.map_or(0.0, |m| axis.dot(movers[m].inv_inertia * axis));
-                let mass = 1.0 / sides.iter().map(give).sum::<f32>();
-                let turn = holder.map_or(Quat::IDENTITY, |b| b.rotation);
-                let open = opened(hinge, turn.inverse() * door.rotation);
-                let limits = Kind::Turn {
-                    axis,
-                    mass,
-                    least: -open / dt * if open < 0.0 { PULL_BACK } else { 1.0 },
-                    most: (WIDEST - open) / dt * if open > WIDEST { PULL_BACK } else { 1.0 },
-                    strongest: f32::INFINITY,
-                    impulse: 0.0,
-                };
-                let rubbing = Kind::Turn {
-                    axis,
-                    mass,
-                    least: 0.0,
-                    most: 0.0,
-                    strongest: door.piece.mass * -GRAVITY.y * hinge.friction * dt,
-                    impulse: 0.0,
-                };
-                for kind in [rubbing, limits] {
-                    rows.push(HingeRow {
-                        hinge: n,
-                        movers: sides,
-                        kind,
-                    });
-                }
-            }
-            for (number, pin) in hinge.pins.iter().enumerate() {
-                let places = [
-                    door.to_world(pin.on_door),
-                    holder.map_or(pin.on_holder, |b| b.to_world(pin.on_holder)),
-                ];
-                let arm = |side: usize| {
-                    sides[side].map_or(Vec3::ZERO, |m| places[side] - movers[m].position)
-                };
-                let arms = [arm(0), arm(1)];
-                let give = |side: usize| {
-                    sides[side].map_or(Mat3::ZERO, |m| {
-                        let across = cross_matrix(arms[side]);
-                        Mat3::from_diagonal(Vec3::splat(movers[m].inv_mass))
-                            - across * movers[m].inv_inertia * across
-                    })
-                };
-                rows.push(HingeRow {
-                    hinge: n,
-                    movers: sides,
-                    kind: Kind::Pin {
-                        pin: number,
-                        arms,
-                        wanted: (places[1] - places[0]) * (PULL_BACK / dt),
-                        mass: (give(0) + give(1)).inverse(),
-                        impulse: Vec3::ZERO,
-                    },
-                });
-            }
-        }
-        rows
-    }
-
     /// Takes a door off its hinges, unless it can't be broken.
-    #[cfg(feature = "rapier")]
     pub(crate) fn tear_off(&mut self, door: u32) {
         let lasts = self.bodies.iter().any(|b| b.id == door && b.unbreakable);
         self.hinges.retain(|h| h.door != door || lasts);
     }
-
-    /// Takes out the pins that had to hold more than they can.
-    pub(crate) fn tear_hinges(&mut self, rows: &[HingeRow], dt: f32) {
-        let mut torn: Vec<(usize, usize)> = Vec::new();
-        for row in rows {
-            let door = self.hinges[row.hinge].door;
-            let lasts = || self.bodies.iter().any(|b| b.id == door && b.unbreakable);
-            if let Kind::Pin { pin, impulse, .. } = &row.kind
-                && impulse.length() > HOLDS * -GRAVITY.y * dt
-                && !lasts()
-            {
-                torn.push((row.hinge, *pin));
-            }
-        }
-        for (hinge, pin) in torn.into_iter().rev() {
-            self.hinges[hinge].pins.remove(pin);
-        }
-        self.hinges.retain(|h| !h.pins.is_empty());
-    }
-}
-
-impl HingeRow {
-    /// Corrects the speeds of the door and of what it hangs on.
-    pub fn solve(&mut self, movers: &mut [Mover]) {
-        let sides = self.movers;
-        match &mut self.kind {
-            Kind::Pin {
-                arms,
-                wanted,
-                mass,
-                impulse,
-                ..
-            } => {
-                let speed = |side: usize| {
-                    sides[side].map_or(Vec3::ZERO, |m| movers[m].velocity_at(arms[side]))
-                };
-                let push = *mass * (*wanted - (speed(0) - speed(1)));
-                *impulse += push;
-                for (side, push) in [(0, push), (1, -push)] {
-                    if let Some(m) = sides[side] {
-                        movers[m].push(arms[side], push);
-                    }
-                }
-            }
-            Kind::Turn {
-                axis,
-                mass,
-                least,
-                most,
-                strongest,
-                impulse,
-            } => {
-                let spin = |side: usize| sides[side].map_or(0.0, |m| movers[m].spin.dot(*axis));
-                // Without what this row did before, so that a limit lets go again.
-                let speed = spin(0) - spin(1) - *impulse / *mass;
-                let old = *impulse;
-                *impulse =
-                    ((speed.clamp(*least, *most) - speed) * *mass).clamp(-*strongest, *strongest);
-                let push = *axis * (*impulse - old);
-                for (side, push) in [(0, push), (1, -push)] {
-                    if let Some(m) = sides[side] {
-                        movers[m].spin += movers[m].inv_inertia * push;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// How far a door is open, in radians, if it is turned like this as its holder sees it.
-fn opened(hinge: &Hinge, turn: Quat) -> f32 {
-    let turned = hinge.closed.inverse() * turn;
-    let half = Vec3::new(turned.x, turned.y, turned.z)
-        .dot(hinge.axis)
-        .atan2(turned.w);
-    // The same turn can be written in two ways.
-    (2.0 * half + PI).rem_euclid(2.0 * PI) - PI
 }
 
 /// Where a door gets its pins: at its back, so that it can open all the way, near both ends of its side.
@@ -429,20 +234,21 @@ fn pin_places(piece: &Piece, side: Side) -> Option<[Vec3; 2]> {
     (last > first).then(|| [at(first + inset), at(last - inset)])
 }
 
-/// Multiplying by this is the same as the cross product with the vector.
-fn cross_matrix(v: Vec3) -> Mat3 {
-    Mat3::from_cols(
-        Vec3::new(0.0, v.z, -v.y),
-        Vec3::new(-v.z, 0.0, v.x),
-        Vec3::new(v.y, -v.x, 0.0),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
+
+    /// How far a door is open, in radians, if it is turned like this as its holder sees it.
+    fn opened(hinge: &Hinge, turn: Quat) -> f32 {
+        let turned = hinge.closed.inverse() * turn;
+        let half = Vec3::new(turned.x, turned.y, turned.z)
+            .dot(hinge.axis)
+            .atan2(turned.w);
+        // The same turn can be written in two ways.
+        (2.0 * half + PI).rem_euclid(2.0 * PI) - PI
+    }
 
     /// A post that is anchored, and a door that hangs on it by its left side, 0.1 m above the ground.
     fn gate() -> World {

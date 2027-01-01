@@ -1,6 +1,5 @@
-//! Somebody to walk around as in any scene, the crates and ragdolls of one of them, and swapping the physics
-//! engine Rapier for our own. What they do is in the engine's `props.rs` and
-//! `rapier/lab.rs`, and `figure.rs` draws the one who walks.
+//! Somebody to walk around as in any scene, and the crates and ragdolls of one of them. What they do is in the
+//! engine's `props.rs` and `rapier/lab.rs`, and `figure.rs` draws the one who walks.
 
 use crate::{
     camera::{self, Pov},
@@ -23,10 +22,7 @@ use sdfengine_core::{
         spider::Spiders,
     },
 };
-use std::{
-    f32::consts::{PI, TAU},
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::f32::consts::{PI, TAU};
 
 /// The name of the scene with the crates and the walker: the skyscraper, which is 50 m wide.
 const SKYSCRAPER: &str = "skyscraper";
@@ -47,8 +43,6 @@ const THROW_FROM: f32 = 2.0;
 const BLASTS: usize = 19;
 const BLAST_PAUSE: f32 = 0.2;
 const BLAST_GAP: f32 = 4.5;
-
-static USE_RAPIER: AtomicBool = AtomicBool::new(true);
 
 pub struct LabPlugin;
 
@@ -88,15 +82,6 @@ pub struct LabState {
     scene: u32,
 }
 
-/// Whether O or its button asks for the other physics. The scene starts again then.
-pub fn take_other_engine(keys: &ButtonInput<KeyCode>) -> bool {
-    let asked = keys.just_pressed(KeyCode::KeyO) | controls::take_engine_button();
-    if asked {
-        USE_RAPIER.fetch_xor(true, Ordering::Relaxed);
-    }
-    asked
-}
-
 impl LabState {
     /// Called for each new scene. Some of the game's own get things to play with, by their `name`. If it is a new version of the one
     /// that was showing, whoever walks there stays where they are.
@@ -107,10 +92,6 @@ impl LabState {
             scene: self.scene + 1,
             ..default()
         };
-        if !USE_RAPIER.load(Ordering::Relaxed) {
-            return;
-        }
-        physics.use_rapier();
         self.lab.spiders = Spiders::awaken(physics);
         match name {
             SKYSCRAPER => self.lab.furnish_skyscraper(physics),
@@ -129,7 +110,7 @@ impl LabState {
     }
 
     /// The shots that are due now: where they start, and which way they fly. They are the same each time,
-    /// so that both kinds of physics can be seen with the same collapse.
+    /// so that a collapse can be compared before and after a change.
     pub fn blasts(&mut self) -> Vec<(Vec3, Vec3)> {
         let (left, wait) = &mut self.blasts;
         let mut due = Vec::new();
@@ -303,7 +284,7 @@ fn throw(
 ) {
     let throws = matches!(*weapon, Weapon::CrateThrower | Weapon::RagdollThrower);
     let physics = &mut simulation.0;
-    if !throws || physics.engine.is_none() {
+    if !throws {
         fires.clear();
         return;
     }
@@ -323,7 +304,7 @@ fn throw(
     }
 }
 
-/// Tells once a second which physics runs, and how long its steps take.
+/// Tells once a second how long the steps of the physics take.
 fn show_speed(
     time: Res<Time<Real>>,
     mut last: Local<f32>,
@@ -343,14 +324,9 @@ fn show_speed(
     let count = times.0.len().max(1) as f32;
     let mean = times.0.iter().sum::<f32>() / count;
     let worst = times.0.iter().copied().fold(0.0, f32::max);
-    let engine = if simulation.0.engine.is_some() {
-        "Rapier"
-    } else {
-        "own physics"
-    };
     let awake = simulation.0.bodies.iter().filter(|b| !b.asleep).count();
     let text = format!(
-        "{engine}: {mean:.1} ms a step, worst {worst:.1}, {awake} pieces moving, {:.0} fps",
+        "{mean:.1} ms a step, worst {worst:.1}, {awake} pieces moving, {:.0} fps",
         *frames as f32 / since
     );
     (*last, *frames) = (time.elapsed_secs(), 0);
@@ -370,7 +346,6 @@ mod tests {
     #[test]
     fn the_walker_is_drawn_between_two_steps_but_not_on_the_way_of_a_jump_in_place() {
         let mut physics = Physics::default();
-        physics.use_rapier();
         let mut state = LabState::default();
         state.lab.add_walker(&mut physics, Vec3::ZERO);
         state.was = state.stance();

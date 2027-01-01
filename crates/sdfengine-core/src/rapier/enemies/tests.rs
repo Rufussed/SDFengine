@@ -41,7 +41,6 @@ impl Scene {
 
     fn with_height(turn: Quat, height: f32) -> Self {
         let mut world = World::default();
-        world.use_rapier();
         let build = Build {
             height,
             ..Build::default()
@@ -177,7 +176,6 @@ fn cut(scene: &mut Scene, limb: usize) {
 fn a_cut_through_a_joint_takes_the_limb_off() {
     for joint in &crate::props::JOINTS {
         let mut world = World::default();
-        world.use_rapier();
         world.add_doll(Vec3::ZERO, Quat::IDENTITY, DOLL, Vec3::ZERO);
         let at = Vec3::from_array(joint.at);
         // Along the limbs that meet there, which is across the blade.

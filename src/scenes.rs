@@ -242,8 +242,7 @@ fn choose_scene(
     if controls::take_next_scene() {
         step += 1;
     }
-    let restart = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
-        || lab::take_other_engine(&keys);
+    let restart = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
     let next = match (files::take_opened(), chosen, &showing.scene) {
         (Some(path), ..) => Choice::Opened(path),
         (None, Some(scene), _) => Choice::Listed(scene),

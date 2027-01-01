@@ -574,11 +574,9 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "rapier")]
     #[test]
-    fn it_sticks_to_walls_and_the_ground_with_rapier_too() {
+    fn it_sticks_to_walls_and_the_ground_and_falls_once_shot_loose() {
         let mut world = world();
-        world.use_rapier();
         lob(&mut world, Vec3::new(1.0, 30.0, 20.0), Vec3::NEG_Z);
         lob(&mut world, Vec3::new(9.0, 30.0, 20.0), Vec3::NEG_Z);
         let places = |world: &World| scoops(world).iter().map(|b| b.position).collect::<Vec<_>>();

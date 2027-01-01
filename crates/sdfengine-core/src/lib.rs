@@ -47,7 +47,6 @@ mod masonry;
 mod movers;
 mod overlaps;
 pub mod physics;
-#[cfg(feature = "rapier")]
 pub mod rapier;
 mod refine;
 mod rubble;

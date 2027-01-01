@@ -218,7 +218,6 @@ mod tests {
         world.place(door, Vec3::new(1.6, 2.5, 0.0), Quat::IDENTITY, false);
         let id = world.bodies[1].id;
         assert!(world.hang_door(id, Hanging::by(Side::Left)));
-        world.use_rapier();
         (world, id)
     }
 
@@ -263,7 +262,6 @@ mod tests {
         world.place(door, Vec3::new(1.6, 2.5, 0.75), Quat::IDENTITY, false);
         let id = world.bodies[1].id;
         assert!(world.hang_door(id, Hanging::by(Side::Left)));
-        world.use_rapier();
         for _ in 0..400 {
             let door = body(&world, id);
             let (edge, back) = (door.to_world(Vec3::X * 1.4), door.rotation * Vec3::NEG_Z);
@@ -283,7 +281,6 @@ mod tests {
     #[test]
     fn a_doll_loses_what_is_shot_off_and_comes_to_rest() {
         let mut world = World::default();
-        world.use_rapier();
         let limbs = world.add_doll(Vec3::Y * 0.02, Quat::IDENTITY, DOLL, Vec3::ZERO);
         assert_eq!(world.links.len(), 12);
         // Three rounds next to each other through the middle of the right upper arm.

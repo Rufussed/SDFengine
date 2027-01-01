@@ -1,5 +1,5 @@
 //! Tells Rapier where fields touch each other, and the ordinary shapes that other things have: boxes,
-//! balls and capsules. It uses the same points and distances as our own physics.
+//! balls and capsules. It uses the same points and distances as `World::find_contacts`.
 
 use super::shape::{Field, turn_box};
 use glam::Vec3;

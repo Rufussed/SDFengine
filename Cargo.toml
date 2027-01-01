@@ -27,7 +27,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
 half = "2"
 # For the images in GLB files. Bevy uses the same.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-sdfengine-core = { path = "crates/sdfengine-core", features = ["gpu", "rapier"] }
+sdfengine-core = { path = "crates/sdfengine-core", features = ["gpu"] }
 wasm-bindgen = "0.2"
 
 # How the game opens a window on Linux: with Wayland where the desktop runs it, or else with X11.

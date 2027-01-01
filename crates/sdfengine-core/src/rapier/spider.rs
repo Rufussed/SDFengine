@@ -634,7 +634,6 @@ mod tests {
             let mut level = Level::from_glb(file).unwrap();
             assert_eq!(level.problems, Vec::<String>::new());
             let mut world = World::from_level(&mut level);
-            world.use_rapier();
             let mut spiders = Spiders::awaken(&mut world);
             assert_eq!(spiders.all.len(), 1);
             // Any other number here makes her walk another way, to see whether a test holds for more than one of them.

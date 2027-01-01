@@ -62,9 +62,6 @@ that starts to depend on them, and no weapons or characters in the drawing files
 
 ## Traps
 
-- **Two solvers.** The game moves everything with Rapier (`world.use_rapier()`). Without that call, a `World` uses our
-  older solver, which is on its way out. Many older tests still do. New tests must call `use_rapier()`.
-- **`cargo test -p sdfengine-core` needs `--features rapier`.** Without it, the tests don't compile.
 - **Collapses are chaotic.** One run proves nothing about how well buildings fall. Compare a sweep of about a dozen cuts.
   Never loosen a test's numbers just to make it pass.
 - **A refactor must change nothing.** Compare the positions of all bodies, second by second, before and after. They should be identical.
@@ -81,7 +78,7 @@ that starts to depend on them, and no weapons or characters in the drawing files
 
 ```
 cargo fmt --all
-cargo test -p sdfengine-core --features rapier    # the engine, without compiling Bevy
+cargo test -p sdfengine-core    # the engine, without compiling Bevy
 cargo test --locked                               # everything, as GitHub does
 ```
 

@@ -370,7 +370,6 @@ mod tests {
         // A copy, so that whoever changes the scene in Blender doesn't break this.
         let level = include_bytes!("../crates/sdfengine-core/tests/data/gingerbread.glb");
         let mut physics = Physics::from_level(&mut Level::from_glb(level).unwrap());
-        physics.use_rapier();
         let mut player = Lab::default();
         let gingerbread = Gingerbread::wake(&mut physics, &mut player);
         (physics, player, gingerbread)

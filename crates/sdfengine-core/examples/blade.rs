@@ -2,7 +2,7 @@
 //! blade in it, and swings it all the time. Then the same for the beam: it sweeps over the building from 30 m away,
 //! as fast as somebody looks around.
 //!
-//! `cargo run --release -p sdfengine-core --features rapier --example blade -- <level.glb>`
+//! `cargo run --release -p sdfengine-core --example blade -- <level.glb>`
 
 use glam::{Quat, Vec3};
 use sdfengine_core::{
@@ -36,7 +36,6 @@ fn main() {
         ("beam", true, true, true),
     ] {
         let mut world = World::from_level(&mut Level::from_glb(&bytes).expect("a level"));
-        world.use_rapier();
         // The front of whatever is ahead of the player at the height of their hand.
         let height = 1.5;
         let ahead = (world.bodies.iter())

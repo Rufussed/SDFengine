@@ -1,4 +1,4 @@
-//! The physics engine Rapier moves the bodies, instead of our own solver.
+//! The physics engine Rapier moves the bodies.
 //!
 //! Carving, cracking, welds, castle walls and fading stay as they are and still work on
 //! [`World::bodies`]. In each step the bodies are copied to Rapier, which finds the contacts, works out how
@@ -438,7 +438,7 @@ impl Engine {
         group
     }
 
-    /// Everything that touches one of our bodies, as in our own physics, and how hard each contact pushed in
+    /// Everything that touches one of our bodies, and how hard each contact pushed in
     /// the last step.
     fn contacts(&self, bodies: &[Body], solved: bool) -> (Vec<Contact>, Vec<Vec3>) {
         let index: HashMap<u32, usize> =
@@ -710,13 +710,8 @@ impl World {
         waits
     }
 
-    /// Lets Rapier move everything from now on.
-    pub fn use_rapier(&mut self) {
-        self.engine = Some(Box::default());
-    }
-
-    /// Does what `find_contacts` does.
-    pub(crate) fn rapier_contacts(&mut self, dt: f32) -> Vec<Contact> {
+    /// Finds where the bodies touch anything, without moving them.
+    pub(crate) fn contacts_now(&mut self, dt: f32) -> Vec<Contact> {
         let Some(mut engine) = self.engine.take() else {
             return Vec::new();
         };
@@ -738,8 +733,8 @@ impl World {
         contacts
     }
 
-    /// Does what `solve` does.
-    pub(crate) fn rapier_solve(&mut self, dt: f32) {
+    /// Works out how everything moves this step, and moves it.
+    pub(crate) fn move_bodies(&mut self, dt: f32) {
         let Some(mut engine) = self.engine.take() else {
             return;
         };
@@ -813,7 +808,7 @@ impl World {
                 }
                 mover.position = centre;
             }
-            self.settle_in_place(mover, dt);
+            self.settle(mover, dt);
         }
         for door in torn {
             self.tear_off(door);
@@ -840,7 +835,6 @@ mod tests {
     fn a_tower_that_loses_one_side_topples_and_comes_to_rest() {
         let mut world = World::default();
         world.add_tower(0.0, 0.0, Vec3::new(12.0, 60.0, 12.0), 0.3);
-        world.use_rapier();
         for x in [-6.0, -1.5, 2.5] {
             let mut shot = world.launch(Vec3::new(x, 15.0, 80.0), Vec3::NEG_Z, 3.0, 1000.0);
             while !shot.finished() {
@@ -867,7 +861,6 @@ mod tests {
         world.place(slab, Vec3::Y * 1.0, Quat::IDENTITY, true);
         let block = Piece::cuboid(Vec3::splat(2.0));
         world.place(block, Vec3::Y * 6.0, Quat::IDENTITY, false);
-        world.use_rapier();
         run(&mut world, 3.0);
         let height = world.bodies[1].position.y;
         assert!((height - 1.0).abs() < 0.05, "the block is at {height}");

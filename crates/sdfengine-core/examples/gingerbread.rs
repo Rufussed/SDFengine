@@ -1,4 +1,4 @@
-//! Measures a jelly man who walks, runs, jumps and turns: `cargo run --release -p sdfengine-core --features rapier --example
+//! Measures a jelly man who walks, runs, jumps and turns: `cargo run --release -p sdfengine-core --example
 //! gingerbread`. Prints how long steps take, and how far his surface is from his bones.
 
 use sdfengine_core::{
@@ -17,7 +17,6 @@ const DT: f32 = 1.0 / 60.0;
 fn main() {
     let file = include_bytes!("../tests/data/gingerbread.glb");
     let mut world = World::from_level(&mut Level::from_glb(file).unwrap());
-    world.use_rapier();
     let mut labs = Vec::new();
     for id in world.elastics.iter().map(|e| e.id).collect::<Vec<_>>() {
         let (man, feet) = JellyMan::with_bones(&mut world, id, 0.03).unwrap();

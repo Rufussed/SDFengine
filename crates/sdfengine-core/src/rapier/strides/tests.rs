@@ -34,7 +34,6 @@ impl Stairs {
                 .solids
                 .push(Solid::from_triangles(&box_triangles(min, max)).unwrap());
         }
-        world.use_rapier();
         world.step(DT);
         world
     }
@@ -197,7 +196,6 @@ fn stairs_of_all_kinds_are_walked_up_and_down_step_by_step() {
 #[test]
 fn feet_are_lifted_high_and_stay_where_they_came_down() {
     let mut world = World::default();
-    world.use_rapier();
     world.step(DT);
     for size in [1.0, 2.5] {
         for speed in [2.0, 7.0, 14.0] {
@@ -243,7 +241,6 @@ fn walls_stop_the_body_and_the_ground_can_end() {
     // 0.8 m high.
     let wall = Piece::with_cell(Vec3::new(8.0, 0.8, 1.0), 0.1);
     world.place(wall, Vec3::new(0.0, 0.4, 3.0), Quat::IDENTITY, true);
-    world.use_rapier();
     world.step(DT);
     let engine = world.engine.as_ref().unwrap();
     let mut strides = Strides::new(Vec3::ZERO, 1.0, 0.0);
@@ -271,7 +268,6 @@ fn walls_stop_the_body_and_the_ground_can_end() {
 fn walking_and_running_leave_a_print_in_snow_for_each_step() {
     for speed in [1.5, 7.0, 14.0] {
         let mut world = World::default();
-        world.use_rapier();
         world.step(DT);
         let mut snow = Snow::default();
         let shape = BoxShape {
@@ -305,7 +301,6 @@ fn walking_and_running_leave_a_print_in_snow_for_each_step() {
 #[test]
 fn the_body_stays_between_the_feet_and_the_hips_turn_to_the_side() {
     let mut world = World::default();
-    world.use_rapier();
     world.step(DT);
     let engine = world.engine.as_ref().unwrap();
     for speed in [1.5, 7.0, 10.5, 14.0] {

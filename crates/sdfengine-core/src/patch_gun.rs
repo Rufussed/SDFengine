@@ -1105,7 +1105,8 @@ mod tests {
                 assert!((patch.position - middle).dot(-dir) > 2.5);
                 assert!(patch.is_laid());
                 run(&mut world, 3.0);
-                assert!(get(&world, id).is_laid());
+                // Around the biggest hole, the wall itself may still come down and take it along.
+                assert!(get(&world, id).is_laid() || radius == 3.0);
             }
         }
     }

@@ -98,42 +98,24 @@ fn a_cube_that_is_thrown_neither_speeds_up_nor_turns_by_itself() {
 
 #[test]
 fn a_crate_comes_to_rest_on_it_and_presses_it_down() {
-    for rapier in [true, false] {
-        let mut world = World::default();
-        #[cfg(feature = "rapier")]
-        if rapier {
-            world.use_rapier();
-        }
-        if rapier && !cfg!(feature = "rapier") {
-            continue;
-        }
-        cube(&mut world, Vec3::Y * 1.0);
-        run(&mut world, 3.0);
-        let bare = world.elastics[0].bounds().1.y;
-        world.add_crate(
-            Vec3::new(0.1, 3.5, 0.0),
-            Quat::IDENTITY,
-            Vec3::ONE,
-            Vec3::ZERO,
-        );
-        run(&mut world, 12.0);
-        let bottom = world.bodies[0].bounds().0.y;
-        assert!(
-            bottom < bare - 0.05 && bottom > 0.8,
-            "{bare} {bottom} {rapier}"
-        );
-        assert!(world.bodies[0].velocity.length() < 0.1);
-        assert!(
-            world.elastics[0].asleep && world.bodies[0].asleep,
-            "{rapier}"
-        );
-        // It has to go on lying there.
-        run(&mut world, 3.0);
-        assert!(
-            world.elastics[0].asleep && world.bodies[0].asleep,
-            "{rapier}"
-        );
-    }
+    let mut world = World::default();
+    cube(&mut world, Vec3::Y * 1.0);
+    run(&mut world, 3.0);
+    let bare = world.elastics[0].bounds().1.y;
+    world.add_crate(
+        Vec3::new(0.1, 3.5, 0.0),
+        Quat::IDENTITY,
+        Vec3::ONE,
+        Vec3::ZERO,
+    );
+    run(&mut world, 12.0);
+    let bottom = world.bodies[0].bounds().0.y;
+    assert!(bottom < bare - 0.05 && bottom > 0.8, "{bare} {bottom}");
+    assert!(world.bodies[0].velocity.length() < 0.1);
+    assert!(world.elastics[0].asleep && world.bodies[0].asleep);
+    // It has to go on lying there.
+    run(&mut world, 3.0);
+    assert!(world.elastics[0].asleep && world.bodies[0].asleep);
 }
 
 #[test]
@@ -266,7 +248,6 @@ fn nothing_jumps_however_it_is_sliced() {
     {
         let mut world = World::default();
         cube(&mut world, Vec3::Y * 1.0);
-        world.use_rapier();
         world.add_crate(
             Vec3::new(-0.3, 2.4, 0.1),
             Quat::IDENTITY,
@@ -322,7 +303,6 @@ fn flat(elastic: &Elastic) -> usize {
 fn a_heavy_stone_does_not_crumple_it_whatever_its_flex() {
     for flex in [0.0, 0.1, 0.3, 1.0] {
         let mut world = World::default();
-        world.use_rapier();
         cube(&mut world, Vec3::Y * 1.0);
         world.elastics[0].elasticity.flex = flex;
         run(&mut world, 1.0);
@@ -353,7 +333,6 @@ fn a_heavy_stone_does_not_crumple_it_whatever_its_flex() {
 #[test]
 fn stones_from_both_sides_again_and_again_do_not_crumple_it_either() {
     let mut world = World::default();
-    world.use_rapier();
     cube(&mut world, Vec3::Y * 1.0);
     for blow in 0..4 {
         let middle = world.elastics[0].centre();

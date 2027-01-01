@@ -1,7 +1,7 @@
 //! Rigid bodies whose colliders are the carved grids themselves.
 //!
-//! Contacts come from testing each piece's surface points against the ground plane, the indestructible
-//! solids and the other pieces' distance grids. A sequential impulse solver then resolves them.
+//! Each step works out what breaks, fades and burns. Rapier finds the contacts for that, and moves the bodies: see
+//! `rapier.rs`.
 
 use crate::collections::{HashMap, HashSet};
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     fade::FadeRule,
     fire::{Burn, Fires},
     foliage::Foliage,
-    hinges::{Hinge, HingeRow},
+    hinges::Hinge,
     masonry::Masonry,
     movers::{self, Mover},
     overlaps::Overlap,
@@ -33,12 +33,8 @@ use std::{f32::consts::TAU, sync::OnceLock};
 pub const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 /// Friction of everything that has none of its own.
 const FRICTION: f32 = 0.6;
-const ITERATIONS: usize = 16;
 /// Overlap that is left alone, so resting contacts persist from step to step.
 const SLOP: f32 = 0.02;
-/// Fraction of the remaining overlap pushed out each step, and the fastest it may push.
-const PUSH_OUT: f32 = 0.15;
-const MAX_PUSH_SPEED: f32 = 3.0;
 /// Contacts with the ground and with solids are created this far ahead of touching.
 const GROUND_MARGIN: f32 = 0.1;
 /// Added to the space that is searched for contacts, so that rounding never hides one, in metres.
@@ -67,9 +63,8 @@ const MAX_LOOSE: usize = 60;
 const MAX_CRACKS_PER_STEP: usize = 2;
 /// Grid nodes that may be cracked per step, on average.
 const CRACK_BUDGET: f32 = 20_000.0;
-/// How much of its speed a stone keeps when it bounces off something, and how fast it has to be.
+/// How much of its speed a stone keeps when it bounces off something.
 pub(crate) const BOUNCE: f32 = 0.2;
-const BOUNCE_SPEED: f32 = 1.5;
 /// How quickly stones that roll slow down, in radians per second squared.
 const ROLLING: f32 = 3.0;
 /// Bodies that fall off the edge of the level are removed below this height.
@@ -500,92 +495,6 @@ pub fn friction_between(a: &Body, b: &Body) -> f32 {
     a.friction().min(b.friction())
 }
 
-/// A contact with everything the solver needs precomputed, along the normal and two tangents.
-/// `a` and `b` are movers here, not bodies.
-struct Row {
-    a: usize,
-    b: Option<usize>,
-    arm_a: Vec3,
-    arm_b: Vec3,
-    axes: [Vec3; 3],
-    effective_mass: [f32; 3],
-    impulse: [f32; 3],
-    target_speed: f32,
-    friction: f32,
-}
-
-impl Row {
-    fn new(c: &Contact, bodies: &[Body], movers: &[Mover], mover_of: &[usize], dt: f32) -> Self {
-        let (a, b) = (mover_of[c.a], c.b.map(|b| mover_of[b]));
-        let arm_a = c.point - movers[a].position;
-        let arm_b = b.map_or(Vec3::ZERO, |b| c.point - movers[b].position);
-        let (t1, t2) = c.normal.any_orthonormal_pair();
-        let axes = [c.normal, t1, t2];
-        let effective_mass = axes.map(|axis| {
-            let term = |i: usize, arm: Vec3| {
-                let lever = arm.cross(axis);
-                movers[i].inv_mass + lever.dot(movers[i].inv_inertia * lever)
-            };
-            let total = term(a, arm_a) + b.map_or(0.0, |b| term(b, arm_b));
-            if total > 0.0 { 1.0 / total } else { 0.0 }
-        });
-        let target_speed = if c.depth < 0.0 {
-            // Not touching yet: allow just enough speed to close the gap.
-            c.depth / dt
-        } else {
-            ((c.depth - SLOP).max(0.0) * PUSH_OUT / dt).min(MAX_PUSH_SPEED)
-        };
-        let velocity = |m: usize, arm| movers[m].velocity_at(arm);
-        let apart = velocity(a, arm_a) - b.map_or(Vec3::ZERO, |b| velocity(b, arm_b));
-        let closing = -apart.dot(c.normal);
-        let is_stone = bodies[c.a].is_stone() || c.b.is_some_and(|b| bodies[b].is_stone());
-        let bounces = is_stone && c.depth >= 0.0 && closing > BOUNCE_SPEED;
-        let target_speed = if bounces {
-            target_speed.max(BOUNCE * closing)
-        } else {
-            target_speed
-        };
-        Self {
-            a,
-            b,
-            arm_a,
-            arm_b,
-            axes,
-            effective_mass,
-            impulse: [0.0; 3],
-            target_speed,
-            friction: c.b.map_or_else(
-                || bodies[c.a].friction(),
-                |b| friction_between(&bodies[c.a], &bodies[b]),
-            ),
-        }
-    }
-
-    /// Corrects the speeds of the two sides, as far as this contact is concerned.
-    fn solve(&mut self, movers: &mut [Mover]) {
-        for k in 0..3 {
-            let axis = self.axes[k];
-            let speed = (movers[self.a].velocity_at(self.arm_a)
-                - self
-                    .b
-                    .map_or(Vec3::ZERO, |b| movers[b].velocity_at(self.arm_b)))
-            .dot(axis);
-            let old = self.impulse[k];
-            self.impulse[k] = if k == 0 {
-                (old + (self.target_speed - speed) * self.effective_mass[0]).max(0.0)
-            } else {
-                let limit = self.friction * self.impulse[0];
-                (old - speed * self.effective_mass[k]).clamp(-limit, limit)
-            };
-            let push = axis * (self.impulse[k] - old);
-            movers[self.a].push(self.arm_a, push);
-            if let Some(b) = self.b {
-                movers[b].push(self.arm_b, -push);
-            }
-        }
-    }
-}
-
 pub struct World {
     pub bodies: Vec<Body>,
     /// Indestructible things that never move.
@@ -646,8 +555,7 @@ pub struct World {
     /// What sets things on fire. See `fire.rs`.
     pub fires: Fires,
     next_id: u32,
-    /// Moves the bodies, if we don't do that ourselves. See `rapier.rs`.
-    #[cfg(feature = "rapier")]
+    /// Moves the bodies. Always there, except while it is at work. See `rapier.rs`.
     pub engine: Option<Box<crate::rapier::Engine>>,
 }
 
@@ -685,8 +593,7 @@ impl Default for World {
             patch_limits: patch_gun::USUAL_LIMITS,
             fires: Fires::default(),
             next_id: 0,
-            #[cfg(feature = "rapier")]
-            engine: None,
+            engine: Some(Box::default()),
         }
     }
 }
@@ -1375,16 +1282,8 @@ impl World {
         MAX_LOOSE.saturating_sub(self.count_loose())
     }
 
-    /// The contacts from whatever moves the bodies.
-    fn contacts_now(&mut self, dt: f32) -> Vec<Contact> {
-        #[cfg(feature = "rapier")]
-        if self.engine.is_some() {
-            return self.rapier_contacts(dt);
-        }
-        let _ = dt;
-        self.find_contacts()
-    }
-
+    /// Where bodies touch the ground, solids and each other, from testing the points of their surfaces against
+    /// each other's grids. Rapier finds them itself while it moves things. This is for before that, as it changes nothing.
     pub fn find_contacts(&self) -> Vec<Contact> {
         let mut contacts = Vec::new();
         let mut found = Vec::new();
@@ -1524,45 +1423,6 @@ impl World {
         touches.into_iter().map(contact).collect()
     }
 
-    /// The share of this step for which a fast ball can move before it is well into something. Without
-    /// this it could end up inside a sheet of glass, or behind it.
-    fn way_ahead(&self, ball: &Body, velocity: Vec3, dt: f32) -> f32 {
-        /// How far into things it may get, in metres.
-        const INTO: f32 = 0.1;
-        let length = velocity.length() * dt;
-        if length < 0.3 * ball.radius {
-            return 1.0;
-        }
-        let dir = velocity.normalize();
-        let near = |b: &&Body| {
-            let reach = b.piece.size().length() * 0.5 + ball.radius + length;
-            let middle = b.to_world(b.piece.box_centre());
-            b.id != ball.id && !b.is_stone() && middle.distance(ball.position) < reach
-        };
-        let near: Vec<&Body> = self.bodies.iter().filter(near).collect();
-        // Whether something is in the way: it isn't if the ball leaves it, or slides along it.
-        let stops = |b: &Body, p: Vec3| {
-            let into = b.to_local(ball.position);
-            let depth = |t: &Touch| ball.radius - t.distance;
-            let touches = |p| b.piece.touches_ball(p, ball.radius);
-            let before = touches(into).first().map_or(0.0, depth);
-            let way = b.rotation.inverse() * dir;
-            let hits = |t: Touch| depth(&t) > INTO.max(before + 0.02) && t.normal.dot(way) < 0.0;
-            touches(b.to_local(p)).into_iter().any(hits)
-        };
-        let mut gone = 0.0;
-        while gone < length {
-            let p = ball.position + dir * gone;
-            let gap = |b: &&Body| b.piece.distance(b.to_local(p));
-            let gap = near.iter().map(gap).fold(f32::INFINITY, f32::min) - ball.radius;
-            if gap < -INTO && near.iter().any(|b| stops(b, p)) {
-                break;
-            }
-            gone += (gap + INTO).max(0.1);
-        }
-        (gone / length).min(1.0)
-    }
-
     /// Tests the surface points of `a` against the solid of `b`.
     fn shell_against(&self, a: usize, b: usize, found: &mut Vec<Contact>) {
         let (body, other) = (&self.bodies[a], &self.bodies[b]);
@@ -1608,46 +1468,7 @@ impl World {
     /// Works out how everything moves this step, and moves it.
     fn solve(&mut self, contacts: &[Contact], dt: f32) {
         self.brake_stones(contacts, dt);
-        #[cfg(feature = "rapier")]
-        if self.engine.is_some() {
-            self.rapier_solve(dt);
-            return;
-        }
-        let (mut movers, mover_of) = movers::gather(&self.bodies);
-        let mut rows: Vec<Row> = contacts
-            .iter()
-            .map(|c| Row::new(c, &self.bodies, &movers, &mover_of, dt))
-            .collect();
-        let mut hinge_rows: Vec<HingeRow> = self.hinge_rows(&movers, &mover_of, dt);
-        let before: Vec<(Vec3, Vec3)> = movers.iter().map(|m| (m.velocity, m.spin)).collect();
-        for _ in 0..ITERATIONS {
-            for row in &mut rows {
-                row.solve(&mut movers);
-            }
-            for row in &mut hinge_rows {
-                row.solve(&mut movers);
-            }
-        }
-        self.tear_hinges(&hinge_rows, dt);
-        // Whatever can't bear the pushes breaks. Under a blow, the parts keep their speed instead of being
-        // stopped together.
-        let impulse = |row: &Row| (0..3).map(|k| row.axes[k] * row.impulse[k]).sum();
-        let impulses: Vec<Vec3> = rows.iter().map(impulse).collect();
-        let (breaks, stopped) =
-            self.find_breaks(&movers, &mover_of, &before, contacts, &impulses, dt);
-        for (m, mover) in movers.iter().enumerate() {
-            if stopped.contains(&m) {
-                continue;
-            }
-            let first = &self.bodies[mover.members[0]];
-            let share = if first.is_stone() && !first.asleep {
-                self.way_ahead(first, mover.velocity, dt)
-            } else {
-                1.0
-            };
-            self.settle(mover, dt * share);
-        }
-        self.finish_solve(breaks, &movers, contacts);
+        self.move_bodies(dt);
     }
 
     /// Breaks what was found to be too weak, and pushes over what should be falling but isn't.
@@ -1679,19 +1500,8 @@ impl World {
         }
     }
 
-    /// Moves a mover's bodies, and puts them to sleep once they have been still for long enough.
-    fn settle(&mut self, mover: &Mover, dt: f32) {
-        self.settle_after(mover, dt, dt);
-    }
-
-    /// The same for bodies that were moved already.
-    #[cfg(feature = "rapier")]
-    pub(crate) fn settle_in_place(&mut self, mover: &Mover, dt: f32) {
-        self.settle_after(mover, dt, 0.0);
-    }
-
-    /// Moves a mover's bodies for `moving` seconds, `dt` seconds after the last time.
-    fn settle_after(&mut self, mover: &Mover, dt: f32, moving: f32) {
+    /// Puts a mover's bodies to sleep once they have been still for long enough. They were moved already.
+    pub(crate) fn settle(&mut self, mover: &Mover, dt: f32) {
         let first = &self.bodies[mover.members[0]];
         if mover.members.iter().any(|&i| self.bodies[i].asleep) {
             return;
@@ -1718,7 +1528,7 @@ impl World {
             .iter()
             .map(|&i| self.bodies[i].piece.mass)
             .sum();
-        mover.carry(&mut self.bodies, moving);
+        mover.carry(&mut self.bodies, 0.0);
         let first = &mut self.bodies[first_index];
         first.drifted_for += dt;
         let mut rattles = false;

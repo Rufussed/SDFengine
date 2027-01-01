@@ -150,40 +150,34 @@ pub fn take_chosen_weapon() -> Option<String> {
     CHOSEN_WEAPON.lock().ok()?.take()
 }
 
-static LAB: Mutex<(bool, bool, bool, bool)> = Mutex::new((false, false, false, false));
+static LAB: Mutex<(bool, bool, bool)> = Mutex::new((false, false, false));
 
-/// Called by the page for the buttons of `lab.rs`: "engine", "walk", "jump" or
-/// "blast".
+/// Called by the page for the buttons of `lab.rs`: "walk", "jump" or "blast".
 #[wasm_bindgen]
 pub fn press_lab(button: &str) {
     if let Ok(mut lab) = LAB.lock() {
         match button {
-            "engine" => lab.0 = true,
-            "walk" => lab.1 = true,
-            "jump" => lab.2 = true,
-            _ => lab.3 = true,
+            "walk" => lab.0 = true,
+            "jump" => lab.1 = true,
+            _ => lab.2 = true,
         }
     }
 }
 
 /// Whether each of these was pressed since this was last asked.
-pub fn take_engine_button() -> bool {
+pub fn take_walk_button() -> bool {
     LAB.lock().is_ok_and(|mut lab| std::mem::take(&mut lab.0))
 }
 
-pub fn take_walk_button() -> bool {
+pub fn take_jump_button() -> bool {
     LAB.lock().is_ok_and(|mut lab| std::mem::take(&mut lab.1))
 }
 
-pub fn take_jump_button() -> bool {
+pub fn take_blast_button() -> bool {
     LAB.lock().is_ok_and(|mut lab| std::mem::take(&mut lab.2))
 }
 
-pub fn take_blast_button() -> bool {
-    LAB.lock().is_ok_and(|mut lab| std::mem::take(&mut lab.3))
-}
-
-/// Shows which engine runs and how fast. The desktop app has this in its title bar.
+/// Shows how fast the physics runs. The desktop app has this in its title bar.
 #[cfg(target_arch = "wasm32")]
 pub fn show_stats(text: &str) {
     #[wasm_bindgen]

@@ -1,7 +1,7 @@
 //! What walking costs: somebody walks and runs about in a level, turning now and then, while 20 ragdolls
 //! run away from them. Also tells how rough the way was.
 //!
-//! `cargo run --release -p sdfengine-core --features rapier --example stroll -- <level.glb> [x y z]`
+//! `cargo run --release -p sdfengine-core --example stroll -- <level.glb> [x y z]`
 
 use glam::{Quat, Vec2, Vec3};
 use sdfengine_core::{
@@ -45,7 +45,6 @@ fn main() {
     let from: Vec<f32> = args.map(|n| n.parse().expect("a number")).collect();
     let bytes = std::fs::read(path).expect("the level can be read");
     let mut world = World::from_level(&mut Level::from_glb(&bytes).expect("a level"));
-    world.use_rapier();
     world.step(DT);
     let mut lab = Lab::default();
     let from = match from[..] {

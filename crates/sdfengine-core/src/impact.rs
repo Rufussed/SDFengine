@@ -323,7 +323,8 @@ mod tests {
         world.add_tower(40.0, 0.0, Vec3::splat(1.8), 0.0);
         let (from, at) = (Vec3::new(0.0, 20.0, 30.0), Vec3::new(0.0, 21.0, 0.0));
         throw(&mut world, from, at);
-        for _ in 0..30 {
+        // Until the first stone is out of the way of the second.
+        for _ in 0..120 {
             world.step(DT);
         }
         let before = world.bodies.len();

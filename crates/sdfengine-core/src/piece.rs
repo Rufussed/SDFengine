@@ -932,7 +932,6 @@ impl Piece {
     }
 
     /// Distance to the surface and the way out, as for [`Self::clearance`], but only within `margin` of it.
-    #[cfg(feature = "rapier")]
     pub fn near_surface(&self, p: Vec3, margin: f32) -> Option<(f32, Vec3)> {
         let to_box = self.to_faces(p);
         if to_box >= margin {

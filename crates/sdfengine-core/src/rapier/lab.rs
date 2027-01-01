@@ -565,7 +565,6 @@ mod tests {
         ));
         world.bodies[0].piece.recentre();
         world.bodies[0].position.y = -world.bodies[0].piece.min.y;
-        world.use_rapier();
         (world, Lab::default())
     }
 
@@ -584,7 +583,6 @@ mod tests {
             let (mut world, mut lab) = world();
             if is_level {
                 world = World::from_level(&mut Level::from_glb(level).unwrap());
-                world.use_rapier();
             }
             lab.add_walker(&mut world, Vec3::new(8.0, 0.0, 48.0));
             run(&mut world, &mut lab, Vec2::ZERO, 0.5);
@@ -617,7 +615,6 @@ mod tests {
         let mut world = World::default();
         world.ground = false;
         world.solids = vec![Solid::from_triangles(&hexagon(20.0, 5.0)).unwrap()];
-        world.use_rapier();
         let mut lab = Lab::default();
         let home = Vec3::new(10.0, 0.0, 0.0);
         assert_eq!(Lab::above_floor(&world, home + Vec3::Y), home + Vec3::Y);
@@ -693,7 +690,6 @@ mod tests {
     #[test]
     fn an_outstretched_arm_pushes_a_crate_and_does_not_stop_the_walker() {
         let mut world = World::default();
-        world.use_rapier();
         world.add_crate(
             Vec3::new(0.2, 1.5, -1.0),
             Quat::IDENTITY,
@@ -733,7 +729,6 @@ mod tests {
     fn cutting_around_the_foot_of_a_tower_does_not_push_it_about() {
         let mut world = World::default();
         world.add_tower(0.0, 0.0, Vec3::new(14.0, 70.0, 14.0), 0.0);
-        world.use_rapier();
         let mut lab = Lab::default();
         lab.add_walker(&mut world, Vec3::new(-7.5, 0.0, 7.6));
         let mut last: Option<Blade> = None;
@@ -786,7 +781,6 @@ mod tests {
     #[test]
     fn the_walker_stands_on_jelly_and_dents_it() {
         let mut world = World::default();
-        world.use_rapier();
         jelly(&mut world);
         let mut lab = Lab::default();
         run(&mut world, &mut lab, Vec2::ZERO, 1.0);
@@ -813,7 +807,6 @@ mod tests {
     #[test]
     fn the_walker_pushes_jelly_along() {
         let mut world = World::default();
-        world.use_rapier();
         jelly(&mut world);
         let mut lab = Lab::default();
         lab.add_walker(&mut world, Vec3::ZERO);
@@ -830,7 +823,6 @@ mod tests {
     /// How far somebody who walks against a box of this size gets it in three seconds.
     fn pushed(size: Vec3) -> f32 {
         let mut world = World::default();
-        world.use_rapier();
         world.add_crate(
             Vec3::new(0.0, size.y * 0.5, -1.2),
             Quat::IDENTITY,
@@ -861,7 +853,6 @@ mod tests {
     #[test]
     fn a_forearm_pushes_what_it_leans_on() {
         let mut world = World::default();
-        world.use_rapier();
         // A post of 150 kg, beside the middle of the forearm and out of the way of the body.
         let size = Vec3::new(0.6, 3.5, 0.15);
         world.add_crate(
@@ -888,7 +879,6 @@ mod tests {
     fn running_is_much_faster_than_walking() {
         let far = |go: Vec2| {
             let mut world = World::default();
-            world.use_rapier();
             let mut lab = Lab::default();
             lab.add_walker(&mut world, Vec3::ZERO);
             run(&mut world, &mut lab, go, 2.0);
@@ -905,7 +895,6 @@ mod tests {
     #[test]
     fn a_falling_piece_knocks_the_walker_over() {
         let mut world = World::default();
-        world.use_rapier();
         let mut lab = Lab::default();
         lab.add_walker(&mut world, Vec3::ZERO);
         let piece = crate::piece::Piece::cuboid(Vec3::new(3.0, 1.0, 3.0));
@@ -922,16 +911,11 @@ mod tests {
     fn crates_stay_stacked_on_a_floor_from_a_level() {
         let level = include_bytes!("../../tests/data/skyscraper.glb");
         let mut world = World::from_level(&mut Level::from_glb(level).unwrap());
-        world.use_rapier();
         stack_crates(&mut world, Vec3::new(0.0, 0.0, 40.0), 5);
         run(&mut world, &mut Lab::default(), Vec2::ZERO, 5.0);
         let crates = world.bodies.iter().filter(|b| b.is_prop());
         let top = crates.map(|b| b.position.y);
         let top = top.fold(0.0, f32::max);
-        assert!(
-            world.engine.is_some(),
-            "nobody walks here, but Rapier stays"
-        );
         assert!((top - 4.5).abs() < 0.05, "top crate at {top}");
     }
 }

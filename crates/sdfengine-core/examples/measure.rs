@@ -1,7 +1,7 @@
-//! Plays the same collapses in our own physics and in Rapier, without drawing them, and tells how they
-//! compare:
+//! Plays collapses without drawing them, and tells how long they take and how they go, to compare before and after a
+//! change:
 //!
-//! `cargo run --release -p sdfengine-core --features rapier --example engines -- <what> <own|rapier> [<seconds> [<aside>]]`
+//! `cargo run --release -p sdfengine-core --example measure -- <what> [<seconds> [<aside>]]`
 
 use glam::{Quat, Vec3};
 use sdfengine_core::{
@@ -150,40 +150,35 @@ fn overlaps(world: &World) -> (f32, usize) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Scene { mut world, shots } =
-        scene(&args[0], args.get(3).map_or(0.0, |s| s.parse().unwrap()));
-    let rapier = args[1] == "rapier";
+        scene(&args[0], args.get(2).map_or(0.0, |s| s.parse().unwrap()));
     let mut lab = sdfengine_core::rapier::lab::Lab::default();
-    if rapier {
-        world.use_rapier();
-        // The crates, ragdolls and walker of the game, which only Rapier can have.
-        if args[0] == "furnished" {
-            lab.furnish_skyscraper(&mut world);
-        }
-        let params = &mut world.engine.as_mut().unwrap().rapier.integration_parameters;
-        // For trying out settings.
-        let set = |name: &str, to: &mut f32| {
-            if let Ok(value) = std::env::var(name) {
-                *to = value.parse().unwrap();
-            }
-        };
-        set("UNIT", &mut params.length_unit);
-        set("RECYCLE", &mut params.normalized_contact_recycle_distance);
-        set("SOFT", &mut params.contact_softness.natural_frequency);
-        set("PUSH_OUT", &mut params.normalized_max_corrective_velocity);
-        set("WARM", &mut params.warmstart_coefficient);
-        set(
-            "STATIC",
-            &mut params.static_contact_softness.natural_frequency,
-        );
-        let mut iterations = params.num_solver_iterations as f32;
-        set("ITERATIONS", &mut iterations);
-        params.num_solver_iterations = iterations as usize;
-        if std::env::var("COULOMB").is_ok() {
-            params.friction_model =
-                sdfengine_core::rapier::rapier3d::prelude::FrictionModel::Coulomb;
-        }
+    // The crates, ragdolls and walker of the game.
+    if args[0] == "furnished" {
+        lab.furnish_skyscraper(&mut world);
     }
-    let seconds: usize = args.get(2).map_or(20, |s| s.parse().unwrap());
+    let params = &mut world.engine.as_mut().unwrap().rapier.integration_parameters;
+    // For trying out settings.
+    let set = |name: &str, to: &mut f32| {
+        if let Ok(value) = std::env::var(name) {
+            *to = value.parse().unwrap();
+        }
+    };
+    set("UNIT", &mut params.length_unit);
+    set("RECYCLE", &mut params.normalized_contact_recycle_distance);
+    set("SOFT", &mut params.contact_softness.natural_frequency);
+    set("PUSH_OUT", &mut params.normalized_max_corrective_velocity);
+    set("WARM", &mut params.warmstart_coefficient);
+    set(
+        "STATIC",
+        &mut params.static_contact_softness.natural_frequency,
+    );
+    let mut iterations = params.num_solver_iterations as f32;
+    set("ITERATIONS", &mut iterations);
+    params.num_solver_iterations = iterations as usize;
+    if std::env::var("COULOMB").is_ok() {
+        params.friction_model = sdfengine_core::rapier::rapier3d::prelude::FrictionModel::Coulomb;
+    }
+    let seconds: usize = args.get(1).map_or(20, |s| s.parse().unwrap());
     let mass = |w: &World| w.bodies.iter().map(|b| b.piece.mass).sum::<f32>();
     let full = mass(&world);
     let (mut times, mut flying): (Vec<f32>, Vec<Shot>) = (Vec::new(), Vec::new());
@@ -282,20 +277,17 @@ fn main() {
     let mean = times.iter().sum::<f32>() / count;
     times.sort_by(f32::total_cmp);
     println!(
-        "{} {}: mean {mean:.2} ms, 99% under {:.1}, worst {:.1}, mass kept {:.3}, awake {awake}, top {top:.0}, kicked {}, deepest {deepest:.2}, deep pairs {deep}",
+        "{}: mean {mean:.2} ms, 99% under {:.1}, worst {:.1}, mass kept {:.3}, awake {awake}, top {top:.0}, kicked {}, deepest {deepest:.2}, deep pairs {deep}",
         args[0],
-        args[1],
         times[(times.len() as f32 * 0.99) as usize],
         times[times.len() - 1],
         mass(&world) / full,
         kicked.len(),
     );
-    if rapier {
-        println!(
-            "of which copying {:.2}, contacts {:.2}, solving {:.2}",
-            split[0] / count,
-            split[1] / count,
-            split[2] / count
-        );
-    }
+    println!(
+        "of which copying {:.2}, contacts {:.2}, solving {:.2}",
+        split[0] / count,
+        split[1] / count,
+        split[2] / count
+    );
 }

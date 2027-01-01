@@ -107,8 +107,7 @@ fn wall(world: &mut World, at: Vec3, size: Vec3, cell: f32) {
 }
 
 fn world() -> World {
-    let mut world = World::default();
-    world.use_rapier();
+    let world = World::default();
     world
 }
 

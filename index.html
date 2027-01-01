@@ -55,7 +55,6 @@
   </div>
   <div id="lab" hidden>
     <!-- For trying out the physics, only with ?timings in the address. -->
-    <button type="button" data-lab="engine" class="test" hidden>Swap physics (O)</button>
     <button type="button" data-lab="blast" class="test" hidden>Shoot the foot away (B)</button>
     <span id="stats" class="test" hidden></span>
   </div>
@@ -93,8 +92,6 @@
       // An address that ends in ?scene=7 opens scene 7.
       const address = new URLSearchParams(location.search);
       rust.go_to_scene(Number(address.get("scene")) || 0);
-      // One with ?engine=own starts with our own physics rather than Rapier.
-      if (address.get("engine") === "own") rust.press_lab("engine");
       // One with ?fade=8,6 makes debris under 8 cubic metres fade, in 6 seconds, and one with ?fade=2,4,6
       // debris under 2 x 2 x 4 m. See fade.rs.
       const fade = (address.get("fade") ?? "").split(",").map(Number);

@@ -242,7 +242,6 @@ fn it_stays_on_a_body_that_creeps_away() {
 }
 
 /// An enemy runs away with a bleeding stump. What is drawn must keep up with that.
-#[cfg(feature = "rapier")]
 #[test]
 fn none_of_it_is_left_hanging_in_the_air() {
     use crate::{
@@ -268,7 +267,6 @@ fn none_of_it_is_left_hanging_in_the_air() {
         dead_for: 30.0,
     };
     let mut world = World::default();
-    world.use_rapier();
     world.add_doll(Vec3::Y, Quat::IDENTITY, DOLL, Vec3::ZERO);
     let mut enemies = Enemies::default();
     for _ in 0..330 {

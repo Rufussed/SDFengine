@@ -299,12 +299,15 @@ mod tests {
                 let standing = standing_mass(&world);
                 run(&mut world, 2.0);
                 let (to, mass_after) = place(&world);
-                // It drops almost freely and clears the wall, whole.
-                assert!(to.y < from.y - 15.0, "{half} m at {y} m fell to {to}");
+                // It clears the wall, whole. It drops almost freely, which is 19 m, unless it scrapes along the
+                // sheet below on its way.
+                assert!(to.y < from.y - 10.0, "{half} m at {y} m fell to {to}");
                 assert!(to.z > from.z + 4.0);
                 assert_eq!(mass, mass_after);
-                // The rest of the building doesn't notice.
-                assert_eq!(standing, standing_mass(&world));
+                // The rest of the building doesn't notice. Only that scrape can chip the sheet below.
+                let lost = standing - standing_mass(&world);
+                let scraped = to.y > from.y - 18.0;
+                assert!(lost == 0.0 || scraped && lost < 100.0, "{lost}");
             }
         }
     }

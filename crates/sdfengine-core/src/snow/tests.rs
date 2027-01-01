@@ -134,7 +134,6 @@ fn each_step_leaves_one_print() {
 #[test]
 fn a_crate_and_a_ragdoll_sink_in() {
     let mut world = snowy(8.0);
-    world.use_rapier();
     world.add_crate(
         Vec3::new(-2.0, 1.0, 0.0),
         Quat::IDENTITY,
@@ -184,7 +183,6 @@ fn enemies_leave_prints_and_no_trench() {
         dead_for: 30.0,
     };
     let mut world = snowy(24.0);
-    world.use_rapier();
     world.add_doll(Vec3::new(0.0, 0.1, 9.0), Quat::IDENTITY, DOLL, Vec3::ZERO);
     let mut enemies = Enemies::default();
     let mut prints = 0;
