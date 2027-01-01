@@ -14,6 +14,7 @@ use crate::{
     saved::Saved,
     settings::{SceneSettings, Settings},
     sky::{SkyShine, SkySun},
+    substances::Substances,
     surfaces::{Pictures, Stack, SurfaceUniform},
     water_view::Flood,
 };
@@ -63,7 +64,7 @@ impl Plugin for ScenesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Showing>().add_systems(
             Update,
-            (choose_scene, change_cells, change_scene)
+            (choose_scene, change_cells, change_substances, change_scene)
                 .chain()
                 .before(camera::fly)
                 .before(city::draw_pieces),
@@ -321,10 +322,25 @@ fn change_cells(
     }
 }
 
+/// Asks for the scene once more if a substance was changed in a way that a standing scene can't follow.
+fn change_substances(mut showing: ResMut<Showing>, mut substances: ResMut<Substances>) {
+    if substances.bypass_change_detection().take_rebuild()
+        && let Some((built, _)) = &showing.built
+        && showing.scene.as_ref() == Some(built)
+    {
+        files::request(&built.path());
+        showing.again = true;
+    }
+}
+
 /// Puts the chosen scene in place of the one that is showing, once its file is there.
 fn change_scene(
     mut showing: ResMut<Showing>,
-    (mut settings, mut saved): (ResMut<Settings>, ResMut<Saved>),
+    (mut settings, mut saved, mut substances): (
+        ResMut<Settings>,
+        ResMut<Saved>,
+        ResMut<Substances>,
+    ),
     old: Query<Entity, With<SceneObject>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -399,6 +415,7 @@ fn change_scene(
         empty.problems.push(problem);
         empty
     });
+    substances.open_scene(&mut level, &saved, &scene.key(), is_same);
     fade_rule = level.fade.change(fade_rule);
     let mut pictures = Pictures::of(&mut level);
     let shiny = level.visuals.iter().any(|visual| mirrors(&visual.surface));

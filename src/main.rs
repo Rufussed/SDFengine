@@ -44,6 +44,9 @@ mod sky;
 mod sky_map;
 mod sky_settings;
 mod snow;
+#[cfg(not(target_arch = "wasm32"))]
+mod substance_editor;
+mod substances;
 mod surfaces;
 mod trebuchet;
 mod water_strike;
@@ -108,7 +111,7 @@ fn main() {
                 water_strike::WaterStrikePlugin,
                 cast::CastPlugin,
             ),
-            settings::SettingsPlugin,
+            (settings::SettingsPlugin, substances::SubstancesPlugin),
         ),
         (
             effects::EffectsPlugin,
@@ -125,7 +128,11 @@ fn main() {
     app.add_plugins(sharpness::SharpnessPlugin);
     // On the web, the page captures the mouse.
     #[cfg(not(target_arch = "wasm32"))]
-    app.add_plugins((mouse::MousePlugin, panel::PanelPlugin));
+    app.add_plugins((
+        mouse::MousePlugin,
+        panel::PanelPlugin,
+        substance_editor::SubstanceEditorPlugin,
+    ));
     app.run();
 }
 

@@ -191,7 +191,7 @@ pub const TRAITS: [Trait; COUNT] = [
     Trait {
         name: "tears_at",
         label: "Tears at",
-        unit: "x its length",
+        unit: "x",
         note: "How far it can be stretched before it tears",
         least: 1.1,
         most: 10.0,

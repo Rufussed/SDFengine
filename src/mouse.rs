@@ -1,7 +1,7 @@
 //! Capturing the mouse in the desktop app, and the crosshair it then aims with. On the web, the page
 //! does both: see `index.html`.
 
-use crate::{controls, panel::Panel, scenes::ctrl_held};
+use crate::{controls, panel::Panel, scenes::ctrl_held, substance_editor::Editor};
 use bevy::{
     input::InputSystems,
     light::NotShadowCaster,
@@ -39,25 +39,30 @@ impl Plugin for MousePlugin {
 }
 
 /// A click captures the mouse. Esc, or switching to another window, lets go of it. Opening the panel does too, and
-/// closing it by its key takes the mouse back. A click beside the panel closes it.
+/// closing it by its key takes the mouse back. A click beside the panel closes it. The window for substances does the
+/// same.
 fn capture(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut focus: MessageReader<WindowFocused>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mut panel: ResMut<Panel>,
+    mut editor: ResMut<Editor>,
 ) {
     let left = focus.read().any(|change| !change.focused);
     let captured = controls::mouse_captured();
     if keys.just_pressed(KeyCode::KeyC) && !ctrl_held(&keys) {
         panel.toggle(captured);
+        editor.close();
     }
     let clicked = buttons.just_pressed(MouseButton::Left);
     if clicked || keys.just_pressed(KeyCode::Escape) {
         panel.is_open = false;
+        editor.close();
     }
-    let wants_back = std::mem::take(&mut panel.gives_back);
-    let wanted = if left || panel.is_open || keys.just_pressed(KeyCode::Escape) {
+    let wants_back = std::mem::take(&mut panel.gives_back) | std::mem::take(&mut editor.gives_back);
+    let wanted = if left || panel.is_open || editor.is_open() || keys.just_pressed(KeyCode::Escape)
+    {
         false
     } else {
         captured || clicked || wants_back

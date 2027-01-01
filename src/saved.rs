@@ -274,7 +274,6 @@ impl Saved {
 
     /// All texts that are saved for a scene or for all of them, and whose keys start like this. Those for the scene
     /// count more. `scene` is its name, see `Choice::key` in `scenes.rs`, or [`Saved::scene`].
-    #[allow(dead_code)]
     pub fn texts(&self, scene: &str, start: &str) -> BTreeMap<String, String> {
         self.values.texts(scene, start)
     }
@@ -320,6 +319,12 @@ impl Saved {
         part.is_some_and(|part| group.settings.iter().any(|s| part.contains_key(s.id)))
     }
 
+    /// Whether a text whose key starts like this is saved for the showing scene alone.
+    pub fn has_own_text(&self, start: &str) -> bool {
+        let part = self.values.scenes.get(&self.scene);
+        part.is_some_and(|part| part.keys().any(|key| key.starts_with(start)))
+    }
+
     /// Whether what is saved there is what the group is now.
     pub fn is_up_to_date(&self, group: &Group, place: Place, settings: &Settings) -> bool {
         let is_hidden = place == Place::Global && self.has(group, Place::Scene);
@@ -350,7 +355,6 @@ impl Saved {
 
     /// Writes texts into the file, for the scene that is showing or for all of them. `None` takes one out. Keys need a
     /// dot in them and can't have a `=`, and neither can have line breaks.
-    #[allow(dead_code)]
     pub fn save_texts(
         &mut self,
         place: Place,

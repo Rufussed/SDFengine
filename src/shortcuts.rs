@@ -63,6 +63,10 @@ pub const TOPICS: &[Topic] = &[
         title: "Other",
         keys: &[
             ("C", "Open or close this panel"),
+            (
+                "Right-click",
+                "Change the substance of an object, in the Linux app",
+            ),
             ("Esc", "Let go of the mouse"),
             ("O", "Swap the physics engine"),
             ("B", "Shoot the foot of the building away, in scene 2"),

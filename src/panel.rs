@@ -7,6 +7,7 @@ use crate::{
     saved::{Place, Saved},
     settings::{About, GROUPS, Group, Setting, Settings},
     shortcuts::{TOPICS, Topic},
+    substance_editor::Editor,
     weapons::Weapon,
 };
 use bevy::prelude::*;
@@ -25,19 +26,19 @@ const EDGE: f32 = 14.0;
 const BELOW_BUTTON: f32 = 54.0;
 /// How wide everything in the panel is at most, and the names, sliders and numbers of the settings in it.
 const WIDTH: f32 = 880.0;
-const LABEL_WIDTH: f32 = 230.0;
+pub const LABEL_WIDTH: f32 = 230.0;
 const NUMBER_WIDTH: f32 = 90.0;
 const RESET_WIDTH: f32 = 50.0;
 /// The keys are in columns above them, this wide at least, of which this much is for the keys themselves.
 const KEYS_WIDTH: f32 = 250.0;
 const KEY_WIDTH: f32 = 104.0;
-const GAP: f32 = 8.0;
+pub const GAP: f32 = 8.0;
 
 const BACK: Color32 = Color32::from_rgba_premultiplied(17, 26, 35, 246);
 const KEY_BACK: Color32 = Color32::from_rgb(52, 68, 86);
 const TEXT: Color32 = Color32::from_rgb(232, 238, 244);
-const FAINT: Color32 = Color32::from_rgb(158, 174, 190);
-const GREEN: Color32 = Color32::from_rgb(75, 227, 107);
+pub const FAINT: Color32 = Color32::from_rgb(158, 174, 190);
+pub const GREEN: Color32 = Color32::from_rgb(75, 227, 107);
 const ACCENT: Color32 = Color32::from_rgb(255, 178, 84);
 
 pub struct PanelPlugin;
@@ -92,13 +93,16 @@ fn draw(
     mut settings: ResMut<Settings>,
     mut saved: ResMut<Saved>,
     mut weapon: ResMut<Weapon>,
+    editor: Res<Editor>,
 ) -> Result {
     let context = contexts.ctx_mut()?;
     if draw_button(context) {
         panel.toggle(false);
     }
     if !panel.is_open {
-        let_go_of_keys(context);
+        if !editor.is_open() {
+            let_go_of_keys(context);
+        }
         return Ok(());
     }
     // Only what really changes counts as a change, because a new cell size loads the scene again.
@@ -113,11 +117,7 @@ fn draw(
     Area::new(Id::new("panel"))
         .anchor(Align2::LEFT_TOP, Vec2::new(EDGE, BELOW_BUTTON))
         .show(context, |ui| {
-            let frame = Frame::new()
-                .fill(BACK)
-                .corner_radius(12)
-                .inner_margin(Margin::same(18));
-            frame.show(ui, |ui| {
+            frame().show(ui, |ui| {
                 style(ui, width);
                 let scroll = ScrollArea::vertical().max_height(height);
                 scroll.min_scrolled_height(height).show(ui, |ui| {
@@ -177,7 +177,15 @@ fn let_go_of_keys(context: &Context) {
     });
 }
 
-fn style(ui: &mut Ui, width: f32) {
+/// What is behind everything in a window.
+pub fn frame() -> Frame {
+    Frame::new()
+        .fill(BACK)
+        .corner_radius(12)
+        .inner_margin(Margin::same(18))
+}
+
+pub fn style(ui: &mut Ui, width: f32) {
     let style = ui.style_mut();
     style.visuals.override_text_color = Some(TEXT);
     style.visuals.widgets.inactive.bg_fill = KEY_BACK;
