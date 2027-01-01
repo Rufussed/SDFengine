@@ -4,9 +4,10 @@
 
 pub use crate::sky_map::SkyImage;
 use crate::{
-    heavens::{Heavens, to_screen},
+    city::SceneLook,
+    heavens::{DAY, Heavens, smooth, to_screen},
     settings::Settings,
-    sky_map::{self, CloudImage, HeavensBuffer, SkyMapPlugin},
+    sky_map::{self, HeavensBuffer, SkyMapPlugin},
 };
 use bevy::{
     asset::embedded_asset,
@@ -35,6 +36,7 @@ impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "sky.wesl");
         load_shader_library!(app, "haze.wesl");
+        load_shader_library!(app, "now.wesl");
         load_shader_library!(app, "heavens.wesl");
         load_shader_library!(app, "clouds.wesl");
         embedded_asset!(app, "background.wesl");
@@ -44,10 +46,8 @@ impl Plugin for SkyPlugin {
             nothing: images.add(black_cube()),
         };
         let sky = images.add(sky_map::unrolled_image());
-        let clouds = images.add(sky_map::cloud_image());
         app.add_plugins((MaterialPlugin::<SkyMaterial>::default(), SkyMapPlugin))
             .insert_resource(SkyImage(sky))
-            .insert_resource(CloudImage(clouds))
             .insert_resource(shine)
             .insert_resource(ClearColor(Color::BLACK))
             .insert_resource(DirectionalLightShadowMap {
@@ -95,15 +95,45 @@ struct SkyClock {
     now: Heavens,
 }
 
-/// Moves everything on.
+/// How many times as fast as the day a night goes by. Scenes are dark then.
+const NIGHT_HURRY: f32 = 12.0;
+
+/// Any number from 0 to 1, another one each time the game is started.
+fn chance() -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::prelude::wasm_bindgen;
+        #[wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_namespace = Math)]
+            fn random() -> f64;
+        }
+        random() as f32
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::hash::{BuildHasher, RandomState};
+        (RandomState::new().hash_one(0) >> 40) as f32 / (1 << 24) as f32
+    }
+}
+
+/// Moves everything on. Each scene begins at some time of some day.
 fn turn(
     mut clock: ResMut<SkyClock>,
     settings: Res<Settings>,
+    look: Res<SceneLook>,
     time: Res<Time>,
     buffer: Res<HeavensBuffer>,
     queue: Res<RenderQueue>,
 ) {
-    clock.seconds += time.delta_secs() * settings.sky.speed;
+    if look.is_changed() {
+        clock.seconds = Heavens::daytime((chance() * 20.0) as u32, chance());
+        clock.now = Heavens::at(clock.seconds);
+    }
+    let night = 1.0 - smooth(-0.15, -0.03, clock.now.sun.y);
+    let hurry = 1.0 + (NIGHT_HURRY - 1.0) * night;
+    clock.seconds +=
+        time.delta_secs() * hurry * settings.sky.speed * DAY / (settings.sky.day * 60.0);
     clock.now = Heavens::at(clock.seconds + settings.sky.ahead * 60.0);
     buffer.show(&clock.now, &queue);
 }
@@ -148,16 +178,12 @@ fn shine_on(
 pub struct SkyMaterial {
     #[storage(0, read_only, buffer, visibility(fragment))]
     now: Buffer,
-    #[texture(1)]
-    #[sampler(2)]
-    clouds: Handle<Image>,
 }
 
 impl SkyMaterial {
-    pub fn new(buffer: &HeavensBuffer, clouds: &CloudImage) -> Self {
+    pub fn new(buffer: &HeavensBuffer) -> Self {
         Self {
-            now: buffer.memory.clone(),
-            clouds: clouds.0.clone(),
+            now: buffer.0.clone(),
         }
     }
 }

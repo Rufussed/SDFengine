@@ -2,6 +2,7 @@
 //! them all, with their names and limits. The panel that shows them is `web/panel.js` on the page and `panel.rs` in
 //! the desktop app. Both go by that list, so a new number only needs a line there and a place that reads it.
 
+use crate::heavens::DAY;
 use crate::{
     beam::BeamSize,
     city::Simulation,
@@ -95,7 +96,9 @@ pub struct Singularity {
 /// The clock of the sky.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkySettings {
-    /// How many times as fast as usual everything up there moves.
+    /// How many minutes a day takes.
+    pub day: f32,
+    /// How many times as fast as that everything up there moves.
     pub speed: f32,
     /// How many minutes it is ahead.
     pub ahead: f32,
@@ -138,6 +141,7 @@ impl Default for Settings {
             scene: SceneSettings::default(),
             scene_default: SceneSettings::default(),
             sky: SkySettings {
+                day: DAY / 60.0,
                 speed: 1.0,
                 ahead: 0.0,
             },
@@ -361,6 +365,16 @@ pub const GROUPS: &[Group] = &[
         about: About::Sky,
         settings: &[
             setting(
+                "sky_day",
+                "Length of a day",
+                "min",
+                (0.5, 60.0, 0.5),
+                |s| s.sky.day,
+                |s, to| s.sky.day = to,
+            )
+            .wide()
+            .note("The night goes by faster"),
+            setting(
                 "sky_speed",
                 "Speed of the sky",
                 "x",
@@ -369,7 +383,7 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.sky.speed = to,
             )
             .wide()
-            .note("At 1, a day takes 12 minutes. At 0, everything stands still"),
+            .note("On top of the length of a day. At 0, everything stands still"),
             setting(
                 "sky_ahead",
                 "Skip ahead",
@@ -378,7 +392,7 @@ pub const GROUPS: &[Group] = &[
                 |s| s.sky.ahead,
                 |s, to| s.sky.ahead = to,
             )
-            .note("The first eclipse of the sun is after about a minute"),
+            .note("In days of 7 minutes"),
         ],
     },
     Group {

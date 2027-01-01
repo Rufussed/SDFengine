@@ -1,12 +1,6 @@
 //! The flying camera, and the touches, keys and mouse that steer it.
 
-use crate::{
-    city::Simulation,
-    controls,
-    lab::LabState,
-    sky::SkyMaterial,
-    sky_map::{CloudImage, HeavensBuffer},
-};
+use crate::{city::Simulation, controls, lab::LabState, sky::SkyMaterial, sky_map::HeavensBuffer};
 use bevy::{
     camera::Exposure,
     core_pipeline::tonemapping::Tonemapping,
@@ -153,7 +147,7 @@ fn spawn_camera(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut sky_materials: ResMut<Assets<SkyMaterial>>,
-    (heavens, clouds): (Res<HeavensBuffer>, Res<CloudImage>),
+    heavens: Res<HeavensBuffer>,
 ) {
     let pov = Pov::default();
     commands.spawn((
@@ -175,7 +169,7 @@ fn spawn_camera(
         // Moves with the camera, so it always surrounds it.
         children![(
             Mesh3d(meshes.add(Cuboid::from_length(100.0))),
-            MeshMaterial3d(sky_materials.add(SkyMaterial::new(&heavens, &clouds))),
+            MeshMaterial3d(sky_materials.add(SkyMaterial::new(&heavens))),
         )],
     ));
 }

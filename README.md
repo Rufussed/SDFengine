@@ -240,7 +240,7 @@ The game, at the top of the repository:
 | `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and halos of the sky, the wind, and the shader that draws it and the ocean. |
-| `src/clouds.wesl` | The clouds, and how light gets through them. |
+| `src/clouds.wesl`, `src/now.wesl` | The painted clouds, and what the shaders of the sky know about the moment. |
 | `src/sky.rs`, `src/background.wesl` | Moves the sky on and lights the scene from it, and draws it behind everything. |
 | `src/sky_map.rs`, `src/sky_map.wesl`, `src/sky.wesl` | Images of the sky for mirrors, water and matte surfaces. |
 | `src/lamps.rs`, `src/light.wesl` | The sun, and the [lights from Blender](docs/blender-naming.md#lights). |

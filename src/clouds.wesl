@@ -1,100 +1,161 @@
-// Cumulus clouds that drift over the ocean. Each ray goes through the layer they are in, step by step, and gathers the
-// light that comes out of them: from the sun, and from the planet and the moons in their own colours. It is too much
-// work for every pixel of the screen, so `sky_map.rs` keeps an image of them, and `clouds_at` in `heavens.wesl` looks
-// them up there.
+// A few cumulus clouds near the horizon, like those in a painted picture: a heap of round puffs that cover each other,
+// from the back at the top to the front at the foot, and a tail of thin ones. The sun, the planet and the moons light
+// each puff in their own colours.
 
-import sdfengine::heavens::{Heavens, CLOUDS_LOW, CLOUDS_HIGH, HOME, ALTITUDE, air, up_to};
 import sdfengine::noise::{hash, noise};
+import sdfengine::now::{Heavens, apart};
+import sdfengine::sky::PI;
 
-const STEPS: i32 = 40;
-// How much light a metre of cloud holds back.
-const THICK: f32 = 0.016;
+// How many there can be all around us. About half of them are there at any time.
+const CLOUDS: i32 = 7;
+// How many puffs are in the heap and in the tail.
+const HEAP: i32 = 26;
+const TAIL: i32 = 18;
 
-// Like noise, but made of round lumps with sharp folds between them.
-fn lumps(p: vec3<f32>) -> f32 {
-    let n = 2.0 * noise(p) - 1.0;
-    return 1.0 - sqrt(n * n + 0.004);
+// In the sun: the shady side, the bright one, and where it is brightest.
+const SHADY: vec3<f32> = vec3<f32>(1.45, 1.00, 1.60);
+const WARM: vec3<f32> = vec3<f32>(1.90, 1.02, 0.72);
+const HOT: vec3<f32> = vec3<f32>(2.60, 2.00, 1.60);
+
+fn random(cloud: i32, what: i32) -> f32 {
+    return hash(vec3(f32(cloud) * 17.3 + 5.1, f32(what) * 7.7 + 2.3, 4.7));
 }
 
-// How much cloud there is at a point, in metres from the eye. `fine` is how much of the small lumps to work out.
-fn density(h: Heavens, p: vec3<f32>, fine: f32) -> f32 {
-    let high = length(p + vec3(0.0, HOME + ALTITUDE, 0.0)) - HOME;
-    let level = (high - CLOUDS_LOW) / (CLOUDS_HIGH - CLOUDS_LOW);
-    if level < 0.0 || level > 1.0 { return 0.0; }
-    let q = vec3(p.x - h.clouds.x, high, p.z - h.clouds.y);
-    let t = h.more.y;
-    // Where there are any, and how high they tower there.
-    let where_at = noise(vec3(q.xz / 760.0, t * 0.0035)) * 0.62 + noise(vec3(q.zx / 330.0 + 31.0, t * 0.006)) * 0.38;
-    let some = where_at - mix(0.88, 0.52, h.clouds.z);
-    if some <= 0.0 { return 0.0; }
-    // Flat below, round on top.
-    var body = sqrt(min(some * 3.4, 1.0)) - level;
-    if body <= 0.0 { return 0.0; }
-    body = min(body * 1.5, 1.0);
-    let rise = vec3(0.0, -t * 1.2, 0.0);
-    var gone = 0.62 * (1.0 - lumps((q + rise) / 150.0));
-    if fine > 0.0 {
-        gone += fine * (0.32 * (1.0 - lumps((q + rise) / 62.0)) + 0.18 * (1.0 - lumps((q + rise * 1.5) / 27.0)));
+// How much of a cloud is there at the moment, from 0 to 1. Each comes and goes in its own time.
+fn presence(cloud: i32, t: f32) -> f32 {
+    let wave = sin(t / mix(60.0, 130.0, random(cloud, 1)) + random(cloud, 2) * 2.0 * PI);
+    return smoothstep(-0.05, 0.30, wave);
+}
+
+// What a point of a cloud looks like, as far as the puffs up to now go.
+struct Painted {
+    // Which way the puff faces: right, up and towards us.
+    normal: vec3<f32>,
+    // How far outside of the cloud it is.
+    gap: f32,
+    // How far it is from the puffs in front of it.
+    shadow: f32,
+}
+
+// Paints a puff over what was there before.
+fn paint(before: Painted, p: vec2<f32>, centre: vec2<f32>, radius: f32, squash: vec2<f32>) -> Painted {
+    var now = before;
+    let off = (p - centre) * squash / radius;
+    let out = length(off);
+    let far = (out - 1.0) * radius;
+    now.gap = min(now.gap, far);
+    if out < 1.0 {
+        now.normal = vec3(off, sqrt(1.0 - out * out));
+        now.shadow = 10.0;
     } else {
-        gone += 0.2;
+        now.shadow = min(now.shadow, far);
     }
-    return clamp((body - gone) * 3.2, 0.0, 1.0) * smoothstep(0.0, 0.07, level);
+    return now;
 }
 
-// The light that comes towards us from a point in a cloud, from one source.
-fn glow_through(h: Heavens, p: vec3<f32>, dir: vec3<f32>, to: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
-    // What is in the way.
-    let deep = (density(h, p + to * 45.0, 0.0) * 80.0 + density(h, p + to * 170.0, 0.0) * 170.0) * THICK;
-    // Drops send most of it on ahead, so edges light up in front of its source.
-    let ahead = max(dot(dir, to), 0.0);
-    let ahead2 = ahead * ahead;
-    let direct = exp(-deep * 1.5) * (0.55 + 2.4 * ahead2 * ahead2 * ahead2);
-    // The rest is thrown about inside, comes through far thicker parts, and mixes with that of the others.
-    let soaked = 0.55 * exp(-deep * 0.36);
-    // A cloud in front of a halo takes most of its colour from that.
-    let close = max(1.0 - acos(clamp(dot(dir, to), -1.0, 1.0)) / 2.2, 0.0);
-    return light * (direct + soaked) * (0.16 + 1.5 * close * close);
-}
+// One cloud, in front of nothing. `at` is the place on the sky in radians around and up, and `px` the size of a pixel.
+fn one_cloud(h: Heavens, cloud: i32, dir: vec3<f32>, at: vec2<f32>, px: f32) -> vec4<f32> {
+    let t = h.more.y;
+    let there = presence(cloud, t);
+    if there <= 0.0 { return vec4(0.0); }
+    let size = mix(0.045, 0.085, random(cloud, 3)) * (0.75 + 0.25 * there);
+    let middle = vec2(
+        (f32(cloud) + 0.7 * random(cloud, 4)) * 2.0 * PI / f32(CLOUDS) + h.clouds.x,
+        mix(0.0, 0.085, random(cloud, 5)));
+    var p = at - middle;
+    p.x -= round(p.x / (2.0 * PI)) * 2.0 * PI;
+    p /= size;
+    if p.x < -1.7 || p.x > 2.5 || p.y < -0.5 || p.y > 1.7 {
+        // Those with a tail on the left.
+        if p.x < -2.5 || p.x > 1.7 || p.y < -0.5 || p.y > 1.7 { return vec4(0.0); }
+    }
+    let side = select(-1.0, 1.0, random(cloud, 6) > 0.5);
+    p.x *= side;
+    // A hand that isn't quite steady.
+    let seed = f32(cloud) * 13.0;
+    p += (vec2(noise(vec3(p * 4.0, seed + t * 0.02)), noise(vec3(p.yx * 4.0, seed + 50.0 + t * 0.02))) - 0.5) * 0.10;
 
-// The clouds in one direction: their light, and how much they hide of what is behind.
-fn clouds(h: Heavens, dir: vec3<f32>, at: vec2<f32>) -> vec4<f32> {
-    let from_here = up_to(dir, CLOUDS_LOW);
-    let to_there = up_to(dir, CLOUDS_HIGH);
-    // Far ones fade into the air.
-    let clear = exp(-pow(from_here / 5600.0, 4.0));
-    if h.clouds.z <= 0.0 || clear < 0.01 { return vec4(0.0); }
-    let stride = (to_there - from_here) / f32(STEPS);
-    // Starts somewhere else for each pixel, or the steps would show.
-    let first = fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715))));
+    var seen = Painted(vec3(0.0, 0.0, 1.0), 10.0, 10.0);
+    for (var n = 0; n < TAIL; n++) {
+        let out = 1.0 - f32(n) / f32(TAIL - 1);
+        let centre = vec2(mix(0.1, 2.05, out), (random(cloud, 80 + n) - 0.35) * 0.22 * (1.0 - 0.6 * out) + 0.02);
+        let radius = mix(0.24, 0.035, pow(out, 0.8)) * mix(0.75, 1.25, random(cloud, 60 + n));
+        seen = paint(seen, p, centre, radius, vec2(mix(0.75, 0.33, out), 1.15));
+    }
+    let tall = mix(0.80, 1.20, random(cloud, 8));
+    let wide = mix(0.55, 0.78, random(cloud, 9));
+    for (var n = 0; n < HEAP; n++) {
+        let low = f32(n) / f32(HEAP - 1);
+        let up = 1.0 - low;
+        let half = 0.06 + wide * sqrt(1.0 - pow(up, 1.7));
+        let along = fract(f32(n) * 0.618034 + random(cloud, 7));
+        let centre = vec2(
+            mix(-0.45 - half, -0.45 + half * 1.15, along),
+            up * tall + (random(cloud, 40 + n) - 0.5) * 0.08);
+        // They slowly well up and sink back.
+        let swell = 1.0 + 0.06 * sin(t * 0.11 + f32(n) * 2.4);
+        let radius = mix(0.17, 0.36, random(cloud, 20 + n)) * mix(0.9, 1.1, low) * swell;
+        seen = paint(seen, p, centre, radius, vec2(1.0));
+    }
+    let blur = px / size;
+    let cover = smoothstep(blur, -blur, seen.gap);
+    if cover <= 0.0 { return vec4(0.0); }
 
-    var towards = array<vec3<f32>, 4>(h.sun.xyz, normalize(h.planet.xyz), normalize(h.moon_a.xyz), normalize(h.moon_b.xyz));
-    var lights = array<vec3<f32>, 4>(
-        h.sunlight.rgb * h.sunlight.w * 1.7 * h.more.z,
-        h.glows[0].rgb * 1.7, h.glows[1].rgb * 1.7, h.glows[2].rgb * 1.7);
-    for (var n = 1; n < 4; n++) {
+    // It is darker right behind another puff, and at the foot.
+    let fold = 1.0 - smoothstep(0.0, 0.10, seen.shadow);
+    let foot = smoothstep(0.62, -0.12, p.y);
+    let open = (1.0 - 0.62 * foot) * (1.0 - 0.40 * fold);
+    let edge = 1.0 - seen.normal.z;
+    let right = normalize(cross(dir, vec3(0.0, 1.0, 0.0)));
+    let normal = normalize(right * seen.normal.x * side + cross(right, dir) * seen.normal.y - dir * seen.normal.z * 0.7);
+
+    // The light from all around is violet in the shade, as painters like it.
+    let around = max(h.soft[0].rgb + h.soft[2].rgb * normal.y, vec3(0.0));
+    let level = dot(around, vec3(0.3, 0.5, 0.2));
+    var light = mix(around, level * SHADY, 0.75) * 1.05 * (1.0 - 0.25 * foot);
+    // The sun paints over that.
+    let sunny = open * smoothstep(-0.75, 0.95, dot(normal, h.sun.xyz));
+    let tint = mix(vec3(1.0), h.sunlight.rgb, 0.4);
+    light = mix(light, WARM * tint, min(sunny * 1.5, 1.0) * h.sunlight.w * h.more.z);
+    light = mix(light, HOT * tint, clamp(sunny * 2.0 - 1.0, 0.0, 1.0) * h.sunlight.w * h.more.z);
+    light += rim(dir, h.sun.xyz, edge) * h.sunlight.rgb * h.sunlight.w * h.more.z;
+    // The others add their own colours.
+    var bodies = array<vec3<f32>, 3>(normalize(h.planet.xyz), normalize(h.moon_a.xyz), normalize(h.moon_b.xyz));
+    for (var n = 0; n < 3; n++) {
+        let to = bodies[n];
+        // Some of it soaks through to the other side. A cloud in front of a halo takes most of its colour from that.
+        let soaked = 0.22 * (1.0 - 0.5 * foot);
+        let near = 0.35 + 0.9 * max(1.0 - apart(dir, to) / 2.6, 0.0);
+        let bright = open * smoothstep(-0.35, 1.0, dot(normal, to)) + soaked + rim(dir, to, edge);
         // Those below the horizon are behind the ocean.
-        lights[n] *= smoothstep(-0.35, 0.0, towards[n].y);
+        light += h.glows[n].rgb * bright * near * smoothstep(-0.35, 0.0, to.y);
     }
+    light *= 1.0 - fold * vec3(0.08, 0.28, 0.20);
+    // Fine strokes around each puff, as from a pencil.
+    let turn = vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+    let strokes = noise(vec3(turn.x * 7.0, turn.y * 40.0 + seen.normal.x * 3.0, seed)) * 0.65
+        + noise(vec3(turn * vec2(20.0, 85.0), seed + 9.0)) * 0.35;
+    light *= 0.80 + 0.40 * strokes;
 
-    var sum = vec3(0.0);
-    var left = 1.0;
-    for (var n = 0; n < STEPS; n++) {
-        let p = dir * (from_here + (f32(n) + first) * stride);
-        let here = density(h, p, 1.0);
-        if here <= 0.0 { continue; }
-        // From above more than from below.
-        let level = (length(p + vec3(0.0, HOME + ALTITUDE, 0.0)) - HOME - CLOUDS_LOW) / (CLOUDS_HIGH - CLOUDS_LOW);
-        var light = max(h.soft[0].rgb + h.soft[2].rgb * (level * 1.4 - 0.4), vec3(0.0)) * 0.18;
-        for (var k = 0; k < 4; k++) {
-            if max(lights[k].r, max(lights[k].g, lights[k].b)) > 0.01 {
-                light += glow_through(h, p, dir, towards[k], lights[k]);
-            }
-        }
-        let passes = exp(-here * stride * THICK);
-        sum += left * (1.0 - passes) * light;
-        left *= passes;
-        if left < 0.01 { break; }
+    // The end of the tail and the foot thin out.
+    let thin = smoothstep(2.3, 1.3, p.x) * smoothstep(-0.34, -0.02, p.y + 0.16 * (strokes - 0.5));
+    let solid = cover * thin * there;
+    return vec4(light * solid, solid);
+}
+
+// Edges in front of a source light up.
+fn rim(dir: vec3<f32>, to: vec3<f32>, edge: f32) -> f32 {
+    return edge * edge * 0.9 * pow(max(dot(dir, to), 0.0), 6.0);
+}
+
+// The clouds in one direction: their light, and how much they hide of what is behind. `px` is the size of a pixel.
+fn clouds(h: Heavens, dir: vec3<f32>, px: f32) -> vec4<f32> {
+    if dir.y < -0.06 || dir.y > 0.28 { return vec4(0.0); }
+    let at = vec2(atan2(dir.x, -dir.z), asin(dir.y));
+    var sum = vec4(0.0);
+    for (var n = 0; n < CLOUDS; n++) {
+        let one = one_cloud(h, n, dir, at, px);
+        sum = sum * (1.0 - one.a) + one;
     }
-    let solid = (1.0 - left) * clear;
-    return vec4(sum * clear, solid);
+    return sum;
 }

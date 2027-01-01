@@ -3,12 +3,11 @@
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 import sdfengine::haze::under_water;
-import sdfengine::heavens::{Heavens, heavens};
+import sdfengine::heavens::heavens;
+import sdfengine::now::Heavens;
 import sdfengine::sky::to_screen;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<storage, read> now: Heavens;
-@group(constants::MATERIAL_BIND_GROUP) @binding(1) var clouds: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(2) var clouds_sampler: sampler;
 
 struct Corner {
     @builtin(instance_index) instance_index: u32,
@@ -36,7 +35,7 @@ fn vertex(in: Corner) -> Seen {
 fn fragment(in: Seen) -> @location(0) vec4<f32> {
     let dir = normalize(in.towards);
     let px = max(length(dpdx(dir)), length(dpdy(dir)));
-    let light = heavens(now, clouds, clouds_sampler, view.world_position, dir, px);
+    let light = heavens(now, view.world_position, dir, px);
     // Less than one step of what a screen can show, so that slow gradients have no edges.
     let grain = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
     let color = under_water(to_screen(light), 1000.0) * (1.0 + grain * 0.02);

@@ -11,60 +11,68 @@ use std::f32::consts::TAU;
 /// The directions in which the sun rises, and in which it is a quarter of its orbit later. The camera of most scenes
 /// looks along -Z at first, so the sun comes up on the right and climbs to the left, across the view.
 const RISE_AROUND: f32 = 0.66;
-const HIGHEST: f32 = 0.52;
+const HIGHEST: f32 = 0.80;
 /// How far away the sun is, and how big it looks: its radius as an angle, in radians.
 const SUN_DISTANCE: f32 = 3000.0;
 pub const SUN_RADIUS: f32 = 0.080;
 /// Our own planet, as big as its shadow is on the others: between the ringed planet and the moons.
-const HOME_RADIUS: f32 = 8.0;
+const HOME_RADIUS: f32 = 4.0;
 /// How far below level the horizon of the ocean is, seen from a level, in radians. The sun still shines up there when
 /// it is down for somebody on the water.
 const HORIZON: f32 = -0.21;
 
-/// A circle around us. All of them are near that of the sun, or nothing would ever cover anything.
+/// How long a day takes with a speed of 1, in seconds.
+pub const DAY: f32 = 420.0;
+
+/// A circle around us. All of them are near that of the sun, and everything goes the same way: up on one side and down
+/// on the other, as our own planet turns. The others fall behind the sun a little each day, as our Moon does. That is
+/// what makes them wax and wane.
 struct Orbit {
-    /// How long once around takes, in seconds. Negative goes the other way.
-    period: f32,
-    /// Where it is at the start, in radians after sunrise along the orbit.
-    start: f32,
+    /// How many days it takes until the sun has overtaken it once, so from full to full.
+    month: f32,
+    /// How far it is ahead of the sun at the start, in radians.
+    ahead: f32,
     /// How far it is tilted against the sun's orbit, in radians, and where it crosses that.
     tilt: f32,
     node: f32,
     distance: f32,
 }
 
+/// Where the sun is at the start, in radians after sunrise.
+const MORNING: f32 = 0.32;
 const SUN: Orbit = Orbit {
-    period: 720.0,
-    start: 0.32,
+    month: f32::INFINITY,
+    ahead: 0.0,
     tilt: 0.0,
     node: 0.0,
     distance: SUN_DISTANCE,
 };
+// At the start, the planet is a bit more than half full, the first moon is a crescent, and the other one nearly full.
 const PLANET: Orbit = Orbit {
-    period: 1900.0,
-    start: 1.05,
-    tilt: 0.16,
+    month: 6.5,
+    ahead: 1.85,
+    tilt: 0.09,
     node: 2.3,
     distance: 100.0,
 };
 const MOON_A: Orbit = Orbit {
-    period: 1260.0,
-    start: 0.62,
-    tilt: 0.09,
-    node: 1.15,
+    month: 3.6,
+    ahead: 0.68,
+    tilt: 0.10,
+    node: 2.75,
     distance: 60.0,
 };
 const MOON_B: Orbit = Orbit {
-    period: -430.0,
-    start: 2.05,
-    tilt: 0.26,
+    month: 2.3,
+    ahead: 2.75,
+    tilt: 0.14,
     node: 1.1,
     distance: 40.0,
 };
-const PLANET_RADIUS: f32 = 13.5;
-const RING_RADIUS: f32 = 31.0;
-const MOON_A_RADIUS: f32 = 5.0;
-const MOON_B_RADIUS: f32 = 1.8;
+const PLANET_RADIUS: f32 = 6.75;
+const RING_RADIUS: f32 = 15.5;
+const MOON_A_RADIUS: f32 = 2.5;
+const MOON_B_RADIUS: f32 = 0.9;
 
 /// The light of the halos right beside the planet, the first moon and the second: green, red and blue.
 const GLOWS: [Vec3; 3] = [
@@ -72,6 +80,14 @@ const GLOWS: [Vec3; 3] = [
     Vec3::new(1.15, 0.030, 0.050),
     Vec3::new(0.050, 0.120, 1.40),
 ];
+/// How strong the sun is on a level. The usual one of `lamps.rs` has 3.2.
+const SUNSHINE: f32 = 8.0;
+/// How much brighter the light from all around is for a level than what the sky would give. In real life, light goes
+/// back and forth between things until it is everywhere. This stands for that, and so does the next one.
+const AROUND: f32 = 1.5;
+/// The share of the sunlight that the ground and the water throw back up.
+const BOUNCE: Vec3 = Vec3::new(0.42, 0.38, 0.32);
+
 /// How far a halo reaches, in radians. This much is a third of everything around us.
 const GLOW_REACH: f32 = 1.23;
 /// The halo of the sun is sky blue, and white near it. It reaches farther. `heavens.wesl` has the same numbers.
@@ -84,9 +100,6 @@ const RICH: f32 = 1.22;
 const EMPTY: Vec3 = Vec3::new(0.007, 0.006, 0.024);
 const EMPTY_LOW: Vec3 = Vec3::new(0.030, 0.014, 0.060);
 
-/// In how many parts `sky_map.rs` draws the clouds, one after the other.
-pub const CLOUD_BANDS: usize = 32;
-
 /// Where the sun rises and where it is at its highest, and what is at right angles to both.
 fn sun_path() -> [Vec3; 3] {
     let rise = Vec3::new(RISE_AROUND.sin(), 0.0, -RISE_AROUND.cos());
@@ -97,7 +110,9 @@ fn sun_path() -> [Vec3; 3] {
 
 impl Orbit {
     fn place(&self, seconds: f32) -> Vec3 {
-        let turn = self.start + TAU * (seconds / self.period).fract();
+        // In whole days, or the numbers would get too big to be exact.
+        let days = seconds / DAY;
+        let turn = MORNING + self.ahead + TAU * (days.fract() - (days / self.month).fract());
         let [rise, top, out] = sun_path();
         // Up and down through the sun's orbit twice per round.
         let around = rise * turn.cos() + top * turn.sin();
@@ -132,10 +147,8 @@ pub struct Heavens {
     pub soft: [Vec4; 4],
     /// The radius of our own planet, the seconds that passed, and how much sunlight gets to a level.
     pub more: Vec4,
-    /// How far the wind has carried the clouds, in metres along X and Z, and how many there are, from 0 to 1.
+    /// How far the wind has carried the clouds around us, in radians.
     pub clouds: Vec4,
-    /// The first two of that at the time when each part of the clouds was drawn. `sky_map.rs` writes it.
-    pub drawn: [Vec4; CLOUD_BANDS],
 }
 
 /// A light that comes from one direction.
@@ -146,7 +159,8 @@ pub struct Beam {
     pub strength: f32,
 }
 
-fn smooth(from: f32, to: f32, x: f32) -> f32 {
+/// Goes from 0 to 1 while `x` goes from one number to another.
+pub fn smooth(from: f32, to: f32, x: f32) -> f32 {
     let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -177,7 +191,7 @@ impl Heavens {
         all.sun_glow = Vec4::splat(glow);
         for (n, body) in [planet, moon_a, moon_b].into_iter().enumerate() {
             // They glow by themselves too, so that there is some of it left when they are new or in our shadow.
-            let strength = (0.45 + 0.55 * all.phase(body)) * (1.0 - 0.7 * all.in_our_shadow(body));
+            let strength = (0.25 + 0.75 * all.phase(body)) * (1.0 - 0.7 * all.in_our_shadow(body));
             all.glows[n] = (GLOWS[n] * strength).extend(GLOW_REACH);
         }
         all.empty = EMPTY.extend(0.0);
@@ -188,10 +202,16 @@ impl Heavens {
             Vec3::new(1.0, 0.40, 0.15).lerp(Vec3::new(1.0, 0.88, 0.66), smooth(0.0, 0.6, height));
         all.sunlight = color.extend(seen);
         all.more = Vec4::new(HOME_RADIUS, seconds, day, 0.0);
-        let [x, z] = wind(seconds);
-        all.clouds = Vec4::new(x, z, cloudiness(seconds), 0.0);
-        all.soft = all.gather(ocean + color * 0.04 * day * seen);
+        all.clouds = Vec4::new(wind(seconds), 0.0, 0.0, 0.0);
+        all.soft = all.gather(ocean, color * day * seen);
         all
+    }
+
+    /// Some time by day, in seconds: `share` is 0 in the morning and 1 in the evening, and the moons look different
+    /// each `day`.
+    pub fn daytime(day: u32, share: f32) -> f32 {
+        let turn = 0.20_f32.lerp(2.75, share);
+        (day as f32 + (turn - MORNING) / TAU) * DAY
     }
 
     /// The light of the sky in one direction, without the things in it. The same as `air` in `heavens.wesl`.
@@ -217,9 +237,11 @@ impl Heavens {
         grey.lerp(light, RICH).max(Vec3::ZERO)
     }
 
-    /// Adds up the light from everywhere for `soft`, with water of this colour below.
-    fn gather(&self, water: Vec3) -> [Vec4; 4] {
+    /// Adds up the light from everywhere for `soft`, with water of this colour below and this sunlight on everything.
+    fn gather(&self, water: Vec3, sunlight: Vec3) -> [Vec4; 4] {
         const POINTS: usize = 128;
+        // As much as falls on something level. The materials measure light as shares of the usual sun.
+        let bounced = sunlight * (0.10 + 0.9 * self.sun.y.max(0.0)) * SUNSHINE / 3.2 * BOUNCE;
         let mut sums = [Vec3::ZERO; 4];
         for n in 0..POINTS {
             // Evenly spread over a ball.
@@ -228,9 +250,10 @@ impl Heavens {
             let level = (1.0 - y * y).sqrt();
             let dir = Vec3::new(level * turn.cos(), y, level * turn.sin());
             let light = if y > HORIZON {
-                self.air(dir)
+                // Some of it comes from walls and haze.
+                self.air(dir) * AROUND + bounced * 0.18
             } else {
-                water + self.air(dir * Vec3::new(1.0, -1.0, 1.0)) * 0.12
+                water + bounced + self.air(dir * Vec3::new(1.0, -1.0, 1.0)) * 0.12
             };
             for (sum, part) in sums.iter_mut().zip([1.0, dir.x, dir.y, dir.z]) {
                 *sum += light * part / POINTS as f32;
@@ -282,7 +305,7 @@ impl Heavens {
         let sunny = Beam {
             towards: sun,
             color: self.sunlight.truncate(),
-            strength: 4.2 * self.more.z * (0.03 + 0.97 * self.sunlight.w),
+            strength: SUNSHINE * self.more.z * (0.03 + 0.97 * self.sunlight.w),
         };
         let lit = |body: Vec4, color: Vec3, most: f32| {
             let towards = body.truncate().normalize();
@@ -317,11 +340,12 @@ impl Heavens {
         most * (1.0 - smooth((HOME_RADIUS - body.w).abs(), HOME_RADIUS + body.w, aside))
     }
 
-    /// The light from all around, for materials that only know one colour of it.
+    /// The light from all around, for materials that only know one colour of it. `piece.wesl` takes as much more of it.
     pub fn around(&self) -> Vec3 {
-        (self.soft[0] + self.soft[2] * 0.4)
+        (self.soft[0] + self.soft[2] * 0.3)
             .truncate()
             .max(Vec3::ZERO)
+            * 1.6
     }
 }
 
@@ -330,21 +354,11 @@ fn height_of_day(height: f32) -> f32 {
     smooth(HORIZON - 0.03, 0.12, height)
 }
 
-/// How far the clouds have come, in metres along X and Z. The wind changes its strength and its direction all the
-/// time, but this only depends on the clock, so that skipping ahead works.
-fn wind(seconds: f32) -> [f32; 2] {
+/// How far the clouds have come around us, in radians. The wind changes its strength and its direction all the time,
+/// but this only depends on the clock, so that skipping ahead works.
+fn wind(seconds: f32) -> f32 {
     let t = seconds;
-    [
-        6.0 * t + 900.0 * (t / 173.0).sin() + 420.0 * (t / 71.0 + 1.0).sin(),
-        2.0 * t + 1100.0 * (t / 229.0 + 2.0).sin() + 380.0 * (t / 59.0).sin(),
-    ]
-}
-
-/// How many clouds there are, from none to 1.
-fn cloudiness(seconds: f32) -> f32 {
-    let t = seconds;
-    let sway = 0.5 * (t / 97.0 + 0.6).sin() + 0.35 * (t / 41.0).sin() + 0.3 * (t / 263.0).cos();
-    smooth(-0.75, 0.95, sway)
+    0.0011 * t + 0.16 * (t / 97.0).sin() + 0.07 * (t / 41.0 + 1.0).sin()
 }
 
 fn is_covered(dir: Vec3, body: Vec4) -> bool {
@@ -368,51 +382,83 @@ mod tests {
     }
 
     #[test]
-    fn everything_goes_all_the_way_around() {
+    fn everything_rises_on_one_side_and_sets_on_the_other() {
+        let [rise, ..] = sun_path();
         for orbit in [SUN, PLANET, MOON_A, MOON_B] {
-            let places = (0..64).map(|n| orbit.place(orbit.period.abs() * n as f32 / 64.0));
-            let (low, high) = places.fold((f32::MAX, f32::MIN), |(low, high), place| {
-                assert!((place.length() / orbit.distance - 1.0).abs() < 1e-4);
-                (low.min(place.y), high.max(place.y))
-            });
-            assert!(low < -0.35 * orbit.distance && high > 0.35 * orbit.distance);
-            assert!(orbit.place(0.0).distance(orbit.place(orbit.period)) < 1e-2 * orbit.distance);
+            let places: Vec<_> = (0..7200).map(|t| orbit.place(t as f32)).collect();
+            for pair in places.windows(2) {
+                assert!((pair[0].length() / orbit.distance - 1.0).abs() < 1e-4);
+                if pair[0].y < 0.0 && pair[1].y >= 0.0 {
+                    assert!(pair[1].normalize().dot(rise) > 0.8);
+                }
+                if pair[0].y >= 0.0 && pair[1].y < 0.0 {
+                    assert!(pair[1].normalize().dot(rise) < -0.8);
+                }
+            }
+            let high = places.iter().map(|place| place.y / orbit.distance);
+            assert!(high.fold(0.0, f32::max) > 0.6);
+        }
+    }
+
+    #[test]
+    fn they_are_all_in_phases_of_their_own() {
+        let phases = |now: &Heavens| [now.planet, now.moon_a, now.moon_b].map(|b| now.phase(b));
+        let [planet, moon_a, moon_b] = phases(&Heavens::at(0.0));
+        assert!((0.5..0.75).contains(&planet), "{planet}");
+        assert!((0.05..0.2).contains(&moon_a), "{moon_a}");
+        assert!(moon_b > 0.9, "{moon_b}");
+        for n in 0..3 {
+            let all: Vec<f32> = hours().map(|now| phases(&now)[n]).collect();
+            assert!(all.iter().any(|&phase| phase > 0.98) && all.iter().any(|&phase| phase < 0.02));
         }
     }
 
     #[test]
     fn there_are_eclipses_of_the_sun_and_of_the_others() {
+        // None of them is big enough to hide all of the sun.
         let covered = hours()
-            .filter(|now| now.sun.y > 0.0 && now.sunlight.w < 0.1)
+            .filter(|now| now.sun.y > 0.0 && now.sunlight.w < 0.8)
             .count();
-        assert!((20..1200).contains(&covered), "{covered} seconds");
+        assert!((10..1200).contains(&covered), "{covered} seconds");
         for n in 0..3 {
             let most = hours().map(|now| {
                 let bodies = [now.planet, now.moon_a, now.moon_b];
                 now.in_our_shadow(bodies[n])
             });
-            assert!(most.fold(0.0, f32::max) > 0.15);
+            assert!(most.fold(0.0, f32::max) > 0.15, "{n}");
         }
         // They cover each other too.
-        let crossed = |now: Heavens| is_covered(now.moon_a.truncate().normalize(), now.planet);
+        let crossed = |now: Heavens| {
+            is_covered(now.moon_a.truncate().normalize(), now.planet)
+                || is_covered(now.moon_b.truncate().normalize(), now.planet)
+                || is_covered(now.moon_b.truncate().normalize(), now.moon_a)
+        };
         assert!(hours().any(crossed));
     }
 
     #[test]
-    fn the_first_eclipse_comes_soon() {
+    fn the_first_eclipse_is_on_the_first_day() {
         assert!(Heavens::at(0.0).sunlight.w > 0.99);
-        let soon = (0..180).map(|second| Heavens::at(second as f32).sunlight.w);
-        assert!(soon.fold(1.0, f32::min) < 0.1);
+        let first = (0..420).map(|second| Heavens::at(second as f32));
+        let most = first
+            .filter(|now| now.sun.y > 0.1)
+            .map(|now| (now.sunlight.w * 1e3) as i32);
+        assert!(most.min().is_some_and(|least| least < 800));
     }
 
     #[test]
-    fn clouds_come_and_go_in_a_gentle_wind() {
-        let many = hours().map(|now| now.clouds.z).fold(0.0, f32::max);
-        let few = hours().map(|now| now.clouds.z).fold(1.0, f32::min);
-        assert!(few < 0.05 && many > 0.9, "{few} to {many}");
+    fn daytime_is_by_day() {
+        for n in 0..1000 {
+            let now = Heavens::at(Heavens::daytime(n % 20, n as f32 / 999.0));
+            assert!(now.sun.y > 0.1, "{n}");
+        }
+    }
+
+    #[test]
+    fn the_wind_is_gentle() {
         for second in 0..7200 {
-            let [a, b] = [second, second + 1].map(|t| Vec2::from(wind(t as f32)));
-            assert!(a.distance(b) < 40.0);
+            let [a, b] = [second, second + 1].map(|t| wind(t as f32));
+            assert!((a - b).abs() < 0.006);
         }
     }
 

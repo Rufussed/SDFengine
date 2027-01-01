@@ -1,27 +1,10 @@
 // Draws the sky: a sun, a planet with rings and two moons with their halos, and the ocean far below, whose horizon is curved. All of it is
-// worked out for each ray, so there are no meshes. Only the clouds come from an image, see `clouds.wesl`. Where everything is and its colours come from
+// worked out for each ray, so there are no meshes nor images. The clouds are in `clouds.wesl`. Where everything is and its colours come from
 // `heavens.rs`.
 
+import sdfengine::clouds::clouds;
 import sdfengine::noise::{hash, noise};
-import sdfengine::sky::PI;
-
-struct Heavens {
-    sun: vec4<f32>,
-    planet: vec4<f32>,
-    moon_a: vec4<f32>,
-    moon_b: vec4<f32>,
-    ring: vec4<f32>,
-    sun_glow: vec4<f32>,
-    glows: array<vec4<f32>, 3>,
-    empty: vec4<f32>,
-    empty_low: vec4<f32>,
-    ocean: vec4<f32>,
-    sunlight: vec4<f32>,
-    soft: array<vec4<f32>, 4>,
-    more: vec4<f32>,
-    clouds: vec4<f32>,
-    drawn: array<vec4<f32>, 32>,
-}
+import sdfengine::now::{Heavens, apart};
 
 // The radius of the planet we are on, in metres, and how high above its ocean a level's ground is. A real one is far
 // bigger, but then nobody would see that it is round.
@@ -47,61 +30,6 @@ fn shade(on: i32, x: f32) -> vec3<f32> {
     return mix(mix(dark[on], plain[on], smoothstep(0.0, 0.5, x)), light[on], smoothstep(0.5, 1.0, x));
 }
 
-// The heights between which there are clouds, in metres above the ocean.
-const CLOUDS_LOW: f32 = 780.0;
-const CLOUDS_HIGH: f32 = 1330.0;
-// Their image begins straight up and ends at this angle below level, in radians. It is drawn in as many parts as
-// `drawn` has. These must match sky_map.rs.
-const CLOUDS_END: f32 = 0.24;
-const CLOUDS_SIZE: vec2<f32> = vec2<f32>(2048.0, 512.0);
-
-// How far away something at that height above the ocean is.
-fn up_to(dir: vec3<f32>, high: f32) -> f32 {
-    let here = HOME + ALTITUDE;
-    let b = dir.y * here;
-    return sqrt(b * b + (high - ALTITUDE) * (2.0 * HOME + high + ALTITUDE)) - b;
-}
-
-// Where a direction is on the image of the clouds.
-fn cloud_uv(dir: vec3<f32>) -> vec2<f32> {
-    let around = atan2(dir.x, -dir.z) / (2.0 * PI) + 0.5;
-    let down = acos(clamp(dir.y, -1.0, 1.0)) / (0.5 * PI + CLOUDS_END);
-    return vec2(around, clamp(down, 0.5 / CLOUDS_SIZE.y, 1.0 - 0.5 / CLOUDS_SIZE.y));
-}
-
-// And the other way around.
-fn cloud_dir(uv: vec2<f32>) -> vec3<f32> {
-    let around = (uv.x - 0.5) * 2.0 * PI;
-    let down = uv.y * (0.5 * PI + CLOUDS_END);
-    return vec3(sin(around) * sin(down), cos(down), -cos(around) * sin(down));
-}
-
-// The clouds in one direction: their light, and how much they hide of what is behind.
-fn clouds_at(h: Heavens, image: texture_2d<f32>, image_sampler: sampler, dir: vec3<f32>) -> vec4<f32> {
-    if dir.y < -CLOUDS_END { return vec4(0.0); }
-    let uv = cloud_uv(dir);
-    // The wind has moved them since this part was drawn. Without this, they would move in little jumps.
-    let part = min(i32(uv.y * 32.0), 31);
-    var moved = h.clouds.xy - h.drawn[part].xy;
-    // After a skip in time, the picture is of something else.
-    if dot(moved, moved) > 160000.0 { moved = vec2(0.0); }
-    let place = dir * up_to(dir, mix(CLOUDS_LOW, CLOUDS_HIGH, 0.3)) - vec3(moved.x, 0.0, moved.y);
-    let middle = cloud_uv(normalize(place));
-    // Four looks between the pixels take out the grain that `clouds.wesl` makes.
-    let step = 0.8 / CLOUDS_SIZE;
-    var sum = vec4(0.0);
-    for (var n = 0; n < 4; n++) {
-        let corner = vec2(f32(n & 1) * 2.0 - 1.0, f32(n >> 1u) * 2.0 - 1.0);
-        sum += textureSampleLevel(image, image_sampler, middle + corner * step, 0.0);
-    }
-    return sum * 0.25;
-}
-
-// How far apart two directions are, in radians.
-fn apart(a: vec3<f32>, b: vec3<f32>) -> f32 {
-    return acos(clamp(dot(a, b), -1.0, 1.0));
-}
-
 // The halos in one direction on top of each other, on a nearly black sky. Their light adds up, so red and green make
 // yellow. `bend` makes them reach farther here than there. This is all that rough water mirrors.
 fn air(h: Heavens, dir: vec3<f32>, bend: vec3<f32>) -> vec3<f32> {
@@ -122,13 +50,19 @@ fn air(h: Heavens, dir: vec3<f32>, bend: vec3<f32>) -> vec3<f32> {
     return max(grey + (color - grey) * RICH, vec3(0.0));
 }
 
-// The sky with stars, and halos that flow and swirl a little. `px` is the size of a pixel in radians.
-fn empty_sky(h: Heavens, dir: vec3<f32>, px: f32) -> vec3<f32> {
+// The halos, which flow and swirl a little.
+fn empty_sky(h: Heavens, dir: vec3<f32>) -> vec3<f32> {
     let t = h.more.y;
     let warp = noise(dir * 2.1 + vec3(0.0, t * 0.011, 0.0));
     let warp2 = noise(dir * 4.3 + vec3(warp * 2.0, 5.0, t * 0.017));
     let bend = vec3(warp - 0.5, warp2 - 0.5, 1.0 - warp - warp2) * vec3(0.45, 0.45, 0.35);
-    var color = air(h, dir, bend);
+    return air(h, dir, bend);
+}
+
+// Puts stars in front of that. `px` is the size of a pixel in radians.
+fn stars(h: Heavens, dir: vec3<f32>, px: f32, behind: vec3<f32>) -> vec3<f32> {
+    let t = h.more.y;
+    var color = behind;
     if dir.y > -0.2 {
         // One star at most in each cell of a grid around us.
         let q = dir * 90.0;
@@ -141,7 +75,7 @@ fn empty_sky(h: Heavens, dir: vec3<f32>, px: f32) -> vec3<f32> {
             let twinkle = 0.7 + 0.3 * sin(t * (1.0 + 3.0 * hash(cell)) + random * 900.0);
             let tint = mix(vec3(1.0, 0.65, 0.45), vec3(0.6, 0.9, 1.0), hash(cell + 51.0));
             // Light around them outshines them.
-            let dark = exp(-7.0 * dot(color, vec3(0.3, 0.5, 0.2)));
+            let dark = exp(-12.0 * dot(color, vec3(0.3, 0.5, 0.2)));
             color += tint * exp(-off * off) * twinkle * dark * 1.8 * min(0.0018 / size, 1.0) * smoothstep(-0.15, 0.1, dir.y);
         }
     }
@@ -186,8 +120,9 @@ fn sunshine(h: Heavens, p: vec3<f32>, on: i32) -> f32 {
     return light;
 }
 
-// Puts a lit ball in front of what is `behind` it.
-fn ball(h: Heavens, dir: vec3<f32>, body: vec4<f32>, on: i32, px: f32, behind: vec3<f32>) -> vec3<f32> {
+// Puts a ball in front of what is `behind` it. Only what the sun shines on can be seen. The rest hides what is behind,
+// but looks like the `empty` sky there, as our Moon does by day.
+fn ball(h: Heavens, dir: vec3<f32>, body: vec4<f32>, on: i32, px: f32, behind: vec3<f32>, empty: vec3<f32>) -> vec3<f32> {
     let ahead = dot(dir, body.xyz);
     if ahead <= 0.0 { return behind; }
     let off = length(dir * ahead - body.xyz);
@@ -213,19 +148,19 @@ fn ball(h: Heavens, dir: vec3<f32>, body: vec4<f32>, on: i32, px: f32, behind: v
         let two = noise(q * 1.7 + vec3(one * 3.0, 4.0, one * 2.0));
         pattern = 0.5 + 0.42 * sin(two * 11.0 + one * 5.0) + 0.45 * (noise(normal * 15.0 + 3.0) - 0.5);
     }
-    let color = shade(on, clamp(pattern, 0.0, 1.0));
-    let sunny = smoothstep(-0.08, 0.9, dot(normal, h.sun.xyz)) * sunshine(h, p, on);
-    let halo = h.glows[on].rgb;
-    // The night side is never black: some of the halo is in front of it, and it glows a little.
-    let night = halo * 0.12 + color * 0.15;
-    // Air around it, which catches the light at the edge.
-    let rim = pow(1.0 - max(-dot(normal, dir), 0.0), 3.0);
-    let lit = color * 1.7 * sunny + night + (halo * 0.7 + 0.12) * rim * (0.15 + sunny);
+    let color = shade(on, clamp(0.38 + 0.50 * pattern, 0.0, 1.0));
+    let facing = dot(normal, h.sun.xyz);
+    let sunny = smoothstep(-0.02, 0.28, facing);
+    let sunshine = sunshine(h, p, on);
+    // In our shadow there is a little red light left, as on a real moon.
+    let light = color * 1.6 * sunny * mix(vec3(0.16, 0.02, 0.015), vec3(1.0), sunshine);
+    // The bright part hides most of the air in front of it, and the rest none.
+    let lit = light + empty * (1.0 - 0.75 * sunny * sunshine);
     return mix(behind, lit, smoothstep(body.w + blur, body.w - blur, off));
 }
 
 // The rings: their light, and how much of it is in front of anything else.
-fn rings(h: Heavens, dir: vec3<f32>, far: f32) -> vec4<f32> {
+fn rings(h: Heavens, dir: vec3<f32>, far: f32, empty: vec3<f32>) -> vec4<f32> {
     let p = dir * far;
     let share = distance(p, h.planet.xyz) / h.ring.w;
     let density = ring_density(share);
@@ -233,42 +168,55 @@ fn rings(h: Heavens, dir: vec3<f32>, far: f32) -> vec4<f32> {
     let color = shade(0, 0.5 + 0.38 * sin(share * 33.0) + 0.12 * sin(share * 71.0));
     // Light comes through them from the other side.
     let through = 0.75 + 0.6 * pow(max(dot(dir, h.sun.xyz), 0.0), 8.0);
-    let lit = color * (1.35 * through * sunshine(h, p, 3) + 0.05) + h.glows[0].rgb * 0.07;
-    return vec4(lit, density * 0.92);
+    // The planet's shadow cuts a piece out of them. And when the sun is on the other side of them than we are, only
+    // little of its light comes through.
+    let height = dot(h.sun.xyz, h.ring.xyz) * -sign(dot(h.planet.xyz, h.ring.xyz));
+    let sunny = sunshine(h, p, 3) * mix(0.30, 1.0, smoothstep(-0.06, 0.10, height));
+    let lit = color * 2.3 * through * sunny + empty * (1.0 - 0.75 * sunny);
+    return vec4(lit, density * 0.92 * smoothstep(0.0, 0.2, sunny));
+}
+
+// The glare around the sun.
+fn glare(h: Heavens, dir: vec3<f32>) -> vec3<f32> {
+    let out = max(apart(dir, h.sun.xyz) / h.sun.w - 1.0, 0.0);
+    if out > 8.0 { return vec3(0.0); }
+    return (exp(-out * 3.0) * 1.7 * vec3(1.0, 0.52, 0.16) + exp(-out * 0.7) * 0.85 * vec3(1.0, 0.66, 0.32))
+        * mix(0.55, 1.0, h.sunlight.w) * smoothstep(8.0, 5.0, out);
 }
 
 fn sun_disc(h: Heavens, dir: vec3<f32>, px: f32, behind: vec3<f32>) -> vec3<f32> {
-    let off = acos(clamp(dot(dir, h.sun.xyz), -1.0, 1.0)) / h.sun.w;
-    if off > 3.0 { return behind; }
+    let off = apart(dir, h.sun.xyz) / h.sun.w;
+    if off > 1.5 { return behind; }
     let soft = px / h.sun.w;
     let edge = smoothstep(1.0 + soft, 1.0 - soft, off);
-    // Yellow on top and orange below, like on an old poster.
-    let up = clamp((dir.y - h.sun.y) / h.sun.w * 0.5 + 0.5, 0.0, 1.0);
-    let face = mix(vec3(3.2, 0.72, 0.10), vec3(4.2, 2.10, 0.32), smoothstep(0.1, 0.9, up));
-    // The corona, which only shows well in an eclipse.
-    let halo = exp(-max(off - 1.0, 0.0) * 3.2) * mix(1.5, 0.45, h.sunlight.w);
-    return mix(behind + vec3(1.0, 0.42, 0.16) * halo, face, edge);
+    // So bright that only its rim still looks orange.
+    let middle = sqrt(max(1.0 - off * off, 0.0));
+    let face = mix(vec3(11.0, 0.95, 0.03), vec3(20.0, 1.9, 0.14), smoothstep(0.0, 0.75, middle));
+    return mix(behind, face, edge);
 }
 
 // The sun, the planet and the moons in front of an empty sky.
-fn space(h: Heavens, dir: vec3<f32>, px: f32, base: vec3<f32>) -> vec3<f32> {
-    var color = sun_disc(h, dir, px, base);
+// `empty` is that sky without its stars.
+fn space(h: Heavens, dir: vec3<f32>, px: f32, base: vec3<f32>, air: vec3<f32>) -> vec3<f32> {
+    let glare = glare(h, dir);
+    let empty = air + glare;
+    var color = sun_disc(h, dir, px, base + glare);
     let slope = dot(dir, h.ring.xyz);
     let far = dot(h.planet.xyz, h.ring.xyz) / select(slope, 1e-4, abs(slope) < 1e-4);
-    let ring = rings(h, dir, far);
+    let ring = rings(h, dir, far, empty);
     // One half of the rings is behind the planet, and the other in front.
     let in_front = far < dot(dir, h.planet.xyz);
     if !in_front { color = mix(color, ring.rgb, ring.a); }
     var bodies = array<vec4<f32>, 3>(h.planet, h.moon_a, h.moon_b);
     for (var n = 0; n < 3; n++) {
-        color = ball(h, dir, bodies[n], n, px, color);
+        color = ball(h, dir, bodies[n], n, px, color, empty);
         if n == 0 && in_front { color = mix(color, ring.rgb, ring.a); }
     }
     return color;
 }
 
 // All that can be seen from `eye`, in metres. `px` is the size of a pixel in radians.
-fn heavens(h: Heavens, clouds: texture_2d<f32>, clouds_sampler: sampler, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
+fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     let height = max(ALTITUDE + eye.y, 20.0);
     // Where the horizon is: the sine of the angle below level.
     let far = HOME + height;
@@ -305,10 +253,17 @@ fn heavens(h: Heavens, clouds: texture_2d<f32>, clouds_sampler: sampler, eye: ve
     // The sun, the planet, the moons and the clouds are mirrored in it too. Blurred, since most waves are too small to see.
     // One look at them is enough for each pixel, whether it shows them or the water.
     var empty: vec3<f32>;
-    if is_sky { empty = empty_sky(h, dir, px); } else { empty = air(h, mirrored, vec3(0.0)); }
+    var starry: vec3<f32>;
+    if is_sky {
+        empty = empty_sky(h, dir);
+        starry = stars(h, dir, px, empty);
+    } else {
+        empty = air(h, mirrored, vec3(0.0));
+        starry = empty;
+    }
     let towards = select(mirrored, dir, is_sky);
-    var sky = space(h, towards, select(0.035, px, is_sky), empty);
-    let cloud = clouds_at(h, clouds, clouds_sampler, towards);
+    var sky = space(h, towards, select(0.035, px, is_sky), starry, empty);
+    let cloud = clouds(h, towards, select(0.01, px, is_sky));
     sky = sky * (1.0 - cloud.a) + cloud.rgb;
     let horizon = air(h, normalize(vec3(dir.x, edge, dir.z)), vec3(0.0));
     // Haze over the water. Right at the horizon, the water has as much of it.

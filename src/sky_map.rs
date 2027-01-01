@@ -1,12 +1,9 @@
-//! Keeps images of the sky up to date, which mirrors, water and matte surfaces take their light from.
+//! Keeps two images of the sky up to date, which mirrors, water and matte surfaces take their light from.
 //!
-//! The sky changes slowly, so each frame draws only a part of them: a band of the clouds, a band of the big one that
-//! has everything, and one side of the small cube for Bevy's own materials.
+//! The sky changes slowly, so each frame draws only a part of them: a band of the big one, and one side of the
+//! small cube for Bevy's own materials.
 
-use crate::{
-    heavens::{CLOUD_BANDS, Heavens},
-    sky::SkyShine,
-};
+use crate::{heavens::Heavens, sky::SkyShine};
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset, load_embedded_asset},
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -23,17 +20,13 @@ use bevy::{
         texture::GpuImage,
     },
 };
-use std::sync::{Arc, Mutex};
 
 /// The size of the big image. The rows below the sky hold the soft light on matte surfaces. `sky.wesl` has the same.
 const WIDTH: u32 = 1536;
 const SKY_ROWS: u32 = 768;
 const ROWS: u32 = SKY_ROWS + 16;
-/// Each frame draws one of this many bands of it. The clouds have `CLOUD_BANDS`.
+/// Each frame draws this share of it.
 const BANDS: u32 = 16;
-/// The size of the image of the clouds. `heavens.wesl` has the same.
-const CLOUDS_WIDTH: u32 = 2048;
-const CLOUDS_ROWS: u32 = 512;
 /// How wide each side of the cube is, and in how many sizes there is one.
 const CUBE: u32 = 64;
 const SIZES: u32 = CUBE.ilog2() + 1;
@@ -73,36 +66,13 @@ impl Plugin for SkyMapPlugin {
 #[derive(Resource, Clone)]
 pub struct SkyImage(pub Handle<Image>);
 
-/// The clouds alone, for the background, which draws the rest of the sky itself.
-#[derive(Resource, Clone)]
-pub struct CloudImage(pub Handle<Image>);
-
 /// [`Heavens`] in memory of the graphics card, for the background and the images.
 #[derive(Resource, Clone)]
-pub struct HeavensBuffer {
-    pub memory: Buffer,
-    /// How far the wind has carried the clouds in there.
-    clouds: Arc<Mutex<Vec4>>,
-}
-
-/// How many bytes `Heavens::drawn` has, which is at the end.
-const DRAWN: usize = CLOUD_BANDS * 16;
+pub struct HeavensBuffer(pub Buffer);
 
 impl HeavensBuffer {
     pub fn show(&self, now: &Heavens, queue: &RenderQueue) {
-        let bytes = bytes_of(now);
-        queue.write_buffer(&self.memory, 0, &bytes[..bytes.len() - DRAWN]);
-        *self.clouds.lock().expect("nobody panics with it") = now.clouds;
-    }
-
-    /// Writes down that these parts of the clouds are being drawn as they are now.
-    fn draws(&self, bands: std::ops::Range<u32>, queue: &RenderQueue) {
-        let clouds = *self.clouds.lock().expect("nobody panics with it");
-        let bytes = clouds.to_array().map(f32::to_le_bytes).concat();
-        for band in bands {
-            let place = self.memory.size() - DRAWN as u64 + u64::from(band) * 16;
-            queue.write_buffer(&self.memory, place, &bytes);
-        }
+        queue.write_buffer(&self.0, 0, &bytes_of(now));
     }
 }
 
@@ -118,22 +88,11 @@ fn prepare_buffer(mut commands: Commands, device: Res<RenderDevice>) {
         contents: &bytes_of(&Heavens::at(0.0)),
         usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
     });
-    commands.insert_resource(HeavensBuffer {
-        memory: buffer,
-        clouds: default(),
-    });
+    commands.insert_resource(HeavensBuffer(buffer));
 }
 
 pub fn unrolled_image() -> Image {
-    wrapped(blank(WIDTH, ROWS, 1, 1))
-}
-
-pub fn cloud_image() -> Image {
-    wrapped(blank(CLOUDS_WIDTH, CLOUDS_ROWS, 1, 1))
-}
-
-/// Its left side goes on where the right one ends.
-fn wrapped(mut image: Image) -> Image {
+    let mut image = blank(WIDTH, ROWS, 1, 1);
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         mag_filter: ImageFilterMode::Linear,
@@ -188,8 +147,6 @@ struct Side {
 
 #[derive(Resource)]
 struct SkyPipelines {
-    clouds_layout: BindGroupLayoutDescriptor,
-    clouds: CachedRenderPipelineId,
     unrolled_layout: BindGroupLayoutDescriptor,
     unrolled: CachedRenderPipelineId,
     cube_layout: BindGroupLayoutDescriptor,
@@ -198,22 +155,11 @@ struct SkyPipelines {
 
 fn prepare_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>) {
     let shader: Handle<Shader> = load_embedded_asset!(assets.as_ref(), "sky_map.wesl");
-    let clouds_layout = BindGroupLayoutDescriptor::new(
-        "clouds",
-        &BindGroupLayoutEntries::with_indices(
-            ShaderStages::FRAGMENT,
-            ((0, storage_buffer_read_only::<Heavens>(false)),),
-        ),
-    );
     let unrolled_layout = BindGroupLayoutDescriptor::new(
         "unrolled sky",
         &BindGroupLayoutEntries::with_indices(
             ShaderStages::FRAGMENT,
-            (
-                (0, storage_buffer_read_only::<Heavens>(false)),
-                (2, texture_2d(TextureSampleType::Float { filterable: true })),
-                (3, sampler(SamplerBindingType::Filtering)),
-            ),
+            ((0, storage_buffer_read_only::<Heavens>(false)),),
         ),
     );
     let cube_layout = BindGroupLayoutDescriptor::new(
@@ -251,10 +197,8 @@ fn prepare_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Re
             })
         };
     commands.insert_resource(SkyPipelines {
-        clouds: pipeline("clouds", "all_clouds", &clouds_layout),
         unrolled: pipeline("unrolled sky", "unrolled", &unrolled_layout),
         cube: pipeline("side of the sky", "cube_side", &cube_layout),
-        clouds_layout,
         unrolled_layout,
         cube_layout,
     });
@@ -263,7 +207,6 @@ fn prepare_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Re
 /// Where the images are, as the render world knows them.
 #[derive(Resource)]
 struct Images {
-    clouds: AssetId<Image>,
     unrolled: AssetId<Image>,
     cube: AssetId<Image>,
 }
@@ -271,16 +214,12 @@ struct Images {
 fn take_images(
     mut commands: Commands,
     images: Extract<Option<Res<SkyImage>>>,
-    clouds: Extract<Option<Res<CloudImage>>>,
     shine: Extract<Option<Res<SkyShine>>>,
     buffer: Extract<Option<Res<HeavensBuffer>>>,
     known: Option<Res<HeavensBuffer>>,
 ) {
-    if let (None, Some(images), Some(clouds), Some(shine), Some(buffer)) =
-        (known, &*images, &*clouds, &*shine, &*buffer)
-    {
+    if let (None, Some(images), Some(shine), Some(buffer)) = (known, &*images, &*shine, &*buffer) {
         commands.insert_resource(Images {
-            clouds: clouds.0.id(),
             unrolled: images.0.id(),
             cube: shine.around.id(),
         });
@@ -290,14 +229,12 @@ fn take_images(
 
 /// What is made once and used for every drawing after that.
 struct Prepared {
-    clouds_view: TextureView,
-    clouds_group: BindGroup,
     unrolled_view: TextureView,
     unrolled_group: BindGroup,
     sides: Vec<(TextureView, BindGroup)>,
 }
 
-/// Draws the next part of each.
+/// Draws the next part of both.
 #[expect(clippy::too_many_arguments, reason = "they are all needed for drawing")]
 fn draw(
     pipelines: Res<SkyPipelines>,
@@ -312,64 +249,32 @@ fn draw(
     let (Some(images), Some(buffer)) = (images, buffer) else {
         return;
     };
-    let (Some(clouds), Some(unrolled), Some(cube)) = (
-        textures.get(images.clouds),
-        textures.get(images.unrolled),
-        textures.get(images.cube),
-    ) else {
+    let (Some(unrolled), Some(cube)) = (textures.get(images.unrolled), textures.get(images.cube))
+    else {
         return;
     };
-    let (Some(clouds_pipeline), Some(unrolled_pipeline), Some(cube_pipeline)) = (
-        cache.get_render_pipeline(pipelines.clouds),
+    let (Some(unrolled_pipeline), Some(cube_pipeline)) = (
         cache.get_render_pipeline(pipelines.unrolled),
         cache.get_render_pipeline(pipelines.cube),
     ) else {
         return;
     };
-    let prepared = prepared.get_or_insert_with(|| {
-        prepare(
-            &pipelines,
-            &cache,
-            &device,
-            &buffer,
-            [clouds, unrolled, cube],
-        )
-    });
+    let prepared = prepared
+        .get_or_insert_with(|| prepare(&pipelines, &cache, &device, &buffer, unrolled, cube));
     let mut encoder =
         device.create_command_encoder(&CommandEncoderDescriptor { label: Some("sky") });
 
     // Everything at once the first time.
     let is_first = *turn == 0;
-    // The next one of so many bands, or all of them.
-    let part = |bands: u32| {
-        if is_first {
-            0..bands
-        } else {
-            *turn % bands..*turn % bands + 1
-        }
+    let bands = if is_first {
+        0..BANDS
+    } else {
+        *turn % BANDS..*turn % BANDS + 1
     };
-    let rows = |bands: u32, width: u32, all: u32| {
-        let (part, height) = (part(bands), all / bands);
-        Some([width, part.start * height, part.len() as u32 * height])
-    };
-    const CLOUD_PARTS: u32 = CLOUD_BANDS as u32;
-    buffer.draws(part(CLOUD_PARTS), &queue);
-    let (view, group) = (&prepared.clouds_view, &prepared.clouds_group);
-    draw_on(
-        &mut encoder,
-        view,
-        clouds_pipeline,
-        group,
-        rows(CLOUD_PARTS, CLOUDS_WIDTH, CLOUDS_ROWS),
-    );
+    let height = ROWS / BANDS;
+    let rows = [bands.start * height, (bands.end - bands.start) * height];
     let (view, group) = (&prepared.unrolled_view, &prepared.unrolled_group);
-    draw_on(
-        &mut encoder,
-        view,
-        unrolled_pipeline,
-        group,
-        rows(BANDS, WIDTH, ROWS),
-    );
+    draw_on(&mut encoder, view, unrolled_pipeline, group, Some(rows));
 
     let count = prepared.sides.len();
     let side = *turn as usize % count;
@@ -381,13 +286,13 @@ fn draw(
     *turn = turn.wrapping_add(1).max(1);
 }
 
-/// Fills an image, or only some of its rows: how wide it is, the first row, and how many.
+/// Fills an image, or only this many of its rows from the first number on.
 fn draw_on(
     encoder: &mut CommandEncoder,
     view: &TextureView,
     pipeline: &RenderPipeline,
     group: &BindGroup,
-    rows: Option<[u32; 3]>,
+    rows: Option<[u32; 2]>,
 ) {
     let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
         label: Some("sky"),
@@ -404,8 +309,8 @@ fn draw_on(
     });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &**group, &[]);
-    if let Some([width, first, count]) = rows {
-        pass.set_scissor_rect(0, first, width, count);
+    if let Some([first, count]) = rows {
+        pass.set_scissor_rect(0, first, WIDTH, count);
     }
     pass.draw(0..3, 0..1);
 }
@@ -415,21 +320,13 @@ fn prepare(
     cache: &PipelineCache,
     device: &RenderDevice,
     buffer: &HeavensBuffer,
-    [clouds, unrolled, cube]: [&GpuImage; 3],
+    unrolled: &GpuImage,
+    cube: &GpuImage,
 ) -> Prepared {
-    let clouds_group = device.create_bind_group(
-        "clouds",
-        &cache.get_bind_group_layout(&pipelines.clouds_layout),
-        &BindGroupEntries::with_indices(((0, buffer.memory.as_entire_binding()),)),
-    );
     let unrolled_group = device.create_bind_group(
         "unrolled sky",
         &cache.get_bind_group_layout(&pipelines.unrolled_layout),
-        &BindGroupEntries::with_indices((
-            (0, buffer.memory.as_entire_binding()),
-            (2, &clouds.texture_view),
-            (3, &clouds.sampler),
-        )),
+        &BindGroupEntries::with_indices(((0, buffer.0.as_entire_binding()),)),
     );
     let layout = cache.get_bind_group_layout(&pipelines.cube_layout);
     let sizes = (0..SIZES).flat_map(|size| (0..6).map(move |n| (size, n)));
@@ -469,8 +366,6 @@ fn prepare(
         (view, group)
     });
     Prepared {
-        clouds_view: clouds.texture.create_view(&default()),
-        clouds_group,
         unrolled_view: unrolled.texture.create_view(&default()),
         unrolled_group,
         sides: sides.collect(),
