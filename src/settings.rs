@@ -8,6 +8,7 @@ use crate::{
     controls, enemies,
     fireball::FireballSize,
     saber::SaberSize,
+    saved::Saved,
     shortcuts::{self, json_text},
     sky_settings::{self, SkySettings},
     weapons::{self, Weapon},
@@ -33,12 +34,16 @@ pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Settings>().add_systems(
-            Update,
-            (take_changes, use_in_scene, use_in_hand, tell_page)
-                .chain()
-                .after(weapons::swap),
-        );
+        let saved = Saved::load();
+        let settings = saved.usual().clone();
+        app.insert_resource(settings)
+            .insert_resource(saved)
+            .add_systems(
+                Update,
+                (take_changes, use_in_scene, use_in_hand, tell_page)
+                    .chain()
+                    .after(weapons::swap),
+            );
     }
 }
 
@@ -63,18 +68,6 @@ impl SceneSettings {
             fade_seconds: world.fade_rule.seconds,
             patch_radius: world.patch_limits.radius,
             patch_depth: world.patch_limits.depth,
-        }
-    }
-
-    /// The numbers of a new version of the same scene, except for those that the player changed.
-    fn keep_changes(self, now: &Self, before: &Self) -> Self {
-        let keep = |new: f32, now: f32, before: f32| if now == before { new } else { now };
-        Self {
-            cell: keep(self.cell, now.cell, before.cell),
-            fade_volume: keep(self.fade_volume, now.fade_volume, before.fade_volume),
-            fade_seconds: keep(self.fade_seconds, now.fade_seconds, before.fade_seconds),
-            patch_radius: keep(self.patch_radius, now.patch_radius, before.patch_radius),
-            patch_depth: keep(self.patch_depth, now.patch_depth, before.patch_depth),
         }
     }
 }
@@ -158,26 +151,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// What everything is unless somebody changes it.
-    pub fn default_here(&self) -> Self {
-        Self {
-            scene: self.scene_default,
-            scene_default: self.scene_default,
-            ..default()
-        }
-    }
-
-    /// Takes over the numbers of a scene that was just opened. `is_same` says whether it is the one from before,
-    /// starting afresh. Then what the player changed stays.
-    pub fn open_scene(&mut self, scene: SceneSettings, is_same: bool) {
-        self.scene = if is_same {
-            scene.keep_changes(&self.scene, &self.scene_default)
-        } else {
-            scene
-        };
-        self.scene_default = scene;
-    }
-
     /// How many times as big as its own cells the player wants those of the scene.
     pub fn cell_factor(&self) -> f32 {
         self.scene.cell / self.scene_default.cell
@@ -311,10 +284,27 @@ impl Setting {
         (self.least + steps * self.step).min(self.most)
     }
 
+    /// The same without what floating point adds, for writing it down.
+    pub fn rounded(&self, settings: &Settings) -> f32 {
+        let (shown, digits) = (self.shown(settings), self.digits());
+        format!("{shown:.digits$}").parse().unwrap_or(shown)
+    }
+
     /// Whether it is another one than usual, as far as can be seen.
-    pub fn is_changed(&self, settings: &Settings) -> bool {
-        let usual = self.shown(&settings.default_here());
-        self.is_other(self.shown(settings), usual)
+    pub fn is_changed(&self, settings: &Settings, usual: &Settings) -> bool {
+        self.is_other(self.shown(settings), self.shown(usual))
+    }
+
+    /// Whether the file of a scene has a say in it, see [`SceneSettings`].
+    pub fn is_of_scene(&self) -> bool {
+        const OF_SCENE: [&str; 5] = [
+            "cell",
+            "fade_volume",
+            "fade_seconds",
+            "patch_diameter",
+            "patch_depth",
+        ];
+        OF_SCENE.contains(&self.id)
     }
 
     /// Whether two shown numbers are different ones.
@@ -847,10 +837,10 @@ pub const GROUPS: &[Group] = &[
 ];
 
 /// Takes over what was changed on the page.
-fn take_changes(mut settings: ResMut<Settings>) {
+fn take_changes(mut settings: ResMut<Settings>, saved: Res<Saved>) {
     for (id, to) in controls::take_settings() {
         if id == "reset" {
-            *settings = settings.default_here();
+            settings.clone_from(saved.usual());
         }
         let all = GROUPS.iter().flat_map(|group| group.settings);
         for setting in all.filter(|setting| setting.id == id) {
@@ -880,15 +870,14 @@ fn use_in_hand(settings: Res<Settings>, mut saber: ResMut<SaberSize>, mut beam: 
 }
 
 /// Tells the page what there is to show, whenever that changes.
-fn tell_page(settings: Res<Settings>, weapon: Res<Weapon>) {
+fn tell_page(settings: Res<Settings>, saved: Res<Saved>, weapon: Res<Weapon>) {
     if cfg!(target_arch = "wasm32") && (settings.is_changed() || weapon.is_changed()) {
-        controls::show_settings(&to_json(&settings, *weapon));
+        controls::show_settings(&to_json(&settings, saved.usual(), *weapon));
     }
 }
 
 /// Everything that the panel of the page shows, as JSON.
-fn to_json(settings: &Settings, weapon: Weapon) -> String {
-    let usual = settings.default_here();
+fn to_json(settings: &Settings, usual: &Settings, weapon: Weapon) -> String {
     let one = |setting: &Setting| {
         let digits = setting.digits();
         let choices: Vec<_> = setting.choices.iter().map(|name| json_text(name)).collect();
@@ -904,8 +893,8 @@ fn to_json(settings: &Settings, weapon: Weapon) -> String {
             setting.is_wide,
             choices.join(","),
             setting.shown(settings),
-            setting.shown(&usual),
-            setting.is_changed(settings),
+            setting.shown(usual),
+            setting.is_changed(settings, usual),
         )
     };
     let groups = GROUPS.iter().map(|group| {
@@ -937,25 +926,25 @@ mod tests {
 
     #[test]
     fn every_setting_can_be_changed_and_starts_within_its_limits() {
+        let usual = Settings::default();
         for setting in all() {
             let mut settings = Settings::default();
             let start = (setting.get)(&settings);
             let id = setting.id;
             assert!((setting.least..=setting.most).contains(&start), "{id}");
-            assert!(!setting.is_changed(&settings), "{id}");
+            assert!(!setting.is_changed(&settings, &usual), "{id}");
             for to in [setting.least, setting.most] {
                 setting.change(&mut settings, to);
                 let now = (setting.get)(&settings);
                 assert!((now / to - 1.0).abs() < 1e-3 || now == to, "{id}: {now}");
                 // The usual choice is often the first one.
                 let is_usual = !setting.choices.is_empty() && to == start;
-                assert_ne!(setting.is_changed(&settings), is_usual, "{id}");
+                assert_ne!(setting.is_changed(&settings, &usual), is_usual, "{id}");
             }
             setting.change(&mut settings, f32::NAN);
             setting.change(&mut settings, setting.most * 2.0);
             let now = (setting.get)(&settings);
             assert!((now / setting.most - 1.0).abs() < 1e-3, "{id}: {now}");
-            assert_eq!(settings.default_here(), Settings::default());
             assert_eq!(all().filter(|other| other.id == id).count(), 1, "{id}");
         }
     }
@@ -970,25 +959,9 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_keeps_what_was_changed_until_another_one_opens() {
-        let mut settings = Settings::default();
-        settings.scene.fade_volume = 50.0;
-        let new = SceneSettings {
-            fade_volume: 8.0,
-            patch_depth: 5.0,
-            ..default()
-        };
-        settings.open_scene(new, true);
-        assert_eq!(settings.scene.fade_volume, 50.0);
-        assert_eq!(settings.scene.patch_depth, 5.0);
-        assert_eq!(settings.default_here().scene, new);
-        settings.open_scene(new, false);
-        assert_eq!(settings.scene, new);
-    }
-
-    #[test]
     fn the_page_gets_all_of_it() {
-        let json = to_json(&Settings::default(), Weapon::Trebuchet);
+        let usual = Settings::default();
+        let json = to_json(&usual, &usual, Weapon::Trebuchet);
         for setting in all() {
             assert!(json.contains(&format!(r#""id":"{}""#, setting.id)));
         }

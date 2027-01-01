@@ -72,7 +72,7 @@ impl OwnScene {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use disk::{Watch, listed, open, own_scenes, request};
+pub use disk::{Watch, in_project, listed, open, own_scenes, request};
 #[cfg(target_arch = "wasm32")]
 pub use page::{listed, own_scenes, request};
 
@@ -92,14 +92,25 @@ mod disk {
     /// How often a file is looked at to see whether it changed.
     const LOOK_EVERY: Duration = Duration::from_millis(250);
 
-    /// Where scenes may be: in the folder the game was started from, the one it was built in, and the one
+    /// Where the files of the game may be: in the folder it was started from, the one it was built in, and the one
     /// the program is in.
-    fn folders() -> impl Iterator<Item = PathBuf> {
+    fn places() -> impl Iterator<Item = PathBuf> {
         let program = std::env::current_exe().ok();
         let beside = program.as_deref().and_then(Path::parent);
-        let folders = [Path::new(""), Path::new(env!("CARGO_MANIFEST_DIR"))].into_iter();
-        let folders: Vec<_> = folders.chain(beside).map(|f| f.join(SCENES)).collect();
-        folders.into_iter()
+        let places = [Path::new(""), Path::new(env!("CARGO_MANIFEST_DIR"))].into_iter();
+        let places: Vec<_> = places.chain(beside).map(PathBuf::from).collect();
+        places.into_iter()
+    }
+
+    /// Where scenes may be.
+    fn folders() -> impl Iterator<Item = PathBuf> {
+        places().map(|place| place.join(SCENES))
+    }
+
+    /// The path of a file that belongs to the game, next to the scenes that it shows. It may not be there yet.
+    pub fn in_project(file: &str) -> PathBuf {
+        let place = places().find(|place| place.join(SCENES).exists());
+        place.unwrap_or_default().join(file)
     }
 
     /// The scenes that there are now, in order.

@@ -4,8 +4,10 @@
 
 use crate::{
     controls,
-    settings::{GROUPS, Group, Setting, Settings},
+    saved::{Place, Saved},
+    settings::{About, GROUPS, Group, Setting, Settings},
     shortcuts::{TOPICS, Topic},
+    substance_editor::Editor,
     weapons::Weapon,
 };
 use bevy::prelude::*;
@@ -13,8 +15,8 @@ use bevy_egui::{
     EguiContexts, EguiGlobalSettings, EguiInput, EguiPlugin, EguiPreUpdateSet,
     EguiPrimaryContextPass,
     egui::{
-        Align, Align2, Area, Button, Color32, Context, Event, FontId, Frame, Grid, Id, Key, Layout,
-        Margin, RichText, ScrollArea, Sense, Slider, Stroke, TextWrapMode, Ui, Vec2,
+        Align, Align2, Area, Button, Color32, Context, Event, FontId, Frame, Grid, Id, Key, Label,
+        Layout, Margin, RichText, ScrollArea, Sense, Slider, Stroke, TextWrapMode, Ui, Vec2,
         style::ScrollStyle,
     },
 };
@@ -22,17 +24,21 @@ use bevy_egui::{
 /// How far everything is from the edges of the window, and the height of the button with a gap below, in points.
 const EDGE: f32 = 14.0;
 const BELOW_BUTTON: f32 = 54.0;
-/// How wide each of the two columns is, and the names of the settings in the second one.
-const KEYS_WIDTH: f32 = 330.0;
-const SETTINGS_WIDTH: f32 = 410.0;
-const LABEL_WIDTH: f32 = 160.0;
-const SLIDER_WIDTH: f32 = 130.0;
+/// How wide everything in the panel is at most, and the names, sliders and numbers of the settings in it.
+const WIDTH: f32 = 880.0;
+pub const LABEL_WIDTH: f32 = 230.0;
+const NUMBER_WIDTH: f32 = 90.0;
+const RESET_WIDTH: f32 = 50.0;
+/// The keys are in columns above them, this wide at least, of which this much is for the keys themselves.
+const KEYS_WIDTH: f32 = 250.0;
+const KEY_WIDTH: f32 = 104.0;
+pub const GAP: f32 = 8.0;
 
 const BACK: Color32 = Color32::from_rgba_premultiplied(17, 26, 35, 246);
 const KEY_BACK: Color32 = Color32::from_rgb(52, 68, 86);
 const TEXT: Color32 = Color32::from_rgb(232, 238, 244);
-const FAINT: Color32 = Color32::from_rgb(158, 174, 190);
-const GREEN: Color32 = Color32::from_rgb(75, 227, 107);
+pub const FAINT: Color32 = Color32::from_rgb(158, 174, 190);
+pub const GREEN: Color32 = Color32::from_rgb(75, 227, 107);
 const ACCENT: Color32 = Color32::from_rgb(255, 178, 84);
 
 pub struct PanelPlugin;
@@ -60,11 +66,14 @@ pub struct Panel {
     took_mouse: bool,
     /// Whether that is to be so again now.
     pub gives_back: bool,
+    /// What came of saving last, and for which group.
+    told: Option<(About, String)>,
 }
 
 impl Panel {
     pub fn toggle(&mut self, is_captured: bool) {
         self.is_open = !self.is_open;
+        self.told = None;
         if self.is_open {
             self.took_mouse = is_captured;
         } else {
@@ -82,33 +91,37 @@ fn draw(
     mut contexts: EguiContexts,
     mut panel: ResMut<Panel>,
     mut settings: ResMut<Settings>,
+    mut saved: ResMut<Saved>,
     mut weapon: ResMut<Weapon>,
+    editor: Res<Editor>,
 ) -> Result {
     let context = contexts.ctx_mut()?;
     if draw_button(context) {
         panel.toggle(false);
     }
     if !panel.is_open {
-        let_go_of_keys(context);
+        if !editor.is_open() {
+            let_go_of_keys(context);
+        }
         return Ok(());
     }
     // Only what really changes counts as a change, because a new cell size loads the scene again.
     let mut changed = settings.clone();
     let mut chosen = *weapon;
     let mut goes_on = false;
-    let height = context.content_rect().height() - BELOW_BUTTON - EDGE;
+    let window = context.content_rect();
+    let height = window.height() - BELOW_BUTTON - EDGE - 36.0;
+    // The frame and the bar for scrolling take the rest.
+    let width = WIDTH.min(window.width() - 2.0 * EDGE - 56.0);
+    let mut asks = None;
     Area::new(Id::new("panel"))
         .anchor(Align2::LEFT_TOP, Vec2::new(EDGE, BELOW_BUTTON))
         .show(context, |ui| {
-            let frame = Frame::new()
-                .fill(BACK)
-                .corner_radius(12)
-                .inner_margin(Margin::same(18));
-            frame.show(ui, |ui| {
-                style(ui);
-                let most = height - 36.0;
-                let scroll = ScrollArea::vertical().max_height(most);
-                scroll.min_scrolled_height(most).show(ui, |ui| {
+            frame().show(ui, |ui| {
+                style(ui, width);
+                let scroll = ScrollArea::vertical().max_height(height);
+                scroll.min_scrolled_height(height).show(ui, |ui| {
+                    ui.set_width(width);
                     let player = RichText::new("Player on / off (P)").strong();
                     let player = Button::new(player.size(14.0)).min_size(Vec2::new(150.0, 30.0));
                     if ui.add(player).clicked() {
@@ -116,17 +129,27 @@ fn draw(
                         goes_on = true;
                     }
                     ui.add_space(8.0);
-                    ui.horizontal_top(|ui| {
-                        column(ui, KEYS_WIDTH, draw_keys);
-                        ui.add_space(24.0);
-                        column(ui, SETTINGS_WIDTH, |ui| {
-                            draw_weapons(ui, &mut chosen);
-                            draw_settings(ui, &mut changed, chosen);
-                        });
-                    });
+                    draw_keys(ui, width);
+                    draw_weapons(ui, width, &mut chosen);
+                    let told = panel.told.as_ref();
+                    asks = draw_settings(ui, &mut changed, &saved, chosen, told);
                 });
             });
         });
+    if let Some((group, ask)) = asks {
+        let (done, text) = match ask {
+            Ask::Save(place) => (saved.save(group, place, &changed), "Saved"),
+            Ask::Forget(place) => (saved.forget(group, place, &mut changed), "Forgotten"),
+        };
+        let text = match (done, ask) {
+            (Err(problem), _) => format!("Not saved. {problem}"),
+            (Ok(()), Ask::Save(place)) if !saved.has(group, place) => {
+                "Nothing to save, all of it is as usual".into()
+            }
+            _ => text.to_owned(),
+        };
+        panel.told = Some((group.about, text));
+    }
     settings.set_if_neq(changed);
     weapon.set_if_neq(chosen);
     if goes_on {
@@ -154,21 +177,22 @@ fn let_go_of_keys(context: &Context) {
     });
 }
 
-fn column(ui: &mut Ui, width: f32, draw: impl FnOnce(&mut Ui)) {
-    ui.vertical(|ui| {
-        ui.set_width(width);
-        draw(ui);
-    });
+/// What is behind everything in a window.
+pub fn frame() -> Frame {
+    Frame::new()
+        .fill(BACK)
+        .corner_radius(12)
+        .inner_margin(Margin::same(18))
 }
 
-fn style(ui: &mut Ui) {
+pub fn style(ui: &mut Ui, width: f32) {
     let style = ui.style_mut();
     style.visuals.override_text_color = Some(TEXT);
     style.visuals.widgets.inactive.bg_fill = KEY_BACK;
     style.visuals.widgets.inactive.weak_bg_fill = KEY_BACK;
     style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.7);
     style.visuals.slider_trailing_fill = true;
-    style.spacing.slider_width = SLIDER_WIDTH;
+    style.spacing.slider_width = width - LABEL_WIDTH - NUMBER_WIDTH - RESET_WIDTH - 3.0 * GAP;
     style.spacing.scroll = ScrollStyle::solid();
 }
 
@@ -198,22 +222,46 @@ fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);
 }
 
-fn draw_keys(ui: &mut Ui) {
+/// The keys by topic, in columns next to each other.
+fn draw_keys(ui: &mut Ui, width: f32) {
     heading(ui, "Keys");
-    for topic in TOPICS.iter().filter(|topic| !topic.is_touch) {
-        draw_topic(ui, topic);
+    let topics = || TOPICS.iter().filter(|topic| !topic.is_touch);
+    // A title takes as much room as a key.
+    let length = |topic: &Topic| topic.keys.len() + 1;
+    let count = ((width / KEYS_WIDTH) as usize).clamp(1, topics().count());
+    let total: usize = topics().map(length).sum();
+    let mut columns = vec![Vec::new(); count];
+    let mut before = 0;
+    for topic in topics() {
+        // By where its middle is.
+        let middle = 2 * before + length(topic);
+        columns[(middle * count / (2 * total)).min(count - 1)].push(topic);
+        before += length(topic);
     }
+    let each = (width - GAP * (count - 1) as f32) / count as f32;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for column in columns {
+            ui.vertical(|ui| {
+                ui.set_width(each);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                column.iter().for_each(|topic| draw_topic(ui, topic));
+            });
+        }
+    });
+    ui.add_space(18.0);
 }
 
 /// All weapons, with a green border around the one in hand.
-fn draw_weapons(ui: &mut Ui, chosen: &mut Weapon) {
-    const COLUMNS: usize = 3;
-    const GAP: f32 = 8.0;
+fn draw_weapons(ui: &mut Ui, width: f32, chosen: &mut Weapon) {
+    /// How wide each is at least, in points.
+    const LEAST: f32 = 130.0;
+    let columns = (((width + GAP) / (LEAST + GAP)) as usize).max(1);
     heading(ui, "Weapons");
-    let size = Vec2::new((SETTINGS_WIDTH + GAP) / COLUMNS as f32 - GAP, 30.0);
+    let size = Vec2::new((width + GAP) / columns as f32 - GAP, 30.0);
     let grid = Grid::new("weapons").spacing([GAP, GAP]);
     grid.show(ui, |ui| {
-        for row in Weapon::ALL.chunks(COLUMNS) {
+        for row in Weapon::ALL.chunks(columns) {
             for &weapon in row {
                 let border = if weapon == *chosen {
                     Stroke::new(2.0, GREEN)
@@ -232,19 +280,18 @@ fn draw_weapons(ui: &mut Ui, chosen: &mut Weapon) {
 }
 
 fn draw_topic(ui: &mut Ui, topic: &Topic) {
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     ui.label(RichText::new(topic.title).color(ACCENT).strong());
-    let grid = Grid::new(topic.title).num_columns(2).min_col_width(96.0);
-    grid.spacing([12.0, 6.0]).show(ui, |ui| {
-        for (keys, what) in topic.keys {
+    for (keys, what) in topic.keys {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.set_width(KEY_WIDTH);
                 keys.split(' ').for_each(|key| draw_key(ui, key));
             });
-            ui.label(*what);
-            ui.end_row();
-        }
-    });
+            ui.add(Label::new(*what).wrap());
+        });
+    }
 }
 
 /// A key as it looks on a keyboard.
@@ -256,38 +303,120 @@ fn draw_key(ui: &mut Ui, key: &str) {
     });
 }
 
-fn draw_settings(ui: &mut Ui, settings: &mut Settings, weapon: Weapon) {
+/// What somebody wants to have done with a group.
+#[derive(Clone, Copy)]
+enum Ask {
+    Save(Place),
+    Forget(Place),
+}
+
+/// Returns what is to be saved, if a button for that was clicked.
+fn draw_settings(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    saved: &Saved,
+    weapon: Weapon,
+    told: Option<&(About, String)>,
+) -> Option<(&'static Group, Ask)> {
     ui.horizontal(|ui| {
         heading(ui, "Settings");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Reset all").clicked() {
-                *settings = settings.default_here();
+            let reset = ui.button("Reset all");
+            if reset.on_hover_text("Back to what is saved").clicked() {
+                settings.clone_from(saved.usual());
             }
         });
     });
     // What is in hand is what somebody most likely wants to change.
     let (in_hand, others): (Vec<_>, Vec<_>) =
         GROUPS.iter().partition(|group| group.is_in_hand(weapon));
+    let mut asks = None;
     for group in in_hand.into_iter().chain(others) {
-        draw_group(ui, group, settings, weapon);
+        draw_group(ui, group, settings, saved.usual(), weapon);
+        let told = told.filter(|(about, _)| *about == group.about);
+        let ask = draw_saving(
+            ui,
+            group,
+            settings,
+            saved,
+            told.map(|(_, text)| text.as_str()),
+        );
+        asks = asks.or(ask.map(|ask| (group, ask)));
     }
+    asks
 }
 
-fn draw_group(ui: &mut Ui, group: &Group, settings: &mut Settings, weapon: Weapon) {
-    ui.add_space(8.0);
+fn draw_group(
+    ui: &mut Ui,
+    group: &Group,
+    settings: &mut Settings,
+    usual: &Settings,
+    weapon: Weapon,
+) {
+    ui.add_space(10.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new(group.title()).color(ACCENT).strong());
         if group.is_in_hand(weapon) {
             ui.label(RichText::new("in hand").color(FAINT).small());
         }
     });
-    let grid = Grid::new(group.title()).num_columns(3);
-    grid.spacing([8.0, 4.0]).show(ui, |ui| {
-        for setting in group.settings {
-            draw_setting(ui, setting, settings);
-            ui.end_row();
+    for setting in group.settings {
+        ui.push_id(setting.id, |ui| draw_setting(ui, setting, settings, usual));
+    }
+}
+
+/// The buttons that save a group. One has a green border while what is saved there is what the group is now.
+fn draw_saving(
+    ui: &mut Ui,
+    group: &Group,
+    settings: &Settings,
+    saved: &Saved,
+    told: Option<&str>,
+) -> Option<Ask> {
+    let mut ask = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        // So that the label is level with the buttons.
+        ui.set_min_height(24.0);
+        ui.label(RichText::new("Save:").color(FAINT));
+        let scene = format!("Only for the scene that is showing: {}", saved.scene());
+        let all = "For all scenes that have nothing saved of their own".to_owned();
+        for (place, name, help) in [
+            (Place::Scene, "per scene", scene),
+            (Place::Global, "global", all),
+        ] {
+            let border = if saved.is_up_to_date(group, place, settings) {
+                Stroke::new(2.0, GREEN)
+            } else {
+                Stroke::NONE
+            };
+            let button = Button::new(name)
+                .stroke(border)
+                .min_size(Vec2::new(90.0, 24.0));
+            if ui.add(button).on_hover_text(help).clicked() {
+                ask = Some(Ask::Save(place));
+            }
+        }
+        // First what counts most.
+        let places = [(Place::Scene, "per scene"), (Place::Global, "global")];
+        if let Some((place, name)) = places
+            .into_iter()
+            .find(|(place, _)| saved.has(group, *place))
+        {
+            let text = RichText::new(format!("Forget {name}")).color(FAINT);
+            let button = ui.add(Button::new(text).frame(false));
+            if button
+                .on_hover_text("Takes what was saved out again")
+                .clicked()
+            {
+                ask = Some(Ask::Forget(place));
+            }
+        }
+        if let Some(told) = told {
+            ui.label(RichText::new(told).color(GREEN));
         }
     });
+    ask
 }
 
 fn draw_slider(ui: &mut Ui, setting: &Setting, value: &mut f32) {
@@ -299,31 +428,36 @@ fn draw_slider(ui: &mut Ui, setting: &Setting, value: &mut f32) {
     ui.add(slider);
 }
 
-fn draw_setting(ui: &mut Ui, setting: &Setting, settings: &mut Settings) {
-    let label = ui.scope(|ui| {
-        ui.set_width(LABEL_WIDTH);
-        ui.label(setting.label)
-    });
-    if !setting.note.is_empty() {
-        label.inner.on_hover_text(setting.note);
-    }
-    let shown = setting.shown(settings);
-    let mut value = shown;
-    if setting.choices.is_empty() {
-        draw_slider(ui, setting, &mut value);
-    } else {
-        ui.horizontal(|ui| {
+fn draw_setting(ui: &mut Ui, setting: &Setting, settings: &mut Settings, usual: &Settings) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        let label = ui.horizontal(|ui| {
+            ui.set_width(LABEL_WIDTH);
+            ui.label(setting.label)
+        });
+        if !setting.note.is_empty() {
+            label.inner.on_hover_text(setting.note);
+        }
+        let shown = setting.shown(settings);
+        let mut value = shown;
+        if setting.choices.is_empty() {
+            draw_slider(ui, setting, &mut value);
+        } else {
             for (n, name) in setting.choices.iter().enumerate() {
                 ui.selectable_value(&mut value, n as f32, *name);
             }
+        }
+        if setting.is_other(value, shown) {
+            setting.change(settings, value);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let is_changed = setting.is_changed(settings, usual);
+            if ui
+                .add_visible(is_changed, Button::new("Reset").small())
+                .clicked()
+            {
+                setting.change(settings, (setting.get)(usual));
+            }
         });
-    }
-    if setting.is_other(value, shown) {
-        setting.change(settings, value);
-    }
-    let is_changed = setting.is_changed(settings);
-    let reset = ui.add_visible(is_changed, Button::new("Reset").small());
-    if reset.clicked() {
-        setting.change(settings, (setting.get)(&settings.default_here()));
-    }
+    });
 }

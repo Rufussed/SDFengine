@@ -11,8 +11,10 @@ use crate::{
     lab,
     lamps::{self, Sun},
     render::{MirroredBox, MirroredGround},
+    saved::Saved,
     settings::{SceneSettings, Settings},
     sky::{SkyShine, SkySun},
+    substances::Substances,
     surfaces::{Pictures, Stack, SurfaceUniform},
     water_view::Flood,
 };
@@ -62,7 +64,7 @@ impl Plugin for ScenesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Showing>().add_systems(
             Update,
-            (choose_scene, change_cells, change_scene)
+            (choose_scene, change_cells, change_substances, change_scene)
                 .chain()
                 .before(camera::fly)
                 .before(city::draw_pieces),
@@ -175,6 +177,24 @@ impl Choice {
                 format!("Scene {}, {}", scene.number, scene.name().replace('-', " "))
             }
             Self::Opened(path) => files::name(path).to_owned(),
+        }
+    }
+
+    /// The name that its settings are saved under. It stays the same if the scene gets another number.
+    fn key(&self) -> String {
+        let of = |scene: &OwnScene| match scene.name() {
+            "" => format!("scene {}", scene.number),
+            name => name.to_owned(),
+        };
+        match self {
+            Self::Listed(scene) => of(scene),
+            Self::Opened(path) => {
+                let file = files::name(path);
+                OwnScene::from_file(file).map_or_else(
+                    || file.strip_suffix(".glb").unwrap_or(file).to_owned(),
+                    |scene| of(&scene),
+                )
+            }
         }
     }
 
@@ -302,10 +322,25 @@ fn change_cells(
     }
 }
 
+/// Asks for the scene once more if a substance was changed in a way that a standing scene can't follow.
+fn change_substances(mut showing: ResMut<Showing>, mut substances: ResMut<Substances>) {
+    if substances.bypass_change_detection().take_rebuild()
+        && let Some((built, _)) = &showing.built
+        && showing.scene.as_ref() == Some(built)
+    {
+        files::request(&built.path());
+        showing.again = true;
+    }
+}
+
 /// Puts the chosen scene in place of the one that is showing, once its file is there.
 fn change_scene(
     mut showing: ResMut<Showing>,
-    mut settings: ResMut<Settings>,
+    (mut settings, mut saved, mut substances): (
+        ResMut<Settings>,
+        ResMut<Saved>,
+        ResMut<Substances>,
+    ),
     old: Query<Entity, With<SceneObject>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -334,8 +369,21 @@ fn change_scene(
     };
     // Starting the same scene again keeps what the player changed about it.
     let is_same = (showing.built.as_ref()).is_some_and(|(built, _)| *built == scene);
-    let cell_factor = if is_same { settings.cell_factor() } else { 1.0 };
-    let level = (file.contents).and_then(|bytes| Level::from_glb_with(&bytes, cell_factor));
+    let mut cell_factor = if is_same { settings.cell_factor() } else { 1.0 };
+    let level = (file.contents).and_then(|bytes| {
+        let level = Level::from_glb_with(&bytes, cell_factor)?;
+        let own = SceneSettings {
+            cell: level.own_cell,
+            ..default()
+        };
+        let saved = saved.cell_of(&scene.key(), own);
+        if is_same || saved == own.cell {
+            return Ok(level);
+        }
+        // Only now is it known how big its own cells are.
+        cell_factor = saved / own.cell;
+        Level::from_glb_with(&bytes, cell_factor)
+    });
     let level = level.map_err(|problem| format!("{} can't be read: {problem}", scene.title()));
     if showing.again
         && let Err(problem) = &level
@@ -367,6 +415,7 @@ fn change_scene(
         empty.problems.push(problem);
         empty
     });
+    substances.open_scene(&mut level, &saved, &scene.key(), is_same);
     fade_rule = level.fade.change(fade_rule);
     let mut pictures = Pictures::of(&mut level);
     let shiny = level.visuals.iter().any(|visual| mirrors(&visual.surface));
@@ -445,7 +494,8 @@ fn change_scene(
     // What the page's address says counts for more than either.
     simulation.0.fade_rule = controls::fade_rule().unwrap_or(fade_rule);
     // And what the player changed in the panel for more than all of them.
-    settings.open_scene(SceneSettings::of(own_cell, &simulation.0), is_same);
+    let own = SceneSettings::of(own_cell, &simulation.0);
+    saved.open_scene(&mut settings, &scene.key(), own, is_same);
     controls::show_problems(&problems.join("\n"));
 }
 

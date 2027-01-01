@@ -372,6 +372,19 @@ impl Body {
         self.burn.as_ref().is_some_and(|burn| !burn.is_out()) || self.is_burning_leaf()
     }
 
+    /// Ends its fire at once. What is black stays black.
+    pub(crate) fn put_out(&mut self) {
+        if let Some(burn) = self.burn.as_mut().filter(|burn| !burn.is_out()) {
+            for i in std::mem::take(&mut burn.active) {
+                burn.stages[i as usize] = 0.0;
+            }
+            burn.version += 1;
+        }
+        if let Some(leaf) = &mut self.foliage {
+            leaf.stage = 0.0;
+        }
+    }
+
     fn can_burn(&self) -> bool {
         self.flammable > 0.0 && !self.unbreakable && !self.is_fading() && !self.is_stone()
     }

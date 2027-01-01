@@ -28,7 +28,7 @@ pub const DOLL: u32 = CRATE - 1;
 pub const FALLEN_PLAYER: u32 = CRATE - 2;
 
 /// Somewhat lighter than pine, and somewhat heavier than people are.
-const CRATE_DENSITY: f32 = 0.2;
+pub(crate) const CRATE_DENSITY: f32 = 0.2;
 const DOLL_DENSITY: f32 = 0.45;
 /// How far apart the grid nodes are, in metres. That of a crate fits its usual size of 1 m.
 const CRATE_CELL: f32 = 1.0 / 12.0;

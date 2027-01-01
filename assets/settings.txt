@@ -1,0 +1,2 @@
+# Settings that were saved from the Controls panel of the Linux app. [global] counts for all scenes, and a part with
+# the name of a scene counts more than that in this scene. Lines can be changed or deleted by hand.

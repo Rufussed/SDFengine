@@ -32,6 +32,29 @@ player and each weapon, those of the weapon in hand first. Numbers can be typed 
 once, for what is fired from then on, and stays until the page or the app is closed. Those of the scene go back to
 the scene's own when another one opens.
 
+In the Linux app, each section can be saved with the two buttons below it:
+
+- **per scene** saves it for the scene that is showing, and **global** for all scenes that have nothing saved of their
+  own. The button has a green border while what is saved there is what you see.
+- Both write into `assets/settings.txt`, which belongs to the project like the scenes do: commit and push it, and the
+  web page has the same settings after the next build. It is plain text and can be changed by hand.
+- **Reset** goes back to what is saved. **Forget**, next to the two buttons, takes a section out of the file again.
+- What is saved counts more than the settings in a scene's file from Blender. Scenes go by their names there, so they
+  can get other numbers.
+
+In the Linux app, a **right-click** on an object opens what its substance is like: what it breaks like, its strength,
+crumbliness, density and flammability, and whether it is rigid or soft.
+
+- A change is about every object of the same kind: those with the same `substance` from Blender, or else the same
+  material. Numbers at the end of names don't count, so all stones of a castle change together.
+- Most changes work at once, and a building that gets too weak for its own weight comes down. Another **Breaks like**, and
+  going from rigid to soft or back, starts the scene again.
+- **per scene**, **global**, **Reset** and **Forget** do the same as in the panel. What isn't saved is gone when another scene
+  opens.
+- Soft things take a lot of work, so at most the 12 nearest objects of a kind become soft.
+
+Some things to know:
+
 - A new **grid cell size** starts the scene again, since the pieces of a building have to share the same cells. You
   stay where you are, but the damage is gone. Objects with cells of their own size keep their proportion to the
   others. Half the size means eight times as many cells, so cuts take longer. An object that would need too much memory gets
@@ -162,6 +185,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
 | `src/substance.rs` | How strong concrete and glass are, how much they crumble, and what they do to the shape of a cut. |
 | `src/own_substances.rs` | Substances that a level defines itself, in Blender. |
+| `src/behaviour.rs` | What objects are like as substances, by kind, and changing that while the game runs. |
 | `src/surface_style.rs` | The five ways a surface can look, from smooth to faceted. |
 | `src/chisel.rs` | Cuts with big flat sides, or jagged as in glass, for objects that ask for them. |
 | `src/physics.rs` | Rigid bodies that collide using those same grids, and the shots that cut them. |
@@ -251,6 +275,8 @@ The game, at the top of the repository:
 | `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
 | `src/main.rs` | Puts the parts together. |
 | `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |
+| `src/saved.rs`, `assets/settings.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
+| `src/substances.rs`, `src/substance_editor.rs` | What was changed about substances, and the window for that. The engine's part is `behaviour.rs`. |
 | `src/shortcuts.rs` | The list of keys that the panel shows. |
 | `src/panel.rs`, `web/panel.js`, `web/panel.css` | That panel, in the Linux app and on the web page. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
