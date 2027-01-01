@@ -111,8 +111,8 @@ impl Elastic {
             let is_new = element.corners == [NONE; 8];
             for k in 0..8 {
                 let number = numbers[e * 8 + k];
+                let at = self.corner + (element.cell + corner(k)).as_vec3() * length;
                 self.nodes[number as usize] = if is_new {
-                    let at = self.corner + (element.cell + corner(k)).as_vec3() * length;
                     Node {
                         at,
                         before: at,
@@ -121,6 +121,7 @@ impl Elastic {
                 } else {
                     old_nodes[element.corners[k] as usize]
                 };
+                self.nodes[number as usize].rest = at;
                 element.corners[k] = number;
             }
         }

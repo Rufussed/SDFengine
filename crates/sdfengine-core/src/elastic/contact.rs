@@ -24,6 +24,10 @@ const PUSH_OUT: f32 = 2.0;
 /// Something elastic that moves faster than this wakes what it touches, in metres a second.
 const WAKES: f32 = 0.25;
 
+/// A point at a cut is only tested against this many cells across it. Where more are in the same place, something is so
+/// crumpled that testing all of them would take forever.
+const MOST_ACROSS: usize = 4;
+
 /// A capsule that pushes elastic things away with a limited force, such as the body of somebody who walks.
 #[derive(Clone, Copy, Debug)]
 pub struct Pusher {
@@ -363,7 +367,7 @@ impl Touching {
                 let anchor = elastic.anchor(number);
                 let within = whereabouts.find_all(elastic, elastic.place(&anchor));
                 let others = within.filter(|(element, _)| *element != anchor.element);
-                pairs.extend(others.map(|(element, share)| Pair {
+                pairs.extend(others.take(MOST_ACROSS).map(|(element, share)| Pair {
                     one,
                     anchor: number,
                     other: one,

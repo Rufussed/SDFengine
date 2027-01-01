@@ -12,8 +12,10 @@ use glam::{Mat3, Vec3};
 const CRUMB: f32 = 0.0002;
 /// There are never more elastic things than this. The smallest go first.
 const MOST: usize = 40;
-/// At most so many cells tear in one step, so that a tear runs instead of being everywhere at once.
-const TEARS_PER_STEP: usize = 6;
+/// At most so many cells tear at once, so that a tear runs instead of being everywhere at once.
+const TEARS_AT_ONCE: usize = 12;
+/// Steps between two tears of the same thing, as the whole lattice is built anew after each.
+const TEAR_PAUSE: u32 = 4;
 
 impl Elastic {
     /// The distance between the nodes of its fine grid.
@@ -74,6 +76,10 @@ impl Elastic {
 
     /// Tears the cells that are stretched too far. Returns whether there were any.
     fn tear(&mut self) -> bool {
+        if self.tear_pause > 0 {
+            self.tear_pause -= 1;
+            return false;
+        }
         let limit = self.elasticity.tears_at;
         let mut torn: Vec<(f32, usize, Vec3)> = Vec::new();
         for (n, element) in self.elements.iter().enumerate() {
@@ -90,7 +96,7 @@ impl Elastic {
             }
         }
         torn.sort_by(|a, b| b.0.total_cmp(&a.0));
-        torn.truncate(TEARS_PER_STEP);
+        torn.truncate(TEARS_AT_ONCE);
         for &(_, n, way) in &torn {
             // Along the grid, so that the gap has no holes in it, right through the middle of what is there.
             let axis = way.abs().max_position();
@@ -103,6 +109,7 @@ impl Elastic {
             });
         }
         self.is_cut |= !torn.is_empty();
+        self.tear_pause = if torn.is_empty() { 0 } else { TEAR_PAUSE };
         !torn.is_empty()
     }
 

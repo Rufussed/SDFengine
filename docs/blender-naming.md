@@ -164,6 +164,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
 | `elastic` | carvable objects | Float | Makes it stretch and wobble like jelly, and says how hard that is, in kilopascals, from 5 to 5000. See [Elastic objects](#elastic-objects). |
 | `tears_at` | elastic objects | Float | It tears where it is stretched to this many times its length, from 1.1 to 10. 2.2 if left out. |
+| `softness` | elastic objects | Float | From rigid to soft, 0 to 1: how far any part can be knocked from where it would be if the object were rigid, as a share of its longest side. 0.3 if left out. |
 | `flammable` | carvable objects, visual objects parented to them | Float | How fast it [burns](#fire), from 0 to 20. 1 for wood and 0 for everything else if left out, and 0 never burns. |
 | `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
 | `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood` or `iron`. |
@@ -194,6 +195,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 With an `elastic` above 0, an object is not rigid: it sags, wobbles, bulges under a crate, and springs back. It can be shot and sliced like everything else, and tears where it is stretched too far.
 
 - **How stiff:** 60 is a wobbly jelly for a cube of 2 m, and 400 is like soft rubber. Smaller things need less to wobble as much: half the size takes half the number.
+- **From rigid to soft:** `softness` limits how far a hard blow can bend it. At 0 it keeps its shape, at 0.1 it only quivers, at 0.3 a stone from the trebuchet leaves a deep dent for a moment, and at 1 it is thrown about like a wet cloth. Small wobbles are the same with any but the lowest. What hangs from something unbreakable isn't limited by this.
 - **How far it stretches:** `tears_at` is a multiple of its length. At 1.3 it comes apart easily, and at 3 it is hard to tear.
 - **What holds it:** any part of it that is inside something unbreakable (`-col` or `-colvis`) stays there. That is how to hang something up. It isn't joined to anything else.
 - **Weight:** as heavy as water if `density` is left out.

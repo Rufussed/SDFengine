@@ -1,4 +1,4 @@
-use super::*;
+use super::{motion::stretch, *};
 use crate::{
     saber::{Blade, Slash},
     solid::tests::box_triangles,
@@ -207,6 +207,7 @@ fn strip(tears_at: f32) -> World {
     let elasticity = Elasticity {
         stiffness: 100.0,
         tears_at,
+        ..Default::default()
     };
     let at = Vec3::Y * 4.8;
     world.add_elastic(
@@ -307,5 +308,69 @@ fn nothing_jumps_however_it_is_sliced() {
             volumes.len() == 2 && fastest < 4.0 && highest < 1.9,
             "{story}"
         );
+    }
+}
+
+/// How many cells are squeezed nearly flat or inside out.
+fn flat(elastic: &Elastic) -> usize {
+    let shape = |e: &lattice::Element| e.corners.map(|n| elastic.nodes[n as usize].at);
+    let volume = |e: &&lattice::Element| stretch(&shape(e), elastic.length()).determinant();
+    elastic.elements.iter().filter(|e| volume(e) < 0.05).count()
+}
+
+#[test]
+fn a_heavy_stone_does_not_crumple_it_whatever_its_softness() {
+    for softness in [0.0, 0.1, 0.3, 1.0] {
+        let mut world = World::default();
+        world.use_rapier();
+        cube(&mut world, Vec3::Y * 1.0);
+        world.elastics[0].elasticity.softness = softness;
+        run(&mut world, 1.0);
+        let mut stone = crate::trebuchet::Stone::lob(Vec3::new(0.2, 1.0, 8.0), Vec3::NEG_Z);
+        let (mut longest, mut most) = (0.0_f32, 0);
+        for step in 0..240 {
+            if !stone.finished() {
+                world.advance_stone(&mut stone, DT);
+            }
+            world.step(DT);
+            let (lo, hi) = world.elastics[0].bounds();
+            longest = longest.max((hi - lo).max_element());
+            // In the moment of the blow some are, but no longer.
+            if step > 20 {
+                most = most.max(world.elastics.iter().map(flat).sum());
+            }
+        }
+        let pieces = world.elastics.len();
+        let moved = world.elastics[0].centre().z;
+        assert!(
+            longest < 3.5 + 2.5 * softness && most < 20,
+            "{softness}: {longest} m, {most} flat"
+        );
+        assert!(pieces < 6 && moved < -5.0, "{pieces} pieces, at {moved}");
+    }
+}
+
+#[test]
+fn stones_from_both_sides_again_and_again_do_not_crumple_it_either() {
+    let mut world = World::default();
+    world.use_rapier();
+    cube(&mut world, Vec3::Y * 1.0);
+    for blow in 0..4 {
+        let middle = world.elastics[0].centre();
+        let mut stones = [-1.0, 1.0].map(|side| {
+            let from = Vec3::new(middle.x + 0.2 * side, 1.2, middle.z + 6.0 * side);
+            crate::trebuchet::Stone::lob(from, Vec3::NEG_Z * side)
+        });
+        for _ in 0..60 {
+            for stone in stones.iter_mut().filter(|s| !s.finished()) {
+                world.advance_stone(stone, DT);
+            }
+            world.step(DT);
+        }
+        let flat: usize = world.elastics.iter().map(flat).sum();
+        let (pieces, points) = (world.elastics.len(), world.elastics[0].skin.at_cuts.len());
+        println!("{blow}: {flat} flat, {pieces} pieces, {points} points at cuts");
+        assert!(flat < 20, "{blow}: {flat} flat, {pieces} pieces");
+        world.bodies.clear();
     }
 }

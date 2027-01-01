@@ -12,12 +12,14 @@
 //! - `elastic/lattice.rs` builds the lattice, and splits up what fell apart.
 //! - `elastic/skin.rs` makes the mesh to draw.
 //! - `elastic/motion.rs` moves the points.
+//! - `elastic/limits.rs` keeps hard blows from crumpling it.
 //! - `elastic/contact.rs` is what happens where it touches other things.
 //! - `elastic/cuts.rs` is what weapons do to it, and tearing.
 
 mod contact;
 mod cuts;
 mod lattice;
+mod limits;
 mod motion;
 mod skin;
 #[cfg(test)]
@@ -60,6 +62,9 @@ pub struct Elasticity {
     pub stiffness: f32,
     /// It tears where it is stretched to this many times its length.
     pub tears_at: f32,
+    /// From rigid to soft: how far any part of it can get from where it would be if it were rigid, as a share of its
+    /// longest side. At 0 it doesn't bend at all.
+    pub softness: f32,
 }
 
 impl Default for Elasticity {
@@ -67,6 +72,7 @@ impl Default for Elasticity {
         Self {
             stiffness: 60.0,
             tears_at: 2.2,
+            softness: 0.3,
         }
     }
 }
@@ -74,6 +80,8 @@ impl Default for Elasticity {
 /// A corner of the lattice.
 #[derive(Clone, Copy, Debug, Default)]
 struct Node {
+    /// Where it is in the shape at rest.
+    rest: Vec3,
     /// From [`Elastic::origin`]. Far from there, the tiny steps would be lost to rounding.
     at: Vec3,
     /// Where it was at the start of this substep.
@@ -110,6 +118,8 @@ pub struct Elastic {
     /// A place in the world nearby.
     origin: Vec3,
     nodes: Vec<Node>,
+    /// How it is turned as a whole.
+    turn: Quat,
     elements: Vec<Element>,
     /// The sides of elements that have no neighbour, anticlockwise as seen from outside.
     faces: Vec<[u32; 4]>,
@@ -117,6 +127,8 @@ pub struct Elastic {
     still_for: f32,
     /// Whether something was cut since the lattice was built.
     is_cut: bool,
+    /// Steps until it can tear again.
+    tear_pause: u32,
 }
 
 impl Elastic {
@@ -154,11 +166,13 @@ impl Elastic {
             gone: vec![false; dims.element_product() as usize],
             origin: Vec3::ZERO,
             nodes: Vec::new(),
+            turn: rotation,
             elements: Vec::new(),
             faces: Vec::new(),
             skin: Skin::default(),
             still_for: 0.0,
             is_cut: false,
+            tear_pause: 0,
         };
         for i in 0..dims.element_product() {
             let p = elastic.rest_place(elastic.sample(i as usize));

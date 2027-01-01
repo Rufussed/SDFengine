@@ -6,6 +6,7 @@ use super::{
     Elastic,
     contact::Touching,
     lattice::{Element, corner},
+    limits::keep_open,
 };
 use crate::physics::{GRAVITY, World};
 use glam::{Mat3, Quat, Vec3};
@@ -32,7 +33,7 @@ pub(super) fn stretch(places: &[Vec3; 8], length: f32) -> Mat3 {
 }
 
 /// Turns `turn` until it fits a stretched cell best, starting from how it was turned before.
-fn follow(turn: &mut Quat, axes: &Mat3) {
+pub(super) fn follow(turn: &mut Quat, axes: &Mat3) {
     for _ in 0..3 {
         let now = Mat3::from_quat(*turn);
         let twist = now.x_axis.cross(axes.x_axis)
@@ -76,11 +77,14 @@ impl Elastic {
     pub(super) fn pull_together(&mut self, dt: f32) {
         let length = self.length();
         let shear = self.elasticity.stiffness * 1000.0 / super::CONCRETE / 3.0;
+        // Whatever goes beyond where it tears does so at the end of the step.
+        let most = self.elasticity.tears_at * 1.2;
         for element in &mut self.elements {
             let mut places = element.corners.map(|n| self.nodes[n as usize].at);
             let inverse = element.corners.map(|n| self.nodes[n as usize].inv_mass);
             restore_shape(element, &mut places, &inverse, length, dt);
             restore_volume(element, &mut places, &inverse, length, shear * dt * dt);
+            keep_open(element, &mut places, &inverse, length, most);
             for (&n, place) in element.corners.iter().zip(places) {
                 self.nodes[n as usize].at = place;
             }
@@ -214,6 +218,7 @@ impl World {
             for elastic in elastics.iter_mut().filter(|e| !e.asleep) {
                 elastic.drift(step);
                 elastic.pull_together(step);
+                elastic.hold_shape();
             }
             touching.push_apart(self, &mut elastics, step);
             for elastic in elastics.iter_mut().filter(|e| !e.asleep) {
@@ -222,6 +227,7 @@ impl World {
         }
         for (i, elastic) in elastics.iter_mut().enumerate().filter(|(_, e)| !e.asleep) {
             elastic.calm(dt);
+            elastic.quell();
             elastic.still_for = if elastic.top_speed() > super::SLEEP_SPEED || touching.is_moved(i)
             {
                 0.0
