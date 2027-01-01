@@ -23,8 +23,8 @@ use std::{collections::BTreeMap, sync::OnceLock};
 pub const MOST_SOFT: usize = 12;
 /// What something is like inside of the engine if it weighs as much as water.
 const WATER: f32 = flip::DENSITY;
-/// Something elastic with less softness than this is rigid.
-const LEAST_SOFTNESS: f32 = 0.01;
+/// Something elastic with less flex than this is rigid.
+const LEAST_FLEX: f32 = 0.01;
 
 /// What can be chosen for `breaks_like`, in the order of the numbers that stand for them.
 pub const BREAKS_LIKE: [(&str, Substance); 4] = [
@@ -44,7 +44,7 @@ pub struct Behaviour {
     pub density: f32,
     pub flammable: f32,
     /// From 0 for rigid to 1 for floppy. The other two only matter if it isn't 0. See [`Elasticity`].
-    pub softness: f32,
+    pub flex: f32,
     pub stiffness: f32,
     pub tears_at: f32,
 }
@@ -52,10 +52,10 @@ pub struct Behaviour {
 impl Behaviour {
     /// How it stretches, if it isn't rigid.
     fn elastic(&self) -> Option<Elasticity> {
-        (self.softness >= LEAST_SOFTNESS).then_some(Elasticity {
+        (self.flex >= LEAST_FLEX).then_some(Elasticity {
             stiffness: self.stiffness,
             tears_at: self.tears_at,
-            softness: self.softness,
+            flex: self.flex,
         })
     }
 
@@ -90,7 +90,7 @@ const STRENGTH: usize = 1;
 const CRUMBLE: usize = 2;
 pub const DENSITY: usize = 3;
 const FLAMMABLE: usize = 4;
-pub const SOFTNESS: usize = 5;
+pub const FLEX: usize = 5;
 const COUNT: usize = 8;
 
 pub const TRAITS: [Trait; COUNT] = [
@@ -163,17 +163,17 @@ pub const TRAITS: [Trait; COUNT] = [
         set: |b, to| b.flammable = to,
     },
     Trait {
-        name: "softness",
-        label: "Rigid to soft",
+        name: "flex",
+        label: "Flex",
         unit: "",
-        note: "0 is rigid, 1 is floppy. Going from rigid to soft or back starts the scene again",
+        note: "0 is rigid, 1 is floppy like wet cloth. Going from rigid to soft or back starts the scene again",
         least: 0.0,
         most: 1.0,
         step: 0.05,
         is_wide: false,
         is_for_soft: false,
-        get: |b| b.softness,
-        set: |b, to| b.softness = if to < LEAST_SOFTNESS { 0.0 } else { to },
+        get: |b| b.flex,
+        set: |b, to| b.flex = if to < LEAST_FLEX { 0.0 } else { to },
     },
     Trait {
         name: "elastic",
@@ -231,6 +231,8 @@ impl Change {
 
     /// Sets one by the name of its property. Returns whether that made sense.
     pub fn read(&mut self, name: &str, value: &str) -> bool {
+        // What was saved before `softness` got its new name.
+        let name = if name == "softness" { "flex" } else { name };
         let Some(place) = TRAITS.iter().position(|of| of.name == name) else {
             return false;
         };
@@ -313,7 +315,7 @@ impl Nature {
             && carvable.attached_to.is_none()
             && !carvable.surface.is_leafy;
         let mut can = [true; COUNT];
-        can[SOFTNESS..].fill(can_be_soft);
+        can[FLEX..].fill(can_be_soft);
         Self {
             kind: carvable.kind.clone(),
             usual: Behaviour {
@@ -322,7 +324,7 @@ impl Nature {
                 crumble: carvable.crumble.unwrap_or(substance.crumble()),
                 density: carvable.density.unwrap_or(usual_density),
                 flammable: carvable.flammable,
-                softness: elastic.map_or(0.0, |e| e.softness.max(LEAST_SOFTNESS)),
+                flex: elastic.map_or(0.0, |e| e.flex.max(LEAST_FLEX)),
                 stiffness: usual_elastic.stiffness,
                 tears_at: usual_elastic.tears_at,
             },
@@ -344,7 +346,7 @@ impl Nature {
         let mut can = [true; COUNT];
         can[BREAKS] = false;
         can[DENSITY] = false;
-        can[SOFTNESS..].fill(false);
+        can[FLEX..].fill(false);
         Self {
             kind: "crate".into(),
             usual: Behaviour {
@@ -353,7 +355,7 @@ impl Nature {
                 crumble: wood.crumble(),
                 density: props::CRATE_DENSITY,
                 flammable: wood.flammable(),
-                softness: 0.0,
+                flex: 0.0,
                 stiffness,
                 tears_at,
             },
@@ -382,7 +384,7 @@ impl Nature {
             if self.is_usual[CRUMBLE] {
                 now.crumble = like.crumble();
             }
-            if self.is_usual[DENSITY] && now.softness == 0.0 {
+            if self.is_usual[DENSITY] && now.flex == 0.0 {
                 now.density = like.density();
             }
             if self.is_usual[FLAMMABLE] {
@@ -535,7 +537,7 @@ mod tests {
         let all = [
             ("breaks_like", "wood"),
             ("strength", "70"),
-            ("softness", "0.25"),
+            ("flex", "0.25"),
         ];
         let one = change(&all);
         let mut again = Change::default();
@@ -545,6 +547,7 @@ mod tests {
         assert_eq!(one, again);
         assert!(!again.read("strength", "strong") && !again.read("taste", "1"));
         assert_eq!(one, again);
+        assert!(Change::default().read("softness", "0.5"), "its old name");
         assert!(again.read("crumble", "7"));
         assert_eq!(again.get(CRUMBLE), Some(1.0));
     }
@@ -630,7 +633,7 @@ mod tests {
 
     #[test]
     fn rigid_things_turn_soft_but_not_too_many() {
-        let soft = Changes::from([("stone".into(), change(&[("softness", "0.5")]))]);
+        let soft = Changes::from([("stone".into(), change(&[("flex", "0.5")]))]);
         let mut level = scene("scene03-castle-wall");
         let natures = level.change_behaviour(&Changes::new(), None);
         let near = natures[40].centre;
@@ -653,9 +656,9 @@ mod tests {
         let natures = level.change_behaviour(&Changes::new(), None);
         let jelly = natures.iter().position(|n| n.kind == "jelly").unwrap();
         let usual = natures[jelly].with(&Change::default());
-        assert!(usual.softness > 0.0);
+        assert!(usual.flex > 0.0);
         let mut world = World::from_level(&mut level);
-        let softer = natures[jelly].with(&change(&[("softness", "0.8"), ("density", "3")]));
+        let softer = natures[jelly].with(&change(&[("flex", "0.8"), ("density", "3")]));
         assert!(!softer.needs_rebuild(&usual));
         let mass = |world: &World| {
             let found = world.elastics.iter().find(|e| e.tower == jelly as u32);
@@ -666,7 +669,7 @@ mod tests {
         assert!((mass(&world) / before - 3.0).abs() < 0.1, "{before}");
 
         let mut level = scene("scene15-jelly");
-        let rigid = Changes::from([("jelly".into(), change(&[("softness", "0")]))]);
+        let rigid = Changes::from([("jelly".into(), change(&[("flex", "0")]))]);
         level.change_behaviour(&rigid, None);
         let world = World::from_level(&mut level);
         assert!(world.elastics.iter().all(|e| e.tower != jelly as u32));

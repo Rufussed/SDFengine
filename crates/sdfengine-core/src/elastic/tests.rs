@@ -319,12 +319,12 @@ fn flat(elastic: &Elastic) -> usize {
 }
 
 #[test]
-fn a_heavy_stone_does_not_crumple_it_whatever_its_softness() {
-    for softness in [0.0, 0.1, 0.3, 1.0] {
+fn a_heavy_stone_does_not_crumple_it_whatever_its_flex() {
+    for flex in [0.0, 0.1, 0.3, 1.0] {
         let mut world = World::default();
         world.use_rapier();
         cube(&mut world, Vec3::Y * 1.0);
-        world.elastics[0].elasticity.softness = softness;
+        world.elastics[0].elasticity.flex = flex;
         run(&mut world, 1.0);
         let mut stone = crate::trebuchet::Stone::lob(Vec3::new(0.2, 1.0, 8.0), Vec3::NEG_Z);
         let (mut longest, mut most) = (0.0_f32, 0);
@@ -343,8 +343,8 @@ fn a_heavy_stone_does_not_crumple_it_whatever_its_softness() {
         let pieces = world.elastics.len();
         let moved = world.elastics[0].centre().z;
         assert!(
-            longest < 3.5 + 2.5 * softness && most < 20,
-            "{softness}: {longest} m, {most} flat"
+            longest < 3.5 + 2.5 * flex && most < 20,
+            "{flex}: {longest} m, {most} flat"
         );
         assert!(pieces < 6 && moved < -5.0, "{pieces} pieces, at {moved}");
     }

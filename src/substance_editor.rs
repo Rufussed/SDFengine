@@ -17,7 +17,7 @@ use bevy_egui::{
         Vec2,
     },
 };
-use sdfengine_core::behaviour::{BREAKS_LIKE, MOST_SOFT, Nature, SOFTNESS, TRAITS, Trait};
+use sdfengine_core::behaviour::{BREAKS_LIKE, FLEX, MOST_SOFT, Nature, TRAITS, Trait};
 
 /// How far away something can be, in metres.
 const REACH: f32 = 1000.0;
@@ -208,8 +208,8 @@ fn describe(nature: &Nature, substances: &Substances) -> String {
     if nature.unbreakable {
         text += " This one is unbreakable, whatever its strength.";
     }
-    let softness = nature.with(&substances.change_to(&nature.kind)).softness;
-    if count > MOST_SOFT && softness > 0.0 {
+    let flex = nature.with(&substances.change_to(&nature.kind)).flex;
+    if count > MOST_SOFT && flex > 0.0 {
         text +=
             &format!(" Only the {MOST_SOFT} nearest become soft, because soft things are slow.");
     }
@@ -221,7 +221,7 @@ fn draw_traits(ui: &mut Ui, nature: &Nature, substances: &mut Substances) {
     let mut change = substances.change_to(&nature.kind);
     let now = nature.with(&change);
     for (place, of) in TRAITS.iter().enumerate() {
-        if !nature.can(place) || (of.is_for_soft && now.softness == 0.0) {
+        if !nature.can(place) || (of.is_for_soft && now.flex == 0.0) {
             continue;
         }
         let shown = (of.get)(&now);
@@ -235,7 +235,7 @@ fn draw_traits(ui: &mut Ui, nature: &Nature, substances: &mut Substances) {
             }
         });
     }
-    if !nature.can(SOFTNESS) {
+    if !nature.can(FLEX) {
         ui.label(
             RichText::new("It can't be soft, because of what it is attached to.").color(FAINT),
         );

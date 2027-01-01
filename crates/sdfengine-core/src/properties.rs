@@ -136,9 +136,10 @@ impl Properties {
                 let tears = tears.as_f64().filter(|t| STRETCHES.contains(t));
                 elastic.tears_at = tears.ok_or("needs a tears_at between 1.1 and 10")? as f32;
             }
-            if let Some(softness) = all.get("softness") {
-                let softness = softness.as_f64().filter(|s| (0.0..=1.0).contains(s));
-                elastic.softness = softness.ok_or("needs a softness between 0 and 1")? as f32;
+            // It was called `softness` for a few hours.
+            if let Some(flex) = all.get("flex").or_else(|| all.get("softness")) {
+                let flex = flex.as_f64().filter(|s| (0.0..=1.0).contains(s));
+                elastic.flex = flex.ok_or("needs a flex between 0 and 1")? as f32;
             }
             properties.elastic = Some(elastic);
         }

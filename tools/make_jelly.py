@@ -13,11 +13,11 @@ from output import scene_file
 
 # ---------------------------------------------------------------------------------------------
 # Sizes are in metres, with y up. `elastic` is how hard it is to stretch, in kilopascals, and
-# `tears_at` how many times its length it can be stretched to, and `softness` how far a blow can
+# `tears_at` how many times its length it can be stretched to, and `flex` how far a blow can
 # bend it, from 0 to 1.
 # ---------------------------------------------------------------------------------------------
 
-# Name, size, middle, colour, cell size, elastic, tears_at, softness.
+# Name, size, middle, colour, cell size, elastic, tears_at, flex.
 THINGS = [
     ("jelly", (2, 2, 2), (0, 1, 0), (0.16, 0.62, 0.10), 0.05, 60, 2.2, 0.3),
     ("rubber", (1.2, 1.2, 1.2), (3.6, 0.6, 0.6), (0.85, 0.26, 0.03), 0.05, 400, 3.0, 0.2),
@@ -35,10 +35,10 @@ scene = Scene()
 ground = scene.material("ground", (0.34, 0.33, 0.36), 1.0)
 scene.box("ground-colvis", (1000, 1, 1000), (0, -0.5, 0), ground)
 
-for name, size, middle, colour, cell, elastic, tears_at, softness in THINGS:
+for name, size, middle, colour, cell, elastic, tears_at, flex in THINGS:
     look = scene.material(name, colour, 0.2)
     scene.box(f"{name}-cuboid-sdf", size, middle, look, cell_size=cell, elastic=elastic, tears_at=tears_at,
-              softness=softness)
+              flex=flex)
 
 wide, high, thick = FRAME
 x = THINGS[2][2][0]

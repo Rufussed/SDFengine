@@ -3,7 +3,7 @@
 //!
 //! - No cell can be squeezed flat or turned inside out, however hard something pushes.
 //! - No corner gets further than a share of the whole thing's size from where it would be if that were rigid. That
-//!   share is [`Elasticity::softness`](super::Elasticity::softness). So a blow moves all of it, and not only the side that was hit.
+//!   share is [`Elasticity::flex`](super::Elasticity::flex). So a blow moves all of it, and not only the side that was hit.
 //! - Wobbling has a top speed. Anything beyond dies down at once, while the thing flies and tumbles on as it did.
 
 use super::{
@@ -103,7 +103,7 @@ struct Whole {
 impl Elastic {
     /// How far a corner may be from where it would be if this were rigid, in metres.
     fn reach(&self) -> f32 {
-        self.elasticity.softness * self.dims.max_element() as f32 * self.cell
+        self.elasticity.flex * self.dims.max_element() as f32 * self.cell
     }
 
     /// What is held somewhere, such as a hanging strip, has no shape as a whole that it should go back to.

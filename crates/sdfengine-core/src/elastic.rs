@@ -64,7 +64,7 @@ pub struct Elasticity {
     pub tears_at: f32,
     /// From rigid to soft: how far any part of it can get from where it would be if it were rigid, as a share of its
     /// longest side. At 0 it doesn't bend at all.
-    pub softness: f32,
+    pub flex: f32,
 }
 
 impl Default for Elasticity {
@@ -72,7 +72,7 @@ impl Default for Elasticity {
         Self {
             stiffness: 60.0,
             tears_at: 2.2,
-            softness: 0.3,
+            flex: 0.3,
         }
     }
 }
