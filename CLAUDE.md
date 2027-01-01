@@ -33,7 +33,7 @@ The folders don't match the four parts yet. That is being worked on, one move at
 
 - `crates/sdfengine-core/` is the engine core, but still has the characters in it:
   - `props.rs` (ragdolls), `boot.rs`, `rig.rs`, `blood.rs`, `blood/`
-  - in `rapier/`: `strides.rs`, `enemies.rs`, `pose.rs`, `spider.rs`, `spider/`, `arms.rs`, `lab.rs`
+  - in `rapier/`: `strides.rs`, `enemies.rs`, `pose.rs`, `spider.rs`, `spider/`, `arms.rs`, `lab.rs`, `jelly_man.rs`
   - in `World`, in `physics.rs`: `limbs`, `rig_parts`, `bones`, `severed`, `buried`, `on_feet`
 - `src/` has the engine drawing and the game side by side. Engine drawing is mainly:
   - `render.rs`, `surfaces.rs`, `facades.rs`, `ground.rs`, `lamps.rs`, `attached.rs`, `debris.rs`, `effects.rs`

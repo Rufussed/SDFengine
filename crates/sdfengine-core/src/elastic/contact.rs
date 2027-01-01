@@ -211,7 +211,7 @@ impl Elastic {
     }
 
     /// How easily a point gives way.
-    fn give(&self, anchor: &Anchor) -> f32 {
+    pub(super) fn give(&self, anchor: &Anchor) -> f32 {
         let element = &self.elements[anchor.element as usize];
         let corners = element.corners.iter().zip(&anchor.weights);
         corners
@@ -220,7 +220,7 @@ impl Elastic {
     }
 
     /// Moves a point by giving it this much of a push, as a mass times a distance.
-    fn shove(&mut self, anchor: &Anchor, push: Vec3) {
+    pub(super) fn shove(&mut self, anchor: &Anchor, push: Vec3) {
         let corners = self.elements[anchor.element as usize].corners;
         for (n, weight) in corners.into_iter().zip(anchor.weights) {
             let node = &mut self.nodes[n as usize];

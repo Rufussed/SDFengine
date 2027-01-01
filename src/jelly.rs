@@ -62,6 +62,7 @@ fn draw(
     simulation: Res<Simulation>,
     look: Res<SceneLook>,
     sky: Res<SkyImage>,
+    steps: Res<Time<Fixed>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<JellyMaterial>>,
@@ -85,7 +86,13 @@ fn draw(
                 continue;
             }
             (jelly.version, jelly.is_still) = (elastic.version, elastic.asleep);
-            let mesh = Mesh3d(meshes.add(mesh_of(elastic.mesh())));
+            // The camera may follow a character between two steps, so its body has to be there too.
+            let share = if elastic.has_bones() {
+                steps.overstep_fraction()
+            } else {
+                1.0
+            };
+            let mesh = Mesh3d(meshes.add(mesh_of(elastic.mesh_between(share))));
             commands.entity(*entity).try_insert(mesh);
             continue;
         }

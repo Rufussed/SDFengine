@@ -192,7 +192,20 @@ impl Elastic {
 
     /// The mesh as it is now.
     pub fn mesh(&self) -> ElasticMesh {
-        let places: Vec<Vec3> = self.skin.anchors.iter().map(|a| self.place(a)).collect();
+        self.mesh_between(1.0)
+    }
+
+    /// The mesh as it was `share` of the way through the last step, from 0 to 1.
+    pub fn mesh_between(&self, share: f32) -> ElasticMesh {
+        let nodes: Vec<Vec3> = (self.nodes.iter())
+            .map(|node| self.origin + node.was.lerp(node.at, share))
+            .collect();
+        let place = |anchor: &Anchor| -> Vec3 {
+            let corners = self.elements[anchor.element as usize].corners;
+            let corners = corners.iter().zip(anchor.weights);
+            corners.map(|(&n, weight)| nodes[n as usize] * weight).sum()
+        };
+        let places: Vec<Vec3> = self.skin.anchors.iter().map(place).collect();
         let mut normals = vec![Vec3::ZERO; places.len()];
         for t in self.skin.indices.chunks_exact(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|n| places[n as usize]);

@@ -57,6 +57,7 @@ impl Elastic {
             self.origin += shift;
             for node in &mut self.nodes {
                 node.at -= shift;
+                node.was -= shift;
             }
         }
     }
@@ -211,14 +212,18 @@ impl World {
         }
         for elastic in elastics.iter_mut().filter(|e| !e.asleep) {
             elastic.follow_origin();
+            for node in &mut elastic.nodes {
+                node.was = node.at;
+            }
         }
         let step = dt / SUBSTEPS as f32;
-        for _ in 0..SUBSTEPS {
+        for n in 1..=SUBSTEPS {
             touching.move_bodies(step);
             for elastic in elastics.iter_mut().filter(|e| !e.asleep) {
                 elastic.drift(step);
                 elastic.pull_together(step);
                 elastic.hold_shape();
+                elastic.pull_to_bones(n as f32 / SUBSTEPS as f32);
             }
             touching.push_apart(self, &mut elastics, step);
             for elastic in elastics.iter_mut().filter(|e| !e.asleep) {
@@ -228,6 +233,7 @@ impl World {
         for (i, elastic) in elastics.iter_mut().enumerate().filter(|(_, e)| !e.asleep) {
             elastic.calm(dt);
             elastic.quell();
+            elastic.quell_on_bones(dt);
             elastic.still_for = if elastic.top_speed() > super::SLEEP_SPEED || touching.is_moved(i)
             {
                 0.0
@@ -237,7 +243,7 @@ impl World {
             if elastic.still_for > super::SLEEP_DELAY {
                 elastic.asleep = true;
                 for node in &mut elastic.nodes {
-                    node.velocity = Vec3::ZERO;
+                    (node.velocity, node.was) = (Vec3::ZERO, node.at);
                 }
             }
         }

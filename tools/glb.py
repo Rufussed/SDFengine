@@ -20,6 +20,8 @@ class Scene:
         self.cameras = []
         # The meshes of other shapes, by the shape and the material.
         self.others = {}
+        # Shapes that only one scene has: the corners of their triangles, and where each corner's side faces.
+        self.own = []
 
     def material(self, name, color, roughness):
         """A plain colour, in linear numbers as in Blender's own colour fields. Returns a number
@@ -78,6 +80,19 @@ class Scene:
             self.others[shape, material] = len(self.meshes) - 1
         return self.others[shape, material]
 
+    def mesh(self, positions, normals, material):
+        """A mesh of its own, from the corners of its triangles, for `box`. Its size is then (1, 1, 1)."""
+        self.own.append((positions, normals))
+        self.meshes.append({
+            "name": f"{self.meshes[material]['name']}-mesh",
+            "primitives": [{
+                # The numbers are known once all shapes are, see `save`.
+                "attributes": {"POSITION": ("own", len(self.own) - 1, 0), "NORMAL": ("own", len(self.own) - 1, 1)},
+                "material": self.meshes[material]["primitives"][0]["material"],
+            }],
+        })
+        return len(self.meshes) - 1
+
     def hang(self, node, on):
         """Parents an object to another one, which must not be turned. It stays where it is."""
         node["translation"] = [
@@ -107,6 +122,13 @@ class Scene:
         # Up to the last one that is used, so that each keeps its number.
         used = [list(OTHERS).index(shape) + 1 for shape, _ in self.others]
         shapes = [unit_cube(), *(make() for make in list(OTHERS.values())[:max(used, default=0)])]
+        first_own = 2 * len(shapes)
+        shapes += self.own
+        for mesh in self.meshes:
+            attributes = mesh["primitives"][0]["attributes"]
+            for key, number in attributes.items():
+                if isinstance(number, tuple):
+                    attributes[key] = first_own + 2 * number[1] + number[2]
         data, accessors, views = b"", [], []
         for shape in shapes:
             low, high = ([edge(axis) for axis in zip(*shape[0])] for edge in (min, max))

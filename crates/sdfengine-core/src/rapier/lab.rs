@@ -127,6 +127,9 @@ pub struct Lab {
     pub enemies: Enemies,
     pub spiders: Spiders,
     pub abilities: Abilities,
+    /// The elastic thing that is the walker's body, if they are soft. That pushes others by itself, and takes up
+    /// blows, so nothing knocks them over.
+    pub soft_body: Option<u32>,
 }
 
 impl Lab {
@@ -211,6 +214,20 @@ impl Lab {
             speed: 0.0,
             down: None,
         });
+    }
+
+    /// Takes the walker out of the world.
+    pub fn remove_walker(&mut self, world: &mut World) {
+        let (Some(walker), Some(engine)) = (self.walker.take(), &mut world.engine) else {
+            return;
+        };
+        let parts = [walker.body]
+            .into_iter()
+            .chain(walker.shins.bodies)
+            .chain(walker.forearms.handles());
+        for part in parts {
+            engine.rapier.remove_body_with_colliders(part, true);
+        }
     }
 
     /// The place to drop somebody from who should be at `at`: that is it, unless there is nothing below. Then it is
@@ -330,7 +347,7 @@ impl Lab {
                 }
                 walker.get_up(&mut engine);
             }
-        } else if let Some(blow) = blow(&engine, walker) {
+        } else if let Some(blow) = blow(&engine, walker).filter(|_| self.soft_body.is_none()) {
             engine.rapier.bodies[walker.body].set_enabled(false);
             walker.shins.follow(&mut engine, None);
             let feet = walker.strides.at + Vec3::Y * 0.03;
@@ -341,7 +358,9 @@ impl Lab {
             for (n, leg) in walker.strides.footing().iter().enumerate() {
                 world.snow.tread(Foot::Player(n), leg.boot());
             }
-            walker.lean_on_elastics(world, self.abilities.push);
+            if self.soft_body.is_none() {
+                walker.lean_on_elastics(world, self.abilities.push);
+            }
         }
         world.engine = Some(engine);
         for id in bumped {

@@ -13,9 +13,11 @@
 //! - `elastic/skin.rs` makes the mesh to draw.
 //! - `elastic/motion.rs` moves the points.
 //! - `elastic/limits.rs` keeps hard blows from crumpling it.
+//! - `elastic/bones.rs` has bones inside move it, for creatures.
 //! - `elastic/contact.rs` is what happens where it touches other things.
 //! - `elastic/cuts.rs` is what weapons do to it, and tearing.
 
+mod bones;
 mod contact;
 mod cuts;
 mod lattice;
@@ -30,10 +32,12 @@ use crate::{
     piece::{Bounds, Piece},
     solid::Solid,
 };
+use bones::Skeleton;
 use glam::{Quat, UVec3, Vec3};
 use lattice::Element;
 use skin::Skin;
 
+pub use bones::{Bone, Shift};
 pub use contact::Pusher;
 pub use skin::ElasticMesh;
 
@@ -86,6 +90,8 @@ struct Node {
     at: Vec3,
     /// Where it was at the start of this substep.
     before: Vec3,
+    /// Where it was at the start of the whole step, for drawing what is between two of them.
+    was: Vec3,
     velocity: Vec3,
     mass: f32,
     /// 0 for one that is held by something indestructible.
@@ -129,6 +135,10 @@ pub struct Elastic {
     is_cut: bool,
     /// Steps until it can tear again.
     tear_pause: u32,
+    /// What moves it from the inside, if anything does.
+    skeleton: Option<Box<Skeleton>>,
+    /// Shots and blades go past it, and it isn't what anybody aims at. For the body of whoever fires them.
+    pub is_spared: bool,
 }
 
 impl Elastic {
@@ -173,6 +183,8 @@ impl Elastic {
             still_for: 0.0,
             is_cut: false,
             tear_pause: 0,
+            skeleton: None,
+            is_spared: false,
         };
         for i in 0..dims.element_product() {
             let p = elastic.rest_place(elastic.sample(i as usize));
@@ -182,7 +194,7 @@ impl Elastic {
         elastic.origin = position;
         for node in &mut elastic.nodes {
             node.at = rotation * node.at;
-            node.before = node.at;
+            (node.before, node.was) = (node.at, node.at);
         }
         for element in &mut elastic.elements {
             element.turn = rotation;

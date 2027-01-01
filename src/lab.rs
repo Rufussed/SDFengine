@@ -7,6 +7,7 @@ use crate::{
     cast::{self, Fire},
     city::{self, Simulation, StepTimes},
     controls, enemies,
+    gingerbread::Gingerbread,
     settings::Settings,
     weapons::Weapon,
 };
@@ -35,6 +36,8 @@ const GARDEN: &str = "snow-garden";
 const STAIRS: &str = "stairs";
 /// The one with elastic things.
 const JELLY: &str = "jelly";
+/// The one with the soft characters.
+const GINGERBREAD: &str = "gingerbread";
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
 const ABOVE: f32 = 1.6;
 /// How far in front of the camera thrown things appear, in metres.
@@ -68,6 +71,8 @@ impl Plugin for LabPlugin {
 #[derive(Resource, Default)]
 pub struct LabState {
     lab: Lab,
+    /// Whoever is made of jelly, which can be the player.
+    pub gingerbread: Gingerbread,
     /// How the walker stood one step ago.
     was: Option<Stance>,
     /// How far the camera lags behind the ups and downs of their steps, in metres, and how high they were last.
@@ -112,6 +117,7 @@ impl LabState {
             GARDEN => self.lab.furnish_garden(physics),
             STAIRS => self.lab.furnish_stairs(physics),
             JELLY => self.lab.furnish_jelly(physics),
+            GINGERBREAD => self.gingerbread = Gingerbread::wake(physics, &mut self.lab),
             _ => {}
         }
         self.walks = self.lab.walker.is_some();

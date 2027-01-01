@@ -116,6 +116,7 @@ impl Elastic {
                     Node {
                         at,
                         before: at,
+                        was: at,
                         ..Node::default()
                     }
                 } else {
@@ -280,6 +281,7 @@ impl Elastic {
             elements,
             faces,
             skin: Default::default(),
+            skeleton: None,
             ..*self
         };
         for i in 0..dims.element_product() as usize {

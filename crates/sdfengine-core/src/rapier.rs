@@ -11,6 +11,7 @@ pub mod afloat;
 pub mod arms;
 mod dispatch;
 pub mod enemies;
+pub mod jelly_man;
 mod joints;
 pub mod lab;
 mod pose;
@@ -177,14 +178,15 @@ impl Engine {
     /// touches those, as `elastic.rs` moves the bodies away itself.
     pub(crate) fn follow_elastics(&mut self, elastics: &[Elastic]) {
         let gone: Vec<u32> = (self.hulls.keys().copied())
-            .filter(|id| !elastics.iter().any(|e| e.id == *id))
+            .filter(|id| !elastics.iter().any(|e| e.id == *id && !e.has_bones()))
             .collect();
         for id in gone {
             if let Some(handle) = self.hulls.remove(&id) {
                 self.rapier.remove_collider(handle);
             }
         }
-        for elastic in elastics {
+        // Creatures have something simpler to bump into, and can't stand on themselves.
+        for elastic in elastics.iter().filter(|e| !e.has_bones()) {
             let known = self.hulls.get(&elastic.id).copied();
             if known.is_some() && elastic.asleep {
                 continue;

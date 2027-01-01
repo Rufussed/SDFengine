@@ -17,6 +17,7 @@ mod figure;
 mod files;
 mod fireball;
 mod fires;
+mod gingerbread;
 mod glow;
 mod ground;
 mod heavens;
@@ -103,7 +104,12 @@ fn main() {
             lobber::LobberPlugin,
             trebuchet::TrebuchetPlugin,
             patches::PatchesPlugin,
-            (lab::LabPlugin, enemies::EnemiesPlugin, eyes::EyesPlugin),
+            (
+                lab::LabPlugin,
+                enemies::EnemiesPlugin,
+                eyes::EyesPlugin,
+                gingerbread::GingerbreadPlugin,
+            ),
             (
                 figure::FigurePlugin,
                 saber::SaberPlugin,

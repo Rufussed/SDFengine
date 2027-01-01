@@ -2,7 +2,7 @@
 //! `rapier/strides.rs`, and what the arms do to `arms.rs`.
 
 use crate::{
-    arms::Arms,
+    arms::{Arms, gait},
     camera::Pov,
     city::SceneObject,
     eyes::EyeLook,
@@ -23,7 +23,7 @@ pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
 /// From the soles to the middle, in metres.
 const MIDDLE: f32 = 1.0;
 /// The arms swing all the way from this speed on, in metres a second.
-const BRISK: f32 = 5.0;
+pub const BRISK: f32 = 5.0;
 /// How high the hips and knees of a ragdoll are that stands, in metres.
 const HIP: f32 = 1.02;
 const KNEE: f32 = 0.52;
@@ -121,13 +121,14 @@ fn draw(
         .with_rotation(Quat::from_rotation_y(yaw));
     commands.entity(root).insert((place, shown(stance.upright)));
 
-    arms.gait = if stance.grounded {
-        // The left leg is furthest ahead after a quarter of a turn, as the arms see it.
-        let phase = (stance.turns[1] + 0.25).fract();
-        (phase, (stance.speed / BRISK).min(1.0))
-    } else {
-        (0.1, 0.8)
-    };
+    if is_new && lab.gingerbread.is_player() {
+        // They have another body. All that is left of this one is what it holds.
+        for limb in &on_screen.limbs {
+            commands.entity(*limb).insert(Visibility::Hidden);
+        }
+    }
+
+    arms.gait = gait(&stance, BRISK);
     let mut set = |limb: usize, at: Transform| {
         commands.entity(on_screen.limbs[limb]).insert(at);
     };

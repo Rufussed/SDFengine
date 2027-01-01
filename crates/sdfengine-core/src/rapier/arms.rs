@@ -263,6 +263,10 @@ impl Forearms {
         }))
     }
 
+    pub fn handles(&self) -> [RigidBodyHandle; 2] {
+        self.0
+    }
+
     /// Moves them along with the arms, or takes them away while there are none.
     pub fn follow(&self, engine: &mut Engine, arms: Option<&[Arm; 2]>) {
         for (n, handle) in self.0.iter().enumerate() {

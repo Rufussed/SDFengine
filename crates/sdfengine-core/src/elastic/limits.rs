@@ -102,13 +102,13 @@ struct Whole {
 
 impl Elastic {
     /// How far a corner may be from where it would be if this were rigid, in metres.
-    fn reach(&self) -> f32 {
+    pub(super) fn reach(&self) -> f32 {
         self.elasticity.flex * self.dims.max_element() as f32 * self.cell
     }
 
-    /// What is held somewhere, such as a hanging strip, has no shape as a whole that it should go back to.
+    /// What is held somewhere, such as a hanging strip, or has bones, has no shape as a whole that it should go back to.
     fn is_free(&self) -> bool {
-        self.nodes.iter().all(|n| n.inv_mass > 0.0)
+        !self.has_bones() && self.nodes.iter().all(|n| n.inv_mass > 0.0)
     }
 
     /// Brings every corner that is too far off back to where the whole thing lets it be.

@@ -8,6 +8,7 @@ use crate::{
 use bevy::prelude::*;
 use sdfengine_core::rapier::{
     arms::{Arm, BONE, SHOULDER},
+    lab::Stance,
     strides::Strides,
 };
 use std::f32::consts::TAU;
@@ -57,8 +58,19 @@ pub fn stand(lab: &LabState, pov: &Pov) -> Option<(Vec3, Quat)> {
     Some((stance.at - Vec3::Y, turn))
 }
 
+/// How far somebody is through their two steps, as their arms see it, and how much those swing. They swing all the way
+/// from the speed `brisk` on.
+pub fn gait(stance: &Stance, brisk: f32) -> (f32, f32) {
+    if !stance.grounded {
+        return (0.1, 0.8);
+    }
+    // The left leg is furthest ahead after a quarter of a turn.
+    let phase = (stance.turns[1] + 0.25).fract();
+    (phase, (stance.speed / brisk).min(1.0))
+}
+
 /// Where a hand is that hangs down from this shoulder and swings against the leg on its side.
-fn hanging(side: f32, shoulder: Vec3, (phase, share): (f32, f32)) -> Vec3 {
+pub fn hanging(side: f32, shoulder: Vec3, (phase, share): (f32, f32)) -> Vec3 {
     let phase = phase + if side > 0.0 { 0.5 } else { 0.0 };
     let angle = -(phase * TAU).sin() * SWING * share;
     let down = |angle: f32| Vec3::new(side * 0.06, -angle.cos(), -angle.sin()) * BONE;

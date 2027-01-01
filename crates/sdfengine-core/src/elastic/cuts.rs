@@ -197,7 +197,7 @@ impl World {
         mut then: impl FnMut(&mut Elastic),
     ) -> bool {
         let mut any = false;
-        for elastic in &mut self.elastics {
+        for elastic in self.elastics.iter_mut().filter(|e| !e.is_spared) {
             let cell = elastic.cell;
             if elastic.carve(area, |p| cut(p, cell)) {
                 elastic.wake();
@@ -230,7 +230,17 @@ impl World {
             elastic.is_cut = false;
             elastic.build_lattice();
             let id = elastic.id;
-            for (n, mut part) in elastic.split().into_iter().enumerate() {
+            let mut skeleton = elastic.skeleton.take();
+            let mut parts = elastic.split();
+            // The part with the first bone is still the same thing, however small it is.
+            for n in 0..parts.len() {
+                skeleton = skeleton.and_then(|bones| parts[n].take_bones(bones));
+                if parts[n].has_bones() {
+                    parts.swap(0, n);
+                    break;
+                }
+            }
+            for (n, mut part) in parts.into_iter().enumerate() {
                 if part.volume() < CRUMB || part.elements.is_empty() {
                     if part.volume() > 0.0 {
                         self.effects.push(Effect::Chip {
@@ -258,7 +268,7 @@ impl World {
 
     /// The nearest elastic thing along a line, if it is within `reach`: how far off, and its number.
     pub(crate) fn first_elastic(&self, origin: Vec3, dir: Vec3, reach: f32) -> Option<(f32, u32)> {
-        let hits = self.elastics.iter();
+        let hits = self.elastics.iter().filter(|e| !e.is_spared);
         let hits = hits.filter_map(|e| Some((e.first_material(origin, dir, reach)?, e.tower)));
         hits.min_by(|a, b| a.0.total_cmp(&b.0))
     }
