@@ -8,7 +8,7 @@ import bevy_pbr::render::pbr_lighting::{F_AB, LAYER_BASE, LightingInput, directi
 import bevy_pbr::render::pbr_ambient::ambient_light;
 import bevy_pbr::render::pbr_functions::{calculate_F0_dielectric, apply_fog};
 import bevy_pbr::render::shadows::fetch_directional_shadow;
-import sdfengine::light::lamps_at;
+import sdfengine_bevy::light::lamps_at;
 
 struct Matte {
     // Linear, with the roughness as the last part.

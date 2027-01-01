@@ -1,23 +1,24 @@
 //! The patchGun: each tap fires one white cube, which fills the hole that it lands in. How it flies and
-//! finds the edges of the hole is in the engine's `patch_gun.rs`. The patch is drawn by `city.rs`, but this
-//! says how much of it has grown.
+//! finds the edges of the hole is in the engine's `patch_gun.rs`. The patch is drawn by the engine, which
+//! also lets it grow.
 
 use crate::{
     camera::Pov,
     cast::{self, Fire},
-    city::{self, ICE_CREAM, SceneObject, Simulation},
     weapons::Weapon,
 };
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
-use sdfengine_core::{patch_gun::Cube, physics::Body};
-use std::collections::HashMap;
+use sdfengine_bevy::{
+    growing::Growing,
+    pieces::{self, ICE_CREAM},
+    simulation::{self, SceneObject, Simulation},
+};
+use sdfengine_core::patch_gun::Cube;
 
 /// A flying cube is drawn this wide, in metres. Its collider is much smaller.
 pub const WIDTH: f32 = 0.5;
 /// How much of its edges is cut off, in metres.
 const BEVEL: f32 = 0.05;
-/// How long a patch takes to grow, in seconds.
-const GROWS_FOR: f32 = 0.6;
 /// A cube starts out around the camera, and only shows once it is this far away, in metres.
 const SHOWS_FROM: f32 = 1.5;
 
@@ -25,15 +26,14 @@ pub struct PatchesPlugin;
 
 impl Plugin for PatchesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Growing>()
-            .add_systems(Startup, make_look)
-            .add_systems(FixedUpdate, advance.before(city::step))
+        app.add_systems(Startup, make_look)
+            .add_systems(FixedUpdate, advance.before(simulation::step))
             .add_systems(
                 Update,
-                (fire, grow, draw_cubes)
+                (fire, draw_cubes)
                     .chain()
                     .after(cast::cast)
-                    .before(city::draw_pieces),
+                    .before(pieces::draw_pieces),
             );
     }
 }
@@ -87,7 +87,7 @@ fn fire(
     }
 }
 
-/// Moves the cubes. One that has become a patch is drawn by `city.rs` from then on, and starts out as small
+/// Moves the cubes. One that has become a patch is drawn by the engine from then on, and starts out as small
 /// as it was.
 fn advance(
     mut simulation: ResMut<Simulation>,
@@ -106,48 +106,9 @@ fn advance(
         let bodies = &simulation.0.bodies;
         let body = bodies.iter().find(|body| Some(body.id) == cube.patch());
         if let Some(body) = body {
-            let start = Growth {
-                from: body.to_local(cube.position),
-                age: 0.0,
-            };
-            growing.0.insert(body.id, start);
+            growing.start(body, cube.position, WIDTH);
         }
     }
-}
-
-/// The patches that are still growing, by the id of their body. They already are as solid as they get, so
-/// this is only for show.
-#[derive(Resource, Default)]
-pub struct Growing(HashMap<u32, Growth>);
-
-struct Growth {
-    /// Where the cube stopped, as the body sees it.
-    from: Vec3,
-    /// In seconds.
-    age: f32,
-}
-
-impl Growing {
-    /// Makes a patch smaller that is still growing. `transform` is where its box belongs in the end.
-    pub fn shrink(&self, body: &Body, transform: &mut Transform) {
-        let Some(growth) = self.0.get(&body.id) else {
-            return;
-        };
-        // Fast at first, then slower.
-        let left = 1.0 - (growth.age / GROWS_FOR).min(1.0);
-        let least = (WIDTH / body.piece.size().max_element()).min(1.0);
-        let size = 1.0 - (1.0 - least) * left * left;
-        let from = body.to_world(growth.from);
-        transform.translation = from + (transform.translation - from) * size;
-        transform.scale *= size;
-    }
-}
-
-fn grow(mut growing: ResMut<Growing>, time: Res<Time>) {
-    growing.0.retain(|_, growth| {
-        growth.age += time.delta_secs();
-        growth.age < GROWS_FOR
-    });
 }
 
 /// Places the cubes, a little ahead of the simulation so that they move smoothly.

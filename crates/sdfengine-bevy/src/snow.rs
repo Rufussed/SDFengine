@@ -1,8 +1,9 @@
 //! Draws the snow of a scene. What makes prints in it is in the engine's `snow.rs`.
 
 use crate::{
-    city::{self, SceneObject, Simulation},
+    pieces::{self},
     render::net_mesh,
+    simulation::{SceneObject, Simulation},
 };
 use bevy::{
     asset::embedded_asset,
@@ -14,7 +15,7 @@ use bevy::{
 };
 use sdfengine_core::snow::PatchId;
 
-const SHADER: &str = "embedded://sdfengine/snow.wesl";
+const SHADER: &str = "embedded://sdfengine_bevy/snow.wesl";
 
 pub struct SnowPlugin;
 
@@ -22,7 +23,7 @@ impl Plugin for SnowPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "snow.wesl");
         app.add_plugins(MaterialPlugin::<SnowMaterial>::default())
-            .add_systems(Update, draw.after(city::draw_pieces));
+            .add_systems(Update, draw.after(pieces::draw_pieces));
     }
 }
 

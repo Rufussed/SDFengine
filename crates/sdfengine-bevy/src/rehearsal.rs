@@ -6,10 +6,11 @@
 //! far too small to see.
 
 use crate::{
-    city::{self, ICE_CREAM, OnScreen, SceneLook, SceneObject, Simulation},
     debris,
+    pieces::{self, ICE_CREAM, OnScreen, SceneLook},
     render::{DrawnAs, Look, Mirrors, PieceMaterial, Variant, blank_grid},
-    sky::SkyImage,
+    simulation::{SceneObject, Simulation},
+    sky_image::SkyImage,
 };
 use bevy::{
     camera::visibility::NoFrustumCulling, light::NotShadowCaster, platform::collections::HashSet,
@@ -29,7 +30,7 @@ impl Plugin for RehearsalPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (rehearse_pieces.after(city::draw_pieces), leave_stage),
+            (rehearse_pieces.after(pieces::draw_pieces), leave_stage),
         );
     }
 }

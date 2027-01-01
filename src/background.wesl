@@ -2,10 +2,10 @@
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
-import sdfengine::haze::under_water;
+import sdfengine_bevy::haze::under_water;
 import sdfengine::heavens::heavens;
 import sdfengine::now::Heavens;
-import sdfengine::sky::to_screen;
+import sdfengine_bevy::sky::to_screen;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<storage, read> now: Heavens;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var clouds: texture_2d<f32>;

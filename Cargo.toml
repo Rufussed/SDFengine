@@ -1,7 +1,7 @@
-# `cargo test` and `cargo clippy` cover the engine and the characters too, not just the game.
+# `cargo test` and `cargo clippy` cover the engine, its drawing and the characters too, not just the game.
 [workspace]
-members = ["crates/sdfengine-core", "crates/sdfengine-characters"]
-default-members = [".", "crates/sdfengine-core", "crates/sdfengine-characters"]
+members = ["crates/sdfengine-bevy", "crates/sdfengine-characters", "crates/sdfengine-core"]
+default-members = [".", "crates/sdfengine-bevy", "crates/sdfengine-characters", "crates/sdfengine-core"]
 
 [package]
 name = "sdfengine"
@@ -24,9 +24,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "touch",
     "webgpu",
 ] }
-half = "2"
-# For the images in GLB files. Bevy uses the same.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+sdfengine-bevy = { path = "crates/sdfengine-bevy" }
 sdfengine-characters = { path = "crates/sdfengine-characters" }
 sdfengine-core = { path = "crates/sdfengine-core", features = ["gpu"] }
 wasm-bindgen = "0.2"

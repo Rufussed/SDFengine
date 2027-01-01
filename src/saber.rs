@@ -6,11 +6,11 @@
 use crate::{
     arms::{self, Arms},
     camera::{Pov, Tap},
-    city::{self, Simulation},
     lab::{self, LabState},
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::{self, Simulation};
 use sdfengine_core::saber::{Blade, Slash};
 use std::f32::consts::{FRAC_PI_4, PI};
 
@@ -49,7 +49,7 @@ impl Plugin for SaberPlugin {
                 (move_on, arms::hold, cut)
                     .chain()
                     .after(lab::walk)
-                    .before(city::step),
+                    .before(simulation::step),
             );
     }
 }

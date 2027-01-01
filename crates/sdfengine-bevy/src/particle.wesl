@@ -1,6 +1,6 @@
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals, lights};
-import sdfengine::light::{sun_color, to_sun};
+import sdfengine_bevy::light::{sun_color, to_sun};
 
 fn hash(p: vec2<f32>) -> f32 {
     var q = fract(vec3(p.xyx) * 0.1031);

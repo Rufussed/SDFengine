@@ -2,10 +2,11 @@
 //! look like the inside of what they come from, and are drawn by the same shader.
 
 use crate::{
-    city::{SceneLook, SceneObject, Simulation},
     effects,
+    pieces::SceneLook,
     render::{Look, Mirrors, PieceMaterial, blank_grid},
-    sky::SkyImage,
+    simulation::{SceneObject, Simulation},
+    sky_image::SkyImage,
 };
 use bevy::{
     asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, light::NotShadowCaster,

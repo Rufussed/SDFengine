@@ -4,7 +4,7 @@
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
-import sdfengine::noise::noise;
+import sdfengine_bevy::noise::noise;
 
 const STEPS: i32 = 10;
 // The radius of the solid part, where the mesh has 1.

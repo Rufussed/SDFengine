@@ -11,7 +11,7 @@ use bevy::{
 };
 use sdfengine_core::{level::Visual, surface::Surface};
 
-const SHADER: &str = "embedded://sdfengine/ground.wesl";
+const SHADER: &str = "embedded://sdfengine_bevy/ground.wesl";
 /// A platform that is at least this wide, in metres, is taken for the ground...
 const GROUND_WIDTH: f32 = 24.0;
 /// ...if it is this many times as wide as it is thick, so that it isn't a building.

@@ -2,9 +2,9 @@
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
-import sdfengine::haze::under_water;
-import sdfengine::light::sun_color;
-import sdfengine::noise::noise;
+import sdfengine_bevy::haze::under_water;
+import sdfengine_bevy::light::sun_color;
+import sdfengine_bevy::noise::noise;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {

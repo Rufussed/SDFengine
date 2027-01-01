@@ -4,13 +4,13 @@
 use crate::{
     camera::{self, Pov},
     cast::{self, Fire},
-    city::{self, Simulation, StepTimes},
     controls, enemies,
     gingerbread::Gingerbread,
     settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::{self, Simulation, StepTimes};
 use sdfengine_characters::{
     arms::Arm,
     enemies::Enemies,
@@ -50,7 +50,7 @@ pub struct LabPlugin;
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LabState>()
-            .add_systems(FixedUpdate, walk.before(city::step))
+            .add_systems(FixedUpdate, walk.before(simulation::step))
             .add_systems(
                 Update,
                 (

@@ -1,39 +1,38 @@
 //! The scenes, and going from one to the next.
 
 use crate::{
-    attached::{Attachments, VisualMaterial},
     blood::Spilt,
     camera::{self, Pov},
-    city::{self, OnScreen, SceneLook, SceneObject, Simulation},
-    controls, facades,
+    controls, figure,
     files::{self, OwnScene},
-    ground::{self, Ground, MatteMaterial},
     lab,
-    lamps::{self, Sun},
-    render::{MirroredBox, MirroredGround},
     saved::Saved,
     settings::{SceneSettings, Settings},
     sky::{SkyShine, SkySun},
     substances::Substances,
-    surfaces::{Pictures, Stack, SurfaceUniform},
-    water_view::Flood,
 };
 use bevy::{
-    asset::RenderAssetUsages,
     input::keyboard::{Key, KeyboardInput},
     light::EnvironmentMapLight,
-    mesh::PrimitiveTopology,
     prelude::*,
+};
+use sdfengine_bevy::{
+    attached::{Attachments, VisualMaterial},
+    ground::{self, Ground, MatteMaterial},
+    lamps::{self, Sun},
+    pieces::{self, OnScreen, SceneLook},
+    scene_look::build_level,
+    simulation::{SceneObject, Simulation},
+    surfaces::Pictures,
+    visuals::{mirrors, visual_mesh},
+    water_view::{ChipName, Flood, WaterReport},
 };
 use sdfengine_characters::CREATURES;
 use sdfengine_core::{
     attached::Attached,
-    chunks::Makeup,
     fade::FadeRule,
     flip::Flip,
-    level::{BoxShape, Cut, Finish, Level, Visual},
-    physics::World as Physics,
-    surface::Surface,
+    level::{Level, Visual},
     water_simple::Water,
 };
 
@@ -63,13 +62,21 @@ pub struct ScenesPlugin;
 
 impl Plugin for ScenesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Showing>().add_systems(
-            Update,
-            (choose_scene, change_cells, change_substances, change_scene)
-                .chain()
-                .before(camera::fly)
-                .before(city::draw_pieces),
-        );
+        app.init_resource::<Showing>()
+            .add_systems(PreStartup, name_chip)
+            .add_systems(
+                Update,
+                (
+                    report_water,
+                    choose_scene,
+                    change_cells,
+                    change_substances,
+                    change_scene,
+                )
+                    .chain()
+                    .before(camera::fly)
+                    .before(pieces::draw_pieces),
+            );
         #[cfg(not(target_arch = "wasm32"))]
         {
             // A file can be named when the game is started.
@@ -82,6 +89,18 @@ impl Plugin for ScenesPlugin {
                     follow_changes.after(choose_scene).before(change_scene),
                 );
         }
+    }
+}
+
+/// The page knows what the graphics chip is called.
+fn name_chip(mut commands: Commands) {
+    commands.insert_resource(ChipName(controls::chip_name()));
+}
+
+/// Shows what the water has to say where the problems of the scene are.
+fn report_water(mut reports: MessageReader<WaterReport>) {
+    for WaterReport(text) in reports.read() {
+        controls::show_problems(text);
     }
 }
 
@@ -474,6 +493,7 @@ fn change_scene(
     let own_cell = level.own_cell;
     let creatures = std::mem::take(&mut level.rig_parts);
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
+    figure::add_looks(&mut look);
     let attached = Attached::new(hanging, &simulation.0);
     *attachments = Attachments::new(attached, hanging_materials, &mut commands, &mut meshes);
     let name = match &scene {
@@ -500,189 +520,9 @@ fn change_scene(
     controls::show_problems(&problems.join("\n"));
 }
 
-fn build_level(
-    mut level: Level,
-    pictures: &Pictures,
-    images: &mut Assets<Image>,
-) -> (Physics, SceneLook) {
-    let mut look = SceneLook::default();
-    let mut stack = Stack::new(pictures);
-    let physics = Physics::from_level(&mut level);
-    look.outward = facades::outward_sides(&physics, level.carvables.len());
-    look.makeups = vec![None; level.carvables.len()];
-    for body in &physics.bodies {
-        if let Some(makeup) = look.makeups.get_mut(body.tower as usize) {
-            *makeup = Some(Makeup {
-                substance: body.piece.substance,
-                style: body.piece.style.inside,
-            });
-        }
-    }
-    for carvable in level.carvables {
-        look.tubes.push(if carvable.mesh.is_some() {
-            Vec3::ZERO
-        } else if carvable.finish == Finish::Stone {
-            carvable.shape.size
-        } else {
-            tube(&carvable.shape, &level.cuts)
-        });
-        let surface = carvable.surface;
-        let tint = if surface.is_own() {
-            // Dust and mirrors only know this one colour.
-            coded_color(stack.average(&surface), Finish::Plain)
-        } else {
-            coded_color(surface.color, surface.finish)
-        };
-        look.tints.push(carvable.visible.then_some(tint));
-        // Glass is glass all the way through, unless something else is asked for.
-        let glass_in_glass = |inside: &Surface| {
-            [surface, *inside].map(|s| (s.finish, s.is_own())) == [(Finish::Glass, false); 2]
-        };
-        let inside = carvable.inside.filter(|inside| !glass_in_glass(inside));
-        look.surfaces.push([
-            stack.add(&surface),
-            inside.map_or(SurfaceUniform::NONE, |inside| stack.add(&inside)),
-        ]);
-        look.insides.push(inside.map(|inside| {
-            // Other things have no mirror on the inside.
-            let finish = match inside.finish {
-                Finish::Glass => Finish::Plain,
-                other => other,
-            };
-            coded_color(inside.color, finish)
-        }));
-    }
-    look.images = images.add(stack.image());
-    let ground = ground::ground_among(&level.visuals);
-    for (n, visual) in level.visuals.iter().enumerate() {
-        if ground == Some(n)
-            && let Some(slab) = &visual.slab
-        {
-            look.ground = MirroredGround::of(slab, stack.average(&visual.surface));
-            continue;
-        }
-        let Some(shape) = visual.mirrored else {
-            continue;
-        };
-        look.mirrored.push(MirroredBox {
-            centre: shape.centre.extend(0.0),
-            half_size: (shape.size * 0.5).extend(0.0),
-            rotation: Vec4::from(shape.rotation),
-            color: stack.average(&visual.surface).extend(0.0),
-        });
-    }
-    (physics, look)
-}
-
-/// The alpha says what else there is to draw than the colour. See [`SceneLook::tints`].
-fn coded_color(color: Vec3, finish: Finish) -> Color {
-    let alpha = match finish {
-        Finish::Plain => city::PLAIN_ALPHA,
-        Finish::Concrete => 0.0,
-        Finish::Stone => city::STONE_ALPHA,
-        Finish::Wood => city::WOOD_ALPHA,
-        Finish::Iron => city::IRON_ALPHA,
-        Finish::Noise => city::NOISE_ALPHA,
-        Finish::Glass => 1.0,
-    };
-    Color::linear_rgba(color.x, color.y, color.z, alpha)
-}
-
-/// Describes a round tower to the shader, with the hole down its middle if it has one.
-fn tube(shape: &BoxShape, cuts: &[Cut]) -> Vec3 {
-    if !shape.round {
-        return Vec3::ZERO;
-    }
-    let radius = shape.size.x * 0.5;
-    let round = cuts.iter().filter(|cut| cut.mesh.is_none());
-    let inside = round.map(|cut| &cut.shape).find(|cut| {
-        let apart = shape.rotation.inverse() * (cut.centre - shape.centre);
-        cut.round && Vec2::new(apart.x, apart.z).length() < 0.1 && cut.size.x < shape.size.x
-    });
-    // Without a hole, nothing is as far down as this.
-    inside.map_or(Vec3::new(radius, radius, -1e3), |cut| {
-        let apart = shape.rotation.inverse() * (cut.centre - shape.centre);
-        let floor = apart.y - cut.size.y * 0.5 + shape.size.y * 0.5;
-        Vec3::new(radius, cut.size.x * 0.5, floor)
-    })
-}
-
-/// Whether the sky shows in something that is drawn as it was modelled.
-fn mirrors(surface: &Surface) -> bool {
-    surface.metallic > 0.0 || surface.roughness < 0.4
-}
-
-pub fn visual_mesh(visual: &Visual) -> Mesh {
-    let mesh = plain_mesh(visual);
-    if visual.uvs.is_empty() {
-        return mesh;
-    }
-    let uvs: Vec<[f32; 2]> = visual.uvs.iter().map(Vec2::to_array).collect();
-    mesh.with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents(visual))
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-}
-
-/// Which way the images go across a mesh at each corner, for normal maps. The last part is the side on
-/// which their upper edge is.
-fn tangents(visual: &Visual) -> Vec<[f32; 4]> {
-    let triangles = visual.positions.chunks_exact(3);
-    let mut found = Vec::with_capacity(visual.positions.len());
-    for ((p, uv), normals) in triangles
-        .zip(visual.uvs.chunks_exact(3))
-        .zip(visual.normals.chunks_exact(3))
-    {
-        let (a, b) = (p[1] - p[0], p[2] - p[0]);
-        let (s, t) = (uv[1] - uv[0], uv[2] - uv[0]);
-        let turned = s.perp_dot(t).signum();
-        let across = (a * t.y - b * s.y) * turned;
-        let up = -(b * s.x - a * t.x) * turned;
-        for &normal in normals {
-            let across = across.reject_from_normalized(normal);
-            let across = across.normalize_or(normal.any_orthonormal_vector());
-            let side = normal.cross(across).dot(up);
-            found.push(
-                across
-                    .extend(if side < 0.0 { -1.0 } else { 1.0 })
-                    .to_array(),
-            );
-        }
-    }
-    found
-}
-
-fn plain_mesh(visual: &Visual) -> Mesh {
-    let normals: Vec<[f32; 3]> = visual.normals.iter().map(Vec3::to_array).collect();
-    let positions: Vec<[f32; 3]> = visual.positions.iter().map(Vec3::to_array).collect();
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn images_go_across_and_up() {
-        // Images start at their upper left corner, so v goes down.
-        let mut visual = Visual {
-            flammable: 0.0,
-            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
-            normals: vec![Vec3::Z; 3],
-            uvs: vec![Vec2::Y, Vec2::ONE, Vec2::ZERO],
-            surface: Surface::default(),
-            mirrored: None,
-            slab: None,
-            attached_to: None,
-        };
-        assert_eq!(tangents(&visual), [[1.0, 0.0, 0.0, 1.0]; 3]);
-        // Mirrored.
-        visual.uvs = vec![Vec2::ONE, Vec2::Y, Vec2::X];
-        assert_eq!(tangents(&visual), [[-1.0, 0.0, 0.0, -1.0]; 3]);
-    }
 
     use bevy::input::ButtonState;
 

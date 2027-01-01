@@ -3,8 +3,8 @@
 
 use crate::{
     attached::Attachments,
-    city::{self, Simulation},
     render::grid_texels,
+    simulation::{self, Simulation},
     water_view::{self, Flood},
 };
 use bevy::{
@@ -30,8 +30,10 @@ pub struct FiresPlugin;
 impl Plugin for FiresPlugin {
     fn build(&self, app: &mut App) {
         let uploads = Uploads::default();
-        app.insert_resource(uploads.clone())
-            .add_systems(FixedUpdate, burn.after(city::step).after(water_view::Flows));
+        app.insert_resource(uploads.clone()).add_systems(
+            FixedUpdate,
+            burn.after(simulation::step).after(water_view::Flows),
+        );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.insert_resource(uploads).add_systems(
                 Render,

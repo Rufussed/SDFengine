@@ -4,7 +4,7 @@
 
 import sdfengine::cloud_image::soft_clouds;
 import sdfengine::clouds::clouds;
-import sdfengine::noise::{hash, noise};
+import sdfengine_bevy::noise::{hash, noise};
 import sdfengine::now::{ALTITUDE, HOME, Heavens, apart};
 
 // Where the rings begin, as a share of their outer radius.

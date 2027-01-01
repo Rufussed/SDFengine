@@ -4,25 +4,47 @@
 use crate::{
     arms::{Arms, gait},
     camera::Pov,
-    city::SceneObject,
     eyes::EyeLook,
     glow::{self, Layer},
     lab::LabState,
-    render::net_mesh,
     saber::SaberSize,
     weapons::Weapon,
 };
 use bevy::prelude::*;
+use sdfengine_bevy::{
+    pieces::{FLESH_ALPHA, OwnLook, PLAIN_ALPHA, SceneLook},
+    render::net_mesh,
+    simulation::SceneObject,
+};
 use sdfengine_characters::{
     boot, figure,
-    ragdoll::{HEAD, LIMBS},
+    ragdoll::{DOLL, FALLEN_PLAYER, HEAD, LIMBS},
 };
 
 pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
+/// Ragdolls look like ice cream, but orange, and everybody is flesh inside.
+const DOLL_COLOR: Color = Color::linear_rgba(0.8, 0.3, 0.05, PLAIN_ALPHA);
+const FLESH: Color = Color::linear_rgba(0.3, 0.01, 0.01, FLESH_ALPHA);
 /// From the soles to the middle, in metres.
 const MIDDLE: f32 = 1.0;
 /// The arms swing all the way from this speed on, in metres a second.
 pub const BRISK: f32 = 5.0;
+
+/// Tells the engine what ragdolls look like, and the player who fell over. No chunks fly off them.
+pub fn add_looks(look: &mut SceneLook) {
+    let colors = [
+        (DOLL, DOLL_COLOR),
+        (FALLEN_PLAYER, COLOR.with_alpha(PLAIN_ALPHA)),
+    ];
+    look.own.extend(colors.map(|(tower, tint)| {
+        let own = OwnLook {
+            tint,
+            inside: Some(FLESH),
+            makeup: None,
+        };
+        (tower, own)
+    }));
+}
 
 pub struct FigurePlugin;
 

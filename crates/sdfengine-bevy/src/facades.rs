@@ -43,7 +43,7 @@ mod tests {
 
     #[test]
     fn the_glass_of_a_skyscraper_faces_away_from_its_core() {
-        let bytes = include_bytes!("../crates/sdfengine-core/tests/data/skyscraper.glb");
+        let bytes = include_bytes!("../../sdfengine-core/tests/data/skyscraper.glb");
         let mut level = Level::from_glb(bytes).unwrap();
         let physics = Physics::from_level(&mut level);
         let sides = outward_sides(&physics, level.carvables.len());

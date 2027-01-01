@@ -24,7 +24,7 @@ use sdfengine_core::{
 
 use crate::surfaces::SurfaceUniform;
 
-const SHADER: &str = "embedded://sdfengine/piece.wesl";
+const SHADER: &str = "embedded://sdfengine_bevy/piece.wesl";
 
 pub struct PieceRenderPlugin;
 

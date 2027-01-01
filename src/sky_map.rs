@@ -23,12 +23,9 @@ use bevy::{
         texture::GpuImage,
     },
 };
+use sdfengine_bevy::sky_image::{ROWS, SkyImage, WIDTH};
 use std::sync::{Arc, Mutex};
 
-/// The size of the big image. The rows below the sky hold the soft light on matte surfaces. `sky.wesl` has the same.
-const WIDTH: u32 = 1536;
-const SKY_ROWS: u32 = 768;
-const ROWS: u32 = SKY_ROWS + 16;
 /// Each frame draws one of this many bands of it. The clouds have `CLOUD_BANDS`.
 const BANDS: u32 = 16;
 /// The size of the image of the clouds. `heavens.wesl` has the same.
@@ -68,10 +65,6 @@ impl Plugin for SkyMapPlugin {
         }
     }
 }
-
-/// The big image. Everything that shows a sharp picture of the sky looks it up there.
-#[derive(Resource, Clone)]
-pub struct SkyImage(pub Handle<Image>);
 
 /// The soft clouds alone, for the background, which draws the rest of the sky itself.
 #[derive(Resource, Clone)]

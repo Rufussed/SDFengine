@@ -5,16 +5,19 @@
 use crate::{
     camera::Pov,
     cast::{self, Fire},
-    city::{self, STONE, SceneObject, Simulation},
     settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::{self, SceneObject, Simulation};
 use sdfengine_core::trebuchet::Stone;
 use std::collections::HashMap;
 
 /// A stone starts out around the camera, and only shows once its outside is this far away, in metres.
 const SHOWS_FROM: f32 = 1.0;
+
+/// The colour of its stones.
+const STONE: Color = Color::linear_rgb(0.16, 0.15, 0.14);
 
 pub struct TrebuchetPlugin;
 
@@ -22,7 +25,7 @@ impl Plugin for TrebuchetPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Landed>()
             .add_systems(Startup, make_look)
-            .add_systems(FixedUpdate, advance.before(city::step))
+            .add_systems(FixedUpdate, advance.before(simulation::step))
             .add_systems(
                 Update,
                 (fire, draw_flying, draw_landed).chain().after(cast::cast),

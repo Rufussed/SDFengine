@@ -4,14 +4,17 @@
 use crate::{
     camera::Pov,
     cast::{self, Fire},
-    city::{self, ICE_CREAM, SceneObject, Simulation},
-    render::{DrawnAs, Look, Mirrors, PieceMaterial, grid_image},
     settings::Settings,
-    sky::SkyImage,
-    surfaces::{Pictures, Stack},
     weapons::Weapon,
 };
 use bevy::prelude::*;
+use sdfengine_bevy::{
+    pieces::ICE_CREAM,
+    render::{DrawnAs, Look, Mirrors, PieceMaterial, grid_image},
+    simulation::{self, SceneObject, Simulation},
+    sky_image::SkyImage,
+    surfaces::{Pictures, Stack},
+};
 use sdfengine_core::scoops::Scoop;
 
 /// A scoop starts out around the camera, and only shows once its outside is this far away, in metres.
@@ -21,7 +24,7 @@ pub struct LobberPlugin;
 
 impl Plugin for LobberPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, advance.before(city::step))
+        app.add_systems(FixedUpdate, advance.before(simulation::step))
             .add_systems(Update, (fire, draw_scoops).chain().after(cast::cast));
     }
 }
@@ -82,7 +85,7 @@ fn fire(
     }
 }
 
-/// Moves the scoops. One that has stuck to something is drawn by `city.rs` from then on.
+/// Moves the scoops. One that has stuck to something is drawn by the engine from then on.
 fn advance(
     mut simulation: ResMut<Simulation>,
     mut scoops: Query<(Entity, &mut Flying)>,

@@ -2,11 +2,11 @@
 
 use crate::{
     cast::{self, Fire},
-    city::{self, SceneObject, Simulation},
     settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::{self, SceneObject, Simulation};
 use sdfengine_core::bullets::{Bullet, Hole};
 
 /// How far a round flies if it hits nothing, in metres.
@@ -20,7 +20,7 @@ pub struct RiflePlugin;
 impl Plugin for RiflePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, advance.before(city::step))
+            .add_systems(FixedUpdate, advance.before(simulation::step))
             .add_systems(Update, (fire, draw_rounds).chain().after(cast::cast));
     }
 }

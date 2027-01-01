@@ -179,7 +179,7 @@ On the web, the game draws fewer pixels when the graphics chip can't keep up, an
 
 ## How it works
 
-Which code belongs where, and the rules for changing it, are in [CLAUDE.md](CLAUDE.md). The code is in three crates. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. `sdfengine-characters` is everything alive: how it walks, climbs, falls over and bleeds. It doesn't use Bevy either. The game on top of both does the drawing, the camera and the controls with Bevy.
+Which code belongs where, and the rules for changing it, are in [CLAUDE.md](CLAUDE.md). The code is in four crates. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. `sdfengine-characters` is everything alive: how it walks, climbs, falls over and bleeds. It doesn't use Bevy either. `sdfengine-bevy` draws the engine's worlds with Bevy. The game on top of all three has the scenes, weapons, sky, camera and controls.
 
 The engine, in `crates/sdfengine-core`:
 
@@ -251,21 +251,39 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/jelly_man.rs` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). |
 
+The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
+
+| File | What it does |
+| --- | --- |
+| `src/simulation.rs` | Running the physics, and when everything else has its turn. |
+| `src/scene_look.rs`, `src/visuals.rs` | Turns a level into a world and what that looks like, and into meshes for what is drawn as it was modelled. |
+| `src/pieces.rs` | Keeping the carvable pieces on screen in step with the physics. |
+| `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
+| `src/facades.rs` | Which side of a pane faces out of its building. |
+| `src/attached.rs` | Drawing what is parented to something carvable. |
+| `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
+| `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |
+| `src/jelly.rs`, `src/jelly.wesl` | Drawing what is elastic. |
+| `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
+| `src/soot.rs`, `src/soot.wesl` | Draws the soot of fireballs on what can't be carved. |
+| `src/noise.wesl` | Random patterns that several shaders use. |
+| `src/ground.rs`, `src/ground.wesl` | A quick way to draw the ground and other matte things of one colour. |
+| `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
+| `src/lamps.rs`, `src/light.wesl` | The sun, and the [lights from Blender](docs/blender-naming.md#lights). |
+| `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
+| `src/debris.rs` | Draws the loose chunks. |
+| `src/growing.rs` | Lets patches grow out of the cubes of the patchGun. |
+| `src/rehearsal.rs` | Gets the graphics card ready for what a scene doesn't show at first. |
+| `src/sky_image.rs`, `src/sky.wesl`, `src/haze.wesl` | How materials look up the image of the sky that a game gives them, and the haze while the camera is under water. |
+
 The game, at the top of the repository:
 
 | File | What it does |
 | --- | --- |
-| `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |
 | `src/scenes.rs` | Finding the scenes, and going to the next, the one before or one by its number key. |
 | `web/webgpu-check.html` | A page that shows whether a phone can run the water on its graphics chip, and how fast. |
 | `src/files.rs` | Reading the GLB files while the game runs: from the disk in the Linux app, and by download on the web. |
-| `src/facades.rs` | Which side of a pane faces out of its building. |
-| `src/city.rs` | Keeping what is on screen in step with the physics. |
-| `src/attached.rs` | Drawing what is parented to something carvable. |
-| `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
 | `src/blood.rs`, `src/blood.wesl` | Drawing the blood. |
-| `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |
-| `src/jelly.rs`, `src/jelly.wesl` | Drawing what is elastic. |
 | `src/gingerbread.rs` | The gingerbread men of scene 17: the one who goes round in a circle, and the icing on both. |
 | `src/weapons.rs` | Which weapon a tap fires. |
 | `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
@@ -275,24 +293,16 @@ The game, at the top of the repository:
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
-| `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
-| `src/soot.rs`, `src/soot.wesl` | Draws the soot of fireballs on what can't be carved. |
-| `src/noise.wesl` | Random patterns that several shaders use. |
-| `src/haze.wesl` | The haze while the camera is under water. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
-| `src/ground.rs`, `src/ground.wesl` | A quick way to draw the ground and other matte things of one colour. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
-| `src/surfaces.rs`, `src/surface.wesl` | The materials and images from GLB files. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and halos of the sky, the wind, and the shader that draws it and the ocean. |
 | `src/sky_settings.rs` | What can be changed about the sky: each orbit, the clock and the clouds, with their usual numbers. |
 | `src/clouds.wesl`, `src/now.wesl` | The painted clouds, and what the shaders of the sky know about the moment. |
 | `src/soft_clouds.wesl`, `src/cloud_image.wesl` | The soft clouds, which are drawn into an image, and how that is looked up. |
 | `src/sky.rs`, `src/background.wesl` | Moves the sky on and lights the scene from it, and draws it behind everything. |
-| `src/sky_map.rs`, `src/sky_map.wesl`, `src/sky.wesl` | Images of the sky for mirrors, water and matte surfaces. |
-| `src/lamps.rs`, `src/light.wesl` | The sun, and the [lights from Blender](docs/blender-naming.md#lights). |
-| `src/effects.rs`, `src/particle.wesl` | Draws dust, spray and sparks as one mesh. |
+| `src/sky_map.rs`, `src/sky_map.wesl` | Images of the sky for mirrors, water and matte surfaces. |
 | `src/main.rs` | Puts the parts together. |
 | `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |
 | `src/saved.rs`, `assets/settings.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
@@ -301,7 +311,7 @@ The game, at the top of the repository:
 | `src/panel.rs`, `web/panel.js`, `web/panel.css` | That panel, in the Linux app and on the web page. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
 
-The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. The panes of a building mirror more seen from outside (`MIRROR_OUTSIDE` in `src/piece.wesl`) than from inside. Glass reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken, its edge is dark green with a dull metallic sheen. Nothing shows through that and it mirrors only the sky, which is cheap to draw. Concrete is coarse there. The simple towers of the first, second and fourth scene are different: their glass is only on the outside, and inside they are coarse grey noise.
+The outside of a tower is glass in 1 m by 2 m panels. It lets through what is behind it, less so the thicker it is, so the walls of a skyscraper are clear and a tower of solid glass is a mirror. The panes of a building mirror more seen from outside (`MIRROR_OUTSIDE` in `crates/sdfengine-bevy/src/piece.wesl`) than from inside. Glass reflects the sky, the ground and the other towers, which appear in reflections as plain boxes without their holes. Where glass is cut or broken, its edge is dark green with a dull metallic sheen. Nothing shows through that and it mirrors only the sky, which is cheap to draw. Concrete is coarse there. The simple towers of the first, second and fourth scene are different: their glass is only on the outside, and inside they are coarse grey noise.
 
 Every tower has its own grid, with a node every 0.5 m. An object from Blender can ask for a finer one with the custom property `cell_size`, which can also be set for a substance or a whole scene. A small piece gets a finer one when the lightsaber cuts it, so that both halves stay, see [Which cell size counts](docs/blender-naming.md#which-cell-size-counts). Rendering and collision both read it, so what you see is what things bump into.
 
@@ -357,7 +367,7 @@ After each change, the forces between the blocks nearby are worked out from scra
 
 **12, odd shapes.** Odd shapes made in Blender: a monkey's head, a ring, a chess pawn, a boulder and a drop of glass. Any closed mesh can be carved if its name has `mesh-sdf` in it. When the scene loads, its box is filled with distances to its surface, and from then on nothing knows that it was a mesh. Lines through the grid along all three axes tell inside from outside, and they vote, which mends small gaps. Each piece remembers its first grid as its skin. That is how the shader tells the original outside from what a cut laid open, which can have a material of its own. `tools/make_odd_shapes.py` makes this scene with Blender's Python module. To do the same with your own models, use [SDFify](tools/sdfify/README.md), an addon for Blender.
 
-**Copy on write.** Objects of the same shape share one grid, one set of contact points and one mesh, whether they are instances in Blender or just look the same. As long as nothing has cut a `mesh-sdf`, the game draws the mesh from Blender instead of looking for the surface in the grid, and the graphics card draws all its copies at once. Physics uses the shared grid from the start. The first cut gives that one object a grid of its own (`Arc::make_mut` in `piece.rs`), and with that `Piece::model` has nothing to draw any more, so the grid takes over. The mesh is lit by the grid's normals, so the swap hardly shows. The programs that the graphics card needs for cut pieces, chunks and dust are made while the scene loads (`src/rehearsal.rs`), so the first cut doesn't have to wait for them. Meshes may be pushed into each other, like leaves into a twig: as long as they are joined nobody sees that, so both stay as they are. Only when they come apart is the smaller one cut to make room (`overlaps.rs`), or they would be stuck in each other. Meshes that overlap a box or a cylinder or are cut by a `-sub`, that lie more than half inside of another mesh or share a visible side with it, that overlap glass, that have gaps, or that are split up for their size are drawn from their grids from the start. `cargo run --release -p sdfengine-core --example sharing -- level.glb` tells how much a level shares.
+**Copy on write.** Objects of the same shape share one grid, one set of contact points and one mesh, whether they are instances in Blender or just look the same. As long as nothing has cut a `mesh-sdf`, the game draws the mesh from Blender instead of looking for the surface in the grid, and the graphics card draws all its copies at once. Physics uses the shared grid from the start. The first cut gives that one object a grid of its own (`Arc::make_mut` in `piece.rs`), and with that `Piece::model` has nothing to draw any more, so the grid takes over. The mesh is lit by the grid's normals, so the swap hardly shows. The programs that the graphics card needs for cut pieces, chunks and dust are made while the scene loads (`crates/sdfengine-bevy/src/rehearsal.rs`), so the first cut doesn't have to wait for them. Meshes may be pushed into each other, like leaves into a twig: as long as they are joined nobody sees that, so both stay as they are. Only when they come apart is the smaller one cut to make room (`overlaps.rs`), or they would be stuck in each other. Meshes that overlap a box or a cylinder or are cut by a `-sub`, that lie more than half inside of another mesh or share a visible side with it, that overlap glass, that have gaps, or that are split up for their size are drawn from their grids from the start. `cargo run --release -p sdfengine-core --example sharing -- level.glb` tells how much a level shares.
 
 **13, materials.** Materials that come straight from Blender, on things to break: brick with rubble inside, wood, painted metal with gold inside, a mirror ball, a ball of rock that is molten inside, and jelly to look through. The photographs are from [Poly Haven](https://polyhaven.com) (CC0). `tools/make_materials.py` makes it.
 

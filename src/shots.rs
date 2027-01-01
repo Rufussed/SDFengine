@@ -2,14 +2,16 @@
 
 use crate::{
     cast::{self, Fire},
-    city::{self, SceneObject, Simulation},
     lab::LabState,
-    rehearsal,
     settings::{Settings, Singularity},
     weapons::Weapon,
 };
 use bevy::{
     asset::embedded_asset, prelude::*, render::render_resource::AsBindGroup, shader::ShaderRef,
+};
+use sdfengine_bevy::{
+    rehearsal,
+    simulation::{self, SceneObject, Simulation},
 };
 use sdfengine_core::physics::Shot;
 
@@ -22,7 +24,7 @@ impl Plugin for ShotsPlugin {
         embedded_asset!(app, "singularity.wesl");
         app.add_plugins(MaterialPlugin::<SingularityMaterial>::default())
             .add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, advance.before(city::step))
+            .add_systems(FixedUpdate, advance.before(simulation::step))
             .add_systems(Update, (fire, draw_balls).chain().after(cast::cast));
     }
 }

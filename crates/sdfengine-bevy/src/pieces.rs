@@ -1,60 +1,50 @@
-//! Everything carvable: running its physics, and showing the result. `scenes.rs` puts it there.
+//! Shows everything carvable, and knows what each of it looks like.
 
 use crate::{
-    camera, figure,
     fires::{Uploads, burn_image},
-    patches::Growing,
+    growing::Growing,
     render::{
         DrawnAs, Look, MAX_MIRRORED, MirroredBox, MirroredGround, Mirrors, PieceMaterial,
         grid_image, leaf_tag, mesh_of, skin_image,
     },
-    sky::SkyImage,
+    simulation::{Draws, SceneObject, Simulation},
+    sky_image::SkyImage,
     surfaces::SurfaceUniform,
 };
 use bevy::{
     light::NotShadowCaster,
     mesh::MeshTag,
-    platform::{
-        collections::{HashMap, HashSet},
-        time::Instant,
-    },
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     render::renderer::RenderQueue,
 };
-use sdfengine_characters::ragdoll;
 use sdfengine_core::{
     chunks::Makeup,
     patch_gun,
-    physics::{Body, World as Physics},
+    physics::Body,
     piece::Skin,
     props, scoops,
     structure::Part,
     substance::Substance,
     surface_style::{SurfaceStyle, SurfaceStyles},
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
-pub struct CityPlugin;
+pub struct PiecesPlugin;
 
-impl Plugin for CityPlugin {
+impl Plugin for PiecesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Simulation>()
-            .insert_resource(Time::<Fixed>::from_hz(60.0))
-            .init_resource::<StepTimes>()
-            .init_resource::<SceneLook>()
+        app.init_resource::<SceneLook>()
             .init_resource::<OnScreen>()
-            .add_systems(Startup, slow_down_when_busy)
-            .add_systems(FixedUpdate, step)
-            .add_systems(Update, draw_pieces.after(camera::fly));
+            .add_systems(Update, draw_pieces.in_set(Draws));
     }
 }
 
 /// The colour of scoops and patches. The alpha tells the shader that this is a plain colour.
 pub const ICE_CREAM: Color = Color::linear_rgba(0.62, 0.62, 0.62, 0.25);
 
-/// Crates are made of planks, and ragdolls look like the ice cream, but orange.
+/// Crates are made of planks.
 const CRATE_WOOD: Color = Color::linear_rgba(0.45, 0.24, 0.09, WOOD_ALPHA);
-const DOLL: Color = Color::linear_rgba(0.8, 0.3, 0.05, 0.25);
 
 /// The alpha that tells the shader to draw cut stone.
 pub const STONE_ALPHA: f32 = 0.05;
@@ -66,23 +56,19 @@ pub const IRON_ALPHA: f32 = 0.2;
 pub const NOISE_ALPHA: f32 = 0.3;
 /// The alpha that tells the shader to draw flesh, which has colours of its own. The colour is that of its dust.
 pub const FLESH_ALPHA: f32 = 0.35;
-const FLESH: Color = Color::linear_rgba(0.3, 0.01, 0.01, FLESH_ALPHA);
 /// The alpha that tells the shader to draw nothing but the colour.
 pub const PLAIN_ALPHA: f32 = 0.25;
-/// The colour of trebuchet stones.
-pub const STONE: Color = Color::linear_rgb(0.16, 0.15, 0.14);
 
-/// The physics of every tower and fragment.
-#[derive(Resource, Default)]
-pub struct Simulation(pub Physics);
-
-/// How long the physics took, in milliseconds, for each step since this was last emptied.
-#[derive(Resource, Default)]
-pub struct StepTimes(pub Vec<f32>);
-
-/// Marks everything that goes away when the scene changes.
-#[derive(Component)]
-pub struct SceneObject;
+/// What something looks like that is in no level, such as a ragdoll.
+#[derive(Clone, Copy)]
+pub struct OwnLook {
+    /// As in [`SceneLook::tints`].
+    pub tint: Color,
+    /// As in [`SceneLook::insides`].
+    pub inside: Option<Color>,
+    /// What the chunks that fly off it are like, if it gives off any.
+    pub makeup: Option<Makeup>,
+}
 
 /// How the current scene looks, as far as the pieces need to know.
 #[derive(Resource, Default)]
@@ -109,6 +95,8 @@ pub struct SceneLook {
     pub mirrored: Vec<MirroredBox>,
     /// The ground, which they show too.
     pub ground: MirroredGround,
+    /// What the game adds to any scene, by the number that its bodies have as their tower.
+    pub own: HashMap<u32, OwnLook>,
 }
 
 impl SceneLook {
@@ -117,11 +105,11 @@ impl SceneLook {
         if tower == scoops::TOWER || patch_gun::is_patch(tower) {
             return Some(ICE_CREAM);
         }
-        match tower {
-            props::CRATE => return Some(CRATE_WOOD),
-            ragdoll::DOLL => return Some(DOLL),
-            ragdoll::FALLEN_PLAYER => return Some(figure::COLOR.with_alpha(ICE_CREAM.alpha())),
-            _ => {}
+        if tower == props::CRATE {
+            return Some(CRATE_WOOD);
+        }
+        if let Some(own) = self.own.get(&tower) {
+            return Some(own.tint);
         }
         self.tints.get(tower as usize).copied().flatten()
     }
@@ -139,9 +127,11 @@ impl SceneLook {
             substance,
             style: SurfaceStyle::Smooth,
         };
+        if let Some(own) = self.own.get(&tower) {
+            return own.makeup;
+        }
         match tower {
             props::CRATE => Some(of(Substance::Wood)),
-            ragdoll::DOLL | ragdoll::FALLEN_PLAYER => None,
             _ if tower == scoops::TOWER || patch_gun::is_patch(tower) => {
                 Some(of(Substance::Concrete))
             }
@@ -159,8 +149,8 @@ impl SceneLook {
 
     /// What a tower looks like where it is cut or broken, if that isn't up to its tint.
     fn inside(&self, tower: u32) -> Option<Color> {
-        if matches!(tower, ragdoll::DOLL | ragdoll::FALLEN_PLAYER) {
-            return Some(FLESH);
+        if let Some(own) = self.own.get(&tower) {
+            return own.inside;
         }
         self.insides.get(tower as usize).copied().flatten()
     }
@@ -219,17 +209,6 @@ pub struct Drawn {
     burn: Option<(Handle<Image>, UVec3, u32)>,
     /// The same for a leaf, which burns as a whole. See [`leaf_tag`].
     leaf: Option<u32>,
-}
-
-/// When a collapse is too much for a phone, it plays in slow motion instead of stuttering ever more.
-fn slow_down_when_busy(mut time: ResMut<Time<Virtual>>) {
-    time.set_max_delta(Duration::from_millis(50));
-}
-
-pub fn step(mut simulation: ResMut<Simulation>, mut speed: ResMut<StepTimes>, time: Res<Time>) {
-    let start = Instant::now();
-    simulation.0.step(time.delta_secs());
-    speed.0.push(start.elapsed().as_secs_f32() * 1e3);
 }
 
 /// Fire eats away at a piece several times a second. As long as its grid keeps its size, only what is in the texture

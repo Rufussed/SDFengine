@@ -1,7 +1,6 @@
 //! The flying camera, and the touches, keys and mouse that steer it.
 
 use crate::{
-    city::Simulation,
     controls,
     lab::LabState,
     sky::SkyMaterial,
@@ -15,6 +14,7 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
+use sdfengine_bevy::simulation::{Draws, Simulation};
 
 const MOVE_SPEED: f32 = 25.0;
 /// The camera can't fly higher than this, in metres.
@@ -39,7 +39,10 @@ impl Plugin for CameraPlugin {
         app.add_message::<Tap>()
             .init_resource::<Held>()
             .add_systems(Startup, (spawn_camera, dont_sort_lamps))
-            .add_systems(Update, (follow_touch, follow_mouse, fly).chain());
+            .add_systems(
+                Update,
+                (follow_touch, follow_mouse, fly).chain().before(Draws),
+            );
     }
 }
 

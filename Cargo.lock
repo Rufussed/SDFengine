@@ -4948,12 +4948,21 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_egui",
- "half",
- "image",
+ "sdfengine-bevy",
  "sdfengine-characters",
  "sdfengine-core",
  "wasm-bindgen",
  "winit",
+]
+
+[[package]]
+name = "sdfengine-bevy"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "half",
+ "image",
+ "sdfengine-core",
 ]
 
 [[package]]

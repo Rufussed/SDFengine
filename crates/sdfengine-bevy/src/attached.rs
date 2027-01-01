@@ -1,11 +1,10 @@
 //! Shows the ordinary meshes that are parented to something carvable, such as leaves. The engine's `attached.rs`
-//! decides where they go, and `scenes.rs` puts them there.
+//! decides where they go, and the game puts them there.
 
 use crate::{
-    camera,
-    city::{SceneObject, Simulation},
     ground::MatteMaterial,
-    scenes::visual_mesh,
+    simulation::{Draws, SceneObject, Simulation},
+    visuals::visual_mesh,
 };
 use bevy::prelude::*;
 use sdfengine_core::{
@@ -19,7 +18,7 @@ pub struct AttachedPlugin;
 impl Plugin for AttachedPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Attachments>()
-            .add_systems(Update, (follow, scorch).chain().after(camera::fly));
+            .add_systems(Update, (follow, scorch).chain().in_set(Draws));
     }
 }
 

@@ -2,9 +2,9 @@
 // from the back at the top to the front at the foot, and a tail of thin ones. The sun, the planet and the moons light
 // each puff in their own colours.
 
-import sdfengine::noise::{hash, noise};
+import sdfengine_bevy::noise::{hash, noise};
 import sdfengine::now::{Heavens, apart};
-import sdfengine::sky::PI;
+import sdfengine_bevy::sky::PI;
 
 // How many puffs are in the heap and in the tail.
 const HEAP: i32 = 26;

@@ -2,16 +2,18 @@
 
 use crate::{
     cast::{self, Fire},
-    city::{self, SceneObject, Simulation},
-    effects::Trails,
-    rehearsal,
     settings::Settings,
-    water_view::Flood,
     weapons::Weapon,
 };
 use bevy::{
     asset::embedded_asset, light::NotShadowCaster, prelude::*,
     render::render_resource::AsBindGroup, shader::ShaderRef,
+};
+use sdfengine_bevy::{
+    effects::Trails,
+    rehearsal,
+    simulation::{self, SceneObject, Simulation},
+    water_view::Flood,
 };
 use sdfengine_core::{fire::Fireball, physics::Effect};
 
@@ -31,7 +33,7 @@ impl Plugin for FireballPlugin {
         embedded_asset!(app, "fireball.wesl");
         app.add_plugins(MaterialPlugin::<FlameMaterial>::default())
             .add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, advance.before(city::step))
+            .add_systems(FixedUpdate, advance.before(simulation::step))
             .add_systems(Update, (fire, draw_balls).chain().after(cast::cast));
     }
 }

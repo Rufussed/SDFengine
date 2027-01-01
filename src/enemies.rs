@@ -1,11 +1,12 @@
 //! The enemies of this game: every number that says how they behave, and what connects them to the player.
 //!
 //! This is the place to tune them. The first three of [`RULES`] can also be changed during play, in the panel that
-//! C opens. How they move is in the engine, in `rapier/enemies.rs` and `rapier/pose.rs`, and how much they bleed
+//! C opens. How they move is in the crate of the characters, in `enemies.rs` and `pose.rs`, and how much they bleed
 //! is in `BloodRule` in its `blood.rs`.
 
-use crate::{camera::Pov, city::Simulation, lab::LabState, settings::Settings};
+use crate::{camera::Pov, lab::LabState, settings::Settings};
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
     enemies::EnemyRules,
     ragdoll::{Build, DOLL, Ragdolls},
@@ -73,7 +74,7 @@ impl Plugin for EnemiesPlugin {
             (flee, walk_spiders)
                 .chain()
                 .after(crate::lab::walk)
-                .before(crate::city::step),
+                .before(sdfengine_bevy::simulation::step),
         );
     }
 }

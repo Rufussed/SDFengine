@@ -1,11 +1,9 @@
 //! What the player does with their arms: they swing along with the legs, hold the lightsaber, or reach out to
-//! fire. This is where the hands want to be. The engine's `rapier/arms.rs` says how far they get.
+//! fire. This is where the hands want to be. `arms.rs` of the characters says how far they get.
 
-use crate::{
-    beam::Beam, camera::Pov, cast::Cast, city::Simulation, lab::LabState, saber::Saber,
-    weapons::Weapon,
-};
+use crate::{beam::Beam, camera::Pov, cast::Cast, lab::LabState, saber::Saber, weapons::Weapon};
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
     arms::{Arm, BONE, SHOULDER},
     lab::Stance,

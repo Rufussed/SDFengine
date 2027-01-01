@@ -4,12 +4,14 @@
 use crate::{
     camera::Pov,
     cast::{self, Fire},
-    city::{self, SceneObject, Simulation},
     settings::Settings,
-    water_view::{Flood, WaterLook, to_mesh},
     weapons::Weapon,
 };
 use bevy::{light::NotShadowCaster, prelude::*};
+use sdfengine_bevy::{
+    simulation::{self, SceneObject, Simulation},
+    water_view::{Flood, WaterLook, to_mesh},
+};
 use sdfengine_core::{random::Random, splashes::Flight, water_jets::Drop, water_surface::Surface};
 
 /// A ball starts out around the camera, and only shows once its outside is this far away, in metres.
@@ -30,7 +32,7 @@ pub struct WaterStrikePlugin;
 impl Plugin for WaterStrikePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, prepare_shape)
-            .add_systems(FixedUpdate, advance.before(city::step))
+            .add_systems(FixedUpdate, advance.before(simulation::step))
             .add_systems(Update, (fire, draw_balls).chain().after(cast::cast));
     }
 }

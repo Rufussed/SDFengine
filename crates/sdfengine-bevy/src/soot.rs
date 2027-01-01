@@ -2,8 +2,9 @@
 //! things show theirs as in `fires.rs`.
 
 use crate::{
-    city::{self, Simulation},
+    pieces::{self},
     rehearsal,
+    simulation::Simulation,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -19,7 +20,7 @@ use bevy::{
 };
 use sdfengine_core::soot::Corner;
 
-const SHADER: &str = "embedded://sdfengine/soot.wesl";
+const SHADER: &str = "embedded://sdfengine_bevy/soot.wesl";
 
 pub struct SootPlugin;
 
@@ -28,7 +29,7 @@ impl Plugin for SootPlugin {
         embedded_asset!(app, "soot.wesl");
         app.add_plugins(MaterialPlugin::<SootMaterial>::default())
             .add_systems(Startup, prepare)
-            .add_systems(Update, draw.after(city::draw_pieces));
+            .add_systems(Update, draw.after(pieces::draw_pieces));
     }
 }
 

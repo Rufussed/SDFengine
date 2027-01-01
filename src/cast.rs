@@ -6,12 +6,12 @@
 
 use crate::{
     camera::{self, Pov, Tap},
-    city::Simulation,
     lab::LabState,
     settings::Settings,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::Simulation;
 use std::collections::VecDeque;
 
 /// How long it takes to reach out, how long the arms stay there after a shot, and how long they take to sink, in

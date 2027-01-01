@@ -27,9 +27,7 @@ If something is of two kinds, split it: the general part goes into the engine or
 What a particular character looks like (`figure.rs`, `eyes.rs`, `blood.rs` in `src/`) is game too, as it needs both.
 If you still can't tell, ask. Don't pick one silently.
 
-### Where they are now
-
-The folders don't quite match the four parts yet. That is being worked on, one move at a time. **Don't start a move as part of another job.**
+### Where they are
 
 - `crates/sdfengine-core/` is the engine core.
 - `crates/sdfengine-characters/` is the characters. The core knows no ragdoll, no enemy and no spider. It only offers general hooks:
@@ -37,14 +35,17 @@ The folders don't quite match the four parts yet. That is being worked on, one m
   - `Body::prop` for small things: how big holes in them are, and what becomes of their scraps
   - `snow.rs`: any shape of sole can leave prints
   - `Level::from_glb_with`: a level hands out the parts of those kinds of creatures that it is asked for, as `CREATURES` lists them
-- `src/` has the engine drawing and the game side by side. Engine drawing is mainly:
-  - `render.rs`, `surfaces.rs`, `facades.rs`, `ground.rs`, `lamps.rs`, `attached.rs`, `debris.rs`, `effects.rs`
-  - `water_view.rs`, `fires.rs`, `soot.rs`, `snow.rs`, `jelly.rs`, and the shaders that these use
+- `crates/sdfengine-bevy/` is the engine drawing. It knows no weapon, no character and no menu. What a game gives it:
+  - `SceneLook::own`: what things look like that are in no level, such as ragdolls. `add_looks` in `src/figure.rs` fills it
+  - `SkyImage`: an image of the sky, for mirrors and soft light. `src/sky_map.rs` draws it
+  - `Draws`: whatever opens scenes or moves the camera comes before that
+  - `WaterReport`: what the water has to say comes back as a message. Nothing in there writes on the page by itself
+- `src/` is the game.
 - `assets/scenes/` and `assets/settings.txt` are the game's levels and saved settings.
 - `docs/blender-naming.md` is the contract between Blender and the engine core. SDFify writes those names and properties,
   and `names.rs` and `properties.rs` read them. Change all of them together, or none.
 
-Fixing bugs in misplaced files is fine. Just don't make it worse: no characters in the engine core, and no weapons or characters in the drawing files.
+If a file seems to be in the wrong part, say so. **Don't move it as part of another job.**
 
 ## Rules
 
@@ -70,7 +71,7 @@ Fixing bugs in misplaced files is fine. Just don't make it worse: no characters 
   splits, as the `pass_on_...` functions in `World::replace` do.
 - `Body::version` has to go up when a shape changes, or the old shape stays on screen and in Rapier.
 - Never change a Bevy material every frame, as that makes new buffers each time. Write into a shared buffer, like
-  `Mirrors` in `src/render.rs`.
+  `Mirrors` in `crates/sdfengine-bevy/src/render.rs`.
 - The files in `assets/scenes/` may have been edited by hand in Blender. The `tools/make_*.py` scripts only made the first
   version. Don't run them with `--replace`, and don't commit changed scenes, unless asked.
 - Uncommitted changes you didn't make belong to somebody. Leave them alone.

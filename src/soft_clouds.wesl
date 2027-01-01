@@ -4,7 +4,7 @@
 // up there. The painted ones in `clouds.wesl` are the other type.
 
 import sdfengine::cloud_image::up_to;
-import sdfengine::noise::{hash, noise};
+import sdfengine_bevy::noise::{hash, noise};
 import sdfengine::now::{ALTITUDE, HOME, Heavens};
 
 const STEPS: i32 = 40;

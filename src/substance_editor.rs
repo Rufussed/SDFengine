@@ -3,7 +3,6 @@
 
 use crate::{
     camera::Pov,
-    city::Simulation,
     controls,
     panel::{self, FAINT, GREEN, Panel},
     saved::{Place, Saved},
@@ -17,6 +16,7 @@ use bevy_egui::{
         Vec2,
     },
 };
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_core::behaviour::{BREAKS_LIKE, FLEX, MOST_SOFT, Nature, TRAITS, Trait};
 
 /// How far away something can be, in metres.

@@ -5,12 +5,12 @@
 use crate::{
     arms::{self, Arms},
     camera::{self, Held, Pov},
-    city::{self, Simulation},
     glow::{self, Layer},
     lab::{self, LabState},
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::{self, Simulation};
 use sdfengine_core::saber::{Blade, Slash};
 
 /// How long the arm takes to reach out, and to sink again, in seconds. The beam is there once it is stretched out.
@@ -38,7 +38,7 @@ impl Plugin for BeamPlugin {
                 FixedUpdate,
                 (
                     reach.after(lab::walk).before(arms::hold),
-                    cut.after(arms::hold).before(city::step),
+                    cut.after(arms::hold).before(simulation::step),
                 ),
             )
             .add_systems(Update, draw.after(camera::fly).after(weapons::swap));

@@ -1,10 +1,11 @@
 //! The black eyes of ragdolls and of the player's figure. Where they are is up to the engine's `props.rs`.
 
-use crate::{
-    city::{self, SceneObject, Simulation},
-    lab::LabState,
-};
+use crate::lab::LabState;
 use bevy::{light::NotShadowCaster, prelude::*};
+use sdfengine_bevy::{
+    pieces::{self},
+    simulation::{SceneObject, Simulation},
+};
 use sdfengine_characters::ragdoll::{EYE_RADIUS, EYES, Ragdolls};
 use std::collections::HashMap;
 
@@ -13,7 +14,7 @@ pub struct EyesPlugin;
 impl Plugin for EyesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EyeLook>()
-            .add_systems(Update, draw.after(city::draw_pieces));
+            .add_systems(Update, draw.after(pieces::draw_pieces));
     }
 }
 

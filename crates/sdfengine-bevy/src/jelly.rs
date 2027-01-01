@@ -1,8 +1,9 @@
 //! Shows what is elastic, such as a cube of jelly. How that moves, and what cuts it, is in the engine's `elastic.rs`.
 
 use crate::{
-    city::{self, SceneLook, SceneObject, Simulation},
-    sky::SkyImage,
+    pieces::{self, SceneLook},
+    simulation::{SceneObject, Simulation},
+    sky_image::SkyImage,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -15,7 +16,7 @@ use bevy::{
 };
 use sdfengine_core::elastic::ElasticMesh;
 
-const SHADER: &str = "embedded://sdfengine/jelly.wesl";
+const SHADER: &str = "embedded://sdfengine_bevy/jelly.wesl";
 
 pub struct JellyPlugin;
 
@@ -23,7 +24,7 @@ impl Plugin for JellyPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "jelly.wesl");
         app.add_plugins(MaterialPlugin::<JellyMaterial>::default())
-            .add_systems(Update, draw.after(city::draw_pieces));
+            .add_systems(Update, draw.after(pieces::draw_pieces));
     }
 }
 

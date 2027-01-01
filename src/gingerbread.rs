@@ -5,12 +5,15 @@
 use crate::{
     arms::{self, Arms},
     camera::Pov,
-    city::{self, SceneObject, Simulation},
     figure::BRISK,
     lab::{self, LabState},
     settings::Settings,
 };
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use sdfengine_bevy::{
+    pieces::{self},
+    simulation::{self, SceneObject, Simulation},
+};
 use sdfengine_characters::{
     arms::{Arm, SHOULDER},
     jelly_man::{JellyMan, Joints, facing},
@@ -45,9 +48,9 @@ impl Plugin for GingerbreadPlugin {
             (follow_player, go_round)
                 .after(arms::hold)
                 .after(lab::walk)
-                .before(city::step),
+                .before(simulation::step),
         )
-        .add_systems(Update, decorate.after(city::draw_pieces));
+        .add_systems(Update, decorate.after(pieces::draw_pieces));
     }
 }
 

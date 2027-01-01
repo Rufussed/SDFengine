@@ -1,7 +1,7 @@
 // Where the soft clouds are on their image, and how to look them up there. `soft_clouds.wesl` draws them.
 
 import sdfengine::now::{ALTITUDE, HOME, Heavens};
-import sdfengine::sky::PI;
+import sdfengine_bevy::sky::PI;
 
 // Their image begins straight up and ends at this angle below level, in radians. It is drawn in as many parts as
 // `drawn` has. These must match sky_map.rs.

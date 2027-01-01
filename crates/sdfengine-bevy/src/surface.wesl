@@ -2,7 +2,7 @@
 // a number or an image. What is carved has no texture mapping, so images are laid on from three sides,
 // and blended where a surface faces between two of them. src/surfaces.rs packs all this.
 
-import sdfengine::sky::srgb_to_linear;
+import sdfengine_bevy::sky::srgb_to_linear;
 
 struct Surface {
     // Linear, with the opacity as the last part.

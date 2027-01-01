@@ -1,14 +1,15 @@
-//! Shows the blood of ragdolls that are cut. Where it comes from and how it flows is in the engine's `blood.rs`.
+//! Shows the blood of ragdolls that are cut. Where it comes from and how it flows is in `blood.rs` of the characters.
 
-use crate::{
-    city::{self, SceneObject, Simulation},
-    settings::Settings,
-    sky::SkyImage,
-    water_view::to_mesh,
-};
+use crate::settings::Settings;
 use bevy::{
     asset::embedded_asset, light::NotShadowCaster, platform::collections::HashMap, prelude::*,
     render::render_resource::AsBindGroup, shader::ShaderRef,
+};
+use sdfengine_bevy::{
+    pieces::{self},
+    simulation::{self, SceneObject, Simulation},
+    sky_image::SkyImage,
+    water_view::to_mesh,
 };
 use sdfengine_characters::blood::{BlockId, Blood};
 
@@ -22,8 +23,8 @@ impl Plugin for BloodPlugin {
         app.add_plugins(MaterialPlugin::<BloodMaterial>::default())
             .init_resource::<Spilt>()
             .add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, flow.after(city::step))
-            .add_systems(Update, draw.after(city::draw_pieces));
+            .add_systems(FixedUpdate, flow.after(simulation::step))
+            .add_systems(Update, draw.after(pieces::draw_pieces));
     }
 }
 

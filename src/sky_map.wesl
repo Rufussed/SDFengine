@@ -3,7 +3,7 @@
 import sdfengine::cloud_image::{CLOUDS_SIZE, cloud_dir};
 import sdfengine::heavens::{heavens, soft_light};
 import sdfengine::now::Heavens;
-import sdfengine::sky::{MAP, PI, SKY_ROWS, sky_uv, to_screen};
+import sdfengine_bevy::sky::{MAP, PI, SKY_ROWS, sky_uv, to_screen};
 import sdfengine::soft_clouds::draw_soft_clouds;
 
 @group(0) @binding(0) var<storage, read> now: Heavens;

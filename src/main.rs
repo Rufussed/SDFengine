@@ -1,37 +1,26 @@
 //! Glass towers you can shoot holes in, on the web. See the README for how it fits together.
 
 mod arms;
-mod attached;
 mod beam;
 mod blood;
 mod camera;
 mod cast;
-mod city;
 mod controls;
-mod debris;
-mod effects;
 mod enemies;
 mod eyes;
-mod facades;
 mod figure;
 mod files;
 mod fireball;
-mod fires;
 mod gingerbread;
 mod glow;
-mod ground;
 mod heavens;
-mod jelly;
 mod lab;
-mod lamps;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod patches;
-mod rehearsal;
-mod render;
 mod rifle;
 mod saber;
 mod saved;
@@ -44,15 +33,11 @@ mod shots;
 mod sky;
 mod sky_map;
 mod sky_settings;
-mod snow;
-mod soot;
 #[cfg(not(target_arch = "wasm32"))]
 mod substance_editor;
 mod substances;
-mod surfaces;
 mod trebuchet;
 mod water_strike;
-mod water_view;
 mod weapons;
 
 use bevy::{
@@ -91,11 +76,8 @@ fn main() {
                 meta_check: AssetMetaCheck::Never,
                 ..default()
             }),
-        (sky::SkyPlugin, lamps::LampsPlugin),
-        render::PieceRenderPlugin,
-        ground::GroundPlugin,
+        (sky::SkyPlugin, sdfengine_bevy::DrawingPlugin),
         camera::CameraPlugin,
-        (attached::AttachedPlugin, city::CityPlugin),
         scenes::ScenesPlugin,
         weapons::WeaponsPlugin,
         shots::ShotsPlugin,
@@ -120,15 +102,7 @@ fn main() {
             ),
             (settings::SettingsPlugin, substances::SubstancesPlugin),
         ),
-        (
-            effects::EffectsPlugin,
-            fires::FiresPlugin,
-            debris::DebrisPlugin,
-            rehearsal::RehearsalPlugin,
-        ),
-        water_view::WaterPlugin,
         blood::BloodPlugin,
-        (snow::SnowPlugin, jelly::JellyPlugin, soot::SootPlugin),
     ))
     .insert_resource(RenderErrorHandler(stop_drawing));
     #[cfg(target_arch = "wasm32")]

@@ -1,9 +1,9 @@
-// How to look something up in the sky that `sky_map.rs` keeps up to date, and other sums with light. Shared by the
+// How to look something up in the image of the sky that the game gives us (`sky_image.rs`), and other sums with light. Shared by the
 // mirrors and the materials.
 
 const PI: f32 = 3.14159265;
 // The size of that image. Below the sky are a few rows with the soft light that matte surfaces get, by the way they
-// face. These must match sky_map.rs.
+// face. These must match sky_image.rs.
 const MAP: vec2<f32> = vec2<f32>(1536.0, 784.0);
 const SKY_ROWS: f32 = 768.0;
 

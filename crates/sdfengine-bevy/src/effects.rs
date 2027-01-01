@@ -2,10 +2,10 @@
 
 use crate::{
     attached::Attachments,
-    camera::Pov,
-    city::{self, SceneLook, Simulation},
     debris::Debris,
+    pieces::{self, SceneLook},
     rehearsal,
+    simulation::Simulation,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -20,7 +20,7 @@ use bevy::{
 };
 use sdfengine_core::particles::{Particles, Vertices};
 
-const SHADER: &str = "embedded://sdfengine/particle.wesl";
+const SHADER: &str = "embedded://sdfengine_bevy/particle.wesl";
 
 /// The area in square metres that each ember of burning leaves stands for.
 const LEAF_AREA: f32 = 0.15;
@@ -33,7 +33,7 @@ impl Plugin for EffectsPlugin {
         app.add_plugins(MaterialPlugin::<ParticleMaterial>::default())
             .init_resource::<Trails>()
             .add_systems(Startup, spawn_cloud)
-            .add_systems(Update, update_cloud.after(city::draw_pieces));
+            .add_systems(Update, update_cloud.after(pieces::draw_pieces));
     }
 }
 
@@ -112,7 +112,7 @@ pub fn update_cloud(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     cloud: Single<(Entity, &mut Visibility), With<ParticleCloud>>,
-    camera: Single<&Transform, With<Pov>>,
+    camera: Single<&Transform, With<Camera3d>>,
     time: Res<Time>,
 ) {
     for effect in std::mem::take(&mut simulation.0.effects) {

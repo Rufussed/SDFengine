@@ -25,12 +25,12 @@ import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 @if(BURNT && !PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::globals;
-import sdfengine::sky::{sky_uv, soft_uv, to_screen};
-import sdfengine::haze::under_water;
-import sdfengine::noise::{hash, noise};
-import sdfengine::surface::{Surface, sample_surface, reflected};
+import sdfengine_bevy::sky::{sky_uv, soft_uv, to_screen};
+import sdfengine_bevy::haze::under_water;
+import sdfengine_bevy::noise::{hash, noise};
+import sdfengine_bevy::surface::{Surface, sample_surface, reflected};
 @if(!PREPASS_PIPELINE)
-import sdfengine::light::{USUAL, highlight, lamps_at, sun_color, to_sun};
+import sdfengine_bevy::light::{USUAL, highlight, lamps_at, sun_color, to_sun};
 
 
 @if(PREPASS_PIPELINE)

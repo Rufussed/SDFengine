@@ -1,7 +1,7 @@
 //! The sun and the lamps. A scene can bring its own, which were lights in Blender. All of them are Bevy's, so that
 //! ordinary materials know about them. `light.wesl` is for the game's own materials.
 
-use crate::city::SceneObject;
+use crate::simulation::SceneObject;
 use bevy::{light::CascadeShadowConfigBuilder, prelude::*, shader::load_shader_library};
 use sdfengine_core::lights::{Light, LightKind};
 
@@ -43,7 +43,7 @@ fn spawn_sun(mut commands: Commands) {
     ));
 }
 
-/// The sun of a scene, or else a usual one. `sky.rs` moves that and gives it the colour of the hour.
+/// The sun of a scene, or else a usual one. The game can move that and give it the colour of the hour.
 pub fn sun(own: Option<&Light>) -> (DirectionalLight, Transform) {
     let Some(own) = own else {
         let light = DirectionalLight {
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn a_sun_from_blender_takes_the_place_of_the_usual_one() {
-        let level = include_bytes!("../crates/sdfengine-core/tests/data/lights.glb");
+        let level = include_bytes!("../../sdfengine-core/tests/data/lights.glb");
         let level = sdfengine_core::level::Level::from_glb(level).unwrap();
         let (usual, _) = sun(None);
         assert_eq!(usual.color.alpha(), 1.0);

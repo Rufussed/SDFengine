@@ -5,11 +5,9 @@
 // Without that window, the page only shows what is saved.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
-use crate::{
-    city::{self, Simulation},
-    saved::{Place, Saved},
-};
+use crate::saved::{Place, Saved};
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::{self, Simulation};
 use sdfengine_core::{
     behaviour::{Behaviour, Change, Changes, Nature, TRAITS},
     level::Level,
@@ -27,7 +25,7 @@ pub struct SubstancesPlugin;
 impl Plugin for SubstancesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Substances>()
-            .add_systems(FixedUpdate, treat_crates.before(city::step))
+            .add_systems(FixedUpdate, treat_crates.before(simulation::step))
             .add_systems(Update, use_changes);
     }
 }

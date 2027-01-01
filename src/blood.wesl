@@ -3,8 +3,8 @@
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::shadows::fetch_directional_shadow;
-import sdfengine::light::{USUAL, lamps_at, sun_color, to_sun};
-import sdfengine::sky::{sky_uv, soft_uv, to_screen};
+import sdfengine_bevy::light::{USUAL, lamps_at, sun_color, to_sun};
+import sdfengine_bevy::sky::{sky_uv, soft_uv, to_screen};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var sky_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var sky_sampler: sampler;

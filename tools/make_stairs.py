@@ -4,7 +4,7 @@ The game shows that file as it is, and nothing runs this script by itself. To st
 change the numbers below and run: python3 tools/make_stairs.py --replace
 That loses whatever was changed in Blender. It needs only Python.
 
-The game puts the player and two ragdolls in it, see `furnish_stairs` in the engine's rapier/lab.rs.
+The game puts the player and two ragdolls in it, see `furnish_stairs` in lab.rs of the characters.
 """
 
 from glb import Scene

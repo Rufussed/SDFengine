@@ -4,7 +4,6 @@
 
 use crate::{
     beam::BeamSize,
-    city::Simulation,
     controls, enemies,
     fireball::FireballSize,
     saber::SaberSize,
@@ -14,6 +13,7 @@ use crate::{
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{blood::BloodRule, enemies::EnemyRules, lab::Abilities, ragdoll};
 use sdfengine_core::{
     balls::Ball, bullets::Hole, level::Level, physics::World as Physics, props::Cube, scoops,

@@ -2,9 +2,7 @@
 //! ocean with a curved horizon, and clouds drift by. `heavens.rs` knows where they are, `heavens.wesl` draws them, and `sky_map.rs` keeps
 //! images of all that for mirrors and matte surfaces. This here moves the clock and steers the light.
 
-pub use crate::sky_map::SkyImage;
 use crate::{
-    city::SceneLook,
     heavens::{DAY, Heavens, smooth, to_screen},
     settings::Settings,
     sky_map::{self, CloudImage, HeavensBuffer, SkyMapPlugin},
@@ -23,6 +21,8 @@ use bevy::{
     },
     shader::{ShaderRef, load_shader_library},
 };
+use sdfengine_bevy::pieces::SceneLook;
+use sdfengine_bevy::sky_image::SkyImage;
 
 /// How wide each of the sun's shadow maps is. `sharpness.rs` halves it where that is too much.
 pub const SHADOW_PIXELS: usize = 2048;
@@ -34,8 +34,6 @@ pub struct SkyPlugin;
 
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
-        load_shader_library!(app, "sky.wesl");
-        load_shader_library!(app, "haze.wesl");
         load_shader_library!(app, "now.wesl");
         load_shader_library!(app, "heavens.wesl");
         load_shader_library!(app, "clouds.wesl");

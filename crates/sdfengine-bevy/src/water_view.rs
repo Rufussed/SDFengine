@@ -2,10 +2,9 @@
 //! kinds, and how they flow is in `water_simple.rs` and in `flip.rs`.
 
 use crate::{
-    camera::haze_in_air,
-    city::{self, SceneObject, Simulation},
-    controls,
-    sky::SkyImage,
+    pieces::{self},
+    simulation::{self, SceneObject, Simulation},
+    sky_image::SkyImage,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -29,7 +28,7 @@ use sdfengine_core::{
     water_surface::{self, CHUNK, Surface},
 };
 
-const SHADER: &str = "embedded://sdfengine/water.wesl";
+const SHADER: &str = "embedded://sdfengine_bevy/water.wesl";
 
 pub struct WaterPlugin;
 
@@ -38,17 +37,19 @@ impl Plugin for WaterPlugin {
         embedded_asset!(app, "water.wesl");
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .init_resource::<Flood>()
+            .init_resource::<ChipName>()
+            .add_message::<WaterReport>()
             .add_systems(Startup, (prepare_look, prepare_chip))
             .add_systems(
                 FixedUpdate,
                 (flow_splashes, flow_simple, flow_complex)
                     .chain()
                     .in_set(Flows)
-                    .after(city::step),
+                    .after(simulation::step),
             )
             .add_systems(
                 Update,
-                (draw_simple, draw_complex, draw_splashes).after(city::draw_pieces),
+                (draw_simple, draw_complex, draw_splashes).after(pieces::draw_pieces),
             )
             .add_systems(PostUpdate, show_haze);
     }
@@ -255,28 +256,37 @@ const CLEAR_FOR: f32 = 14.0;
 fn show_haze(
     flood: Res<Flood>,
     camera: Single<(&Transform, &mut DistanceFog)>,
-    mut was: Local<bool>,
+    // The fog that the camera had above the water, while it is under it.
+    mut above: Local<Option<DistanceFog>>,
 ) {
     let (transform, mut fog) = camera.into_inner();
     let at = transform.translation;
     let is_under = flood.simple.as_ref().is_some_and(|water| water.covers(at))
         || flood.complex.as_ref().is_some_and(|water| water.covers(at));
-    if is_under == *was {
+    if is_under == above.is_some() {
         return;
     }
-    *was = is_under;
-    *fog = if is_under {
-        DistanceFog {
-            color: MURK,
-            falloff: FogFalloff::Exponential {
-                density: 1.0 / CLEAR_FOR,
-            },
-            ..default()
-        }
-    } else {
-        haze_in_air()
+    if let Some(above) = above.take() {
+        *fog = above;
+        return;
+    }
+    let murk = DistanceFog {
+        color: MURK,
+        falloff: FogFalloff::Exponential {
+            density: 1.0 / CLEAR_FOR,
+        },
+        ..default()
     };
+    *above = Some(std::mem::replace(&mut *fog, murk));
 }
+
+/// What the chip is called, for when it doesn't say so itself. Browsers tell the page, but not us. Goes in before `Startup`.
+#[derive(Resource, Default)]
+pub struct ChipName(pub String);
+
+/// What the player may want to know about the water: how fast it is, and what is wrong with it.
+#[derive(Message)]
+pub struct WaterReport(pub String);
 
 /// The graphics chip that draws the game, which also moves complex water.
 #[derive(Resource)]
@@ -291,9 +301,10 @@ fn prepare_chip(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     info: Res<RenderAdapterInfo>,
+    known: Res<ChipName>,
 ) {
     let name = if info.name.is_empty() {
-        controls::chip_name()
+        known.0.clone()
     } else {
         info.name.clone()
     };
@@ -393,6 +404,7 @@ fn flow_complex(
     mut flood: ResMut<Flood>,
     mut simulation: ResMut<Simulation>,
     chip: Res<WaterChip>,
+    mut reports: MessageWriter<WaterReport>,
     time: Res<Time>,
 ) {
     let flood = &mut *flood;
@@ -410,7 +422,7 @@ fn flow_complex(
     }
     let busy = water.is_gpu_busy().unwrap_or_else(|problem| {
         flood.note = format!("\nThe processor does the work, because {problem}.");
-        controls::show_problems(flood.note.trim());
+        reports.write(WaterReport(flood.note.trim().into()));
         false
     });
     let resting = flood.rested.is_some_and(|end| Instant::now() < end);
@@ -443,12 +455,12 @@ fn flow_complex(
         } else {
             "Water on the processor".into()
         };
-        controls::show_problems(&format!(
+        reports.write(WaterReport(format!(
             "{place}: {} particles, {:.1} ms per step of the processor's time, {per_second:.0} steps a second{}",
             water.count(),
             clock.spent / clock.steps as f32,
             flood.note,
-        ));
+        )));
         *clock = Clock::default();
     }
 }
