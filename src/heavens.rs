@@ -8,7 +8,7 @@
 
 use crate::sky_settings::{Body, SkySettings};
 use bevy::{prelude::*, render::render_resource::ShaderType};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// How far away the ringed planet, the red moon and the blue one are. Moons are always in front of the planet.
 const DISTANCES: [f32; 3] = [100.0, 60.0, 40.0];
@@ -21,8 +21,8 @@ const HORIZON: f32 = -0.21;
 /// How long a day takes with a speed of 1, in seconds.
 pub const DAY: f32 = 420.0;
 
-/// Where the sun is at the start, in radians after sunrise.
-const MORNING: f32 = 0.32;
+/// Where the sun is at 00:00, in radians after sunrise. The clock starts there, so it rises at 6:00.
+const MIDNIGHT: f32 = -FRAC_PI_2;
 
 /// In how many parts `sky_map.rs` draws the soft clouds, one after the other.
 pub const CLOUD_BANDS: usize = 32;
@@ -55,7 +55,7 @@ const EMPTY_LOW: Vec3 = Vec3::new(0.030, 0.014, 0.060);
 
 /// The circle of the sun around us: where it rises, where it is at its highest, and what is at right angles to both.
 /// The others are near it, and everything goes the same way: up on one side and down on the other, as our own planet
-/// turns. They fall behind the sun a little each day, as our Moon does. That is what makes them wax and wane.
+/// turns. They are usually a bit slower than the sun, as our Moon is. That is what makes them wax and wane.
 struct SunPath {
     rise: Vec3,
     top: Vec3,
@@ -82,15 +82,17 @@ impl SunPath {
         self.rise * turn.cos() + self.top * turn.sin()
     }
 
-    /// The direction of a body, or of the sun without one.
-    fn place(&self, body: Option<&Body>, seconds: f32) -> Vec3 {
-        // In whole days, or the numbers would get too big to be exact.
-        let days = seconds / DAY;
-        let turn = MORNING + TAU * days.fract();
-        let Some(body) = body else {
-            return self.at(turn);
-        };
-        let turn = turn + body.phase.to_radians() - TAU * (days / body.period).fract();
+    /// The direction of the sun.
+    fn sun(&self, seconds: f32) -> Vec3 {
+        // In whole rounds, or the numbers would get too big to be exact.
+        self.at(MIDNIGHT + TAU * (seconds / DAY).fract())
+    }
+
+    /// The direction of another body, which goes around at a speed of its own. `lead` is how far ahead of its usual
+    /// place it is, in rounds, and `minutes` how long a day takes on the screen.
+    fn place(&self, body: &Body, seconds: f32, lead: f32, minutes: f32) -> Vec3 {
+        let rounds = lead + seconds / DAY * minutes / body.period;
+        let turn = MIDNIGHT + body.phase.to_radians() + TAU * rounds.fract();
         // Up and down through the sun's orbit twice per round.
         let aside = (turn - body.offset.to_radians()).sin() * body.tilt.to_radians().tan();
         (self.at(turn) + self.out * aside).normalize()
@@ -155,14 +157,15 @@ pub fn smooth(from: f32, to: f32, x: f32) -> f32 {
 }
 
 impl Heavens {
-    /// What is up there `seconds` after the start.
-    pub fn at(seconds: f32, sky: &SkySettings) -> Self {
+    /// What is up there `seconds` after 00:00 on the first day. The planet and the moons are this much ahead of their
+    /// usual places, in rounds.
+    pub fn at(seconds: f32, leads: [f32; 3], sky: &SkySettings) -> Self {
         let path = SunPath::new(sky);
-        let sun = path.place(None, seconds).normalize();
+        let sun = path.sun(seconds).normalize();
         let bodies = [&sky.planet, &sky.red_moon, &sky.blue_moon];
         let [planet, moon_a, moon_b] = std::array::from_fn(|n| {
             let (body, far) = (bodies[n], DISTANCES[n]);
-            (path.place(Some(body), seconds) * far).extend(radius(body.size, far))
+            (path.place(body, seconds, leads[n], sky.day) * far).extend(radius(body.size, far))
         });
         // Tilted so that the rings are seen from the side only while the planet is down.
         let ring = (path.out * 0.9 + path.top * 0.42 + path.rise * 0.22).normalize();
@@ -214,11 +217,9 @@ impl Heavens {
         all
     }
 
-    /// Some time by day, in seconds: `share` is 0 in the morning and 1 in the evening, and the moons look different
-    /// each `day`.
-    pub fn daytime(day: u32, share: f32) -> f32 {
-        let turn = 0.20_f32.lerp(2.75, share);
-        (day as f32 + (turn - MORNING) / TAU) * DAY
+    /// Some time by day, in seconds: `share` is 0 in the morning and 1 in the evening.
+    pub fn daytime(share: f32) -> f32 {
+        (0.20_f32.lerp(2.75, share) - MIDNIGHT) / TAU * DAY
     }
 
     /// The light of the sky in one direction, without the things in it. The same as `air` in `heavens.wesl`.
@@ -399,9 +400,9 @@ pub fn to_screen(light: Vec3) -> Vec3 {
 mod tests {
     use super::*;
 
-    /// With the usual settings.
+    /// With the usual settings, from the first morning on, at 7:13.
     fn at(seconds: f32) -> Heavens {
-        Heavens::at(seconds, &SkySettings::default())
+        Heavens::at(seconds + 0.301 * DAY, [0.0; 3], &SkySettings::default())
     }
 
     /// Every second of two hours.
@@ -420,7 +421,11 @@ mod tests {
             Some(&sky.red_moon),
             Some(&sky.blue_moon),
         ] {
-            let places: Vec<_> = (0..7200).map(|t| path.place(body, t as f32)).collect();
+            let place = |t: f32| match body {
+                Some(body) => path.place(body, t, 0.0, sky.day),
+                None => path.sun(t),
+            };
+            let places: Vec<_> = (0..7200).map(|t| place(t as f32)).collect();
             for pair in places.windows(2) {
                 assert!((pair[0].length() - 1.0).abs() < 1e-4);
                 if pair[0].y < 0.0 && pair[1].y >= 0.0 {
@@ -484,7 +489,11 @@ mod tests {
     #[test]
     fn daytime_is_by_day() {
         for n in 0..1000 {
-            let now = at(Heavens::daytime(n % 20, n as f32 / 999.0));
+            let now = Heavens::at(
+                Heavens::daytime(n as f32 / 999.0),
+                [0.0; 3],
+                &SkySettings::default(),
+            );
             assert!(now.sun.y > 0.1, "{n}");
         }
     }
@@ -515,7 +524,8 @@ mod tests {
         let beams: Vec<_> = (0..72_000).map(|n| at(n as f32 * 0.1).beam()).collect();
         for pair in beams.windows(2) {
             let step = pair[0].towards * pair[0].strength - pair[1].towards * pair[1].strength;
-            assert!(step.length() < 0.12, "{pair:?}");
+            // The sun coming out of an eclipse is the fastest change, 2% in a tenth of a second.
+            assert!(step.length() < 0.15, "{pair:?}");
         }
     }
 
@@ -525,19 +535,35 @@ mod tests {
         sky.red_moon.phase = 180.0;
         sky.red_moon.tilt = 0.0;
         sky.red_moon.size = 20.0;
-        let (usual, now) = (at(0.0), Heavens::at(0.0, &sky));
+        let (usual, now) = (
+            Heavens::at(0.0, [0.0; 3], &SkySettings::default()),
+            Heavens::at(0.0, [0.0; 3], &sky),
+        );
         assert!(now.phase(now.moon_a) > 0.999);
         assert!((now.moon_a.w / usual.moon_a.w - 4.15).abs() < 0.05);
         assert_eq!((now.planet, now.moon_b), (usual.planet, usual.moon_b));
-        // Full again after as many days as its period says, and not before.
-        sky.red_moon.period = 10.0;
+        // At half the speed of the sun, it is new after a day and full after two.
+        sky.red_moon.period = sky.day * 2.0;
         let phase = |days: f32| {
-            let now = Heavens::at(days * DAY, &sky);
+            let now = Heavens::at(days * DAY, [0.0; 3], &sky);
             now.phase(now.moon_a)
         };
-        assert!(phase(5.0) < 0.001 && phase(10.0) > 0.999);
+        assert!(phase(1.0) < 0.001 && phase(2.0) > 0.999);
         sky.sun.noon = 90.0;
-        let high = (0..420).map(|t| Heavens::at(t as f32, &sky).sun.y);
+        let high = (0..420).map(|t| Heavens::at(t as f32, [0.0; 3], &sky).sun.y);
         assert!(high.fold(0.0, f32::max) > 0.999);
+    }
+
+    #[test]
+    fn the_clock_has_24_hours() {
+        let height = |hour: f32| {
+            Heavens::at(hour / 24.0 * DAY, [0.0; 3], &SkySettings::default())
+                .sun
+                .y
+        };
+        assert!(height(6.0).abs() < 1e-3 && height(18.0).abs() < 1e-3);
+        for hour in 0..24 {
+            assert!(height(12.0) >= height(hour as f32) && height(0.0) <= height(hour as f32));
+        }
     }
 }

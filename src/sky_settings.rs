@@ -6,14 +6,17 @@ use crate::settings::{METRES, Setting, setting};
 /// The numbers of the sky. All angles are in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkySettings {
-    /// How many minutes a day takes.
+    /// How many minutes the 24 hours of a day take.
     pub day: f32,
-    /// How many times as fast as that everything up there moves.
+    /// How many times as fast as that everything up there moves, and how many times as fast again at night.
     pub speed: f32,
-    /// How many minutes it is ahead.
+    pub night_speed: f32,
+    /// How many hours it is ahead.
     pub ahead: f32,
-    /// 0 if each scene starts at some time of some day, and 1 if always on the first morning.
+    /// 0 if each scene starts at some time by day with any phases, and 1 if always at `start_time` of the first day.
     pub start: f32,
+    /// In hours after 00:00.
+    pub start_time: f32,
     pub sun: Sun,
     /// The ringed planet, the red moon and the blue one.
     pub planet: Body,
@@ -42,13 +45,14 @@ pub struct Sun {
 pub struct Body {
     /// Its diameter as it is seen from here.
     pub size: f32,
-    /// How many days it takes until the sun has overtaken it once, so from full to full.
+    /// How many minutes it takes once around us. The sun needs `SkySettings::day` for that, and overtakes the slower
+    /// ones, which makes their phases.
     pub period: f32,
     /// How far its orbit is tilted against that of the sun.
     pub tilt: f32,
     /// Where on its way the two orbits cross, from sunrise on.
     pub offset: f32,
-    /// How far it is ahead of the sun at the start. At 0 it is new, and at 180 it is full.
+    /// How far it is ahead of the sun at 00:00 on the first day. At 0 it is new, and at 180 it is full.
     pub phase: f32,
 }
 
@@ -78,8 +82,8 @@ pub struct SoftClouds {
 
 impl Default for SkySettings {
     fn default() -> Self {
-        // At the start, the planet is a bit more than half full, the red moon is a crescent, and the blue one nearly
-        // full.
+        // On the first morning, the planet is a bit more than half full, the red moon is a crescent, and the blue one
+        // nearly full.
         let body = |size, period, tilt, offset, phase| Body {
             size,
             period,
@@ -90,16 +94,18 @@ impl Default for SkySettings {
         Self {
             day: 7.0,
             speed: 1.0,
+            night_speed: 1.0,
             ahead: 0.0,
             start: 0.0,
+            start_time: 9.0,
             sun: Sun {
                 size: 9.2,
                 noon: 46.0,
                 sunrise: 38.0,
             },
-            planet: body(7.7, 6.5, 5.2, 132.0, 106.0),
-            red_moon: body(4.8, 3.6, 5.7, 158.0, 39.0),
-            blue_moon: body(2.6, 2.3, 8.0, 63.0, 158.0),
+            planet: body(7.7, 8.3, 5.2, 132.0, 123.0),
+            red_moon: body(4.8, 9.7, 5.7, 158.0, 69.0),
+            blue_moon: body(2.6, 12.4, 8.0, 63.0, -155.0),
             rings: 2.3,
             cloud_type: 0.0,
             painted: PaintedClouds {
@@ -123,25 +129,6 @@ const DEGREES: &str = "°";
 /// The clock of the sky.
 pub const SKY: &[Setting] = &[
     setting(
-        "sky_speed",
-        "Speed of the sky",
-        "x",
-        (0.0, 60.0, 0.1),
-        |s| s.sky.speed,
-        |s, to| s.sky.speed = to,
-    )
-    .wide()
-    .note("On top of the sun's period. At 0, everything stands still"),
-    setting(
-        "sky_ahead",
-        "Skip ahead",
-        "min",
-        (-60.0, 60.0, 0.1),
-        |s| s.sky.ahead,
-        |s, to| s.sky.ahead = to,
-    )
-    .note("In days of 7 minutes"),
-    setting(
         "sky_start",
         "A scene starts",
         "",
@@ -149,8 +136,54 @@ pub const SKY: &[Setting] = &[
         |s| s.sky.start,
         |s, to| s.sky.start = to,
     )
-    .choice(&["at random", "first morning"])
-    .note("On the first morning, the phases are just as they are set below"),
+    .choice(&["at random", "at a given time"]),
+    setting(
+        "sky_start_time",
+        "Start time",
+        "h",
+        (0.0, 24.0, 0.25),
+        |s| s.sky.start_time,
+        |s, to| s.sky.start_time = to,
+    )
+    .note("The given time. 0 is midnight, 12 is noon, and 9.5 is 9:30. Sunrise is at 6"),
+    setting(
+        "sky_day",
+        "24 hours =",
+        "min",
+        (0.5, 60.0, 0.5),
+        |s| s.sky.day,
+        |s, to| s.sky.day = to,
+    )
+    .wide()
+    .note("The period of the sun"),
+    setting(
+        "sky_speed",
+        "Multiplier",
+        "x",
+        (0.0, 60.0, 0.1),
+        |s| s.sky.speed,
+        |s, to| s.sky.speed = to,
+    )
+    .wide()
+    .note("How many times as fast as that it goes. At 0, everything stands still"),
+    setting(
+        "sky_night_speed",
+        "Multiplier at night",
+        "x",
+        (0.5, 20.0, 0.5),
+        |s| s.sky.night_speed,
+        |s, to| s.sky.night_speed = to,
+    )
+    .wide()
+    .note("On top of that, to get nights over with sooner"),
+    setting(
+        "sky_ahead_hours",
+        "Skip ahead",
+        "h",
+        (-240.0, 240.0, 0.5),
+        |s| s.sky.ahead,
+        |s, to| s.sky.ahead = to,
+    ),
 ];
 
 pub const SUN: &[Setting] = &[
@@ -162,16 +195,6 @@ pub const SUN: &[Setting] = &[
         |s| s.sky.sun.size,
         |s, to| s.sky.sun.size = to,
     ),
-    setting(
-        "sky_day",
-        "Period, one day",
-        "min",
-        (0.5, 60.0, 0.5),
-        |s| s.sky.day,
-        |s, to| s.sky.day = to,
-    )
-    .wide()
-    .note("The night goes by faster"),
     setting(
         "sun_noon",
         "Orbit angle",
@@ -208,14 +231,14 @@ macro_rules! body {
             $($more,)*
             setting(
                 $period,
-                "Period, full to full",
-                "days",
-                (1.0, 60.0, 0.1),
+                "Period",
+                "min",
+                (1.0, 120.0, 0.1),
                 |s| s.sky.$body.period,
                 |s, to| s.sky.$body.period = to,
             )
             .wide()
-            .note("At 1, it stays where it is in the sky"),
+            .note("Once around the sky. The more it differs from the sun's, the faster the phases change"),
             setting(
                 $tilt,
                 "Orbit angle",
@@ -242,7 +265,7 @@ macro_rules! body {
                 |s| s.sky.$body.phase,
                 |s, to| s.sky.$body.phase = to,
             )
-            .note("On the first morning. At 0 it is new, and at 180 full"),
+            .note("At 00:00 on the first day. At 0 it is new, and at 180 full"),
         ]
     };
 }
@@ -250,7 +273,7 @@ macro_rules! body {
 pub const PLANET: &[Setting] = body!(
     planet,
     "planet_size",
-    "planet_period",
+    "planet_minutes",
     "planet_tilt",
     "planet_offset",
     "planet_phase",
@@ -266,7 +289,7 @@ pub const PLANET: &[Setting] = body!(
 pub const RED_MOON: &[Setting] = body!(
     red_moon,
     "red_moon_size",
-    "red_moon_period",
+    "red_moon_minutes",
     "red_moon_tilt",
     "red_moon_offset",
     "red_moon_phase"
@@ -274,7 +297,7 @@ pub const RED_MOON: &[Setting] = body!(
 pub const BLUE_MOON: &[Setting] = body!(
     blue_moon,
     "blue_moon_size",
-    "blue_moon_period",
+    "blue_moon_minutes",
     "blue_moon_tilt",
     "blue_moon_offset",
     "blue_moon_phase"

@@ -92,17 +92,16 @@ fn black_cube() -> Image {
     image
 }
 
-/// The time in the sky, in seconds since the first sunrise or so.
+/// The time in the sky, in seconds since 00:00 on the first day, as if a day took [`DAY`].
 #[derive(Resource, Default)]
 struct SkyClock {
     seconds: f32,
-    /// `SkySettings::start` when it was set.
-    start: f32,
+    /// `start` and `start_time` of the settings when it was set.
+    start: (f32, f32),
+    /// How far the planet and the moons are ahead of their usual places, in rounds. Random times have random phases.
+    leads: [f32; 3],
     now: Heavens,
 }
-
-/// How many times as fast as the day a night goes by. Scenes are dark then.
-const NIGHT_HURRY: f32 = 12.0;
 
 /// Any number from 0 to 1, another one each time the game is started.
 fn chance() -> f32 {
@@ -123,7 +122,7 @@ fn chance() -> f32 {
     }
 }
 
-/// Moves everything on. Each scene begins at some time of some day, unless the player wants the first morning.
+/// Moves everything on. Each scene begins at some time by day, unless the player gives a time.
 fn turn(
     mut clock: ResMut<SkyClock>,
     settings: Res<Settings>,
@@ -133,19 +132,19 @@ fn turn(
     queue: Res<RenderQueue>,
 ) {
     let sky = &settings.sky;
-    if look.is_changed() || clock.start != sky.start {
-        clock.start = sky.start;
-        clock.seconds = if sky.start > 0.5 {
-            0.0
+    if look.is_changed() || clock.start != (sky.start, sky.start_time) {
+        clock.start = (sky.start, sky.start_time);
+        (clock.seconds, clock.leads) = if sky.start > 0.5 {
+            (sky.start_time / 24.0 * DAY, [0.0; 3])
         } else {
-            Heavens::daytime((chance() * 20.0) as u32, chance())
+            (Heavens::daytime(chance()), [chance(), chance(), chance()])
         };
-        clock.now = Heavens::at(clock.seconds, sky);
+        clock.now = Heavens::at(clock.seconds, clock.leads, sky);
     }
     let night = 1.0 - smooth(-0.15, -0.03, clock.now.sun.y);
-    let hurry = 1.0 + (NIGHT_HURRY - 1.0) * night;
+    let hurry = 1.0 + (sky.night_speed - 1.0) * night;
     clock.seconds += time.delta_secs() * hurry * sky.speed * DAY / (sky.day * 60.0);
-    clock.now = Heavens::at(clock.seconds + sky.ahead * 60.0, sky);
+    clock.now = Heavens::at(clock.seconds + sky.ahead / 24.0 * DAY, clock.leads, sky);
     buffer.show(&clock.now, &queue);
 }
 

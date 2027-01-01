@@ -37,6 +37,7 @@
 #panel .setting .back[hidden] { display: block; visibility: hidden; }
 /* A setting with a few choices has a button for each. */
 #panel .setting.choice { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr) 124px 30px; }
+#panel .setting.choice .back { grid-column: 4; }
 #panel .choices { display: flex; gap: 6px; }
 #panel .choices button { padding: 5px 10px; border: 2px solid transparent; }
 #panel .choices button[aria-pressed=true] { border-color: #4be36b; }
