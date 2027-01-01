@@ -19,12 +19,16 @@ const IN_NECK: f32 = 0.008;
 const AIRY: f32 = 0.15;
 /// How much it matters to the neck to bend in its usual way, next to having room.
 const USUAL: f32 = 0.004;
+/// And how much it matters that it isn't twisted for her to look where she wants to.
+const WOUND_UP: f32 = 0.01;
 /// How many ways to bend it tries in a step, and how quickly it changes from one to another: this share of the way in
 /// a second.
 const TRIES: usize = 4;
 const CHANGES: f32 = 3.0;
 /// The fastest that it makes up for how her body turns, in radians a second.
 const TURNS: f32 = 3.0;
+/// If it can't go on for this long, in seconds, it stretches out and starts over.
+const CAUGHT: f32 = 0.8;
 /// If it is this far behind, in radians, it stretches out, and how quickly, as a share of all the way in a second.
 const LEFT_BEHIND: f32 = 0.5;
 const UNROLLS: f32 = 1.2;
@@ -33,6 +37,8 @@ const UNROLLS: f32 = 1.2;
 const UNBENDS: f32 = 0.8;
 const WRIGGLE: f32 = 2.0;
 const WRIGGLES: usize = 8;
+/// Nothing of it turns or moves faster than this, in radians and metres a second, or it couldn't keep up.
+const SPEEDS: (f32, f32) = (12.0, 5.0);
 /// How many other ways to move it tries when it can't.
 const SQUEEZES: usize = 3;
 /// The abdomen hangs down by up to this much, in radians.
@@ -62,6 +68,8 @@ pub(super) struct Limbs {
     goal: Bend,
     /// Whether the neck is on its way to straight out of her body.
     unrolls: bool,
+    /// For how long it couldn't go on, in seconds.
+    caught: f32,
     random: Random,
 }
 
@@ -81,6 +89,7 @@ impl Limbs {
             sags: Vec3::ZERO,
             neck,
             unrolls: false,
+            caught: 0.0,
             random: Random::default(),
         };
         for a in 0..count {
@@ -214,8 +223,11 @@ impl Limbs {
     fn cost(&self, rig: &Rig, turn: Quat, bend: Bend) -> f32 {
         let mut neck = self.neck.clone();
         neck.bend = bend;
-        let mut cost = USUAL * bend.unlike(Bend::default());
-        self.each_gap(&Self::held(&mut neck, rig, turn, 0.0), |(a, b), gap| {
+        // What counts is where the head will be once it looks where she wants to.
+        neck.start_over();
+        let held = Self::held(&mut neck, rig, turn, 0.0);
+        let mut cost = USUAL * bend.unlike(Bend::default()) + WOUND_UP * neck.twist.powi(2);
+        self.each_gap(&held, |(a, b), gap| {
             let airy = AIRY.min(5.0 * self.margin(a, b));
             cost += (airy - gap).max(0.0) * AIRY / airy;
             true
@@ -275,11 +287,13 @@ impl Limbs {
         false
     }
 
-    /// Goes on with what the neck and the head do, or waits if there is no room for that.
-    pub fn move_neck(&mut self, rig: &Rig, turn: Quat, dt: f32) {
+    /// Goes on with what the neck and the head do, or waits if there is no room for that. She watches whoever is at
+    /// `watches`, seen from the middle of her body but not turned with it.
+    pub fn move_neck(&mut self, rig: &Rig, turn: Quat, watches: Option<Vec3>, dt: f32) {
         if rig.head.is_none() {
             return;
         }
+        self.neck.watches = watches;
         let mut best = self.cost(rig, turn, self.goal);
         for n in 0..TRIES {
             // One close to the best, and one from anywhere.
@@ -290,14 +304,15 @@ impl Limbs {
             }
         }
         let off = self.turn.angle_between(turn);
-        if off > LEFT_BEHIND {
-            self.unrolls = true;
+        if off > LEFT_BEHIND || self.caught > CAUGHT {
+            (self.unrolls, self.caught) = (true, 0.0);
         }
         if self.unrolls {
             if self.unroll(rig, dt) {
                 // Straight out of her body it looks the same however she is turned.
                 (self.unrolls, self.turn) = (false, turn);
                 self.neck.bend.straight = 1.0;
+                self.neck.start_over();
             }
             return;
         }
@@ -306,32 +321,43 @@ impl Limbs {
         let mut towards = bend.towards(self.goal, (CHANGES * dt).min(1.0));
         towards.straight = (straight - UNROLLS * dt).max(0.0);
         let follows = self.turn.slerp(turn, (TURNS * dt / off.max(1e-4)).min(1.0));
+        let whole = dt;
         // If it can't go on with everything, then with some of it, or else it looks for a little more room.
         let mut ways = vec![
-            (towards, follows, dt),
-            (bend, follows, dt),
-            (towards, follows, 0.0),
-            (bend, follows, 0.0),
-            (towards, self.turn, 0.0),
+            (towards, follows, dt, true),
+            (bend, follows, dt, true),
+            (towards, follows, dt, false),
+            (bend, follows, dt, false),
+            (towards, follows, 0.0, true),
+            (bend, follows, 0.0, true),
+            (towards, self.turn, 0.0, true),
         ];
         let looser = Bend {
             straight: (straight + UNROLLS * dt).min(1.0),
             ..bend
         };
-        ways.push((looser, self.turn, 0.0));
+        ways.push((looser, self.turn, 0.0, true));
         for _ in 0..SQUEEZES {
             let other = bend.varied(&mut self.random, true);
             let other = bend.towards(other, (CHANGES * dt).min(1.0));
-            ways.push((other, self.turn, 0.0));
+            ways.push((other, self.turn, 0.0, true));
         }
-        for (bend, turn, dt) in ways {
+        for (bend, turn, dt, may_tilt) in ways {
             let mut neck = self.neck.clone();
-            neck.bend = bend;
+            (neck.bend, neck.may_tilt) = (bend, may_tilt);
             let moved = Self::held(&mut neck, rig, turn, dt);
-            if self.move_to(&moved).is_ok() {
+            let is_slow = moved.iter().all(|&(segment, place)| {
+                let was = self.places[segment];
+                place.rotation.angle_between(was.rotation) < SPEEDS.0 * whole
+                    && place.translation.distance(was.translation) < SPEEDS.1 * whole
+            });
+            if is_slow && self.move_to(&moved).is_ok() {
                 (self.neck, self.turn) = (neck, turn);
+                let goes_on = dt > 0.0 && (straight == 0.0 || bend.straight < straight);
+                self.caught = if goes_on { 0.0 } else { self.caught + whole };
                 return;
             }
         }
+        self.caught += whole;
     }
 }

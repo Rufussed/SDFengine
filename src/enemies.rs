@@ -52,7 +52,7 @@ pub const RULES: EnemyRules = EnemyRules {
     dead_for: 30.0,
 };
 
-/// How the spiderCreature gets about. She doesn't mind the player yet.
+/// How the spiderCreature gets about. She watches the player, but doesn't mind them yet.
 pub const SPIDER: SpiderRules = SpiderRules {
     // In metres and radians a second.
     speed: 1.0,
@@ -97,9 +97,22 @@ fn flee(
     enemies.step(&mut simulation.0, Some(player), &rules, time.delta_secs());
 }
 
-fn walk_spiders(mut state: ResMut<LabState>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+/// How high the player's face is above the middle of their body, in metres.
+const FACE: f32 = 0.65;
+
+/// Lets them walk about, and look at the player, or at the camera while that flies.
+fn walk_spiders(
+    mut state: ResMut<LabState>,
+    mut simulation: ResMut<Simulation>,
+    pov: Single<&Pov>,
+    time: Res<Time>,
+) {
+    let walker = state.stance().filter(|_| state.is_walking());
+    let face = walker.map_or(pov.transform().translation, |stance| {
+        stance.at + Vec3::Y * FACE
+    });
     let spiders = state.spiders();
-    spiders.step(&mut simulation.0, &SPIDER, time.delta_secs());
+    spiders.step(&mut simulation.0, Some(face), &SPIDER, time.delta_secs());
 }
 
 /// Fires one of a random size, whose middle starts at `from`.

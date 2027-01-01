@@ -184,8 +184,8 @@ impl Spiders {
         self.all.iter().map(Spider::stance).collect()
     }
 
-    /// Moves them all by one step, before the physics.
-    pub fn step(&mut self, world: &mut World, rules: &SpiderRules, dt: f32) {
+    /// Moves them all by one step, before the physics. They keep looking at `player`, if there is one.
+    pub fn step(&mut self, world: &mut World, player: Option<Vec3>, rules: &SpiderRules, dt: f32) {
         if self.all.is_empty() {
             return;
         }
@@ -211,7 +211,8 @@ impl Spiders {
                 } = spider;
                 gait.step(rig, wish, limbs, &feet, dt);
                 limbs.hang(rig, gait.body.rotation, dt);
-                limbs.move_neck(rig, gait.body.rotation, dt);
+                let watches = player.map(|player| player - gait.body.translation);
+                limbs.move_neck(rig, gait.body.rotation, watches, dt);
             }
             let places = spider.limbs.places(spider.gait.body);
             for (i, bone) in held {
@@ -539,7 +540,7 @@ mod tests {
         }
 
         fn step(&mut self) {
-            self.spiders.step(&mut self.world, &RULES, DT);
+            self.spiders.step(&mut self.world, None, &RULES, DT);
             self.world.step(DT);
         }
 
@@ -739,7 +740,7 @@ mod tests {
         // How far the last joints curl in, in the middle and at the end of a step.
         let mut curls = [(0.0, 0.0); 2];
         for step in 0..60 * 120 {
-            scene.spiders.step(&mut scene.world, &rules, DT);
+            scene.spiders.step(&mut scene.world, None, &rules, DT);
             scene.world.step(DT);
             let gait = &scene.spiders.all[0].gait;
             for n in 0..8 {
@@ -802,7 +803,7 @@ mod tests {
         let (mut tilted, mut walked) = (0, 0.0);
         let start = std::time::Instant::now();
         for step in 0..60 * 180 {
-            scene.spiders.step(&mut scene.world, &rules, DT);
+            scene.spiders.step(&mut scene.world, None, &rules, DT);
             scene.world.step(DT);
             let stance = scene.at();
             if step % 120 == 0 {
@@ -826,6 +827,50 @@ mod tests {
         assert_eq!(scene.world.bodies.len(), count);
         assert!(walked > 120.0 && tilted < 60 * 18, "{walked} {tilted}");
         assert!(falls < 60 && furthest < 25.0 && walls > 300 && upside > 300);
+    }
+
+    #[test]
+    fn she_keeps_looking_at_the_player_and_around_now_and_then() {
+        let mut scene = Scene::room();
+        let rules = SpiderRules {
+            strays: 11.0,
+            walks_for: 14.0,
+            rests_for: 3.0,
+            ..RULES
+        };
+        let (mut looks, mut level, mut off_side, mut steps) = (0, 0, 0, 0);
+        let mut worst = (0.0f32, 0);
+        for step in 0..60 * 120 {
+            // Somebody who walks past in front of the room, and looks in.
+            let time = step as f32 * DT;
+            let player = Vec3::new(10.0 * (0.1 * time).sin(), 1.65, 9.0);
+            (scene.spiders).step(&mut scene.world, Some(player), &rules, DT);
+            scene.world.step(DT);
+            let (gap, a, b) = deepest(&scene);
+            assert!(gap > -0.02, "{a} is {gap} in {b} at {step}");
+            let spider = &scene.spiders.all[0];
+            let head = spider.rig.head.unwrap();
+            let turned = spider.places[head].rotation * spider.rig.rest[head].rotation.inverse();
+            let from = spider.places[head].translation + Vec3::Y * 0.2;
+            let off = (turned * Vec3::Z).angle_between(player - from);
+            if step < 120 {
+                continue;
+            }
+            steps += 1;
+            looks += i32::from(off < 0.2);
+            if off > 0.6 {
+                off_side += 1;
+                level += i32::from((turned * Vec3::Y).y > 0.98);
+            }
+            worst = if off > worst.0 { (off, step) } else { worst };
+        }
+        println!("looks {looks} aside {off_side} level {level} of {steps}, worst {worst:?}");
+        // For a third of the time she looks around.
+        assert!(looks * 10 > steps * 4, "{looks} of {steps}");
+        assert!(
+            off_side * 20 > steps && level * 2 > off_side,
+            "{level} of {off_side}"
+        );
     }
 
     #[test]

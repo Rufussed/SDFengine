@@ -1,6 +1,6 @@
 //! How she holds her neck and head. The head stays upright wherever her body is: sideways on a wall, the neck sticks
 //! out and then bends up, and under a ceiling it makes a U. The head slides from side to side like that of an
-//! Indian dancer, and turns to keep an eye on everything around her.
+//! Indian dancer. It turns and tilts to face the player, apart from a look around now and then, with her head level.
 
 use super::{Place, rig::Rig};
 use crate::random::Random;
@@ -14,6 +14,19 @@ const SWAYS_IN: f32 = 3.6;
 /// How far she turns her head to either side to look around, in radians, and how long all of that takes.
 const LOOKS: f32 = 1.25;
 const LOOKS_IN: f32 = 11.0;
+/// If there is somebody to watch, she only looks around this often and for this long, in seconds, this far to either
+/// side of them, in radians.
+const GLANCES_EVERY: f32 = 14.0;
+const GLANCES_FOR: f32 = 5.0;
+const GLANCES: f32 = 1.0;
+/// How quickly her head comes up or down for that, as a share of a glance.
+const LEVELS: f32 = 0.12;
+/// The furthest that she looks up or down, in radians, and the share of that which her neck does, more so to its end.
+/// Without that, her chin would go into her neck.
+const TILTS: f32 = 1.25;
+const NECK_TILTS: f32 = 0.6;
+/// How high above its joint the middle of her face is, in metres.
+const FACE: f32 = 0.2;
 /// She waits at both ends. More makes that longer.
 const DWELLS: f32 = 1.5;
 /// The fastest that her head turns, in radians a second, and how eagerly it goes where she looks.
@@ -88,10 +101,20 @@ impl Bend {
 #[derive(Clone, Debug)]
 pub(super) struct Neck {
     /// How far the head is turned from where the neck alone would have it face, in radians.
-    twist: f32,
+    pub twist: f32,
     /// Where that was in the last step, as an angle about y from +z.
     faced: Option<f32>,
     time: f32,
+    /// How far she looks up, in radians.
+    tilt: f32,
+    /// Where her head was in the last step, from the middle of her body but not turned with it.
+    head: Option<Vec3>,
+    /// Who she watches, seen from there as well.
+    pub watches: Option<Vec3>,
+    /// Whether she may tilt her head, or has to keep it level as there is no room.
+    pub may_tilt: bool,
+    /// Whether she faces where she wants to in the next step, however far she has to turn.
+    starts_over: bool,
     pub bend: Bend,
 }
 
@@ -120,8 +143,18 @@ impl Neck {
             twist: 0.0,
             faced: None,
             time: seed,
+            tilt: 0.0,
+            head: None,
+            watches: None,
+            may_tilt: true,
+            starts_over: false,
             bend: Bend::default(),
         }
+    }
+
+    /// Faces where she wants to look right away. That can't be seen while the neck is straight.
+    pub fn start_over(&mut self) {
+        self.starts_over = true;
     }
 
     /// Goes on by one step. Puts the segments of the neck and the head into `places`, for a body that is `at`.
@@ -152,8 +185,7 @@ impl Neck {
         } else {
             faces
         };
-        let looks = (DWELLS * (self.time * TAU / LOOKS_IN).sin()).clamp(-1.0, 1.0);
-        let looks = LOOKS * (looks * PI / 2.0).sin();
+        let (ahead, looks, tilt) = self.looks(ahead);
         // Her head stays as it is while her body turns below it.
         if let Some(faced) = self.faced {
             self.twist -= wrapped(faces - faced);
@@ -168,9 +200,15 @@ impl Neck {
             .unwrap_or(goal);
         let speed = ((goal - self.twist) * EAGER).clamp(-FASTEST, FASTEST);
         self.twist += speed * dt;
+        let speed = ((tilt - self.tilt) * EAGER).clamp(-FASTEST, FASTEST);
+        self.tilt += speed * dt;
+        if std::mem::take(&mut self.starts_over) {
+            (self.twist, self.tilt) = (wrapped(goal), tilt);
+        }
 
         let level = Quat::from_rotation_y(faces);
         let look = Quat::from_rotation_y(faces + self.twist);
+        let sideways = look * Vec3::X;
         let sways = SWAY * (self.time * TAU / SWAYS_IN).sin();
         let joint = |n: usize| rig.rest[rig.neck.get(n).copied().unwrap_or(head)].translation;
         let count = rig.neck.len();
@@ -193,7 +231,9 @@ impl Neck {
             };
             // Both ends of the neck stay as they are, so the head only slides.
             let aside = Quat::from_axis_angle(look * Vec3::Z, sways * (along * PI).sin());
-            let bends_to = aside * way;
+            // It does a part of looking up or down.
+            let tilts = -self.tilt * NECK_TILTS * along;
+            let bends_to = Quat::from_axis_angle(sideways, tilts) * aside * way;
             whole = Quat::from_rotation_arc(whole * rest, bends_to) * whole;
             let whole_share = self.twist / (count + 1) as f32;
             whole = (Quat::from_axis_angle(bends_to, whole_share) * whole).normalize();
@@ -204,9 +244,41 @@ impl Neck {
             places[segment] = Place::from_parts(end, frame * rig.rest[segment].rotation);
             end += way * long;
         }
+        let look = look * Quat::from_rotation_x(-self.tilt);
         let nods = (whole.inverse() * look).slerp(Quat::IDENTITY, self.bend.straight);
         let look = (frame * nods).normalize();
         places[head] = Place::from_parts(end, look * rig.rest[head].rotation);
+        self.head = Some(end - at.translation);
+    }
+
+    /// Where she wants to look: around which angle about y, how far to the side of that, and how far up. Without anybody
+    /// to watch, she looks around `ahead`.
+    fn looks(&self, ahead: f32) -> (f32, f32, f32) {
+        // To one side, wait, to the other, and wait.
+        let aside = |turns: f32| {
+            let looks = (DWELLS * (turns * TAU).sin()).clamp(-1.0, 1.0);
+            (looks * PI / 2.0).sin()
+        };
+        let (Some(watches), Some(head)) = (self.watches, self.head) else {
+            return (ahead, LOOKS * aside(self.time / LOOKS_IN), 0.0);
+        };
+        let way = watches - head - Vec3::Y * FACE;
+        let flat = way.with_y(0.0).length();
+        // Right above or below her, any way is as good.
+        let ahead = if flat > 0.2 { yaw_of(way) } else { ahead };
+        let tilt = way.y.atan2(flat).clamp(-TILTS, TILTS);
+        let glance =
+            (self.time.rem_euclid(GLANCES_EVERY) - (GLANCES_EVERY - GLANCES_FOR)) / GLANCES_FOR;
+        let level = if self.may_tilt {
+            smooth(glance / LEVELS) * smooth((1.0 - glance) / LEVELS)
+        } else {
+            1.0
+        };
+        (
+            ahead,
+            GLANCES * aside(glance.max(0.0)),
+            tilt * (1.0 - level),
+        )
     }
 }
 
