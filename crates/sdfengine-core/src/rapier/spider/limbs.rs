@@ -28,7 +28,7 @@ const CHANGES: f32 = 3.0;
 /// The fastest that it makes up for how her body turns, in radians a second.
 const TURNS: f32 = 3.0;
 /// If it can't go on for this long, in seconds, it stretches out and starts over.
-const CAUGHT: f32 = 0.8;
+const CAUGHT: f32 = 1.0;
 /// If it is this far behind, in radians, it stretches out, and how quickly, as a share of all the way in a second.
 const LEFT_BEHIND: f32 = 0.5;
 const UNROLLS: f32 = 1.2;
@@ -353,8 +353,10 @@ impl Limbs {
             });
             if is_slow && self.move_to(&moved).is_ok() {
                 (self.neck, self.turn) = (neck, turn);
-                let goes_on = dt > 0.0 && (straight == 0.0 || bend.straight < straight);
-                self.caught = if goes_on { 0.0 } else { self.caught + whole };
+                // Not looking around as she would is fine, but her head hangs as long as the neck isn't quite bent.
+                let hangs = straight > 0.0 && bend.straight >= straight;
+                let is_caught = hangs || dt == 0.0 && watches.is_some();
+                self.caught = if is_caught { self.caught + whole } else { 0.0 };
                 return;
             }
         }

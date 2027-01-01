@@ -66,9 +66,12 @@ impl Shape {
         }
         balls.retain(|ball| ball.1 > 0.0);
         let middle = (start + end) * 0.5;
-        let radius = points
+        // The balls stick out a little at the ends.
+        let ends = balls
             .iter()
-            .map(|p| p.distance(middle))
+            .map(|&(at, radius)| at.distance(middle) + radius);
+        let radius = (points.iter().map(|p| p.distance(middle)))
+            .chain(ends)
             .fold(0.0, f32::max);
         Self {
             pieces,
@@ -115,10 +118,13 @@ impl Shapes {
             (two, one, at_a.inv_mul(&at_b))
         };
         let mut least = FAR;
-        for (at, piece) in &two.pieces {
-            let place = at.inv_mul(&place);
-            for &(p, radius) in &one.balls {
-                least = least.min(piece.distance(place * p) - radius);
+        for &(p, radius) in &one.balls {
+            let p = place * p;
+            if p.distance(two.middle) - two.radius - radius >= least {
+                continue;
+            }
+            for (at, piece) in &two.pieces {
+                least = least.min(piece.distance(at.inverse_transform_point(p)) - radius);
             }
         }
         least
