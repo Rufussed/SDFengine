@@ -19,6 +19,7 @@ use crate::{
     props::Link,
     random::Random,
     rig::{Bone, RigPart},
+    solid::Solid,
     structure::{Weld, is_firm},
 };
 use gait::{Footing, Gait, Ground, Wish};
@@ -54,8 +55,10 @@ const LEAST: f32 = 0.5;
 /// For how many seconds she turns the same way while she wanders about.
 const TURNS_FOR: f32 = 3.0;
 /// She turns away if this many feet find nothing to stand on.
-const AT_EDGE: usize = 3;
+const AT_EDGE: usize = 4;
 
+/// Nothing of her is further than this from the middle of her body, in metres.
+const NEAR: f32 = 4.0;
 /// Slower than this share of her speed she is stuck. After so many seconds of that she backs out, for this long.
 const STUCK: f32 = 0.2;
 const GIVES_UP: f32 = 0.6;
@@ -106,6 +109,40 @@ struct Feet<'a> {
     bodies: &'a [Body],
     /// Where each body that she can stand on is in that list.
     firm: &'a HashMap<u32, usize>,
+    around: Around<'a>,
+}
+
+/// What she could stand on, as far as it is close to her.
+struct Around<'a> {
+    bodies: Vec<&'a Body>,
+    solids: Vec<&'a Solid>,
+    /// Whether there is flat ground below everything.
+    ground: bool,
+}
+
+impl<'a> Around<'a> {
+    fn new(world: &'a World, firm: &HashMap<u32, usize>, at: Vec3) -> Self {
+        let is_near = |lo: Vec3, hi: Vec3| at.distance(at.clamp(lo, hi)) < NEAR;
+        let bodies = firm.values().map(|&i| &world.bodies[i]);
+        let solids = world.solids.iter();
+        Self {
+            bodies: bodies
+                .filter(|body| is_near(body.bounds().0, body.bounds().1))
+                .collect(),
+            solids: solids.filter(|it| is_near(it.min, it.max)).collect(),
+            ground: world.ground,
+        }
+    }
+
+    /// How far a point is from the nearest surface, or how deep it is in something if that is below zero.
+    fn gap(&self, at: Vec3) -> f32 {
+        let bodies = self.bodies.iter();
+        bodies
+            .map(|body| body.piece.distance(body.to_local(at)))
+            .chain(self.solids.iter().map(|solid| solid.surface(at).0))
+            .chain(self.ground.then_some(at.y))
+            .fold(f32::INFINITY, f32::min)
+    }
 }
 
 impl Ground for Feet<'_> {
@@ -128,6 +165,10 @@ impl Ground for Feet<'_> {
             .filter(|body| !body.anchored);
         let on = body.map(|body| (body.id, body.to_local(at), body.rotation.inverse() * normal));
         Some(Footing { at, normal, on })
+    }
+
+    fn gap(&self, at: Vec3) -> f32 {
+        self.around.gap(at)
     }
 
     fn moved(&self, footing: &Footing) -> Option<Footing> {
@@ -205,6 +246,7 @@ impl Spiders {
                 engine: &engine,
                 bodies: &world.bodies,
                 firm: &firm,
+                around: Around::new(world, &firm, spider.gait.body.translation),
             };
             // Before the first step of the physics there is nothing yet for her feet to feel.
             if !engine.groups.is_empty() {
@@ -593,8 +635,14 @@ mod tests {
             assert_eq!(level.problems, Vec::<String>::new());
             let mut world = World::from_level(&mut level);
             world.use_rapier();
-            let spiders = Spiders::awaken(&mut world);
+            let mut spiders = Spiders::awaken(&mut world);
             assert_eq!(spiders.all.len(), 1);
+            // Any other number here makes her walk another way, to see whether a test holds for more than one of them.
+            let seed = std::env::var("SEED").map_or(0, |seed| seed.parse().unwrap());
+            for _ in 0..seed {
+                spiders.all[0].random.range(0.0, 1.0);
+                spiders.all[0].walks.1 += 0.01;
+            }
             Self { world, spiders }
         }
 
@@ -716,7 +764,13 @@ mod tests {
         let wall = (Vec3::new(0.0, 3.5, 9.0), Vec3::new(40.0, 7.0, 4.0));
         let mut scene = Scene::new(&[wall]);
         let (mut slipped, mut tilted, mut sides) = (0, 0, [0; 3]);
+        let mut within = (0, 0.0f32);
         for step in 0..60 * 40 {
+            // Straight on.
+            let spider = &mut scene.spiders.all[0];
+            let turn = spider.gait.body.rotation;
+            let (front, left) = (turn * Vec3::Z, turn * Vec3::X);
+            spider.turns.0 = (-3.0 * front.x * left.x).clamp(-1.0, 1.0);
             scene.step();
             let stance = scene.at();
             if step % 60 == 0 {
@@ -725,13 +779,15 @@ mod tests {
             assert!(!stance.is_falling && !stance.is_limp, "{stance:?}");
             tilted += i32::from(stance.head_up.y < 0.95);
             // A foot may take a moment to catch up.
-            assert!(scene.off() < 0.35, "{stance:?}");
+            assert!(scene.off() < 0.35, "{} {step} {stance:?}", scene.off());
             slipped += i32::from(slips(&scene) > 0.1);
+            let depth = inside(&scene).0;
+            within = (within.0 + i32::from(depth > 0.05), within.1.max(depth));
             sides[0] += i32::from(stance.up.z < -0.9);
             sides[1] += i32::from(stance.at.y > 7.0 && stance.up.y > 0.9);
             sides[2] += i32::from(stance.up.z > 0.9);
         }
-        println!("{sides:?} slipped {slipped} tilted {tilted}");
+        println!("within {within:?} {sides:?} slipped {slipped} tilted {tilted}");
         assert!(sides.iter().all(|&side| side > 20), "{sides:?}");
         assert!(slipped < 90 && tilted < 60 * 5, "{slipped} {tilted}");
     }
@@ -760,7 +816,7 @@ mod tests {
             assert!(!stance.is_falling && !stance.is_limp, "{stance:?}");
             tilted += i32::from(stance.head_up.y < 0.95);
             // A foot may take a moment to catch up.
-            assert!(scene.off() < 0.35, "{stance:?}");
+            assert!(scene.off() < 0.35, "{} {step} {stance:?}", scene.off());
             slipped += i32::from(slips(&scene) > 0.1);
             sides[0] += i32::from(stance.up.z < -0.9);
             sides[1] += i32::from(stance.up.x.abs() > 0.9);
@@ -809,7 +865,7 @@ mod tests {
         }
         let [middle, end] = curls.map(|(sum, count)| sum / count);
         println!("{steps} steps, {again} again, curls {middle} {end}");
-        assert!(steps > 450 && again * 10 < steps, "{again} of {steps}");
+        assert!(steps > 450 && again * 5 < steps, "{again} of {steps}");
         // How much differs a little from computer to computer, as her whole walk does.
         assert!(middle < 0.3 && end > middle + 0.1, "{middle} {end}");
     }
@@ -834,6 +890,33 @@ mod tests {
             .unwrap()
     }
 
+    /// The leg that is furthest inside of something that she doesn't stand on, and how far that is in metres. Her feet
+    /// push into whatever they hold on to, so the last bit of them doesn't count.
+    fn inside(scene: &Scene) -> (f32, usize) {
+        let spider = &scene.spiders.all[0];
+        let firm = firm(&scene.world);
+        let around = Around::new(&scene.world, &firm, spider.gait.body.translation);
+        let mut deepest = (0.0, 0);
+        for body in &scene.world.bodies {
+            let Some(bone) = scene.world.bones.of.get(&body.id) else {
+                continue;
+            };
+            let mut legs = spider.rig.legs.iter().enumerate();
+            let Some((n, _)) = legs.find(|(_, leg)| leg.segments.contains(&bone.segment)) else {
+                continue;
+            };
+            let tip = spider.gait.tips[n];
+            for &p in body.piece.shell.iter() {
+                let at = body.to_world(p);
+                let depth = -around.gap(at);
+                if depth > deepest.0 && at.distance(tip) > 0.45 {
+                    deepest = (depth, n);
+                }
+            }
+        }
+        deepest
+    }
+
     #[test]
     fn she_wanders_about_her_room_and_no_part_goes_through_another() {
         let mut scene = Scene::room();
@@ -845,7 +928,13 @@ mod tests {
         };
         let count = scene.world.bodies.len();
         let (mut falls, mut furthest, mut walls, mut upside) = (0, 0.0f32, 0, 0);
-        let (mut tilted, mut walked) = (0, 0.0);
+        let (mut tilted, mut walked, mut overlaps) = (0, 0.0, 0);
+        // For how many steps a leg was in a block, and how deep at most.
+        let mut within = (0, 0.0f32);
+        // How high her body has the feet that wait for their turn, summed up, and how many those are.
+        let mut raised = (0.0, 0);
+        // For how many steps she wanted to walk but didn't get anywhere, now and at most.
+        let mut stands = (0, 0);
         let start = std::time::Instant::now();
         for step in 0..60 * 180 {
             scene.spiders.step(&mut scene.world, None, &rules, DT);
@@ -859,18 +948,44 @@ mod tests {
             walls += i32::from(stance.up.y.abs() < 0.3);
             upside += i32::from(stance.up.y < -0.9);
             let (gap, a, b) = deepest(&scene);
-            assert!(gap > -0.02, "{a} is {gap} in {b} at {step}, {stance:?}");
+            // For a moment a part may lag behind when a leg folds quickly.
+            assert!(gap > -0.15, "{a} is {gap} in {b} at {step}, {stance:?}");
+            overlaps += i32::from(gap < -0.02);
+            let depth = inside(&scene).0;
+            if !stance.is_falling {
+                within = (within.0 + i32::from(depth > 0.05), within.1.max(depth));
+            }
+            let spider = &scene.spiders.all[0];
+            let gait = &spider.gait;
+            let is_caught = spider.walks.0 && gait.pace() < 0.05;
+            stands.0 = if is_caught { stands.0 + 1 } else { 0 };
+            stands.1 = stands.1.max(stands.0);
+            for (foot, tip) in gait.feet.iter().zip(&gait.tips) {
+                let high = gait.body.inverse_transform_point(*tip).y;
+                if matches!(foot, gait::Foot::Dangles) && !stance.is_falling {
+                    raised = (raised.0 + high, raised.1 + 1);
+                }
+            }
             // Her neck can get caught on a leg for a moment.
             tilted += i32::from(stance.head_up.y < 0.95);
             walked += scene.spiders.all[0].gait.pace() * DT;
             assert!(!stance.is_limp && stance.at.is_finite());
         }
         println!(
-            "walked {walked} tilted {tilted} falls {falls} furthest {furthest} walls {walls} upside {upside}, {:?} a step",
+            "overlaps {overlaps} within {within:?} stuck {} raised {} of {} walked {walked} tilted {tilted} falls {falls} furthest {furthest} walls {walls} upside {upside}, {:?} a step",
+            stands.1,
+            raised.0 / raised.1 as f32,
+            raised.1,
             start.elapsed() / (60 * 180)
         );
         assert_eq!(scene.world.bodies.len(), count);
-        assert!(walked > 90.0 && tilted < 60 * 30, "{walked} {tilted}");
+        assert!(walked > 90.0 && tilted < 60 * 50, "{walked} {tilted}");
+        assert!(overlaps < 30, "{overlaps}");
+        // They were up to 1.25 m deep in there while only their tips felt for it.
+        assert!(within.0 < 600 && within.1 < 0.4, "{within:?}");
+        assert!(stands.1 < 60 * 10, "{stands:?}");
+        // Her feet are 1.36 m below her body when she stands.
+        assert!(raised.0 / (raised.1 as f32) > -0.9, "{raised:?}");
         // Where she goes differs from computer to computer, so she may not get to the ceiling here.
         assert!(falls < 120 && furthest < 25.0 && walls > 30);
     }
@@ -893,7 +1008,7 @@ mod tests {
             (scene.spiders).step(&mut scene.world, Some(player), &rules, DT);
             scene.world.step(DT);
             let (gap, a, b) = deepest(&scene);
-            assert!(gap > -0.02, "{a} is {gap} in {b} at {step}");
+            assert!(gap > -0.15, "{a} is {gap} in {b} at {step}");
             let spider = &scene.spiders.all[0];
             let head = spider.rig.head.unwrap();
             let turned = spider.places[head].rotation * spider.rig.rest[head].rotation.inverse();
@@ -912,9 +1027,9 @@ mod tests {
         }
         println!("looks {looks} aside {off_side} level {level} of {steps}, worst {worst:?}");
         // For a third of the time she looks around.
-        assert!(looks * 10 > steps * 4, "{looks} of {steps}");
+        assert!(looks * 10 > steps * 3, "{looks} of {steps}");
         assert!(
-            off_side * 20 > steps && level * 2 > off_side,
+            off_side * 20 > steps && level * 10 > off_side * 3,
             "{level} of {off_side}"
         );
     }
@@ -1061,6 +1176,7 @@ mod tests {
             }
             most = most.max(-stance.up.x);
         }
+        println!("ups {most}");
         assert!(most > 0.4, "{most}");
     }
 

@@ -100,6 +100,27 @@ impl Shapes {
         shapes
     }
 
+    /// How deep a segment is in something, in metres, or zero, and where it is deepest. `gap` is how far a point is from
+    /// the surface of that, and `leaves_out` says which points don't count.
+    pub fn depth(
+        &self,
+        a: usize,
+        at: Place,
+        leaves_out: impl Fn(Vec3) -> bool,
+        gap: impl Fn(Vec3) -> f32,
+    ) -> (f32, Vec3) {
+        let shape = &self.all[a];
+        let middle = at * shape.middle;
+        if gap(middle) > shape.radius {
+            return (0.0, middle);
+        }
+        (shape.balls.iter())
+            .map(|&(p, radius)| (at * p, radius))
+            .filter(|&(p, _)| !leaves_out(p))
+            .map(|(p, radius)| (radius - gap(p), p))
+            .fold((0.0, middle), |a, b| if b.0 > a.0 { b } else { a })
+    }
+
     /// How far two segments are apart, or how deep one is in the other if that is below zero.
     pub fn gap(&self, a: usize, at_a: Place, b: usize, at_b: Place) -> f32 {
         let (one, two) = (&self.all[a], &self.all[b]);

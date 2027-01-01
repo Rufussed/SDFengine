@@ -5,7 +5,7 @@
 
 use super::{
     Place,
-    limbs::Limbs,
+    limbs::{Limbs, SINKS},
     rig::{Leg, Rig},
 };
 use crate::random::Random;
@@ -67,6 +67,27 @@ const GRIPS: f32 = 0.5;
 /// takes a step out of turn.
 const SETTLES_FOR_LESS: f32 = 0.1;
 const MAKES_WAY: f32 = 0.2;
+/// A leg that stands around a corner so that it would be in there tries to curl its foot by this much more or less. If
+/// none of that helps for so many seconds, it lets go.
+const OTHER_CURLS: [f32; 6] = [0.1, -0.1, 0.3, -0.3, 0.7, -0.7];
+const LETS_GO: f32 = 0.1;
+/// What it tries in a single step, as its parts have to keep up with that.
+const CURLS_BY: [f32; 5] = [0.0, 0.04, -0.04, 0.08, -0.08];
+/// A leg in the air gets out of the way of a wall at most this fast, in metres a second, and so much
+/// faster while she falls. She walks on more slowly if one
+/// of them is in something by more than the first of these, in metres, and waits at the second.
+const GETS_OUT: f32 = 4.0;
+const FALLING: f32 = 3.0;
+const TRIES: usize = 3;
+/// Her body doesn't push a leg into something if it is in the air, nor further than the last of those if it stands.
+/// But after waiting for so long it pushes on for a moment, both in seconds, so that she never gets stuck for good.
+const PATIENCE: f32 = 1.5;
+const PUSHES_ON: f32 = 0.7;
+const WAITS_FOR: [f32; 2] = [0.03, 0.12];
+/// At the end of its arc a foot looks for its footing no longer than this, in seconds.
+const REACHES_FOR: f32 = 0.2;
+/// A leg that can't get all the way up doesn't wait for that any longer than this, in seconds.
+const WAITS: f32 = 1.5;
 /// A foot comes down from this much further out than where it will stand, so that it closes in on it.
 const FROM_OUTSIDE: f32 = 0.6;
 /// If there is nothing within reach along the arc, it curls in deeper: along arcs that are this much smaller.
@@ -97,6 +118,8 @@ const BESIDE: f32 = 1.0;
 const MOST_IN_AIR: usize = 4;
 /// She needs this many on something to hold on.
 const HOLDS_ON: usize = 3;
+/// With fewer feet on something than this she slows down.
+const CAREFUL: usize = 6;
 /// The body goes to where its feet have it at this pace: this share of the way in a second. Along the way that
 /// she walks, and away from the ground.
 const FOLLOWS: f32 = 2.5;
@@ -127,6 +150,8 @@ pub(super) struct Footing {
 pub(super) trait Ground {
     /// The first surface on the way from one point to another.
     fn between(&self, from: Vec3, to: Vec3) -> Option<Footing>;
+    /// How far a point is from the nearest surface, or how deep it is in something if that is below zero.
+    fn gap(&self, at: Vec3) -> f32;
     /// Where something that she stood on is now, or nothing if it is gone.
     fn moved(&self, footing: &Footing) -> Option<Footing>;
 }
@@ -141,7 +166,7 @@ pub(super) enum Foot {
         share: f32,
         lasts: f32,
     },
-    /// Finds nothing to stand on, or isn't there.
+    /// Found nothing to stand on, and is held up until its next turn. Or isn't there.
     Dangles,
 }
 
@@ -169,6 +194,15 @@ pub(super) struct Gait {
     random: Random,
     /// For how long something was in the way of each leg, in seconds.
     blocked: Vec<f32>,
+    /// For how long a part of each leg was inside of something, and how long it is held up already, in seconds.
+    sunk: Vec<f32>,
+    /// How deep that is, in metres.
+    depths: Vec<f32>,
+    /// For how long her body waited for that, in seconds. Below zero, it pushes on for that long.
+    waited: f32,
+    held_up: Vec<f32>,
+    /// For how long each foot has been at the end of its arc, in seconds.
+    reached: Vec<f32>,
     /// Which ones made do with a shorter step because of that.
     has_settled: Vec<bool>,
     /// Which legs she still has.
@@ -252,6 +286,11 @@ impl Gait {
             random: Random::default(),
             blocked: vec![0.0; tips.len()],
             has_settled: vec![false; tips.len()],
+            sunk: vec![0.0; tips.len()],
+            depths: vec![0.0; tips.len()],
+            waited: 0.0,
+            held_up: vec![0.0; tips.len()],
+            reached: vec![0.0; tips.len()],
             tips,
             velocity: Vec3::ZERO,
             size: rig.height / USUAL_HEIGHT,
@@ -285,10 +324,11 @@ impl Gait {
     }
 
     /// Looks for something to stand on along the arc that a leg can reach, around `place`, and closer in if that finds
-    /// nothing.
+    /// nothing, or if the leg would be in something there. Without `limbs` that doesn't matter.
     fn feel(
         &self,
         rig: &Rig,
+        limbs: Option<&Limbs>,
         n: usize,
         body: Place,
         place: Vec3,
@@ -307,13 +347,33 @@ impl Gait {
                 if let Some(found) = ground.between(from, next) {
                     let is_near = found.at.distance(body * hip) < leg.reach() * 0.95;
                     let is_astray = self.is_astray(rig, n, body.inverse_transform_point(found.at));
-                    return (is_near && !is_astray).then_some(found);
+                    let fits =
+                        || limbs.is_none_or(|limbs| self.fits(leg, limbs, body, found, ground));
+                    return (is_near && !is_astray && fits()).then_some(found);
                 }
                 from = next;
             }
             None
         };
         DEEPER.into_iter().find_map(along)
+    }
+
+    /// Whether a leg can stand there without being in anything, however it curls its foot for that.
+    fn fits(
+        &self,
+        leg: &Leg,
+        limbs: &Limbs,
+        body: Place,
+        footing: Footing,
+        ground: &impl Ground,
+    ) -> bool {
+        let tip = body.inverse_transform_point(footing.at);
+        let usual = self.grips(leg, body, tip, footing);
+        let mut curls = std::iter::once(0.0).chain(OTHER_CURLS);
+        curls.any(|other| {
+            let curl = leg.fitting(tip, usual + other);
+            limbs.is_clear(leg, (tip, curl), body, ground)
+        })
     }
 
     /// Lets go of what is gone or out of reach, and follows what moves.
@@ -405,7 +465,14 @@ impl Gait {
     }
 
     /// Starts the steps of those whose turn it is, and of those that can't wait.
-    fn start_steps(&mut self, rig: &Rig, wish: Wish, pace: f32, ground: &impl Ground) {
+    fn start_steps(
+        &mut self,
+        rig: &Rig,
+        limbs: &Limbs,
+        wish: Wish,
+        pace: f32,
+        ground: &impl Ground,
+    ) {
         let count = rig.legs.len();
         let up = self.body.rotation * Vec3::Y;
         let velocity = |at: Vec3| {
@@ -424,23 +491,31 @@ impl Gait {
                     (self.is_taut(rig, n)
                         || self.is_astray(rig, n, self.body.inverse_transform_point(self.tips[n]))
                         || self.blocked[n] > MAKES_WAY
+                        || self.sunk[n] > LETS_GO
                         || self.due[n] && far > CLOSE)
                         .then_some((far, n))
                 }
-                Foot::Dangles => (self.due[n] && self.is_home(rig, n) || is_slipping)
-                    .then_some((f32::INFINITY, n)),
+                Foot::Dangles => {
+                    let is_up = self.is_home(rig, n) || self.held_up[n] > WAITS;
+                    (self.due[n] && is_up || is_slipping).then_some((f32::INFINITY, n))
+                }
                 Foot::Steps { .. } => None,
             })
             .collect();
         late.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (far, n) in late {
+            // As others may just have let go.
+            let on = (0..count).filter(|&n| self.footing(n).is_some()).count();
+            let is_slipping = on <= FEW;
             let steps = |n: usize| matches!(self.feet[n], Foot::Steps { .. });
             let in_air = (0..count).filter(|&n| steps(n)).count();
             let next = [(n + 1) % count, (n + count - 1) % count];
             // Its neighbours hold her up while it is in the air.
             let waits = in_air >= MOST_IN_AIR || next.into_iter().any(steps);
-            let is_urgent =
-                far == f32::INFINITY || self.is_taut(rig, n) || self.blocked[n] > MAKES_WAY;
+            let is_urgent = far == f32::INFINITY
+                || self.is_taut(rig, n)
+                || self.blocked[n] > MAKES_WAY
+                || self.sunk[n] > LETS_GO;
             if waits && !is_urgent {
                 continue;
             }
@@ -463,12 +538,18 @@ impl Gait {
                 (speed * (round - lasts).max(0.0) * 0.5).clamp_length_max(AHEAD * self.size);
             let place = body.inverse_transform_point(body * leg.joints[4] + ahead);
             let place = body * in_its_place(rig, n, place);
-            // Not over an edge, if there is something closer by.
-            let found = self
-                .feel(rig, n, body, place, ground)
-                .or_else(|| self.feel(rig, n, self.body, self.body * leg.joints[4], ground));
+            // Not over an edge, if there is something closer by. Before she falls, anything will do.
+            let usual = self.body * leg.joints[4];
+            let feel = |limbs| {
+                self.feel(rig, limbs, n, body, place, ground)
+                    .or_else(|| self.feel(rig, limbs, n, self.body, usual, ground))
+            };
+            let found = feel(Some(limbs)).or_else(|| is_slipping.then(|| feel(None))?);
             self.due[n] = false;
             self.blocked[n] = 0.0;
+            self.sunk[n] = 0.0;
+            self.held_up[n] = 0.0;
+            self.reached[n] = 0.0;
             self.has_settled[n] = false;
             self.feet[n] = match (found, self.feet[n]) {
                 (Some(to), Foot::On(footing))
@@ -482,8 +563,8 @@ impl Gait {
                     share: 0.0,
                     lasts,
                 },
-                // Better a bad footing than none.
-                (None, Foot::On(footing)) => Foot::On(footing),
+                // Better a bad footing than none, unless enough others hold her.
+                (None, Foot::On(footing)) if !is_urgent || is_slipping => Foot::On(footing),
                 (None, _) => Foot::Dangles,
             };
         }
@@ -506,10 +587,10 @@ impl Gait {
             let hip = self.body * leg.joints[0];
             match self.feet[n] {
                 Foot::On(footing) => {
-                    self.move_leg(rig, limbs, n, footing.at, dt);
+                    self.move_leg(rig, limbs, n, footing.at, ground, dt);
                     self.tips[n] = footing.at;
                 }
-                Foot::Dangles => self.go_home(rig, limbs, n, dt),
+                Foot::Dangles => self.go_home(rig, limbs, n, ground, dt),
                 Foot::Steps {
                     from,
                     to,
@@ -535,7 +616,7 @@ impl Gait {
                     let next = self.body * leg.around(next, straightens(share));
                     let was = self.tips[n];
                     let to_go = self.after(leg, was, next, share, dt);
-                    let is_free = self.move_leg(rig, limbs, n, to_go, dt);
+                    let is_free = self.move_leg(rig, limbs, n, to_go, ground, dt);
                     let now = self.tips[n];
                     // It doesn't go on while something is in the way.
                     let share = if is_free { share } else { share - dt / lasts };
@@ -561,28 +642,36 @@ impl Gait {
                     if let Some(touched) = touched {
                         self.tips[n] = touched.at;
                     }
-                    if self.blocked[n] > SETTLES_FOR_LESS {
-                        self.settle_for_less(rig, n, ground);
+                    self.reached[n] += if share > 0.9 { dt } else { 0.0 };
+                    if self.reached[n] > REACHES_FOR + 0.1 * lasts
+                        && matches!(self.feet[n], Foot::Steps { .. })
+                    {
+                        // Its whole arc, and nothing there. It is held up, and tries again in the next round.
+                        self.feet[n] = Foot::Dangles;
+                    } else if self.blocked[n] > SETTLES_FOR_LESS {
+                        self.settle_for_less(rig, limbs, n, ground);
                     }
                 }
             }
         }
     }
 
+    /// How far the foot joint curls in to hold on to something.
+    fn grips(&self, leg: &Leg, body: Place, tip: Vec3, footing: Footing) -> f32 {
+        let normal = body.rotation.inverse() * footing.normal;
+        let inward = (leg.joints[0] - tip)
+            .reject_from_normalized(normal)
+            .normalize_or(-leg.out);
+        let around = (1.0 - normal.y).clamp(0.0, 1.0);
+        let leans = leg.leans + (GRIPS - leg.leans).max(0.0) * around;
+        leg.curl_for(tip, inward * leans.sin() - normal * leans.cos())
+    }
+
     /// How far the foot joint is to curl in for a tip that is there as her body sees it. On something, a foot leans as it
     /// does when she stands on level ground, and in towards her on the far side of an edge, to grip it. In the air it
     /// straightens as the leg reaches up and out, and curls in as it comes down.
     fn curl_of(&self, leg: &Leg, n: usize, tip: Vec3, dt: f32) -> f32 {
-        let back = self.body.rotation.inverse();
-        let grips = |footing: Footing| {
-            let normal = back * footing.normal;
-            let inward = (leg.joints[0] - tip)
-                .reject_from_normalized(normal)
-                .normalize_or(-leg.out);
-            let around = (1.0 - normal.y).clamp(0.0, 1.0);
-            let leans = leg.leans + (GRIPS - leg.leans).max(0.0) * around;
-            leg.curl_for(tip, inward * leans.sin() - normal * leans.cos())
-        };
+        let grips = |footing| self.grips(leg, self.body, tip, footing);
         let (curl, pace) = match self.feet[n] {
             Foot::On(footing) => (grips(footing), SETTLES_DOWN),
             Foot::Steps { to, share, .. } => {
@@ -597,7 +686,15 @@ impl Gait {
     }
 
     /// Moves a leg so that its tip gets there, if nothing is in the way. Otherwise it looks for a way past that.
-    fn move_leg(&mut self, rig: &Rig, limbs: &mut Limbs, n: usize, to: Vec3, dt: f32) -> bool {
+    fn move_leg(
+        &mut self,
+        rig: &Rig,
+        limbs: &mut Limbs,
+        n: usize,
+        to: Vec3,
+        ground: &impl Ground,
+        dt: f32,
+    ) -> bool {
         let leg = &rig.legs[n];
         let from = self.body.inverse_transform_point(self.tips[n]);
         let to = self.body.inverse_transform_point(to);
@@ -621,7 +718,7 @@ impl Gait {
                 self.curl_of(leg, n, tip, dt),
                 leg.fitting(tip, self.curls[n]),
             ] {
-                if limbs.move_leg(leg, tip, curl).is_ok() {
+                if limbs.move_leg(leg, (tip, curl), self.body, ground) {
                     self.tips[n] = self.body * tip;
                     self.curls[n] = curl;
                     return tries == 0;
@@ -631,16 +728,66 @@ impl Gait {
         false
     }
 
-    /// Brings a leg with nothing to stand on back to where it has most room, joint by joint.
-    fn go_home(&mut self, rig: &Rig, limbs: &mut Limbs, n: usize, dt: f32) {
+    /// Gets a leg out of something that it was carried into as her body moved on. One that stands around a corner curls
+    /// its foot another way, and one in the air makes way for the wall.
+    fn get_clear(&mut self, rig: &Rig, limbs: &mut Limbs, n: usize, ground: &impl Ground, dt: f32) {
+        let leg = &rig.legs[n];
+        let stands = matches!(self.feet[n], Foot::On(_));
+        for _ in 0..if stands { 1 } else { TRIES } {
+            let (depth, at) = limbs.sunk(leg, self.body, ground);
+            self.depths[n] = depth;
+            if depth < SINKS {
+                self.sunk[n] = 0.0;
+                return;
+            }
+            let side = |axis: Vec3| ground.gap(at + axis * 0.05) - ground.gap(at - axis * 0.05);
+            let out = Vec3::new(side(Vec3::X), side(Vec3::Y), side(Vec3::Z)).normalize_or_zero();
+            let quick = if self.is_falling { FALLING } else { 1.0 };
+            let far = (depth + 0.01).min(quick * GETS_OUT * self.size * dt / TRIES as f32);
+            let up = self.body.rotation * Vec3::Y;
+            let ways: &[Vec3] = if stands {
+                &[Vec3::ZERO]
+            } else {
+                let (aside, hip) = (up.cross(out), self.body.rotation * -leg.out);
+                &[
+                    out,
+                    out * 2.0,
+                    out + up,
+                    up,
+                    out - up,
+                    out + aside,
+                    out - aside,
+                    hip,
+                ]
+            };
+            'ways: for &way in ways {
+                let tip = self.tips[n] + way * far;
+                let seen = self.body.inverse_transform_point(tip);
+                for other in CURLS_BY {
+                    let curl = leg.fitting(seen, self.curls[n] + other);
+                    if limbs.move_leg(leg, (seen, curl), self.body, ground) {
+                        (self.tips[n], self.curls[n]) = (tip, curl);
+                        break 'ways;
+                    }
+                }
+            }
+        }
+        self.depths[n] = limbs.sunk(leg, self.body, ground).0;
+        self.sunk[n] += dt;
+    }
+
+    /// Holds up a leg with nothing to stand on, like in the middle of a step, joint by joint. It waits there for its next
+    /// turn.
+    fn go_home(&mut self, rig: &Rig, limbs: &mut Limbs, n: usize, ground: &impl Ground, dt: f32) {
+        self.held_up[n] += dt;
         let leg = &rig.legs[n];
         let tip = self.body.inverse_transform_point(self.tips[n]);
         let (to, curl) = leg.homeward(tip, self.curls[n], HOMEWARD * dt);
-        if limbs.move_leg(leg, to, curl).is_ok() {
+        if limbs.move_leg(leg, (to, curl), self.body, ground) {
             self.tips[n] = self.body * to;
             self.curls[n] = curl;
         } else {
-            self.move_leg(rig, limbs, n, self.body * to, dt);
+            self.move_leg(rig, limbs, n, self.body * to, ground, dt);
         }
     }
 
@@ -653,12 +800,12 @@ impl Gait {
     }
 
     /// Lets a foot that can't get any further curl down to whatever is there. That makes a shorter step. If it can't do
-    /// that either, it goes back to where it has most room, and tries again from there.
-    fn settle_for_less(&mut self, rig: &Rig, n: usize, ground: &impl Ground) {
+    /// that either, it is held up until its next turn.
+    fn settle_for_less(&mut self, rig: &Rig, limbs: &Limbs, n: usize, ground: &impl Ground) {
         let Foot::Steps { lasts, .. } = self.feet[n] else {
             return;
         };
-        let here = self.feel(rig, n, self.body, self.tips[n], ground);
+        let here = self.feel(rig, Some(limbs), n, self.body, self.tips[n], ground);
         self.feet[n] = Foot::Dangles;
         if let Some(to) = here.filter(|_| !self.has_settled[n]) {
             self.feet[n] = Foot::Steps {
@@ -683,7 +830,11 @@ impl Gait {
     ) {
         self.check_feet(rig, ground);
         let pace = self.take_turns(rig, wish, dt);
-        self.start_steps(rig, wish, pace, ground);
+        self.start_steps(rig, limbs, wish, pace, ground);
+        for (n, leg) in rig.legs.iter().enumerate() {
+            limbs.holds[leg.which] = !matches!(self.feet[n], Foot::Dangles);
+        }
+        limbs.start_step();
         self.swing(rig, limbs, ground, dt);
 
         let on = self
@@ -701,11 +852,15 @@ impl Gait {
             for tip in &mut self.tips {
                 *tip = self.body * was.inverse_transform_point(*tip);
             }
+            self.get_all_clear(rig, limbs, ground, dt);
             return;
         }
 
         let up = tilt_of(&held, self.body.rotation * Vec3::Y);
-        let turn = turn_towards(self.body.rotation, up, TILTS * dt);
+        let [least, most] = WAITS_FOR;
+        let depth = self.depths.iter().copied().fold(0.0, f32::max);
+        let free = (1.0 - (depth - least) / (most - least)).clamp(0.0, 1.0);
+        let turn = turn_towards(self.body.rotation, up, TILTS * free.max(0.1) * dt);
         let up = turn * Vec3::Y;
         let turn = (Quat::from_axis_angle(up, wish.turn * dt) * turn).normalize();
         // Where her feet have her body, each on its own.
@@ -719,6 +874,13 @@ impl Gait {
         // How far she is ahead of her feet. They have to catch up first.
         let ahead = -off.dot(front) * speed.signum() / (LEADS * self.size);
         let speed = speed * (1.0 - ahead).clamp(0.0, 1.0);
+        // With few feet on something she takes care, and gives the others time to find a hold. She can always back out.
+        let holds = (held.len() as f32 - HOLDS_ON as f32) / (CAREFUL - HOLDS_ON) as f32;
+        let speed = if speed > 0.0 {
+            speed * free * holds.clamp(0.2, 1.0)
+        } else {
+            speed
+        };
         // On an edge her feet are far down on both sides, but her belly stays off it.
         let least = rig.height * CLEARS - self.depth(rig, turn, ground);
         let high = up * off.dot(up).max(least);
@@ -730,13 +892,34 @@ impl Gait {
         self.velocity += (velocity - self.velocity) * (10.0 * dt).min(1.0);
         let next = self.body.translation + self.velocity * dt;
         let next = Place::from_parts(self.make_room(next, turn, ground, dt), turn);
-        self.move_body(rig, limbs, next, dt);
+        self.move_body(rig, limbs, next, ground, dt);
+        self.get_all_clear(rig, limbs, ground, dt);
+    }
+
+    fn get_all_clear(&mut self, rig: &Rig, limbs: &mut Limbs, ground: &impl Ground, dt: f32) {
+        for n in 0..rig.legs.len() {
+            if self.has[n] {
+                self.get_clear(rig, limbs, n, ground, dt);
+            }
+        }
     }
 
     /// Moves her body there, or as much of that as there is room for: her legs have to get out of each other's way
     /// first. Feet that aren't on anything come along with it.
-    fn move_body(&mut self, rig: &Rig, limbs: &mut Limbs, next: Place, dt: f32) {
+    fn move_body(
+        &mut self,
+        rig: &Rig,
+        limbs: &mut Limbs,
+        next: Place,
+        ground: &impl Ground,
+        dt: f32,
+    ) {
         let was = self.body;
+        let in_air: Vec<(&Leg, f32)> = (rig.legs.iter().enumerate())
+            .filter(|&(n, _)| self.has[n] && !matches!(self.feet[n], Foot::On(_)))
+            .map(|(_, leg)| (leg, limbs.sunk(leg, was, ground).0))
+            .collect();
+        let mut waits = false;
         let half = was.translation.lerp(next.translation, 0.5);
         let ways = [
             next,
@@ -746,6 +929,14 @@ impl Gait {
         ];
         let stands = |foot: &Foot| matches!(foot, Foot::On(_));
         for next in ways {
+            let pushes = |&(leg, depth): &(&Leg, f32)| {
+                let then = limbs.sunk(leg, next, ground).0;
+                then > WAITS_FOR[0] && then > depth + 1e-4
+            };
+            if self.waited >= 0.0 && in_air.iter().any(pushes) {
+                waits = true;
+                continue;
+            }
             let legs: Vec<(usize, Vec3, f32)> = (0..rig.legs.len())
                 .filter(|&n| self.has[n] && stands(&self.feet[n]))
                 .map(|n| {
@@ -753,6 +944,15 @@ impl Gait {
                     (n, tip, rig.legs[n].fitting(tip, self.curls[n]))
                 })
                 .collect();
+            let bends = |&(n, tip, curl): &(usize, Vec3, f32)| {
+                let leg = &rig.legs[n];
+                let then = limbs.depth(leg, leg.solve(tip, curl), next, ground).0;
+                then > WAITS_FOR[1] && then > limbs.sunk(leg, was, ground).0 + 1e-4
+            };
+            if self.waited >= 0.0 && legs.iter().any(bends) {
+                waits = true;
+                continue;
+            }
             match limbs.move_body(rig, &legs) {
                 Ok(()) => {
                     for &(n, _, curl) in &legs {
@@ -765,11 +965,15 @@ impl Gait {
                         }
                     }
                     self.body = next;
+                    self.wait(waits, dt);
                     return;
                 }
                 Err((a, b)) => {
                     for (n, leg) in rig.legs.iter().enumerate() {
                         let is_hit = leg.segments.contains(&a) || leg.segments.contains(&b);
+                        if is_hit && [Some(a), Some(b)].contains(&rig.abdomen) {
+                            limbs.aside = leg.out.x.signum();
+                        }
                         if is_hit && stands(&self.feet[n]) {
                             self.blocked[n] += dt;
                         }
@@ -778,6 +982,19 @@ impl Gait {
             }
         }
         self.velocity = Vec3::ZERO;
+        self.wait(waits, dt);
+    }
+
+    /// Counts for how long her body waits for a leg, or has gone on without that.
+    fn wait(&mut self, waits: bool, dt: f32) {
+        self.waited = if waits {
+            self.waited + dt
+        } else {
+            self.waited - self.waited.clamp(-dt, 0.5 * dt)
+        };
+        if self.waited > PATIENCE {
+            self.waited = -PUSHES_ON;
+        }
     }
 
     /// How far below her body the ground is, at its closest under her belly.

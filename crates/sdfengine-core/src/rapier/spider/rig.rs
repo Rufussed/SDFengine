@@ -22,8 +22,9 @@ const EASE: f32 = 0.15;
 const FOLDED: f32 = 1.1;
 /// The section above the knee always points outwards at least this much, as the cosine of an angle.
 const KNEE_OUT: f32 = 0.0;
-/// How much higher a leg holds its knee when it is at home but not on the ground, in radians.
-const LIFTS: f32 = 0.3;
+/// How much higher a leg is held up when it has nothing to stand on than when she stands, in radians. Its tip is about
+/// as high as the hip then, like in the middle of a step.
+const LIFTS: f32 = 0.45;
 /// How far out a straight leg has its tip, as a share of where the knee would be right above the hip.
 const OPEN: f32 = 1.05;
 /// The hip swings by up to this much to either side, in radians.
@@ -191,6 +192,11 @@ impl Leg {
         }
     }
 
+    /// Where the tip is if the last part of the leg is there.
+    pub fn tip_of(&self, foot: Place) -> Vec3 {
+        foot * (self.turns[3].inverse() * (self.joints[4] - self.joints[3]))
+    }
+
     /// How far the tip can be from the hip at most, in metres.
     pub fn reach(&self) -> f32 {
         self.joints.windows(2).map(|j| j[0].distance(j[1])).sum()
@@ -260,7 +266,7 @@ impl Leg {
     }
 
     /// The tip and the curl of a leg that is on its way home from there, with each of its joints turned by this much at
-    /// most, in radians. Home is how she stands, with the knee a little higher, where no other leg gets.
+    /// most, in radians. Home is how she stands, but held up, where no other leg gets.
     pub fn homeward(&self, foot: Vec3, curl: f32, most: f32) -> (Vec3, f32) {
         let (now, _) = self.bend(foot, curl);
         let lift = Quat::from_axis_angle(self.out.cross(Vec3::Y), LIFTS);

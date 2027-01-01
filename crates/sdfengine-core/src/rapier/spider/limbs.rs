@@ -4,6 +4,7 @@
 
 use super::{
     Place,
+    gait::Ground,
     neck::{Bend, Neck},
     rig::{Leg, Rig},
     shape::{FAR, Shapes},
@@ -13,6 +14,14 @@ use glam::{Quat, Vec3};
 
 /// Parts stay this far apart, in metres. They follow their places with a little delay, so this can't be much less.
 const MARGIN: f32 = 0.03;
+/// How deep a leg can be in what is around her, in metres, before it has to get out of there. The last bit of a foot
+/// doesn't count, as long as this, if it holds on to something, and less of it if it doesn't.
+pub(super) const SINKS: f32 = 0.02;
+const HOLDS: f32 = 0.35;
+const HANGS_FREE: f32 = 0.1;
+/// How far a joint of a leg that doesn't stand can get in a step, in metres. Its parts can't follow any quicker, as when
+/// the knee would flip over.
+const QUICKEST: f32 = 0.5;
 /// The pieces of the neck and the head are close to each other anyway, and hardly lag behind.
 const IN_NECK: f32 = 0.008;
 /// The neck looks for a way to bend that leaves this much room.
@@ -53,12 +62,18 @@ pub(super) struct Limbs {
     shapes: Shapes,
     /// Where each segment is, as her body sees it.
     places: Vec<Place>,
+    /// Where they were before this step.
+    before: Vec<Place>,
     /// The gap between each two segments, one row after another.
     gaps: Vec<f32>,
     /// Whether each is a part of the neck or the head.
     in_neck: Vec<bool>,
     /// Segments that were shot off aren't in the way.
     pub gone: Vec<bool>,
+    /// Whether each leg has something to hold on to, or is on its way there.
+    pub holds: [bool; 8],
+    /// To which side the abdomen makes room for a leg that hit it, from -1 to 1. It forgets that in time.
+    pub aside: f32,
     /// How far the abdomen hangs down, as an axis times an angle.
     sags: Vec3,
     neck: Neck,
@@ -79,14 +94,17 @@ impl Limbs {
         let mut limbs = Self {
             shapes,
             places: rig.rest.clone(),
+            before: rig.rest.clone(),
             gaps: vec![FAR; count * count],
             in_neck: (0..count)
                 .map(|n| rig.neck.contains(&n) || rig.head == Some(n))
                 .collect(),
             gone: vec![false; count],
+            holds: [true; 8],
             turn: Quat::IDENTITY,
             goal: neck.bend,
             sags: Vec3::ZERO,
+            aside: 0.0,
             neck,
             unrolls: false,
             caught: 0.0,
@@ -169,11 +187,70 @@ impl Limbs {
         Ok(())
     }
 
-    /// Moves one leg, so that its tip is there as her body sees it.
-    pub fn move_leg(&mut self, leg: &Leg, tip: Vec3, curl: f32) -> Result<(), Hit> {
+    /// How deep a leg with its parts there is in what is around her, if her body is at `body`, and where.
+    pub fn depth(
+        &self,
+        leg: &Leg,
+        places: [Place; 4],
+        body: Place,
+        ground: &impl Ground,
+    ) -> (f32, Vec3) {
+        let tip = body * leg.tip_of(places[3]);
+        let end = if self.holds[leg.which] {
+            HOLDS
+        } else {
+            HANGS_FREE
+        };
+        (leg.segments.into_iter().zip(places).enumerate())
+            .map(|(n, (segment, place))| {
+                let holds = |p: Vec3| n == 3 && p.distance(tip) < end;
+                (self.shapes).depth(segment, body * place, holds, |p| ground.gap(p))
+            })
+            .fold((0.0, tip), |a, b| if b.0 > a.0 { b } else { a })
+    }
+
+    /// The same for a leg as it is now.
+    pub fn sunk(&self, leg: &Leg, body: Place, ground: &impl Ground) -> (f32, Vec3) {
+        self.depth(leg, leg.segments.map(|n| self.places[n]), body, ground)
+    }
+
+    /// Whether a leg with its tip there wouldn't be in anything.
+    pub fn is_clear(
+        &self,
+        leg: &Leg,
+        (tip, curl): (Vec3, f32),
+        body: Place,
+        ground: &impl Ground,
+    ) -> bool {
+        self.depth(leg, leg.solve(tip, curl), body, ground).0 < SINKS
+    }
+
+    /// Starts another step.
+    pub fn start_step(&mut self) {
+        self.before.clone_from(&self.places);
+    }
+
+    /// Moves one leg, so that its tip is there as her body sees it. Returns whether nothing was in the way: neither
+    /// another part of her, nor what is around her. Out of something that it is in already, it can still move.
+    pub fn move_leg(
+        &mut self,
+        leg: &Leg,
+        (tip, curl): (Vec3, f32),
+        body: Place,
+        ground: &impl Ground,
+    ) -> bool {
         let places = leg.solve(tip, curl);
+        let is_too_quick = (leg.segments.into_iter().zip(places))
+            .any(|(n, place)| place.translation.distance(self.before[n].translation) > QUICKEST);
+        if is_too_quick {
+            return false;
+        }
+        let depth = self.depth(leg, places, body, ground).0;
+        if depth > SINKS && depth > self.sunk(leg, body, ground).0 - 1e-4 {
+            return false;
+        }
         let moved: Vec<(usize, Place)> = leg.segments.into_iter().zip(places).collect();
-        self.move_to(&moved)
+        self.move_to(&moved).is_ok()
     }
 
     /// Moves her body while her feet stay where they are, so that each of these legs gets its tip there as her body sees
@@ -187,13 +264,15 @@ impl Limbs {
         self.move_to(&moved)
     }
 
-    /// Lets the abdomen hang down a little to wherever down is, as it is heavy, unless a leg is in its way.
+    /// Lets the abdomen hang down a little to wherever down is, as it is heavy, unless a leg is in its way. It swings aside for that.
     pub fn hang(&mut self, rig: &Rig, turn: Quat, dt: f32) {
         let (Some(waist), Some(abdomen)) = (rig.waist, rig.abdomen) else {
             return;
         };
         let down = turn.inverse() * Vec3::NEG_Y;
-        let sags = Vec3::NEG_Z.cross(down) * SAGS;
+        let sags = Vec3::NEG_Z.cross(down) * (1.0 - self.aside.abs()) + Vec3::Y * self.aside;
+        let sags = sags * SAGS;
+        self.aside -= self.aside.clamp(-dt, dt);
         let sags = self.sags + (sags - self.sags) * (HANGS * dt).min(1.0);
         let sag = Quat::from_scaled_axis(sags);
         let half = Quat::IDENTITY.slerp(sag, 0.5);
