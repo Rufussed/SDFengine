@@ -52,6 +52,7 @@ pub mod rapier;
 mod refine;
 mod rubble;
 pub mod solid;
+pub mod soot;
 mod strain;
 pub mod structure;
 mod support;

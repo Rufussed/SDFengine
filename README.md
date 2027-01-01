@@ -70,7 +70,7 @@ The button at the bottom right with a weapon's name on it swaps weapons:
 - **patchGun** repairs holes. It fires a small white cube, lined up with the axes of the world, that stays where it hits something and grows from there until it fills the hole, up to 6 m across and 2.2 m deep. Bigger holes take several shots, and a scene from Blender can have [its own limits](docs/blender-naming.md). It only grows where there is something solid on two opposite sides, so it stops at the face of a wall and never grows into the sky. There it bulges out by 10%, as far as that depth allows. Aimed right through a hole, it stops halfway through the wall. The patch is stone: it holds up what is above it, and can be broken again. If there is nothing solid on two opposite sides of where it hits, as on open ground or a bare wall, the cube pops.
 
 - **fireball** fires a ball of flames that you can see through. It breaks nothing, but sets fire to whatever burns where it lands, see [Fire](#fire). Water puts it out.
-- **waterStrike** throws a ball of water, 1.5 m across, which flies slowly and straight on, as nothing pulls it down until it hits something. Where it hits something it turns into real, simulated water, in any scene: it splashes out to the sides, shoves what isn't too heavy, runs down walls and puts out fires. It dries up after 8 seconds, and what falls into the water of the scene stays there.
+- **waterStrike** throws a ball of water, 1.5 m across, which flies slowly and straight on, as nothing pulls it down until it hits something. Just before that it slows down, so that the splash stays small. There it turns into real, simulated water, in any scene: it splashes out to the sides, shoves what isn't too heavy, runs down walls and puts out fires. It dries up after 8 seconds, and what falls into the water of the scene stays there.
 
 **Next**, below it, goes to the next scene. Adding `?scene=7` to the address opens scene 7 at once. To make your own in Blender, see [Naming objects in Blender](docs/blender-naming.md).
 
@@ -164,6 +164,8 @@ How fast depends on `flammable`, which is 1 for wood, 0.5 for leaves and 0 for c
 
 A thin leaf goes through the same stages as a whole, instead of cell by cell. Its grid is never cut by fire, so thousands can burn at once: they go on sharing a few meshes, and the shader makes each of them char, burn and crumble in its own way. Leaves that hang on a branch don't get in the way of anything. Once they come loose, they do.
 
+Whatever a fireball hits turns black there, also if its `flammable` is 0. Then that is all that happens: it doesn't burn, and is as strong as before.
+
 Flames stop at whatever is above them, except for leaves, and lick around its edges. Smoke still goes through.
 
 The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.rs`.
@@ -176,7 +178,7 @@ On the web, the game draws fewer pixels when the graphics chip can't keep up, an
 
 ## How it works
 
-The code is in two parts. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. The game on top of it does the drawing, the camera and the controls with Bevy.
+Which code belongs where, and the rules for changing it, are in [CLAUDE.md](CLAUDE.md). The code is in two parts. The engine, `sdfengine-core`, does the carving, the physics, the water and the reading of scenes from Blender. It draws nothing and doesn't use Bevy, so other game engines could use it too. `crates/sdfengine-core/src/lib.rs` shows how to start with it. The game on top of it does the drawing, the camera and the controls with Bevy.
 
 The engine, in `crates/sdfengine-core`:
 
@@ -200,6 +202,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/fade.rs` | The fade rule: which debris shrinks away, and how fast. |
 | `src/fire.rs` | Fire: the stages, how it spreads from cell to cell and between things, how water puts it out, and what a fireball hits. |
 | `src/foliage.rs` | Carvable leaves, which burn as a whole. |
+| `src/soot.rs` | The soot that fireballs leave on what can't be carved. |
 | `src/refine.rs` | Finer grids for small pieces that a blade cuts. |
 | `src/rubble.rs` | The lumps that crushed columns leave. |
 | `src/impact.rs` | What a trebuchet stone breaks in anything but those walls: the sizes of the pattern are at the top. |
@@ -257,6 +260,7 @@ The game, at the top of the repository:
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
 | `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
+| `src/soot.rs`, `src/soot.wesl` | Draws the soot of fireballs on what can't be carved. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
 | `src/haze.wesl` | The haze while the camera is under water. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
@@ -380,7 +384,7 @@ cargo test
 trunk serve
 ```
 
-`cargo test -p sdfengine-core` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Add `--features gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
+`cargo test -p sdfengine-core --features rapier` tests only the engine. It doesn't have to compile Bevy, so it is much quicker to start. Use `--features rapier,gpu` to also compare the water on the graphics chip with that on the processor, on any computer with a graphics driver.
 
 `cargo run --release -p sdfengine-core --example collapse` brings down the skyscraper without drawing it, and times the physics. Run it before and after a change to the physics to see whether collapses still run smoothly and the rubble still comes to rest.
 

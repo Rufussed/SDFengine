@@ -921,7 +921,7 @@ fn scorched(color: vec3<f32>, light: vec3<f32>, pattern: vec3<f32>, world_p: vec
     let fine = noise(pattern * 31.0 + 9.0);
     // Black creeps ahead in uneven patches.
     let black = smoothstep(0.25, 0.75, burnt.y + (coarse - 0.5) * 0.45);
-    let coal = to_screen(vec3(0.020, 0.018, 0.017) * (0.5 + 1.2 * fine) * light * 1.6);
+    let coal = to_screen(vec3(0.020, 0.018, 0.017) * (0.5 + 1.2 * fine) * light * mix(1.0, 1.6, clamp(stage, 0.0, 1.0)));
     var result = mix(color, coal, black * 0.95);
 
     // Embers: cracks that glow, and slowly come and go.
@@ -1125,6 +1125,8 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             let lamps = lamps_at(world_p, normal, normal, -ray, 1.0, in.position.xy);
             let light = ambient_light(normal) + (sun_color(vec3(1.0, 0.95, 0.85)) * direct + lamps.matte / USUAL) * 1.5;
             color = scorched(color, light, own_pattern, world_p, burnt);
+            // Nobody can see through soot.
+            opacity = mix(opacity, 1.0, 0.95 * smoothstep(0.25, 0.75, burnt.y));
         }
     }
 
