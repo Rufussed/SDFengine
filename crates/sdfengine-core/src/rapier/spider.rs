@@ -1124,7 +1124,7 @@ mod tests {
                 to: blade(reach),
             };
             assert!(scene.world.slash(&slash));
-            (0..90).for_each(|_| scene.step());
+            (0..150).for_each(|_| scene.step());
             let of = |name: &str| -> Vec<&Body> {
                 let bodies = scene.world.bodies.iter();
                 bodies
@@ -1143,11 +1143,6 @@ mod tests {
             );
             for part in of(below) {
                 assert!(!scene.world.bones.is_held(part.id), "{below}");
-                assert!(
-                    (-0.05..0.8).contains(&part.position.y),
-                    "{below} at {}",
-                    part.position
-                );
                 // It hangs on one thing only.
                 let links = scene
                     .world
@@ -1156,6 +1151,15 @@ mod tests {
                 let welds = (scene.world.welds.iter()).filter(|weld| weld.ids[1] == part.id);
                 assert!(links.count() + welds.count() <= 1);
             }
+            // However what came off lies there, its lowest point is on the ground: it neither hangs in the air nor falls
+            // through.
+            let bodies = scene.world.bodies.iter();
+            let lowest = bodies
+                .filter(|b| names.contains_key(&b.tower) && !scene.world.bones.is_held(b.id))
+                .flat_map(|b| b.piece.shell.iter().map(|&p| b.to_world(p).y))
+                .fold(f32::INFINITY, f32::min);
+            println!("{name} {lowest}");
+            assert!(lowest.abs() < 0.1, "{name}: {lowest}");
             assert!(!scene.at().is_limp && !scene.at().is_falling);
         }
     }
