@@ -7,7 +7,7 @@ use crate::{
     city::SceneLook,
     heavens::{DAY, Heavens, smooth, to_screen},
     settings::Settings,
-    sky_map::{self, HeavensBuffer, SkyMapPlugin},
+    sky_map::{self, CloudImage, HeavensBuffer, SkyMapPlugin},
 };
 use bevy::{
     asset::embedded_asset,
@@ -39,6 +39,8 @@ impl Plugin for SkyPlugin {
         load_shader_library!(app, "now.wesl");
         load_shader_library!(app, "heavens.wesl");
         load_shader_library!(app, "clouds.wesl");
+        load_shader_library!(app, "cloud_image.wesl");
+        load_shader_library!(app, "soft_clouds.wesl");
         embedded_asset!(app, "background.wesl");
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let shine = SkyShine {
@@ -46,8 +48,10 @@ impl Plugin for SkyPlugin {
             nothing: images.add(black_cube()),
         };
         let sky = images.add(sky_map::unrolled_image());
+        let clouds = images.add(sky_map::cloud_image());
         app.add_plugins((MaterialPlugin::<SkyMaterial>::default(), SkyMapPlugin))
             .insert_resource(SkyImage(sky))
+            .insert_resource(CloudImage(clouds))
             .insert_resource(shine)
             .insert_resource(ClearColor(Color::BLACK))
             .insert_resource(DirectionalLightShadowMap {
@@ -92,6 +96,8 @@ fn black_cube() -> Image {
 #[derive(Resource, Default)]
 struct SkyClock {
     seconds: f32,
+    /// `SkySettings::start` when it was set.
+    start: f32,
     now: Heavens,
 }
 
@@ -117,7 +123,7 @@ fn chance() -> f32 {
     }
 }
 
-/// Moves everything on. Each scene begins at some time of some day.
+/// Moves everything on. Each scene begins at some time of some day, unless the player wants the first morning.
 fn turn(
     mut clock: ResMut<SkyClock>,
     settings: Res<Settings>,
@@ -126,15 +132,20 @@ fn turn(
     buffer: Res<HeavensBuffer>,
     queue: Res<RenderQueue>,
 ) {
-    if look.is_changed() {
-        clock.seconds = Heavens::daytime((chance() * 20.0) as u32, chance());
-        clock.now = Heavens::at(clock.seconds);
+    let sky = &settings.sky;
+    if look.is_changed() || clock.start != sky.start {
+        clock.start = sky.start;
+        clock.seconds = if sky.start > 0.5 {
+            0.0
+        } else {
+            Heavens::daytime((chance() * 20.0) as u32, chance())
+        };
+        clock.now = Heavens::at(clock.seconds, sky);
     }
     let night = 1.0 - smooth(-0.15, -0.03, clock.now.sun.y);
     let hurry = 1.0 + (NIGHT_HURRY - 1.0) * night;
-    clock.seconds +=
-        time.delta_secs() * hurry * settings.sky.speed * DAY / (settings.sky.day * 60.0);
-    clock.now = Heavens::at(clock.seconds + settings.sky.ahead * 60.0);
+    clock.seconds += time.delta_secs() * hurry * sky.speed * DAY / (sky.day * 60.0);
+    clock.now = Heavens::at(clock.seconds + sky.ahead * 60.0, sky);
     buffer.show(&clock.now, &queue);
 }
 
@@ -178,12 +189,16 @@ fn shine_on(
 pub struct SkyMaterial {
     #[storage(0, read_only, buffer, visibility(fragment))]
     now: Buffer,
+    #[texture(1)]
+    #[sampler(2)]
+    clouds: Handle<Image>,
 }
 
 impl SkyMaterial {
-    pub fn new(buffer: &HeavensBuffer) -> Self {
+    pub fn new(buffer: &HeavensBuffer, clouds: &CloudImage) -> Self {
         Self {
-            now: buffer.0.clone(),
+            now: buffer.memory.clone(),
+            clouds: clouds.0.clone(),
         }
     }
 }

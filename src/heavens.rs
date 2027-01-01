@@ -1,20 +1,17 @@
 //! What is in the sky and where: a sun, a planet with rings and two moons, each on an orbit of its own around the
 //! place we are. Each of them has a halo of its own colour across a good part of the sky, and where halos overlap,
 //! their light adds up. Also what is left of the sunlight in an eclipse, and the wind that moves the clouds. Nothing
-//! in here draws, `heavens.wesl` and `clouds.wesl` do.
+//! in here draws, `heavens.wesl`, `clouds.wesl` and `soft_clouds.wesl` do. What the player can change about it is in
+//! `sky_settings.rs`.
 //!
 //! Distances in space have a scale of their own, in which the ringed planet is 100 away.
 
+use crate::sky_settings::{Body, SkySettings};
 use bevy::{prelude::*, render::render_resource::ShaderType};
 use std::f32::consts::TAU;
 
-/// The directions in which the sun rises, and in which it is a quarter of its orbit later. The camera of most scenes
-/// looks along -Z at first, so the sun comes up on the right and climbs to the left, across the view.
-const RISE_AROUND: f32 = 0.66;
-const HIGHEST: f32 = 0.80;
-/// How far away the sun is, and how big it looks: its radius as an angle, in radians.
-const SUN_DISTANCE: f32 = 3000.0;
-pub const SUN_RADIUS: f32 = 0.080;
+/// How far away the ringed planet, the red moon and the blue one are. Moons are always in front of the planet.
+const DISTANCES: [f32; 3] = [100.0, 60.0, 40.0];
 /// Our own planet, as big as its shadow is on the others: between the ringed planet and the moons.
 const HOME_RADIUS: f32 = 4.0;
 /// How far below level the horizon of the ocean is, seen from a level, in radians. The sun still shines up there when
@@ -24,55 +21,11 @@ const HORIZON: f32 = -0.21;
 /// How long a day takes with a speed of 1, in seconds.
 pub const DAY: f32 = 420.0;
 
-/// A circle around us. All of them are near that of the sun, and everything goes the same way: up on one side and down
-/// on the other, as our own planet turns. The others fall behind the sun a little each day, as our Moon does. That is
-/// what makes them wax and wane.
-struct Orbit {
-    /// How many days it takes until the sun has overtaken it once, so from full to full.
-    month: f32,
-    /// How far it is ahead of the sun at the start, in radians.
-    ahead: f32,
-    /// How far it is tilted against the sun's orbit, in radians, and where it crosses that.
-    tilt: f32,
-    node: f32,
-    distance: f32,
-}
-
 /// Where the sun is at the start, in radians after sunrise.
 const MORNING: f32 = 0.32;
-const SUN: Orbit = Orbit {
-    month: f32::INFINITY,
-    ahead: 0.0,
-    tilt: 0.0,
-    node: 0.0,
-    distance: SUN_DISTANCE,
-};
-// At the start, the planet is a bit more than half full, the first moon is a crescent, and the other one nearly full.
-const PLANET: Orbit = Orbit {
-    month: 6.5,
-    ahead: 1.85,
-    tilt: 0.09,
-    node: 2.3,
-    distance: 100.0,
-};
-const MOON_A: Orbit = Orbit {
-    month: 3.6,
-    ahead: 0.68,
-    tilt: 0.10,
-    node: 2.75,
-    distance: 60.0,
-};
-const MOON_B: Orbit = Orbit {
-    month: 2.3,
-    ahead: 2.75,
-    tilt: 0.14,
-    node: 1.1,
-    distance: 40.0,
-};
-const PLANET_RADIUS: f32 = 6.75;
-const RING_RADIUS: f32 = 15.5;
-const MOON_A_RADIUS: f32 = 2.5;
-const MOON_B_RADIUS: f32 = 0.9;
+
+/// In how many parts `sky_map.rs` draws the soft clouds, one after the other.
+pub const CLOUD_BANDS: usize = 32;
 
 /// The light of the halos right beside the planet, the first moon and the second: green, red and blue.
 const GLOWS: [Vec3; 3] = [
@@ -100,25 +53,53 @@ const RICH: f32 = 1.22;
 const EMPTY: Vec3 = Vec3::new(0.007, 0.006, 0.024);
 const EMPTY_LOW: Vec3 = Vec3::new(0.030, 0.014, 0.060);
 
-/// Where the sun rises and where it is at its highest, and what is at right angles to both.
-fn sun_path() -> [Vec3; 3] {
-    let rise = Vec3::new(RISE_AROUND.sin(), 0.0, -RISE_AROUND.cos());
-    let level = Vec3::new(-RISE_AROUND.cos(), 0.0, -RISE_AROUND.sin());
-    let top = level * HIGHEST.cos() + Vec3::Y * HIGHEST.sin();
-    [rise, top, rise.cross(top)]
+/// The circle of the sun around us: where it rises, where it is at its highest, and what is at right angles to both.
+/// The others are near it, and everything goes the same way: up on one side and down on the other, as our own planet
+/// turns. They fall behind the sun a little each day, as our Moon does. That is what makes them wax and wane.
+struct SunPath {
+    rise: Vec3,
+    top: Vec3,
+    out: Vec3,
 }
 
-impl Orbit {
-    fn place(&self, seconds: f32) -> Vec3 {
+impl SunPath {
+    fn new(sky: &SkySettings) -> Self {
+        let (around, high) = (sky.sun.sunrise.to_radians(), sky.sun.noon.to_radians());
+        // The camera of most scenes looks along -Z at first, so the sun usually comes up on the right and climbs to
+        // the left, across the view.
+        let rise = Vec3::new(around.sin(), 0.0, -around.cos());
+        let level = Vec3::new(-around.cos(), 0.0, -around.sin());
+        let top = level * high.cos() + Vec3::Y * high.sin();
+        Self {
+            rise,
+            top,
+            out: rise.cross(top),
+        }
+    }
+
+    /// The direction this far along, in radians after sunrise.
+    fn at(&self, turn: f32) -> Vec3 {
+        self.rise * turn.cos() + self.top * turn.sin()
+    }
+
+    /// The direction of a body, or of the sun without one.
+    fn place(&self, body: Option<&Body>, seconds: f32) -> Vec3 {
         // In whole days, or the numbers would get too big to be exact.
         let days = seconds / DAY;
-        let turn = MORNING + self.ahead + TAU * (days.fract() - (days / self.month).fract());
-        let [rise, top, out] = sun_path();
+        let turn = MORNING + TAU * days.fract();
+        let Some(body) = body else {
+            return self.at(turn);
+        };
+        let turn = turn + body.phase.to_radians() - TAU * (days / body.period).fract();
         // Up and down through the sun's orbit twice per round.
-        let around = rise * turn.cos() + top * turn.sin();
-        let aside = (turn - self.node).sin() * self.tilt.tan();
-        (around + out * aside).normalize() * self.distance
+        let aside = (turn - body.offset.to_radians()).sin() * body.tilt.to_radians().tan();
+        (self.at(turn) + self.out * aside).normalize()
     }
+}
+
+/// How big a ball is that looks this wide from so far away, in degrees.
+fn radius(size: f32, distance: f32) -> f32 {
+    (size * 0.5).to_radians().sin() * distance
 }
 
 /// Everything that `heavens.wesl` has to know. Colours are light, from 0 up without a limit.
@@ -147,8 +128,16 @@ pub struct Heavens {
     pub soft: [Vec4; 4],
     /// The radius of our own planet, the seconds that passed, and how much sunlight gets to a level.
     pub more: Vec4,
-    /// How far the wind has carried the clouds around us, in radians.
+    /// How far the wind has carried the painted clouds around us, in radians, then the type of clouds, 0 for those, and
+    /// how far the soft ones have come, in metres along X and Z.
     pub clouds: Vec4,
+    /// How many there can be, how many times as big as usual they are, and the lowest and the highest in radians.
+    pub painted_clouds: Vec4,
+    /// Their lowest and highest point in metres, how many times as big as usual they are, and how many there are: none
+    /// at 0, and a good part of the sky at 1.
+    pub soft_clouds: Vec4,
+    /// What `clouds` was when each part of the soft ones was drawn. `sky_map.rs` writes it.
+    pub drawn: [Vec4; CLOUD_BANDS],
 }
 
 /// A light that comes from one direction.
@@ -166,17 +155,20 @@ pub fn smooth(from: f32, to: f32, x: f32) -> f32 {
 }
 
 impl Heavens {
-    pub fn at(seconds: f32) -> Self {
-        let sun = SUN.place(seconds).normalize();
-        let planet = PLANET.place(seconds).extend(PLANET_RADIUS);
-        let moon_a = MOON_A.place(seconds).extend(MOON_A_RADIUS);
-        let moon_b = MOON_B.place(seconds).extend(MOON_B_RADIUS);
+    /// What is up there `seconds` after the start.
+    pub fn at(seconds: f32, sky: &SkySettings) -> Self {
+        let path = SunPath::new(sky);
+        let sun = path.place(None, seconds).normalize();
+        let bodies = [&sky.planet, &sky.red_moon, &sky.blue_moon];
+        let [planet, moon_a, moon_b] = std::array::from_fn(|n| {
+            let (body, far) = (bodies[n], DISTANCES[n]);
+            (path.place(Some(body), seconds) * far).extend(radius(body.size, far))
+        });
         // Tilted so that the rings are seen from the side only while the planet is down.
-        let [rise, top, out] = sun_path();
-        let ring = (out * 0.9 + top * 0.42 + rise * 0.22).normalize();
-        let ring = ring.extend(RING_RADIUS);
+        let ring = (path.out * 0.9 + path.top * 0.42 + path.rise * 0.22).normalize();
+        let ring = ring.extend(planet.w * sky.rings);
         let mut all = Self {
-            sun: sun.extend(SUN_RADIUS),
+            sun: sun.extend(sky.sun.size.to_radians() * 0.5),
             planet,
             moon_a,
             moon_b,
@@ -202,7 +194,22 @@ impl Heavens {
             Vec3::new(1.0, 0.40, 0.15).lerp(Vec3::new(1.0, 0.88, 0.66), smooth(0.0, 0.6, height));
         all.sunlight = color.extend(seen);
         all.more = Vec4::new(HOME_RADIUS, seconds, day, 0.0);
-        all.clouds = Vec4::new(wind(seconds), 0.0, 0.0, 0.0);
+        let [x, z] = high_wind(seconds);
+        all.clouds = Vec4::new(wind(seconds), sky.cloud_type, x, z);
+        let (painted, soft) = (&sky.painted, &sky.soft);
+        // The player may have them the wrong way around.
+        let [low, high] = [
+            painted.lowest.min(painted.highest),
+            painted.highest.max(painted.lowest),
+        ];
+        let [low, high] = [low, high].map(f32::to_radians);
+        all.painted_clouds = Vec4::new(painted.many, painted.size, low, high);
+        all.soft_clouds = Vec4::new(
+            soft.lowest,
+            soft.highest.max(soft.lowest + 100.0),
+            soft.size,
+            cloudiness(seconds) + (soft.cover / 50.0 - 1.0) * 1.2,
+        );
         all.soft = all.gather(ocean, color * day * seen);
         all
     }
@@ -277,7 +284,7 @@ impl Heavens {
         let sun = self.sun.truncate();
         let (across, up) = sun.any_orthonormal_pair();
         let clear = |n: usize| {
-            let out = ((n as f32 + 0.5) / POINTS as f32).sqrt() * SUN_RADIUS;
+            let out = ((n as f32 + 0.5) / POINTS as f32).sqrt() * self.sun.w;
             let turn = n as f32 * 2.399_963;
             let dir = (sun + (across * turn.cos() + up * turn.sin()) * out).normalize();
             let bodies = [self.planet, self.moon_a, self.moon_b];
@@ -354,11 +361,27 @@ fn height_of_day(height: f32) -> f32 {
     smooth(HORIZON - 0.03, 0.12, height)
 }
 
-/// How far the clouds have come around us, in radians. The wind changes its strength and its direction all the time,
+/// How far the painted clouds have come around us, in radians. The wind changes its strength and its direction all the time,
 /// but this only depends on the clock, so that skipping ahead works.
 fn wind(seconds: f32) -> f32 {
     let t = seconds;
     0.0011 * t + 0.16 * (t / 97.0).sin() + 0.07 * (t / 41.0 + 1.0).sin()
+}
+
+/// How far the soft clouds have come, in metres along X and Z. This only depends on the clock too.
+fn high_wind(seconds: f32) -> [f32; 2] {
+    let t = seconds;
+    [
+        6.0 * t + 900.0 * (t / 173.0).sin() + 420.0 * (t / 71.0 + 1.0).sin(),
+        2.0 * t + 1100.0 * (t / 229.0 + 2.0).sin() + 380.0 * (t / 59.0).sin(),
+    ]
+}
+
+/// How many soft clouds there are, from none to 1.
+fn cloudiness(seconds: f32) -> f32 {
+    let t = seconds;
+    let sway = 0.5 * (t / 97.0 + 0.6).sin() + 0.35 * (t / 41.0).sin() + 0.3 * (t / 263.0).cos();
+    smooth(-0.75, 0.95, sway)
 }
 
 fn is_covered(dir: Vec3, body: Vec4) -> bool {
@@ -376,26 +399,38 @@ pub fn to_screen(light: Vec3) -> Vec3 {
 mod tests {
     use super::*;
 
+    /// With the usual settings.
+    fn at(seconds: f32) -> Heavens {
+        Heavens::at(seconds, &SkySettings::default())
+    }
+
     /// Every second of two hours.
     fn hours() -> impl Iterator<Item = Heavens> {
-        (0..7200).map(|second| Heavens::at(second as f32))
+        (0..7200).map(|second| at(second as f32))
     }
 
     #[test]
     fn everything_rises_on_one_side_and_sets_on_the_other() {
-        let [rise, ..] = sun_path();
-        for orbit in [SUN, PLANET, MOON_A, MOON_B] {
-            let places: Vec<_> = (0..7200).map(|t| orbit.place(t as f32)).collect();
+        let sky = SkySettings::default();
+        let path = SunPath::new(&sky);
+        let rise = path.rise;
+        for body in [
+            None,
+            Some(&sky.planet),
+            Some(&sky.red_moon),
+            Some(&sky.blue_moon),
+        ] {
+            let places: Vec<_> = (0..7200).map(|t| path.place(body, t as f32)).collect();
             for pair in places.windows(2) {
-                assert!((pair[0].length() / orbit.distance - 1.0).abs() < 1e-4);
+                assert!((pair[0].length() - 1.0).abs() < 1e-4);
                 if pair[0].y < 0.0 && pair[1].y >= 0.0 {
-                    assert!(pair[1].normalize().dot(rise) > 0.8);
+                    assert!(pair[1].dot(rise) > 0.8);
                 }
                 if pair[0].y >= 0.0 && pair[1].y < 0.0 {
-                    assert!(pair[1].normalize().dot(rise) < -0.8);
+                    assert!(pair[1].dot(rise) < -0.8);
                 }
             }
-            let high = places.iter().map(|place| place.y / orbit.distance);
+            let high = places.iter().map(|place| place.y);
             assert!(high.fold(0.0, f32::max) > 0.6);
         }
     }
@@ -403,7 +438,7 @@ mod tests {
     #[test]
     fn they_are_all_in_phases_of_their_own() {
         let phases = |now: &Heavens| [now.planet, now.moon_a, now.moon_b].map(|b| now.phase(b));
-        let [planet, moon_a, moon_b] = phases(&Heavens::at(0.0));
+        let [planet, moon_a, moon_b] = phases(&at(0.0));
         assert!((0.5..0.75).contains(&planet), "{planet}");
         assert!((0.05..0.2).contains(&moon_a), "{moon_a}");
         assert!(moon_b > 0.9, "{moon_b}");
@@ -438,8 +473,8 @@ mod tests {
 
     #[test]
     fn the_first_eclipse_is_on_the_first_day() {
-        assert!(Heavens::at(0.0).sunlight.w > 0.99);
-        let first = (0..420).map(|second| Heavens::at(second as f32));
+        assert!(at(0.0).sunlight.w > 0.99);
+        let first = (0..420).map(|second| at(second as f32));
         let most = first
             .filter(|now| now.sun.y > 0.1)
             .map(|now| (now.sunlight.w * 1e3) as i32);
@@ -449,7 +484,7 @@ mod tests {
     #[test]
     fn daytime_is_by_day() {
         for n in 0..1000 {
-            let now = Heavens::at(Heavens::daytime(n % 20, n as f32 / 999.0));
+            let now = at(Heavens::daytime(n % 20, n as f32 / 999.0));
             assert!(now.sun.y > 0.1, "{n}");
         }
     }
@@ -477,12 +512,32 @@ mod tests {
 
     #[test]
     fn light_never_jumps() {
-        let beams: Vec<_> = (0..72_000)
-            .map(|n| Heavens::at(n as f32 * 0.1).beam())
-            .collect();
+        let beams: Vec<_> = (0..72_000).map(|n| at(n as f32 * 0.1).beam()).collect();
         for pair in beams.windows(2) {
             let step = pair[0].towards * pair[0].strength - pair[1].towards * pair[1].strength;
             assert!(step.length() < 0.12, "{pair:?}");
         }
+    }
+
+    #[test]
+    fn each_body_goes_by_its_own_settings() {
+        let mut sky = SkySettings::default();
+        sky.red_moon.phase = 180.0;
+        sky.red_moon.tilt = 0.0;
+        sky.red_moon.size = 20.0;
+        let (usual, now) = (at(0.0), Heavens::at(0.0, &sky));
+        assert!(now.phase(now.moon_a) > 0.999);
+        assert!((now.moon_a.w / usual.moon_a.w - 4.15).abs() < 0.05);
+        assert_eq!((now.planet, now.moon_b), (usual.planet, usual.moon_b));
+        // Full again after as many days as its period says, and not before.
+        sky.red_moon.period = 10.0;
+        let phase = |days: f32| {
+            let now = Heavens::at(days * DAY, &sky);
+            now.phase(now.moon_a)
+        };
+        assert!(phase(5.0) < 0.001 && phase(10.0) > 0.999);
+        sky.sun.noon = 90.0;
+        let high = (0..420).map(|t| Heavens::at(t as f32, &sky).sun.y);
+        assert!(high.fold(0.0, f32::max) > 0.999);
     }
 }

@@ -99,7 +99,48 @@
   // For each setting, by its name, what puts a new value into its line.
   const lines = new Map();
 
-  const drawSetting = (s) => {
+  // The button that brings back the usual value, and what shows or hides it.
+  const makeBack = (s) => {
+    const back = make("button", "back", "↺");
+    back.type = "button";
+    let usual = s.usual;
+    back.addEventListener("click", () => {
+      change(s.id, usual);
+      canvas.focus();
+    });
+    const showBack = (now) => {
+      usual = now.usual;
+      back.title = `Back to ${now.choices[usual] ?? usual + " " + now.unit}`;
+      back.setAttribute("aria-label", back.title);
+      back.hidden = !now.changed;
+    };
+    return [back, showBack];
+  };
+
+  // One button for each choice, instead of a slider.
+  const drawChoice = (s) => {
+    const line = make("div", "setting choice");
+    const choices = make("div", "choices");
+    const buttons = s.choices.map((name, n) => {
+      const button = make("button", "", name);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        change(s.id, n);
+        canvas.focus();
+      });
+      return button;
+    });
+    choices.append(...buttons);
+    const [back, showBack] = makeBack(s);
+    lines.set(s.id, (now) => {
+      showBack(now);
+      buttons.forEach((button, n) => button.setAttribute("aria-pressed", n === now.value));
+    });
+    line.append(make("span", "", s.label), choices, back);
+    return line;
+  };
+
+  const drawSlider = (s) => {
     const line = make("div", "setting");
     const slider = make("input");
     Object.assign(slider, { type: "range", min: 0, max: SLIDER_STEPS, step: 1 });
@@ -107,10 +148,7 @@
     Object.assign(number, { type: "number", min: s.least, max: s.most, step: "any", inputMode: "decimal" });
     number.setAttribute("aria-label", s.label);
     slider.setAttribute("aria-label", s.label + ", slider");
-    const back = make("button", "back", "↺");
-    back.type = "button";
-    back.title = "Back to " + s.usual + " " + s.unit;
-    back.setAttribute("aria-label", back.title);
+    const [back, showBack] = makeBack(s);
 
     slider.addEventListener("input", () => change(s.id, toValue(s, slider.value / SLIDER_STEPS)));
     // The keys belong to the game again once the slider rests or the number is typed.
@@ -121,19 +159,17 @@
     number.addEventListener("keydown", (e) => {
       if (e.key === "Enter") canvas.focus();
     });
-    let usual = s.usual;
-    back.addEventListener("click", () => {
-      change(s.id, usual);
-      canvas.focus();
-    });
     lines.set(s.id, (now) => {
-      usual = now.usual;
-      back.title = "Back to " + now.usual + " " + now.unit;
-      back.hidden = !now.changed;
+      showBack(now);
       if (document.activeElement !== slider) slider.value = toShare(now, now.value) * SLIDER_STEPS;
       if (document.activeElement !== number) number.value = now.value;
     });
     line.append(make("span", "", s.label), slider, number, make("span", "unit", s.unit), back);
+    return line;
+  };
+
+  const drawSetting = (s) => {
+    const line = s.choices.length ? drawChoice(s) : drawSlider(s);
     return s.note ? [line, make("p", "note", s.note)] : [line];
   };
 

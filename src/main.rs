@@ -41,6 +41,7 @@ mod shortcuts;
 mod shots;
 mod sky;
 mod sky_map;
+mod sky_settings;
 mod snow;
 mod surfaces;
 mod trebuchet;

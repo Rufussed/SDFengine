@@ -1,6 +1,11 @@
 // What the shaders of the sky know about this moment. `heavens.rs` works it out and has the same struct, with
 // explanations.
 
+// The radius of the planet we are on, in metres, and how high above its ocean a level's ground is. A real one is far
+// bigger, but then nobody would see that it is round.
+const HOME: f32 = 9000.0;
+const ALTITUDE: f32 = 210.0;
+
 struct Heavens {
     sun: vec4<f32>,
     planet: vec4<f32>,
@@ -16,6 +21,9 @@ struct Heavens {
     soft: array<vec4<f32>, 4>,
     more: vec4<f32>,
     clouds: vec4<f32>,
+    painted_clouds: vec4<f32>,
+    soft_clouds: vec4<f32>,
+    drawn: array<vec4<f32>, 32>,
 }
 
 // How far apart two directions are, in radians.

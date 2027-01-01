@@ -1,15 +1,12 @@
 // Draws the sky: a sun, a planet with rings and two moons with their halos, and the ocean far below, whose horizon is curved. All of it is
-// worked out for each ray, so there are no meshes nor images. The clouds are in `clouds.wesl`. Where everything is and its colours come from
+// worked out for each ray, so there are no meshes nor images. The clouds are in `clouds.wesl` and `soft_clouds.wesl`. Where everything is and its colours come from
 // `heavens.rs`.
 
+import sdfengine::cloud_image::soft_clouds;
 import sdfengine::clouds::clouds;
 import sdfengine::noise::{hash, noise};
-import sdfengine::now::{Heavens, apart};
+import sdfengine::now::{ALTITUDE, HOME, Heavens, apart};
 
-// The radius of the planet we are on, in metres, and how high above its ocean a level's ground is. A real one is far
-// bigger, but then nobody would see that it is round.
-const HOME: f32 = 9000.0;
-const ALTITUDE: f32 = 210.0;
 // Where the rings begin, as a share of their outer radius.
 const RING_INSIDE: f32 = 0.56;
 // How much of everything the haze hides at the horizon.
@@ -215,8 +212,9 @@ fn space(h: Heavens, dir: vec3<f32>, px: f32, base: vec3<f32>, air: vec3<f32>) -
     return color;
 }
 
-// All that can be seen from `eye`, in metres. `px` is the size of a pixel in radians.
-fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
+// All that can be seen from `eye`, in metres. `cloud_map` is the image of the soft clouds, and `px` the size of a pixel
+// in radians.
+fn heavens(h: Heavens, cloud_map: texture_2d<f32>, cloud_sampler: sampler, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     let height = max(ALTITUDE + eye.y, 20.0);
     // Where the horizon is: the sine of the angle below level.
     let far = HOME + height;
@@ -263,7 +261,12 @@ fn heavens(h: Heavens, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
     }
     let towards = select(mirrored, dir, is_sky);
     var sky = space(h, towards, select(0.035, px, is_sky), starry, empty);
-    let cloud = clouds(h, towards, select(0.01, px, is_sky));
+    var cloud: vec4<f32>;
+    if h.clouds.y > 0.5 {
+        cloud = soft_clouds(h, cloud_map, cloud_sampler, towards);
+    } else {
+        cloud = clouds(h, towards, select(0.01, px, is_sky));
+    }
     sky = sky * (1.0 - cloud.a) + cloud.rgb;
     let horizon = air(h, normalize(vec3(dir.x, edge, dir.z)), vec3(0.0));
     // Haze over the water. Right at the horizon, the water has as much of it.

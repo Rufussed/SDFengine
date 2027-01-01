@@ -290,6 +290,15 @@ fn draw_group(ui: &mut Ui, group: &Group, settings: &mut Settings, weapon: Weapo
     });
 }
 
+fn draw_slider(ui: &mut Ui, setting: &Setting, value: &mut f32) {
+    let slider = Slider::new(value, setting.least..=setting.most)
+        .step_by(f64::from(setting.step))
+        .fixed_decimals(setting.digits())
+        .logarithmic(setting.is_wide)
+        .suffix(format!(" {}", setting.unit));
+    ui.add(slider);
+}
+
 fn draw_setting(ui: &mut Ui, setting: &Setting, settings: &mut Settings) {
     let label = ui.scope(|ui| {
         ui.set_width(LABEL_WIDTH);
@@ -300,12 +309,15 @@ fn draw_setting(ui: &mut Ui, setting: &Setting, settings: &mut Settings) {
     }
     let shown = setting.shown(settings);
     let mut value = shown;
-    let slider = Slider::new(&mut value, setting.least..=setting.most)
-        .step_by(f64::from(setting.step))
-        .fixed_decimals(setting.digits())
-        .logarithmic(setting.is_wide)
-        .suffix(format!(" {}", setting.unit));
-    ui.add(slider);
+    if setting.choices.is_empty() {
+        draw_slider(ui, setting, &mut value);
+    } else {
+        ui.horizontal(|ui| {
+            for (n, name) in setting.choices.iter().enumerate() {
+                ui.selectable_value(&mut value, n as f32, *name);
+            }
+        });
+    }
     if setting.is_other(value, shown) {
         setting.change(settings, value);
     }

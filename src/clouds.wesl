@@ -1,4 +1,4 @@
-// A few cumulus clouds near the horizon, like those in a painted picture: a heap of round puffs that cover each other,
+// The painted type of clouds: a few cumulus clouds near the horizon, like those in a painted picture: a heap of round puffs that cover each other,
 // from the back at the top to the front at the foot, and a tail of thin ones. The sun, the planet and the moons light
 // each puff in their own colours.
 
@@ -6,8 +6,6 @@ import sdfengine::noise::{hash, noise};
 import sdfengine::now::{Heavens, apart};
 import sdfengine::sky::PI;
 
-// How many there can be all around us. About half of them are there at any time.
-const CLOUDS: i32 = 7;
 // How many puffs are in the heap and in the tail.
 const HEAP: i32 = 26;
 const TAIL: i32 = 18;
@@ -53,21 +51,23 @@ fn paint(before: Painted, p: vec2<f32>, centre: vec2<f32>, radius: f32, squash: 
     return now;
 }
 
-// One cloud, in front of nothing. `at` is the place on the sky in radians around and up, and `px` the size of a pixel.
-fn one_cloud(h: Heavens, cloud: i32, dir: vec3<f32>, at: vec2<f32>, px: f32) -> vec4<f32> {
+// One cloud, in front of nothing. `many` is how many there are all around, and `px` the size
+// of a pixel in radians.
+fn one_cloud(h: Heavens, cloud: i32, dir: vec3<f32>, many: i32, px: f32) -> vec4<f32> {
     let t = h.more.y;
     let there = presence(cloud, t);
     if there <= 0.0 { return vec4(0.0); }
-    let size = mix(0.045, 0.085, random(cloud, 3)) * (0.75 + 0.25 * there);
-    let middle = vec2(
-        (f32(cloud) + 0.7 * random(cloud, 4)) * 2.0 * PI / f32(CLOUDS) + h.clouds.x,
-        mix(0.0, 0.085, random(cloud, 5)));
-    var p = at - middle;
-    p.x -= round(p.x / (2.0 * PI)) * 2.0 * PI;
-    p /= size;
-    if p.x < -1.7 || p.x > 2.5 || p.y < -0.5 || p.y > 1.7 {
+    let size = mix(0.045, 0.085, random(cloud, 3)) * (0.75 + 0.25 * there) * h.painted_clouds.y;
+    let bearing = (f32(cloud) + 0.7 * random(cloud, 4)) * 2.0 * PI / f32(many) + h.clouds.x;
+    let high = mix(h.painted_clouds.z, h.painted_clouds.w, random(cloud, 5));
+    // The place on a canvas that faces us where the cloud is.
+    let across = vec3(cos(bearing), 0.0, sin(bearing));
+    let middle = vec3(sin(bearing) * cos(high), sin(high), -cos(bearing) * cos(high));
+    if dot(dir, middle) <= 0.0 { return vec4(0.0); }
+    var p = vec2(dot(dir, across), dot(dir, cross(across, middle))) / size;
+    if p.x < -1.85 || p.x > 2.5 || p.y < -0.5 || p.y > 1.7 {
         // Those with a tail on the left.
-        if p.x < -2.5 || p.x > 1.7 || p.y < -0.5 || p.y > 1.7 { return vec4(0.0); }
+        if p.x < -2.5 || p.x > 1.85 || p.y < -0.5 || p.y > 1.7 { return vec4(0.0); }
     }
     let side = select(-1.0, 1.0, random(cloud, 6) > 0.5);
     p.x *= side;
@@ -150,11 +150,14 @@ fn rim(dir: vec3<f32>, to: vec3<f32>, edge: f32) -> f32 {
 
 // The clouds in one direction: their light, and how much they hide of what is behind. `px` is the size of a pixel.
 fn clouds(h: Heavens, dir: vec3<f32>, px: f32) -> vec4<f32> {
-    if dir.y < -0.06 || dir.y > 0.28 { return vec4(0.0); }
-    let at = vec2(atan2(dir.x, -dir.z), asin(dir.y));
+    // Where none can be, as far as height goes. A cloud of size 1 is up to this big, in radians.
+    let most = 0.085 * h.painted_clouds.y;
+    let high = asin(clamp(dir.y, -1.0, 1.0));
+    if high < h.painted_clouds.z - 0.6 * most || high > h.painted_clouds.w + 2.0 * most { return vec4(0.0); }
     var sum = vec4(0.0);
-    for (var n = 0; n < CLOUDS; n++) {
-        let one = one_cloud(h, n, dir, at, px);
+    let many = i32(h.painted_clouds.x);
+    for (var n = 0; n < many; n++) {
+        let one = one_cloud(h, n, dir, many, px);
         sum = sum * (1.0 - one.a) + one;
     }
     return sum;

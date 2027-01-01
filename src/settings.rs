@@ -2,7 +2,6 @@
 //! them all, with their names and limits. The panel that shows them is `web/panel.js` on the page and `panel.rs` in
 //! the desktop app. Both go by that list, so a new number only needs a line there and a place that reads it.
 
-use crate::heavens::DAY;
 use crate::{
     beam::BeamSize,
     city::Simulation,
@@ -10,6 +9,7 @@ use crate::{
     fireball::FireballSize,
     saber::SaberSize,
     shortcuts::{self, json_text},
+    sky_settings::{self, SkySettings},
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
@@ -93,17 +93,6 @@ pub struct Singularity {
     pub range: f32,
 }
 
-/// The clock of the sky.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SkySettings {
-    /// How many minutes a day takes.
-    pub day: f32,
-    /// How many times as fast as that everything up there moves.
-    pub speed: f32,
-    /// How many minutes it is ahead.
-    pub ahead: f32,
-}
-
 /// Everything that can be changed. Each weapon reads its part when it fires.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -140,11 +129,7 @@ impl Default for Settings {
         Self {
             scene: SceneSettings::default(),
             scene_default: SceneSettings::default(),
-            sky: SkySettings {
-                day: DAY / 60.0,
-                speed: 1.0,
-                ahead: 0.0,
-            },
+            sky: SkySettings::default(),
             player: Abilities::default(),
             camera_distance: 5.0,
             enemies: enemies::RULES,
@@ -204,6 +189,13 @@ impl Settings {
 pub enum About {
     Scene,
     Sky,
+    Sun,
+    Planet,
+    RedMoon,
+    BlueMoon,
+    Clouds,
+    PaintedClouds,
+    SoftClouds,
     Player,
     Enemies,
     Weapon(Weapon),
@@ -219,6 +211,13 @@ impl Group {
         match self.about {
             About::Scene => "Scene",
             About::Sky => "Sky",
+            About::Sun => "Sun",
+            About::Planet => "Ringed planet",
+            About::RedMoon => "Red moon",
+            About::BlueMoon => "Blue moon",
+            About::Clouds => "Clouds",
+            About::PaintedClouds => "Painted clouds",
+            About::SoftClouds => "Soft clouds",
             About::Player => "Player",
             About::Enemies => "Enemies",
             About::Weapon(weapon) => weapon.name(),
@@ -242,13 +241,15 @@ pub struct Setting {
     pub step: f32,
     /// Whether the slider goes in ever bigger steps, for numbers that can be very different.
     pub is_wide: bool,
+    /// If this isn't empty, the number only stands for one of these. The first one is 0.
+    pub choices: &'static [&'static str],
     /// What else there is to know about it.
     pub note: &'static str,
     pub get: fn(&Settings) -> f32,
     set: fn(&mut Settings, f32),
 }
 
-const fn setting(
+pub const fn setting(
     id: &'static str,
     label: &'static str,
     unit: &'static str,
@@ -264,6 +265,7 @@ const fn setting(
         most,
         step,
         is_wide: false,
+        choices: &[],
         note: "",
         get,
         set,
@@ -271,15 +273,19 @@ const fn setting(
 }
 
 impl Setting {
-    const fn wide(self) -> Self {
+    pub const fn wide(self) -> Self {
         Self {
             is_wide: true,
             ..self
         }
     }
 
-    const fn note(self, note: &'static str) -> Self {
+    pub const fn note(self, note: &'static str) -> Self {
         Self { note, ..self }
+    }
+
+    pub const fn choice(self, choices: &'static [&'static str]) -> Self {
+        Self { choices, ..self }
     }
 
     /// Changes it, within its limits. Anything that isn't a number changes nothing.
@@ -322,7 +328,7 @@ fn density(kilograms: f32, volume: f32) -> f32 {
     kilograms / CONCRETE / volume
 }
 
-const METRES: &str = "m";
+pub const METRES: &str = "m";
 const SPEED: &str = "m/s";
 const CUT: &str = "A cut is at least as wide as a grid cell";
 const HEAVIER: &str = "Follows the diameter, unless you change it after that";
@@ -363,37 +369,35 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         about: About::Sky,
-        settings: &[
-            setting(
-                "sky_day",
-                "Length of a day",
-                "min",
-                (0.5, 60.0, 0.5),
-                |s| s.sky.day,
-                |s, to| s.sky.day = to,
-            )
-            .wide()
-            .note("The night goes by faster"),
-            setting(
-                "sky_speed",
-                "Speed of the sky",
-                "x",
-                (0.0, 60.0, 0.1),
-                |s| s.sky.speed,
-                |s, to| s.sky.speed = to,
-            )
-            .wide()
-            .note("On top of the length of a day. At 0, everything stands still"),
-            setting(
-                "sky_ahead",
-                "Skip ahead",
-                "min",
-                (-60.0, 60.0, 0.1),
-                |s| s.sky.ahead,
-                |s, to| s.sky.ahead = to,
-            )
-            .note("In days of 7 minutes"),
-        ],
+        settings: sky_settings::SKY,
+    },
+    Group {
+        about: About::Sun,
+        settings: sky_settings::SUN,
+    },
+    Group {
+        about: About::Planet,
+        settings: sky_settings::PLANET,
+    },
+    Group {
+        about: About::RedMoon,
+        settings: sky_settings::RED_MOON,
+    },
+    Group {
+        about: About::BlueMoon,
+        settings: sky_settings::BLUE_MOON,
+    },
+    Group {
+        about: About::Clouds,
+        settings: sky_settings::CLOUDS,
+    },
+    Group {
+        about: About::PaintedClouds,
+        settings: sky_settings::PAINTED_CLOUDS,
+    },
+    Group {
+        about: About::SoftClouds,
+        settings: sky_settings::SOFT_CLOUDS,
     },
     Group {
         about: About::Player,
@@ -887,8 +891,9 @@ fn to_json(settings: &Settings, weapon: Weapon) -> String {
     let usual = settings.default_here();
     let one = |setting: &Setting| {
         let digits = setting.digits();
+        let choices: Vec<_> = setting.choices.iter().map(|name| json_text(name)).collect();
         format!(
-            r#"{{"id":{},"label":{},"unit":{},"note":{},"least":{},"most":{},"step":{},"wide":{},"value":{:.digits$},"usual":{:.digits$},"changed":{}}}"#,
+            r#"{{"id":{},"label":{},"unit":{},"note":{},"least":{},"most":{},"step":{},"wide":{},"choices":[{}],"value":{:.digits$},"usual":{:.digits$},"changed":{}}}"#,
             json_text(setting.id),
             json_text(setting.label),
             json_text(setting.unit),
@@ -897,6 +902,7 @@ fn to_json(settings: &Settings, weapon: Weapon) -> String {
             setting.most,
             setting.step,
             setting.is_wide,
+            choices.join(","),
             setting.shown(settings),
             setting.shown(&usual),
             setting.is_changed(settings),
@@ -941,7 +947,9 @@ mod tests {
                 setting.change(&mut settings, to);
                 let now = (setting.get)(&settings);
                 assert!((now / to - 1.0).abs() < 1e-3 || now == to, "{id}: {now}");
-                assert!(setting.is_changed(&settings), "{id}");
+                // The usual choice is often the first one.
+                let is_usual = !setting.choices.is_empty() && to == start;
+                assert_ne!(setting.is_changed(&settings), is_usual, "{id}");
             }
             setting.change(&mut settings, f32::NAN);
             setting.change(&mut settings, setting.most * 2.0);

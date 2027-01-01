@@ -31,6 +31,11 @@
 #panel .setting .unit { color: var(--faint); }
 #panel .setting .back { padding: 2px 0; }
 #panel .setting .back[hidden] { display: block; visibility: hidden; }
+/* A setting with a few choices has a button for each. */
+#panel .setting.choice { grid-template-columns: minmax(0, 1fr) auto 30px; }
+#panel .choices { display: flex; gap: 6px; }
+#panel .choices button { padding: 5px 10px; border: 2px solid transparent; }
+#panel .choices button[aria-pressed=true] { border-color: #4be36b; }
 #panel .note { margin: 0 0 4px; font-size: 12px; color: var(--faint); }
 @media (max-width: 720px) {
   /* On a phone the weapons and settings come first, since there are hardly any keys to know. */
