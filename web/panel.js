@@ -1,6 +1,6 @@
 // The panel with all keys and everything that can be changed while the game runs. The Controls button and the C key
 // open it. What is in it comes from the game, as JSON: see src/settings.rs and src/shortcuts.rs. The desktop app
-// draws the same panel by itself, see src/panel.rs.
+// draws the same panel by itself, see src/panel.rs. Only there can settings be saved.
 {
   const button = document.getElementById("controls");
   const panel = document.getElementById("panel");
@@ -37,6 +37,7 @@
   const drawKeys = (topics) => {
     const part = make("section", "keys");
     part.append(make("h2", "", hasMouse ? "Keys" : "Controls"));
+    const topicBoxes = make("div", "topics");
     // Those for fingers only matter where there is no mouse, and the other way round.
     for (const topic of topics.filter((topic) => topic.touch === !hasMouse)) {
       const list = make("dl");
@@ -45,8 +46,11 @@
         names.append(...keys.split(" ").map((key) => make("kbd", "", key)));
         list.append(names, make("dd", "", what));
       }
-      part.append(make("h3", "", topic.title), list);
+      const box = make("div", "topic");
+      box.append(make("h3", "", topic.title), list);
+      topicBoxes.append(box);
     }
+    part.append(topicBoxes);
     return part;
   };
 
@@ -202,11 +206,7 @@
   window.showSettings = (json) => {
     const { groups, keys, weapons, weapon } = JSON.parse(json);
     if (!lines.size) {
-      const columns = make("div", "columns");
-      const right = make("div", "right");
-      right.append(drawWeapons(weapons), drawSettings(groups));
-      columns.append(drawKeys(keys), right);
-      panel.append(drawPlayer(), columns);
+      panel.append(drawPlayer(), drawKeys(keys), drawWeapons(weapons), drawSettings(groups));
     }
     for (const [name, button] of weaponButtons) button.setAttribute("aria-pressed", name === weapon);
     for (const group of groups) {

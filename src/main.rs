@@ -33,6 +33,7 @@ mod rehearsal;
 mod render;
 mod rifle;
 mod saber;
+mod saved;
 mod scenes;
 mod settings;
 #[cfg(any(test, target_arch = "wasm32"))]
