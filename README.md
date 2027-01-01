@@ -141,6 +141,8 @@ How fast depends on `flammable`, which is 1 for wood, 0.5 for leaves and 0 for c
 
 A thin leaf goes through the same stages as a whole, instead of cell by cell. Its grid is never cut by fire, so thousands can burn at once: they go on sharing a few meshes, and the shader makes each of them char, burn and crumble in its own way. Leaves that hang on a branch don't get in the way of anything. Once they come loose, they do.
 
+Flames stop at whatever is above them, except for leaves, and lick around its edges. Smoke still goes through.
+
 The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.rs`.
 
 ## If it is slow

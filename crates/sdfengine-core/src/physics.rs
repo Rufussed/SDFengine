@@ -799,6 +799,25 @@ impl World {
         hits.filter(|far| *far < range).min_by(f32::total_cmp)
     }
 
+    /// How high the first thing above a point is, or infinity if there is nothing within `range`. Leaves don't count,
+    /// and neither does what the point is inside of.
+    pub fn roof_above(&self, from: Vec3, range: f32) -> f32 {
+        let top = from + Vec3::Y * range;
+        let bodies = self.bodies.iter().filter(|body| {
+            let (lo, hi) = body.bounds();
+            body.foliage.is_none() && lo.cmple(top).all() && hi.cmpge(from).all()
+        });
+        let bodies = bodies
+            .filter(|body| body.piece.distance(body.to_local(from)) > 0.0)
+            .filter_map(|body| body.first_material(from, Vec3::Y, range));
+        let solids = self.solids.iter().filter(|s| s.surface(from).0 > 0.0);
+        let solids = solids.filter_map(|s| s.stops_ball(from, Vec3::Y, 0.0));
+        let far = bodies
+            .chain(solids.map(|(far, _)| far))
+            .filter(|far| *far < range);
+        from.y + far.fold(f32::INFINITY, f32::min)
+    }
+
     /// The first indestructible thing in the way of a ball: how far off, and which way it faces.
     pub fn first_solid(
         &self,

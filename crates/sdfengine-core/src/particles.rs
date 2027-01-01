@@ -6,7 +6,7 @@ use crate::{
     physics::{Effect, World},
     random::Random,
 };
-use glam::{Mat3, Vec2, Vec3};
+use glam::{Mat3, Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::TAU;
 
 /// Dust covers a lot of the screen, so it is the expensive kind.
@@ -42,6 +42,10 @@ const MAX_SMOKE: usize = 55;
 const FIRE_RATE: f32 = 45.0;
 /// How long those last, in seconds.
 const FLAME_LIFE: (f32, f32) = (0.35, 0.8);
+/// How far above where it starts a flame can get, and how far aside it may move before it has to look for a roof
+/// again, in metres.
+const FLAMES_REACH: f32 = 6.0;
+const ROOF_HOLDS: f32 = 0.3;
 const SMOKE_LIFE: (f32, f32) = (1.6, 3.4);
 const SMOKE_COLOR: Vec3 = Vec3::new(0.075, 0.07, 0.068);
 /// Added to the seed of a flame, to tell the shader that it is one.
@@ -74,7 +78,30 @@ enum Kind {
     /// A bright streak that falls.
     Spark,
     /// Licks upwards and shrinks.
-    Flame { seed: f32 },
+    Flame { seed: f32, roof: Roof },
+}
+
+/// What is above a flame, which stops there. Flames don't live for long, so it is only looked for again when one has
+/// moved aside.
+#[derive(Clone, Copy)]
+struct Roof {
+    /// Where it was looked for from, or has to be.
+    from: Vec3,
+    /// How high it is, once that is known.
+    height: Option<f32>,
+}
+
+impl Roof {
+    fn follow(&mut self, flame: Vec3, world: &World) {
+        if let Some(height) = self.height {
+            if (flame - self.from).xz().length_squared() < ROOF_HOLDS * ROOF_HOLDS {
+                return;
+            }
+            // Never from above what stopped it already.
+            self.from = flame.with_y(flame.y.min(height - 0.02));
+        }
+        self.height = Some(world.roof_above(self.from, FLAMES_REACH));
+    }
 }
 
 struct Particle {
@@ -245,7 +272,8 @@ impl Particles {
         }
     }
 
-    fn add_flame(&mut self, at: Vec3, velocity: Vec3, size: f32) {
+    /// Adds a flame that starts from a point in the open, which is where it looks for a roof.
+    fn add_flame(&mut self, from: Vec3, at: Vec3, velocity: Vec3, size: f32) {
         let is_flame = |p: &&Particle| matches!(p.kind, Kind::Flame { .. });
         if self.particles.iter().filter(is_flame).count() >= MAX_FLAMES {
             return;
@@ -253,7 +281,10 @@ impl Particles {
         let seed = self.range(0.0, 60.0).floor();
         let life = self.range(FLAME_LIFE.0, FLAME_LIFE.1);
         self.particles.push(Particle {
-            kind: Kind::Flame { seed },
+            kind: Kind::Flame {
+                seed,
+                roof: Roof { from, height: None },
+            },
             position: at,
             velocity,
             color: Vec3::ZERO,
@@ -331,7 +362,8 @@ impl Particles {
             let size = (0.1 + wide) * big * self.range(0.7, 1.25);
             let rise = Vec3::Y * self.range(0.7, 1.6) * big;
             let velocity = rise + out * 0.35 + self.in_ball() * 0.25;
-            self.add_flame(at + out * size * 0.3, velocity, size);
+            let at = at + out * size * 0.3;
+            self.add_flame(at, at, velocity, size);
         }
         let smokes = match stage.floor() {
             fire::BLACK => 0.12,
@@ -355,7 +387,7 @@ impl Particles {
         let place = at + self.in_ball() * radius * 0.6;
         let size = radius * self.range(0.5, 0.95);
         let speed = velocity * 0.12 + self.in_ball() * 0.8 + Vec3::Y * 0.5;
-        self.add_flame(place, speed, size);
+        self.add_flame(place, place, speed, size);
         if self.range(0.0, 1.0) < 0.3 {
             let opacity = self.range(0.15, 0.3);
             let size = radius * 0.7;
@@ -425,7 +457,9 @@ impl Particles {
                         + out * self.range(0.3, 3.0)
                         + Vec3::Y;
                     let size = radius * self.range(0.6, 1.3);
-                    self.add_flame(point + (out + side) * radius * 0.5, velocity, size);
+                    let place = point + (out + side) * radius * 0.5;
+                    // Some start inside of what was hit.
+                    self.add_flame(point + out * 0.1, place, velocity, size);
                 }
                 for _ in 0..8 {
                     let at = point + (out + self.in_ball()) * radius;
@@ -465,7 +499,8 @@ impl Particles {
                         return false;
                     }
                 }
-                Kind::Flame { .. } => {
+                Kind::Flame { roof, .. } => {
+                    roof.follow(p.position, world);
                     p.velocity *= (1.0 - 1.5 * dt).max(0.0);
                     p.velocity.y += 2.2 * dt;
                     p.position += p.velocity * dt;
@@ -527,7 +562,7 @@ impl Particles {
                     let clears = if *of == Puff::Smoke { 6.0 } else { 2.0 };
                     dust.push((p.position.distance_squared(eye), p, *seed, *opacity, clears));
                 }
-                Kind::Flame { seed } => {
+                Kind::Flame { seed, .. } => {
                     let seed = seed + FLAME_SEED;
                     dust.push((p.position.distance_squared(eye), p, seed, 1.0, 2.0));
                 }
@@ -548,8 +583,23 @@ impl Particles {
                 let alpha = (p.age * 14.0).min(1.0) * near;
                 let up = (Vec3::Y * 0.8 + facing.y_axis * 0.4).normalize() * p.size * 1.6;
                 let right = facing.x_axis * p.size;
-                for (x, y) in [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)] {
-                    let (x, y) = (x as f32, y as f32);
+                // Cut off where it reaches a roof.
+                let roof = match &p.kind {
+                    Kind::Flame { roof, .. } => roof.height.unwrap_or(f32::INFINITY),
+                    _ => f32::INFINITY,
+                };
+                let top = ((roof - p.position.y) / up.y - 0.5).min(1.0);
+                if top <= -1.0 {
+                    continue;
+                }
+                for (x, y) in [
+                    (-1.0, -1.0),
+                    (1.0, -1.0),
+                    (1.0, top),
+                    (-1.0, -1.0),
+                    (1.0, top),
+                    (-1.0, top),
+                ] {
                     let corner = p.position + right * x + up * (y + 0.5);
                     let uv = Vec2::new(seed + 0.5 + 0.4 * x, 0.5 + 0.4 * y);
                     push(corner, facing.z_axis, uv, Vec3::splat(1.0 - left), alpha);
@@ -572,6 +622,8 @@ impl Particles {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{foliage::Foliage, piece::Piece};
+    use glam::Quat;
 
     fn glass(point: Vec3, out: Vec3) -> Effect {
         Effect::Glass {
@@ -651,6 +703,39 @@ mod tests {
         assert!(black.0 > 0 && black.0 < glows.0, "{black:?} {glows:?}");
         assert!(black.1 + glows.1 + dies.1 + ash.1 == 0 && burns.1 > 20);
         assert!(burns.1 <= MAX_FLAMES && ash.0 < glows.0);
+    }
+
+    #[test]
+    fn flames_stop_at_a_roof_but_not_beside_it() {
+        // The highest point that is drawn of flames from a fire at this height, under a roof from 3 to 3.5 m.
+        let highest = |x: f32, y: f32, is_leaf: bool| {
+            let mut world = World::default();
+            let roof = Piece::with_cell(Vec3::new(4.0, 0.5, 4.0), 0.25);
+            let i = world.place(roof, Vec3::new(0.0, 3.25, 0.0), Quat::IDENTITY, true);
+            world.bodies[i].foliage = is_leaf.then(Foliage::default);
+            let mut particles = Particles::default();
+            let ember = Ember {
+                at: Vec3::new(x, y, 0.0),
+                out: Vec3::Y,
+                stage: 4.5,
+                size: 0.3,
+            };
+            let mut highest = 0.0f32;
+            for _ in 0..90 {
+                particles.burn(1.0 / 60.0, &world, &[ember], 3.0);
+                let is_flame = |p: &Particle| matches!(p.kind, Kind::Flame { .. });
+                particles.particles.retain(is_flame);
+                particles.step(1.0 / 60.0, &world);
+                let drawn = particles.vertices(Vec3::Z * 20.0, Mat3::IDENTITY);
+                highest = drawn.positions.iter().fold(highest, |y, p| y.max(p[1]));
+            }
+            highest
+        };
+        let under = highest(0.0, 2.0, false);
+        assert!((2.9..3.05).contains(&under), "{under}");
+        assert!(highest(5.0, 2.0, false) > 3.6);
+        assert!(highest(0.0, 3.5, false) > 4.5, "on top of it");
+        assert!(highest(0.0, 2.0, true) > 3.6, "leaves are no roof");
     }
 
     #[test]
