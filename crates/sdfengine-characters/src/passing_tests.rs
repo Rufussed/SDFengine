@@ -359,11 +359,14 @@ fn the_player_stays_out_of_crates_and_walls() {
 #[test]
 fn the_player_stays_out_of_everything_while_they_crouch() {
     for way in 0..3 {
-        let mut crates = world();
-        lab::stack_crates(&mut crates, Vec3::NEG_Z * 2.0, 3);
-        let [own, others] = walk(&mut crates, 30, way, true, ahead);
-        own.assert(0.06, 3, "crouched, crates");
-        others.assert(0.06, 3, "crouched, crates");
+        // One walk proves nothing, as a little further off everything happens differently.
+        for off in [0.0, 0.003, 0.009, 0.012] {
+            let mut crates = world();
+            lab::stack_crates(&mut crates, Vec3::NEG_Z * (2.0 + off), 3);
+            let [own, others] = walk(&mut crates, 30, way, true, ahead);
+            own.assert(0.06, 3, "crouched, crates");
+            others.assert(0.06, 3, "crouched, crates");
+        }
 
         let mut walled = world();
         let (at, size) = (Vec3::new(0.0, 2.0, -2.0), Vec3::new(40.0, 4.0, 2.0));
