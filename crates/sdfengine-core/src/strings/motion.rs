@@ -9,7 +9,7 @@ use crate::{
     },
     maths,
     movers::{self, Mover},
-    physics::{Body, GRAVITY, SEA, World},
+    physics::{Body, GRAVITY, World},
 };
 use glam::{Quat, Vec3};
 
@@ -474,7 +474,7 @@ impl World {
                     node.velocity = Vec3::ZERO;
                 }
             }
-            if net.bounds().0.y < SEA {
+            if net.bounds().0.y < super::ABYSS {
                 net.sweep();
                 net.version += 1;
                 net.weigh();

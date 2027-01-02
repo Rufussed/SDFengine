@@ -362,6 +362,7 @@ The game, at the top of the repository:
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and halos of the sky, the wind, and the shader that draws it and the ocean. |
+| `src/ripples.rs` | What falls into the sea vanishes there and leaves ripples. |
 | `src/sky_settings.rs` | What can be changed about the sky: each orbit, the clock and the clouds, with their usual numbers. |
 | `src/clouds.wesl`, `src/now.wesl` | The painted clouds, and what the shaders of the sky know about the moment. |
 | `src/soft_clouds.wesl`, `src/cloud_image.wesl` | The soft clouds, which are drawn into an image, and how that is looked up. |

@@ -4,7 +4,7 @@
 // The radius of the planet we are on, in metres, and how high above its ocean a level's ground is. A real one is far
 // bigger, but then nobody would see that it is round.
 const HOME: f32 = 9000.0;
-// `SEA` in the engine's physics.rs is the same.
+// `SEA` in ripples.rs is the same.
 const ALTITUDE: f32 = 210.0;
 
 struct Heavens {

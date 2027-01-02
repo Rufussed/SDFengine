@@ -10,7 +10,7 @@ use crate::{
     lab::{self, LabState},
     lobber, on_foot, patches,
     players::Player,
-    replay, rifle,
+    replay, rifle, ripples,
     saber::{self, Saber},
     shots, substances, trebuchet, water_strike,
 };
@@ -70,9 +70,15 @@ impl Plugin for TurnsPlugin {
         )
         .add_systems(
             FixedUpdate,
-            blood::flow.after(simulation::step).before(Flows),
+            (ripples::swallow, blood::flow)
+                .chain()
+                .after(simulation::step)
+                .before(Flows),
         )
-        .add_systems(FixedUpdate, replay::note.after(fires::burn));
+        .add_systems(
+            FixedUpdate,
+            replay::note.after(fires::burn).after(ripples::swallow),
+        );
     }
 }
 

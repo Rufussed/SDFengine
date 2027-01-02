@@ -29,6 +29,7 @@ mod patches;
 mod players;
 mod replay;
 mod rifle;
+mod ripples;
 mod saber;
 mod saved;
 mod scenes;
