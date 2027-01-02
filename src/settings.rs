@@ -495,6 +495,16 @@ pub const GROUPS: &[Group] = &[
                 "Pushed slower than this, the player stays upright, and so does the spiderCreature",
             ),
             setting(
+                "pumps",
+                "Swinging in a web",
+                SPEED,
+                (0.0, 10.0, 0.1),
+                |s| s.player.pumps,
+                |s, to| s.player.pumps = to,
+            )
+            .wide()
+            .note("The push from throwing the body forward or back while stuck, with the keys for forward and back"),
+            setting(
                 "hurry",
                 "Speeding up, stopping",
                 ACCELERATION,

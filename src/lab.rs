@@ -167,6 +167,7 @@ impl LabState {
             legs,
             hips: was.hips + turn * share,
             lean: was.lean.slerp(stance.lean, share),
+            bend: was.bend + (stance.bend - was.bend) * share,
             ..stance
         })
     }
