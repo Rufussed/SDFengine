@@ -469,8 +469,12 @@ pub mod tests {
         const N: usize = 64;
         let at = |i: usize, j: usize| {
             let (a, b) = (i as f32 / N as f32 * TAU, j as f32 / N as f32 * TAU);
-            let out = radius + tube * b.cos();
-            Vec3::new(out * a.cos(), tube * b.sin(), out * a.sin())
+            let out = radius + tube * crate::maths::cos(b);
+            Vec3::new(
+                out * crate::maths::cos(a),
+                tube * crate::maths::sin(b),
+                out * crate::maths::sin(a),
+            )
         };
         let quads = (0..N).flat_map(|i| (0..N).map(move |j| (i, j)));
         quads
@@ -500,7 +504,7 @@ pub mod tests {
         for p in made.piece.node_positions() {
             let q = p + middle;
             let to_ring = Vec3::new(q.x, 0.0, q.z).length() - 6.0;
-            let exact = (to_ring.hypot(q.y) - 2.0).clamp(-BAND, BAND);
+            let exact = (crate::maths::hypot(to_ring, q.y) - 2.0).clamp(-BAND, BAND);
             let d = made.piece.distance(p);
             // Sweeping is a little less exact far from the surface.
             let off = if exact.abs() < 0.5 { 0.03 } else { 0.05 };

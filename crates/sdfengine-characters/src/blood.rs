@@ -13,6 +13,7 @@ use film::Film;
 use glam::{IVec3, Quat, Vec3};
 use sdfengine_core::{
     collections::{HashMap, HashSet},
+    maths,
     physics::{Body, GRAVITY, World},
     solid::Solid,
     substance,
@@ -188,7 +189,7 @@ fn spread_squared(square: f32) -> f32 {
 /// How strongly two drops push each other apart. Not quite the slope of [`spread`], which is level in the middle:
 /// drops in the same place would stay there.
 fn repulsion(far: f32) -> f32 {
-    12.0 / (PI * REACH.powi(3)) * (1.0 - far / REACH).max(0.0)
+    12.0 / (PI * maths::powi(REACH, 3)) * (1.0 - far / REACH).max(0.0)
 }
 
 /// How deep blood gets here before it spreads.
@@ -351,7 +352,7 @@ impl Blood {
             } else {
                 down * RUNNING
             };
-            let share = 1.0 - (-DRAG * dt).exp();
+            let share = 1.0 - maths::exp(-DRAG * dt);
             drop.velocity = drop.velocity.lerp(flow + down, share);
         }
     }

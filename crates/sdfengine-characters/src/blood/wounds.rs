@@ -150,7 +150,7 @@ fn patches(points: Vec<(Vec3, Vec3)>, cell: f32) -> Vec<Vec<(Vec3, Vec3)>> {
         let mut patch = Vec::new();
         let mut open = vec![start];
         while let Some(key) = open.pop() {
-            if let Some(found) = left.remove(&key) {
+            if let Some(found) = left.swap_remove(&key) {
                 patch.extend(found);
                 open.extend(super::around(key));
             }

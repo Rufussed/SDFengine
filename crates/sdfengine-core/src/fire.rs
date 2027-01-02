@@ -22,6 +22,7 @@
 
 use crate::{
     collections::HashSet,
+    maths,
     physics::{Body, Effect, World},
     piece::Piece,
     random::Random,
@@ -624,7 +625,8 @@ impl World {
         }
         // Nor does what was just put out set fire to anything.
         self.fires.lit.retain(|heat| {
-            let near = |(at, _): &(Vec3, Vec3)| at.distance_squared(heat.at) < heat.radius.powi(2);
+            let near =
+                |(at, _): &(Vec3, Vec3)| at.distance_squared(heat.at) < maths::powi(heat.radius, 2);
             !steam.iter().any(near)
         });
         self.let_off_steam(steam);

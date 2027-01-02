@@ -3,6 +3,7 @@
 
 use super::{DT, Flip, GAP, MAX_SPEED, PER_CELL, gpu::MAX_NEW};
 use crate::{
+    maths,
     physics::World,
     springs::{Source, Spring, by_id},
 };
@@ -66,7 +67,7 @@ impl Flip {
     /// Adds some water at a place in the world, with a speed in metres per second and a volume in cubic metres.
     /// It is there from the next step on.
     pub fn add(&mut self, at: Vec3, velocity: Vec3, volume: f32) {
-        let particle = self.cell.powi(3) / PER_CELL;
+        let particle = maths::powi(self.cell, 3) / PER_CELL;
         self.spare += volume;
         let count = (self.spare / particle).floor();
         self.spare -= count * particle;
@@ -129,7 +130,7 @@ impl Flip {
                 && self.walls.distance(p) > GAP
                 && self.density[self.index(p.as_uvec3())] < CROWDED
         };
-        let particle = self.cell.powi(3) / PER_CELL;
+        let particle = maths::powi(self.cell, 3) / PER_CELL;
         // Any closer, and the side itself would slow the water down on the grid.
         let ahead = 0.6 * self.cell;
         for spring in &mut springs {

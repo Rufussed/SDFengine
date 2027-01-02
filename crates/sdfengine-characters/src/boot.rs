@@ -113,7 +113,7 @@ mod tests {
         assert!((high - HIGH).abs().max_element() < 2.0 * STEP, "{high}");
         let middle = sum / count;
         assert!(middle.distance(MIDDLE) < 0.001, "{middle}");
-        let volume = count * STEP.powi(3);
+        let volume = count * sdfengine_core::maths::powi(STEP, 3);
         assert!((volume / VOLUME - 1.0).abs() < 0.02, "{volume}");
     }
 

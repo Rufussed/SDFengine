@@ -5,6 +5,7 @@
 //! that does count is made of pieces, see `piece.rs`.
 
 use crate::{
+    maths,
     physics::{Body, Effect, World},
     random::Random,
     solid::Solid,
@@ -198,7 +199,7 @@ impl Chunks {
                 let (u, v) = normal.any_orthonormal_pair();
                 self.add(tower, makeup, chunks, reach, |random| {
                     let angle = random.range(0.0, TAU);
-                    let out = u * angle.cos() + v * angle.sin();
+                    let out = u * maths::cos(angle) + v * maths::sin(angle);
                     let velocity = out * random.range(1.5, 5.0) + random.in_ball() * 2.0;
                     (point + out * reach * random.range(0.9, 1.15), velocity)
                 });
@@ -213,7 +214,7 @@ impl Chunks {
                 let (u, v) = normal.any_orthonormal_pair();
                 self.add(tower, makeup, chunks, 2.0, |random| {
                     let angle = random.range(0.0, TAU);
-                    let away = u * angle.cos() + v * angle.sin();
+                    let away = u * maths::cos(angle) + v * maths::sin(angle);
                     let velocity = away * random.range(2.0, 9.0) + normal * random.range(1.0, 5.0);
                     (
                         point + away * random.range(0.5, 3.0) + normal * 0.5,
@@ -253,8 +254,8 @@ impl Chunks {
         for _ in 0..count.min(MAX_CHUNKS - self.chunks.len()) {
             let (position, velocity) = place(random);
             // Many small ones, and a few big ones.
-            let vary = 0.5 + 1.3 * random.range(0.0, 1.0).powi(2);
-            let length = LENGTH * radius.min(WIDEST).powf(GROWTH) * vary;
+            let vary = 0.5 + 1.3 * maths::powi(random.range(0.0, 1.0), 2);
+            let length = LENGTH * maths::powf(radius.min(WIDEST), GROWTH) * vary;
             let (corners, half) = shape(random, makeup, length);
             // Small ones spin faster.
             let spin = random.in_ball() * (4.0 / length.max(0.1)).min(25.0);

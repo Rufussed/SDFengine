@@ -12,6 +12,7 @@ use super::{
 use glam::{Mat3, Vec3};
 use sdfengine_core::{
     collections::HashMap,
+    maths,
     physics::{Body, GRAVITY},
 };
 
@@ -211,7 +212,7 @@ impl Load {
         if on_floor {
             self.off
         } else {
-            aside.hypot(self.off)
+            maths::hypot(aside, self.off)
         }
     }
 }

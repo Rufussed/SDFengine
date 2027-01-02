@@ -2911,8 +2911,6 @@ dependencies = [
 [[package]]
 name = "glamx"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28d74079318e3a077bd3d15faa90fde24fa37bb9f157f92f853e6019a15fd413"
 dependencies = [
  "approx",
  "glam 0.33.12",
@@ -4403,6 +4401,7 @@ dependencies = [
  "foldhash 0.2.0",
  "glamx",
  "hashbrown 0.17.2",
+ "indexmap",
  "log",
  "num-derive 0.5.1",
  "num-traits",
@@ -4982,7 +4981,8 @@ dependencies = [
  "glam 0.33.12",
  "gltf",
  "half",
- "hashbrown 0.16.1",
+ "indexmap",
+ "libm",
  "rapier3d",
  "serde_json",
  "wgpu",
@@ -5080,6 +5080,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1a7200d82ff1c7b4235efd12f11e2537a402c91cf83a5cb97ce80eef787fde7"
 dependencies = [
  "approx",
+ "libm",
  "num-complex",
  "num-traits",
  "wide",

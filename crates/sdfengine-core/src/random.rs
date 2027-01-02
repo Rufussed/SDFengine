@@ -1,5 +1,6 @@
-//! Random numbers for things that only have to look good. Nothing in the physics uses them.
+//! Random numbers that only look random: each `Random` gives the same ones in the same order, on every computer.
 
+use crate::maths;
 use glam::Vec3;
 use std::f32::consts::TAU;
 
@@ -26,7 +27,7 @@ impl Random {
         let angle = self.range(0.0, TAU);
         let y = self.range(-1.0, 1.0);
         let flat = (1.0 - y * y).sqrt();
-        let radius = self.range(0.0, 1.0).cbrt();
-        Vec3::new(flat * angle.cos(), y, flat * angle.sin()) * radius
+        let radius = maths::cbrt(self.range(0.0, 1.0));
+        Vec3::new(flat * maths::cos(angle), y, flat * maths::sin(angle)) * radius
     }
 }

@@ -8,6 +8,7 @@ use crate::{
     strides::{Footing, SHIN, THIGH},
 };
 use glam::{Quat, Vec3};
+use sdfengine_core::maths;
 
 /// How long it takes to get from hanging straight to all the way forward or back, in seconds.
 const TAKES: f32 = 0.18;
@@ -123,7 +124,7 @@ impl Hanging {
     /// What is left of their speed after this step.
     pub fn slows(&self, dt: f32) -> f32 {
         let rate = if self.works > 0.0 { PUMPING } else { LIMP };
-        (-rate * dt).exp()
+        maths::exp(-rate * dt)
     }
 
     /// Bends them, as far as they want to go forward, or back below 0. Returns how much faster forward that makes them if a
@@ -159,7 +160,10 @@ pub fn leans(bend: f32, ahead: Vec3) -> [Quat; 2] {
 /// Which way the arms point from the shoulders, for somebody who looks along -z, and how much of that counts.
 pub fn arms(bend: f32) -> (Vec3, f32) {
     let angle = shape(bend).arms;
-    (Vec3::new(0.0, -angle.cos(), -angle.sin()), bend.abs())
+    (
+        Vec3::new(0.0, -maths::cos(angle), -maths::sin(angle)),
+        bend.abs(),
+    )
 }
 
 /// Bends a leg of somebody who faces `ahead`.
@@ -168,7 +172,7 @@ pub(crate) fn leg(leg: Footing, bend: f32, ahead: Vec3) -> Footing {
         return leg;
     }
     let (shape, share) = (shape(bend), bend.abs());
-    let points = |angle: f32| ahead * angle.sin() - Vec3::Y * angle.cos();
+    let points = |angle: f32| ahead * maths::sin(angle) - Vec3::Y * maths::cos(angle);
     let bone = |from: Vec3, to: Vec3, angle: f32| {
         let way = (to - from).normalize_or(Vec3::NEG_Y);
         way.lerp(points(angle), share).normalize_or(way)
@@ -177,7 +181,8 @@ pub(crate) fn leg(leg: Footing, bend: f32, ahead: Vec3) -> Footing {
     let knee = leg.hip + bone(leg.hip, leg.knee, shape.thighs) * THIGH;
     let ankle = knee + bone(leg.knee, leg.ankle, shin) * SHIN;
     // The toes point away from the shin.
-    let toes = Quat::from_rotation_y(ahead.x.atan2(ahead.z)) * Quat::from_rotation_x(0.5 - shin);
+    let toes =
+        Quat::from_rotation_y(maths::atan2(ahead.x, ahead.z)) * Quat::from_rotation_x(0.5 - shin);
     Footing {
         knee,
         ankle,

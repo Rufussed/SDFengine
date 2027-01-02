@@ -7,6 +7,7 @@
 use super::{Elastic, NONE, lattice::weights, motion::stretch, skin::Anchor};
 use crate::{
     collections::HashMap,
+    maths,
     movers::{self, Mover},
     physics::{Body, GRAVITY, World},
     piece::Bounds,
@@ -176,7 +177,7 @@ impl Elastic {
                 }
             }
             let slopes = Mat3::from_cols(slopes[0], slopes[1], slopes[2]);
-            let square = self.length().powi(3);
+            let square = maths::powi(self.length(), 3);
             if slopes.determinant().abs() < 1e-3 * square {
                 return None;
             }

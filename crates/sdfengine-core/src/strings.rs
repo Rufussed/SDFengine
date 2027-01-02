@@ -227,6 +227,11 @@ pub struct Strings {
 }
 
 impl Strings {
+    /// Where its nodes are.
+    pub(crate) fn node_places(&self) -> impl Iterator<Item = Vec3> {
+        self.nodes.iter().map(|node| node.at)
+    }
+
     fn new(plan: &Plan) -> Self {
         let of = |n: u32| plan.points[n as usize];
         let length = |[a, b]: [u32; 2]| of(a).distance(of(b));

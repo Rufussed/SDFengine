@@ -8,6 +8,7 @@ use crate::{
     strides::{HIP, SHIN, THIGH},
 };
 use glam::{Quat, Vec3};
+use sdfengine_core::maths;
 use std::array;
 
 /// From between the feet of the usual model, which is 2 m tall, in metres: the middle of the hips, the chest, and
@@ -43,12 +44,12 @@ impl Default for Build {
             neck: NECK,
             arms: array::from_fn(|n| {
                 let out = Vec3::new(side(n), 1.0, 1.0);
-                let way = Vec3::new(ARMS_DROP.cos(), -ARMS_DROP.sin(), 0.0);
+                let way = Vec3::new(maths::cos(ARMS_DROP), -maths::sin(ARMS_DROP), 0.0);
                 [0.0, 1.0, 2.0].map(|bones| (SHOULDER + way * (bones * BONE)) * out)
             }),
             legs: array::from_fn(|n| {
                 let out = Vec3::new(side(n), 1.0, 1.0);
-                let way = Vec3::new(LEGS_SPREAD.sin(), -LEGS_SPREAD.cos(), 0.0);
+                let way = Vec3::new(maths::sin(LEGS_SPREAD), -maths::cos(LEGS_SPREAD), 0.0);
                 let hip = Vec3::new(HIP_ASIDE, high, 0.0);
                 [0.0, THIGH, THIGH + SHIN].map(|far| (hip + way * far) * out)
             }),
@@ -97,7 +98,7 @@ impl Build {
         let front = across.cross(Vec3::Y);
         let standing = Standing {
             at: (legs[0][2] + legs[1][2]) * 0.5,
-            faces: front.x.atan2(front.z),
+            faces: maths::atan2(front.x, front.z),
         };
         let raw = Self {
             hips,

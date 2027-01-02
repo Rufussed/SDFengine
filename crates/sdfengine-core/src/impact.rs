@@ -9,6 +9,7 @@
 use crate::{
     chunks,
     masonry::Strike,
+    maths,
     physics::{CRACK_PAUSE, Contact, Effect, World},
     piece::Piece,
 };
@@ -84,7 +85,7 @@ impl World {
             point: body.to_local(strike.point),
             inwards: back * inwards,
             axis: back * axis,
-            normals: [roll, roll + between].map(|a| back * (u * a.cos() + v * a.sin())),
+            normals: [roll, roll + between].map(|a| back * (u * maths::cos(a) + v * maths::sin(a))),
         };
         let old = body.clone();
         let is_deep = old.piece.goes_on_behind(&pattern);

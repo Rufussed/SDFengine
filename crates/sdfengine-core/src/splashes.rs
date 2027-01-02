@@ -9,6 +9,7 @@
 
 use crate::{
     flip::{Pool, RATE},
+    maths,
     physics::World,
     random::Random,
     scoops::fall,
@@ -152,7 +153,7 @@ impl Splashes {
             if is_water(at) {
                 flight.finished = true;
                 self.throw_crown(at, radius, flight.velocity.length());
-                let volume = std::f32::consts::PI * 4.0 / 3.0 * radius.powi(3);
+                let volume = std::f32::consts::PI * 4.0 / 3.0 * maths::powi(radius, 3);
                 return Some((at, flight.velocity, volume));
             }
             if touches(at) {
@@ -194,7 +195,7 @@ impl Splashes {
             self.drops.push(Drop {
                 position: at + flat * radius + Vec3::Y * radius,
                 velocity: (flat * self.random.range(0.2, 0.7) + Vec3::Y * up) * CROWN_SPEED * speed,
-                volume: (radius * 0.12).powi(3),
+                volume: maths::powi(radius * 0.12, 3),
                 age: 0.3,
             });
         }

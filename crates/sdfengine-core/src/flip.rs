@@ -25,6 +25,7 @@ mod walls;
 
 use crate::collections::HashMap;
 use crate::{
+    maths,
     physics::World,
     solid::Solid,
     springs::Source,
@@ -465,7 +466,9 @@ impl Flip {
             return false;
         }
         let edge = out.max(Vec2::ZERO).length() + out.max_element().min(0.0) - CORNER;
-        let wave = (p.x * 0.31).sin() + (p.y * 0.37 + 1.0).sin() + (p.x * 0.83 - p.y * 0.71).sin();
+        let wave = maths::sin(p.x * 0.31)
+            + maths::sin(p.y * 0.37 + 1.0)
+            + maths::sin(p.x * 0.83 - p.y * 0.71);
         edge > -1.0 - (SHORE - 1.0) * (0.5 + wave / 6.0)
     }
 
@@ -531,7 +534,7 @@ impl Flip {
         }
         let sum: f32 = self.velocities.iter().map(|v| v.length()).sum();
         self.average = self.cell * sum / self.velocities.len().max(1) as f32;
-        let limit = (STILL_FALLING / self.cell).powi(2);
+        let limit = maths::powi(STILL_FALLING / self.cell, 2);
         let falling = self.velocities.iter().any(|v| v.length_squared() > limit);
         self.count_stillness(falling);
     }
@@ -944,7 +947,7 @@ pub mod tests {
 
     fn momentum(world: &World, flip: &Flip) -> Vec3 {
         let bodies = world.bodies.iter().map(|b| b.velocity * b.piece.mass);
-        let particle = DENSITY * flip.cell.powi(4) / PER_CELL;
+        let particle = DENSITY * maths::powi(flip.cell, 4) / PER_CELL;
         let water = flip.velocities.iter().sum::<Vec3>() * particle;
         bodies.sum::<Vec3>() + water
     }
@@ -1207,11 +1210,7 @@ pub mod tests {
         for fifth in 1..=25 {
             let (average, _) = flow(&mut world, &mut flip, 0.2);
             let tank = world.bodies.iter().find(|b| b.tower == 1).unwrap();
-            let tilt = (tank.rotation * Vec3::Y)
-                .y
-                .clamp(-1.0, 1.0)
-                .acos()
-                .to_degrees();
+            let tilt = maths::acos((tank.rotation * Vec3::Y).y.clamp(-1.0, 1.0)).to_degrees();
             most = most.max(tilt);
             println!(
                 "{:.1} s: tilt {tilt:.0}, at {:.1}, {} of {high} up there, {average:.1} ms",
@@ -1260,7 +1259,7 @@ pub mod tests {
         // Two tanks 26 m wide inside and one of 14 m, with 5.5 m of water. Places right by the walls
         // stay empty.
         let volume = std::f32::consts::PI * (2.0 * 13.0 * 13.0 + 7.0 * 7.0) * 5.5;
-        let filled = all as f32 / PER_CELL * flip.cell.powi(3) / volume;
+        let filled = all as f32 / PER_CELL * maths::powi(flip.cell, 3) / volume;
         assert!((0.87..1.02).contains(&filled), "{filled}");
         flow(&mut world, &mut flip, 3.0);
         assert!(world.bodies.iter().all(|b| b.anchored));

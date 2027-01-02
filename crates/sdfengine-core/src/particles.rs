@@ -3,6 +3,7 @@
 
 use crate::{
     fire::{self, Ember},
+    maths,
     physics::{Effect, World},
     random::Random,
 };
@@ -249,7 +250,7 @@ impl Particles {
             let at = self.range(0.0, shell.len() as f32) as usize;
             let position = body.to_world(shell[at.min(shell.len() - 1)]);
             // Goes by the size it had, so that the last bit goes in a little cloud.
-            let side = (body.piece.mass / body.piece.density).cbrt() / body.scale;
+            let side = maths::cbrt(body.piece.mass / body.piece.density) / body.scale;
             let size = side * self.range(0.3, 0.5);
             let kind = Kind::Puff {
                 of: Puff::Crumbs,
@@ -419,7 +420,7 @@ impl Particles {
                 let (t1, t2) = normal.any_orthonormal_pair();
                 let along = |s: &mut Self| {
                     let angle = s.range(0.0, TAU);
-                    (t1 * angle.cos() + t2 * angle.sin()) * reach
+                    (t1 * maths::cos(angle) + t2 * maths::sin(angle)) * reach
                 };
                 self.add_dust(18, 2.5, |s| {
                     let away = along(s) * s.range(0.4, 1.0);
@@ -437,7 +438,7 @@ impl Particles {
                 self.add_dust((3.0 + 5.0 * strength) as usize, 2.0 + 2.0 * strength, |s| {
                     // Rolls outwards along the surface that was hit.
                     let angle = s.range(0.0, TAU);
-                    let away = t1 * angle.cos() + t2 * angle.sin();
+                    let away = t1 * maths::cos(angle) + t2 * maths::sin(angle);
                     let velocity =
                         away * s.range(4.0, 14.0) * strength + normal * s.range(0.5, 3.0);
                     (point + away * s.range(0.0, 3.0) + normal, velocity)

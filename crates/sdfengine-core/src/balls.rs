@@ -1,7 +1,7 @@
 //! The balls that weapons lob: scoops of ice cream and trebuchet stones. How big and heavy they are and how fast
 //! they start can change while the game runs, so each one in flight knows its own numbers.
 
-use crate::{piece::Piece, substance::Substance};
+use crate::{maths, piece::Piece, substance::Substance};
 use std::{f32::consts::PI, sync::Mutex};
 
 /// How far above its start a ball gets when it is aimed up at 45 degrees at the usual speed, in metres.
@@ -28,7 +28,7 @@ pub struct Ball {
 impl Ball {
     /// In cubic metres.
     pub fn volume(&self) -> f32 {
-        PI * 4.0 / 3.0 * self.radius.powi(3)
+        PI * 4.0 / 3.0 * maths::powi(self.radius, 3)
     }
 
     /// The body that it turns into. All balls of the same size share a grid until they are cut.

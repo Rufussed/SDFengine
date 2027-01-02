@@ -7,7 +7,7 @@ use crate::{
     strides::{ANKLE, Strides, bend},
 };
 use glam::{Quat, Vec3};
-use sdfengine_core::{links::Member, physics::Body, snow::Boot};
+use sdfengine_core::{links::Member, maths, physics::Body, snow::Boot};
 use std::f32::consts::TAU;
 
 const COUNT: usize = LIMBS.len();
@@ -172,7 +172,7 @@ impl Pose {
         for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
             let angle = (phase + 0.5 * n as f32) * TAU;
             // The arms go the other way.
-            let arm = turns[SPINE2] * tilt(share * 0.9 * angle.sin());
+            let arm = turns[SPINE2] * tilt(share * 0.9 * maths::sin(angle));
             turns[ARMS[n]] = arm * Quat::from_rotation_z(-side * HANG);
             let elbow = Quat::from_rotation_y(-side * (0.15 + 1.3 * share));
             turns[FORE_ARMS[n]] = turns[ARMS[n]] * elbow;
@@ -203,10 +203,10 @@ impl Pose {
         let way = faces.inverse() * (ankle - hip);
         // The leg leans to the side as a whole, and bends in that plane.
         let [least, most] = if n == 0 { [-0.45, 0.18] } else { [-0.18, 0.45] };
-        let aside = Quat::from_rotation_z(way.x.atan2(-way.y).clamp(least, most));
+        let aside = Quat::from_rotation_z(maths::atan2(way.x, -way.y).clamp(least, most));
         let tilt = |part: Vec3| {
             let part = aside.inverse() * (faces.inverse() * part);
-            -part.z.atan2(-part.y)
+            -maths::atan2(part.z, -part.y)
         };
         let thigh = (tilt(knee - hip) - leans).clamp(THIGHS[0], THIGHS[1]) + leans;
         let shin = thigh + (tilt(ankle - knee) - thigh).clamp(KNEES[0], KNEES[1]);
@@ -311,7 +311,7 @@ pub(crate) mod tests {
             let [one, two] = joint.limbs.map(|n| pose.turns[n]);
             let bent = one.inverse() * two;
             for (axis, [least, most]) in joint.limits.into_iter().enumerate() {
-                let angle = 2.0 * bent.to_array()[axis].atan2(bent.w);
+                let angle = 2.0 * maths::atan2(bent.to_array()[axis], bent.w);
                 let angle = (angle + TAU / 2.0).rem_euclid(TAU) - TAU / 2.0;
                 assert!(
                     angle > least - 0.02 && angle < most + 0.02,
@@ -342,7 +342,7 @@ pub(crate) mod tests {
                 let pose = Pose::running(&Strides::new(Vec3::ZERO, 1.0, 2.0), 2.0, gait);
                 assert_joints_hold(&pose, &format!("{gait:?}"));
             }
-            let (sin, cos) = (phase * TAU).sin_cos();
+            let (sin, cos) = maths::sin_cos(phase * TAU);
             let pose = Pose::kneeling(Vec3::ZERO, 1.0, 2.0, [0.25 * sin, 0.25 * cos]);
             assert_joints_hold(&pose, "on their knees");
             let stands = Pose::running(&Strides::new(Vec3::ZERO, 1.0, 2.0), 2.0, Gait::default());

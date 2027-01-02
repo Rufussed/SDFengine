@@ -3,6 +3,7 @@
 //!
 //! `strain.rs` uses it. A building of millions of grid nodes comes down to some thousands of blocks.
 
+use crate::maths;
 use crate::piece::Piece;
 use glam::{UVec3, Vec3};
 
@@ -70,7 +71,7 @@ impl Blocks {
             if volume > LEAST {
                 at[slot] = blocks.len() as u32;
                 blocks.push(Block {
-                    mass: volume * piece.cell.powi(3) * piece.density,
+                    mass: volume * maths::powi(piece.cell, 3) * piece.density,
                     centre: piece.min + moment / volume * piece.cell,
                     middle: piece.min + (place_of(slot, count).as_vec3() + 0.5) * size,
                 });
@@ -290,9 +291,9 @@ fn measure(piece: &Piece, count: UVec3, n: UVec3, axis: usize, layer: u32) -> Pa
     let spread = (squares / area - centre * centre + 1.0 / 12.0).max(Vec3::ZERO) * across;
     let (first, last) = (first.max(Vec3::ZERO), last.min(cells.as_vec3()));
     Patch {
-        area: area * piece.cell.powi(2),
+        area: area * maths::powi(piece.cell, 2),
         centre: piece.min + centre * piece.cell,
-        spread: spread * piece.cell.powi(2),
+        spread: spread * maths::powi(piece.cell, 2),
         half: (centre - first).max(last - centre) * across * piece.cell,
     }
 }

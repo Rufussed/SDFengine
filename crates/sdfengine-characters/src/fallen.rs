@@ -12,6 +12,7 @@ use crate::{
 use glam::{Mat3, Quat, Vec3};
 use sdfengine_core::{
     links::Member,
+    maths,
     physics::{Body, World},
     rapier::{Engine, push},
 };
@@ -246,7 +247,7 @@ impl Rising {
         }
         // They look ahead again by the time they stand.
         let turn = faces - self.yaw;
-        let turn = turn.sin().atan2(turn.cos());
+        let turn = maths::atan2(maths::sin(turn), maths::cos(turn));
         let left = (lasts - self.time).max(dt);
         self.yaw += turn * (dt / left).min(1.0);
         self.time += dt;

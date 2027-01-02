@@ -18,6 +18,7 @@ use glam::{Quat, Vec2, Vec3};
 use sdfengine_core::rapier::rapier3d::{parry::query::ShapeCastOptions, prelude::*};
 use sdfengine_core::{
     elastic::Pusher,
+    maths,
     physics::{Body, World},
     rapier::{
         BODY, Engine,
@@ -404,7 +405,7 @@ impl Lab {
     pub fn hold(&mut self, world: &mut World, facing: Quat, hands: [Vec3; 2]) -> Option<[Arm; 2]> {
         let walker = self.walker.as_mut()?;
         let front = facing * Vec3::NEG_Z;
-        walker.faces = front.x.atan2(front.z);
+        walker.faces = maths::atan2(front.x, front.z);
         let feet = walker.strides.middle() - Vec3::Y * MIDDLE;
         let lean = walker.strides.lean();
         let arms = walker.down.is_none().then(|| {
@@ -527,7 +528,7 @@ pub fn stack_crates(world: &mut World, foot: Vec3, rows: usize) {
 impl Walker {
     /// Which way they face.
     fn ahead(&self) -> Vec3 {
-        Vec3::new(self.faces.sin(), 0.0, self.faces.cos())
+        Vec3::new(maths::sin(self.faces), 0.0, maths::cos(self.faces))
     }
 
     /// How their torso leans, from walking and from swinging in a web.
@@ -647,7 +648,7 @@ impl Walker {
             slides = self.shove.length();
         }
         // Something that comes down on them counts too.
-        let trips = slides.hypot(change.y.min(0.0)) > able.trips_at;
+        let trips = maths::hypot(slides, change.y.min(0.0)) > able.trips_at;
         trips.then_some(change - jolt)
     }
 
@@ -1124,7 +1125,7 @@ mod tests {
             last = Some(blade);
             world.step(DT);
             let tower = &world.bodies[0];
-            let tilt = (tower.rotation * Vec3::Y).y.min(1.0).acos().to_degrees();
+            let tilt = maths::acos((tower.rotation * Vec3::Y).y.min(1.0)).to_degrees();
             assert!(
                 tilt < 0.1 && tower.velocity.length() < 0.1,
                 "step {step}: {tilt} degrees, {}, player at {feet}",

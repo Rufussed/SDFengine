@@ -1,6 +1,7 @@
 //! What several tests need. The engine has the same for its own.
 
 use glam::Vec3;
+use sdfengine_core::maths;
 use sdfengine_core::water_surface::Surface;
 
 /// The twelve triangles of a box.
@@ -34,7 +35,7 @@ pub fn box_triangles(min: Vec3, max: Vec3) -> Vec<[Vec3; 3]> {
 pub fn hexagon(radius: f32, thickness: f32) -> Vec<[Vec3; 3]> {
     let corner = |n: usize, y: f32| {
         let angle = n as f32 * std::f32::consts::FRAC_PI_3;
-        Vec3::new(angle.sin() * radius, y, angle.cos() * radius)
+        Vec3::new(maths::sin(angle) * radius, y, maths::cos(angle) * radius)
     };
     let mut triangles = Vec::new();
     for n in 0..6 {
