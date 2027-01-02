@@ -807,6 +807,28 @@ fn iron(color: vec3<f32>, pattern: vec3<f32>, normal: vec3<f32>, broken: bool, b
     return metal * mix(shade, 2.2, rivet * near);
 }
 
+// Packed snow: nearly white all over, with lumps, a fine grain and a crystal that glitters here and there. An alpha of
+// 0.4 stands for it, and 0.45 for sand.
+@if(!PREPASS_PIPELINE)
+fn packed_snow(color: vec3<f32>, pattern: vec3<f32>, ray: vec3<f32>, normal: vec3<f32>, blur: f32, direct: f32) -> vec3<f32> {
+    let near = clamp(1.0 - blur * 40.0, 0.0, 1.0);
+    let lumps = noise(pattern * 2.3) * 0.5 + noise(pattern * 9.0) * 0.5;
+    let grain = noise(pattern * 90.0) - 0.5;
+    let crystal = hash(floor(pattern / 0.006) + floor(ray * 24.0) * 7.0);
+    let glitter = step(0.995, crystal) * near * step(0.05, direct);
+    return color * (0.84 + 0.2 * lumps + 0.16 * grain * near + 1.2 * glitter);
+}
+
+// Damp sand, with grains of many shades in thin layers.
+@if(!PREPASS_PIPELINE)
+fn sand(color: vec3<f32>, pattern: vec3<f32>, blur: f32) -> vec3<f32> {
+    let near = clamp(1.0 - blur * 60.0, 0.0, 1.0);
+    let layers = noise(pattern * vec3(0.8, 14.0, 0.8)) - 0.5;
+    let patches = noise(pattern * 1.7) - 0.5;
+    let grain = hash(floor(pattern / 0.004)) - 0.5;
+    return color * (1.0 + 0.16 * layers + 0.24 * patches + 0.5 * grain * near);
+}
+
 // Coarse spots from nearly black to pale, lit by the sun, the sky and `lamps`. An alpha of 0.3 stands for it. `p` is
 // relative to the centre of the box, and `m` is where the piece is.
 @if(!PREPASS_PIPELINE)
@@ -1054,6 +1076,10 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             surface = wood(look.rgb, pattern, normal, fresh, blur);
         } else if look.a > 0.1 && look.a < 0.225 {
             surface = iron(look.rgb, pattern, normal, fresh, blur);
+        } else if look.a > 0.425 {
+            surface = sand(look.rgb, pattern, blur);
+        } else if look.a > 0.375 {
+            surface = packed_snow(look.rgb, pattern, ray, normal, blur, direct);
         } else if look.a > 0.325 {
             surface = flesh(pattern, blur);
         } else if look.a < 0.1 {
@@ -1063,7 +1089,7 @@ fn fragment(in: VertexOutput) -> ColorOutput {
             surface *= 0.7 + 0.5 * noise(pattern / piece.cell * 0.9);
         }
         var lit = surface * light * 1.6;
-        if look.a > 0.325 {
+        if look.a > 0.325 && look.a < 0.375 {
             // It is wet.
             let gleam = pow(max(dot(reflect(ray, world_normal), to_sun()), 0.0), 40.0);
             let glancing = 0.04 + 0.4 * pow(1.0 - max(-dot(ray, world_normal), 0.0), 5.0);

@@ -8,8 +8,9 @@ use sdfengine_core::{
     maths,
     physics::World,
     piece::Piece,
-    snow::{Foot, Snow},
+    snow::{Foot, Plan, Snow},
     solid::Solid,
+    substance::Substance,
 };
 
 const DT: f32 = 1.0 / 60.0;
@@ -280,7 +281,7 @@ fn walking_and_running_leave_a_print_in_snow_for_each_step() {
             rotation: Quat::IDENTITY,
             round: false,
         };
-        snow.add_layer(&shape, 0.05, Vec3::ONE);
+        snow.add_layer(&Plan::new(shape, 0.05, Substance::Snow));
         let mut strides = stand(&world, 1.0);
         let engine = world.engine.as_ref().unwrap();
         let (mut steps, mut prints) = (0, 0);

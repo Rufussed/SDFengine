@@ -11,7 +11,7 @@ use crate::{
     lights::{self, Light, LightKind},
     maths,
     mesh::{self, Copies},
-    names::{Role, Shape, role},
+    names::{self, Role, Shape, role},
     own_substances::OwnSubstances,
     patch_gun::{self, PatchLimits},
     piece::{CELL, Piece},
@@ -65,8 +65,8 @@ pub struct Level {
     pub removers: Vec<Vec<[Vec3; 3]>>,
     /// What those spaces are full of, if an object says so. There is one fluid in a level.
     pub fluid: Option<Fluid>,
-    /// Layers of snow: their boxes, the size of their cells in metres, and their linear colours.
-    pub snow: Vec<(BoxShape, f32, Vec3)>,
+    /// Layers of snow and of sand.
+    pub snow: Vec<snow::Plan>,
     /// Nets of stretchy threads, and what they look like.
     pub strings: Vec<(Plan, Surface)>,
     /// The parts of creatures among the carvable objects.
@@ -170,6 +170,8 @@ pub enum Finish {
     Glass,
     Wood,
     Iron,
+    Snow,
+    Sand,
     /// Coarse spots from nearly black to pale, as if it was full of rubble.
     Noise,
 }
@@ -185,7 +187,13 @@ impl Finish {
             ("wood", Self::Wood),
         ];
         // As words of their own, or iron would be in "environment" too.
-        for (word, finish) in [("iron", Self::Iron), ("noise", Self::Noise)] {
+        let words = [
+            ("iron", Self::Iron),
+            ("noise", Self::Noise),
+            ("snow", Self::Snow),
+            ("sand", Self::Sand),
+        ];
+        for (word, finish) in words {
             if name.split(|c: char| !c.is_alphabetic()).any(|w| w == word) {
                 return finish;
             }
@@ -200,6 +208,8 @@ impl Finish {
             Self::Glass => Substance::Glass,
             Self::Wood => Substance::Wood,
             Self::Iron => Substance::Iron,
+            Self::Snow => Substance::Snow,
+            Self::Sand => Substance::Sand,
             _ => Substance::Concrete,
         }
     }
@@ -247,6 +257,8 @@ pub struct Carvable {
     pub friction: Option<f32>,
     /// How slippery its surface is, if that isn't as usual. See `Properties`.
     pub surface_friction: Option<f32>,
+    /// How well it takes prints, if that isn't up to its substance. See `imprint.rs`.
+    pub imprint: Option<f32>,
     /// Which of its sides are fused to what they touch.
     pub bonds: Bonds,
     /// Whether it is set into what it overlaps, which makes room for it.
@@ -274,6 +286,11 @@ impl Carvable {
             return substance;
         }
         self.finish.substance()
+    }
+
+    /// How well it takes prints. See `imprint.rs`.
+    pub fn imprint(&self) -> f32 {
+        self.imprint.unwrap_or_else(|| self.substance().imprint())
     }
 }
 
@@ -601,8 +618,15 @@ impl Level {
         }
     }
 
-    /// Adds a layer of snow, with finer or coarser cells than usual if it asks for that.
-    fn add_snow(&mut self, name: &str, shape: BoxShape, color: Vec3, properties: &Properties) {
+    /// Adds a layer of snow or sand, with finer or coarser cells than usual if it asks for that.
+    fn add_snow(
+        &mut self,
+        name: &str,
+        kind: String,
+        shape: BoxShape,
+        surface: &Surface,
+        properties: &Properties,
+    ) {
         let asked = properties.cell_size.unwrap_or(snow::USUAL_CELL);
         // All of it could be trodden on.
         let nodes = |cell: f32| shape.size.element_product() / maths::powi(cell, 3);
@@ -615,8 +639,23 @@ impl Level {
                 ),
             );
         }
-        self.snow
-            .push((shape, asked.clamp(finest.max(0.01), 0.5), color));
+        // What it is called decides, unless it has a substance.
+        let usual = if names::is_sand(name) {
+            Substance::Sand
+        } else {
+            Substance::Snow
+        };
+        let substance = (properties.breaks_like)
+            .filter(|s| s.imprint() > 0.0)
+            .unwrap_or(usual);
+        self.snow.push(snow::Plan {
+            kind,
+            shape,
+            cell: asked.clamp(finest.max(0.01), 0.5),
+            color: surface.color,
+            substance,
+            imprint: properties.imprint.unwrap_or(substance.imprint()),
+        });
     }
 
     /// Adds a net, with a thread for each edge of a mesh that has no faces.
@@ -799,6 +838,7 @@ impl Level {
                         flammable,
                         friction: properties.friction,
                         surface_friction: properties.surface_friction,
+                        imprint: properties.imprint,
                         bonds,
                         inset,
                         hinge: properties.hinge,
@@ -869,6 +909,7 @@ impl Level {
                             flammable,
                             friction: properties.friction,
                             surface_friction: properties.surface_friction,
+                            imprint: properties.imprint,
                             bonds,
                             inset,
                             hinge: properties.hinge,
@@ -912,10 +953,11 @@ impl Level {
             }
             Ok(Role::Snow) => {
                 match shape {
-                    Ok(shape) => self.add_snow(name, shape, surface.color, &properties),
-                    Err(problem) => {
-                        self.report(name, &format!("can't be snow, because it {problem}"))
-                    }
+                    Ok(shape) => self.add_snow(name, kind, shape, &surface, &properties),
+                    Err(problem) => self.report(
+                        name,
+                        &format!("can't be a layer of snow or sand, because it {problem}"),
+                    ),
                 }
                 return;
             }

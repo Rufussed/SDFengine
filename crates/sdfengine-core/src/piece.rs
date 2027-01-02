@@ -357,7 +357,6 @@ impl Piece {
         p - self.min + self.tower_corner
     }
 
-    #[cfg(test)]
     pub fn node_positions(&self) -> impl Iterator<Item = Vec3> {
         self.nodes().map(|n| self.position(n))
     }
@@ -1541,7 +1540,7 @@ impl Piece {
             && solid(IVec3::NEG_Z)
     }
 
-    fn rebuild_shell(&mut self) {
+    pub(crate) fn rebuild_shell(&mut self) {
         let block = self.shell_block();
         let blocks = self.dims.map(|d| d.div_ceil(block));
         let mut best: Vec<Option<(f32, UVec3)>> = vec![None; blocks.element_product() as usize];

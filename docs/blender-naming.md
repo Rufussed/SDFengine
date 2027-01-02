@@ -13,7 +13,7 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-water-source` | `spring-water-source` | only its water | no | no |
 | `-water-remover` | `pit-water-remover` | no | no | no |
 | `-fluid-simple`, `-fluid-complex` | `honey-fluid-complex` | as water, for now | no | no |
-| `-snow` | `garden-snow` | as snow | no | by feet and bodies |
+| `-snow`, `-sand` | `garden-snow`, `beach-sand` | as snow or sand | no | by feet and bodies |
 | `-string` | `web-spokes-string` | as threads | as threads | yes |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
@@ -123,16 +123,18 @@ A **remover** takes away all water that touches its surface. End the name in `-w
 - **Thin water looks lumpy.** Let streams run in a channel, so that they are at least about one cell deep. Its walls should be at least one cell thick, better two.
 - **Example:** `tools/make_water_island.py`.
 
-## Snow
+## Snow and sand
 
-A box with `snow` in its name is a layer of soft snow. Everything goes right through it to what is below, and leaves its shape in it: boots one print for each step, with a rim, and anything else that moves, such as a fallen ragdoll or rubble, the space it takes up. A thin layer of packed snow stays at the bottom.
+A box with `snow` or `sand` in its name is a soft layer of that. Everything goes right through it to what is below, and leaves its shape in it: boots one print for each step, with a rim, and anything else that moves, such as a fallen ragdoll or rubble, the space it takes up. A thin layer of packed snow stays at the bottom.
 
+- **Prints round out in sand:** steep sides slide down and edges get round within a few seconds, until only a dent is left. How much is up to [`imprint`](#prints), which is 1 for snow and 0.3 for sand if left out.
 - **Lay it on something solid**, such as the ground. It doesn't hold anything up and doesn't fall.
 - **It has to be a plain box**, but it can be turned, and lie on a slope. For stairs, put one on each step.
 - **The colour** is the Base Color of its material. Its other settings don't count.
 - **`cell_size`** is 0.025 m if left out, and doesn't follow that of the scene. Prints get blurry above 0.03. Snow that nobody touched takes next to no memory. All of it trodden down, 20 x 20 m that is 0.2 m deep takes about 40 MB.
 - **Shots and the lightsaber** do nothing to it, and it never fills up again.
-- **Example:** `tools/make_snow_garden.py`.
+- **Solid blocks** of snow and sand are carvable objects with that [substance](#prints), and not layers.
+- **Examples:** `tools/make_snow_garden.py` and `tools/make_snow_and_sand.py`.
 
 ## Other fluids
 
@@ -160,7 +162,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | --- | --- | --- | --- |
 | `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. If left out, see [the order below](#which-cell-size-counts). |
 | `cell_size` | strings | Float | Distance between the points that a thread bends at, in metres. 0.25 if left out. |
-| `cell_size` | snow | Float | Distance between the points of its grid, in metres. 0.025 if left out. |
+| `cell_size` | snow and sand | Float | Distance between the points of its grid, in metres. 0.025 if left out. |
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
@@ -171,11 +173,12 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `stickiness` | strings | Float | How hard something has to be pulled to come off a metre of thread, in newtons, from 0 to 100000. 0 if left out, which is not sticky. |
 | `flex` | elastic objects | Float | From rigid to floppy, 0 to 1: how far any part can be knocked from where it would be if the object were rigid, as a share of its longest side. 0.3 if left out. |
 | `flammable` | carvable objects, visual objects parented to them | Float | How fast it [burns](#fire), from 0 to 20. 1 for wood and 0 for everything else if left out, and 0 never burns. |
-| `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
-| `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood` or `iron`. |
+| `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood, 7.62 for iron, 0.4 for snow and 1.79 for sand if left out. |
+| `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood`, `iron`, `snow` or `sand`. |
 | `substance` | carvable objects, strings | String | The name of a [substance](#substances), which has all of these at once. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
 | `surface_friction` | carvable objects | Float | How well things and feet hold on to its surface, from 0 to 5. 0.6 if left out, and 0.05 for [ice](#ice). It doesn't make it a loose block. Loose blocks have `friction` instead. |
+| `imprint` | carvable objects, snow and sand | Float | How well feet and whatever falls on it leave [prints](#prints), from 0 for none to 1 for crisp ones. 1 for snow, 0.3 for sand and 0 for everything else if left out. |
 | `hinge` | carvable objects, colliders | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
 | `hinge_friction` | doors | Float | How hard it is to turn, from 0 to 1000. 0.02 if left out. See [Doors](#doors). |
 | `surface` | carvable objects | String | [How smooth or faceted](#smooth-or-faceted) it looks: `smooth`, `flat` or `faceted`. `smooth` if left out. |
@@ -234,6 +237,16 @@ Fireballs set fire to anything with a `flammable` above 0, and only blacken ever
 - **Unbreakable things** never burn.
 - **Smaller cells** each burn away sooner, but there are more of them, so the whole object takes longer.
 
+### Prints
+
+`imprint` says how well something takes prints of feet, and dents from what falls on it or is thrown at it. Carvable objects made of `snow` or `sand` have it from the start, and any other can get it: `{"clay": {"strength": 400, "imprint": 0.6}}`.
+
+- **From 0 to 1:** nothing shows at 0. At 1, as in snow, prints are deep and crisp and stay as they are. In between they are rounder, and below 0.33 also shallower. In layers they round out as time goes by, and on solid objects they are round at once.
+- **Nothing digs itself in:** a foot goes 5 cm deep at most, however often it comes down on the same spot. Dents are up to 12 cm deep, for fast and heavy things.
+- **Finer cells:** the game gives such objects cells of 3.5 cm by itself, as coarser ones can't show a print. Above 2.5 cubic metres they get coarser again, so prints get blurry on big blocks. For a big field, use a [layer](#snow-and-sand), or several blocks.
+- **Not yet:** nothing is pushed up around prints on solid objects, and elastic things take none.
+- **Example:** `tools/make_snow_and_sand.py`.
+
 ### Ice
 
 Give a carvable object the custom property `surface_friction` with a low number, and things slide on it. SDFify has a ready-made substance Ice with 0.05.
@@ -268,11 +281,11 @@ You can define as many as you like, and many objects can share one. [SDFify](../
                   "inside_surface": "jagged", "inside_material": "caramel", "inside_color": [0.5, 0.2, 0.05]}}
 
 - **An object** has a custom property `substance` with one of those names. Capitals don't matter.
-- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `flammable`, `friction`, `surface_friction`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
+- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `flammable`, `friction`, `surface_friction`, `imprint`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
 - **What an object says itself** counts for more than its substance.
 - **`breaks_like` decides what no number does:** the shape of cuts, and whether it can carry a building. Glass can't, unless it is very thick. It also fills in the numbers you leave out. If it is left out, the name of the material decides.
 - **`material`** is the name of the material outside. The game takes that from the object's faces, so this is only a note for SDFify.
-- **`concrete`, `stone`, `glass`, `wood` and `iron`** are there without being defined.
+- **`concrete`, `stone`, `glass`, `wood`, `iron`, `snow` and `sand`** are there without being defined.
 - **`strength` is relative to weight,** because it is the height of a pillar. Something twice as heavy with the same `strength` holds up just as high a tower of itself.
 - **Fluids** can't have one yet.
 
@@ -401,6 +414,10 @@ Ordinary objects keep their own UV map.
 If the name of the material contains one of these words, that is what a carvable object is made of, unless it has a [substance](#substances). It decides how heavy and strong it is, and how it breaks. Anything else is as strong as concrete.
 
 If such a material has no images, the game also draws its own version, starting from the Base Color. Concrete is cast in panels, and stone is cut into blocks with dark gaps between them. Wood is upright planks with iron bands. Iron is plates with riveted straps. For iron, the word has to stand by itself, as in `old iron`. Glass has panes, is see-through where it is thin, and a mirror where it is many metres thick.
+
+### Snow and sand as materials
+
+A carvable object whose material is called `snow` or `sand`, as a word of its own, [behaves like that](#prints), and gets a pattern for it: lumps and glitter, or thin layers and grains.
 
 ### Coarse noise
 

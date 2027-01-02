@@ -11,11 +11,12 @@
 
 use crate::{
     elastic::Elasticity,
-    flip,
+    flip, imprint,
     level::{Carvable, Level},
     physics::{Body, FRICTION, World},
     props,
     ready::{READY, Ready},
+    snow::{self, Plan},
     substance::Substance,
     surface::Surface,
 };
@@ -31,11 +32,13 @@ const WATER: f32 = flip::DENSITY;
 const LEAST_FLEX: f32 = 0.01;
 
 /// What can be chosen for `breaks_like`, in the order of the numbers that stand for them.
-pub const BREAKS_LIKE: [(&str, Substance); 4] = [
+pub const BREAKS_LIKE: [(&str, Substance); 6] = [
     ("concrete", Substance::Concrete),
     ("glass", Substance::Glass),
     ("wood", Substance::Wood),
     ("iron", Substance::Iron),
+    ("snow", Substance::Snow),
+    ("sand", Substance::Sand),
 ];
 
 /// How an object behaves.
@@ -49,6 +52,8 @@ pub struct Behaviour {
     pub flammable: f32,
     /// How well things and feet hold on to its surface.
     pub surface_friction: f32,
+    /// How well it takes prints, from 0 for not at all to 1 for crisp ones. See `imprint.rs`.
+    pub imprint: f32,
     /// From 0 for rigid to 1 for floppy. The other two only matter if it isn't 0. See [`Elasticity`].
     pub flex: f32,
     pub stiffness: f32,
@@ -72,6 +77,7 @@ impl Behaviour {
             density: substance.density(),
             flammable: substance.flammable(),
             surface_friction: FRICTION,
+            imprint: substance.imprint(),
             flex: 0.0,
             stiffness,
             tears_at,
@@ -101,7 +107,10 @@ impl Behaviour {
 
     /// Whether the scene has to be built again to get from the one to the other. Anything else can change at once.
     pub fn needs_rebuild(&self, other: &Self) -> bool {
+        // What takes prints has a finer grid.
+        let takes_prints = |one: &Self| one.imprint >= imprint::LEAST;
         self.breaks_like != other.breaks_like
+            || takes_prints(self) != takes_prints(other)
             || self.elastic().is_some() != other.elastic().is_some()
     }
 }
@@ -131,8 +140,9 @@ const CRUMBLE: usize = 2;
 pub const DENSITY: usize = 3;
 const FLAMMABLE: usize = 4;
 pub const SURFACE_FRICTION: usize = 5;
-pub const FLEX: usize = 6;
-const COUNT: usize = 9;
+pub const IMPRINT: usize = 6;
+pub const FLEX: usize = 7;
+const COUNT: usize = 10;
 
 pub const TRAITS: [Trait; COUNT] = [
     Trait {
@@ -141,7 +151,7 @@ pub const TRAITS: [Trait; COUNT] = [
         unit: "",
         note: "The shape of cuts and debris. Starts the scene again",
         least: 0.0,
-        most: 3.0,
+        most: (BREAKS_LIKE.len() - 1) as f32,
         step: 1.0,
         is_wide: false,
         is_for_soft: false,
@@ -215,6 +225,20 @@ pub const TRAITS: [Trait; COUNT] = [
         is_for_soft: false,
         get: |b| b.surface_friction,
         set: |b, to| b.surface_friction = to,
+    },
+    Trait {
+        name: "imprint",
+        label: "Imprintability",
+        unit: "",
+        note: "How well feet and whatever falls on it leave prints. 0 takes none, sand has 0.3 and its prints round out, snow \
+            has 1 and keeps them crisp. Going from 0 to more starts the scene again",
+        least: 0.0,
+        most: 1.0,
+        step: 0.05,
+        is_wide: false,
+        is_for_soft: false,
+        get: |b| b.imprint,
+        set: |b, to| b.imprint = to,
     },
     Trait {
         name: "flex",
@@ -372,6 +396,8 @@ pub struct Nature {
     pub unbreakable: bool,
     /// Whether it stays rigid because too many others are soft already, and so isn't swapped for something soft either.
     left_out: bool,
+    /// Whether it is a layer of snow or sand, see `snow.rs`.
+    pub is_layer: bool,
 }
 
 impl Nature {
@@ -383,6 +409,7 @@ impl Nature {
         is_usual[STRENGTH] = carvable.strength.is_none();
         is_usual[CRUMBLE] = carvable.crumble.is_none();
         is_usual[DENSITY] = carvable.density.is_none();
+        is_usual[IMPRINT] = carvable.imprint.is_none();
         is_usual[FLAMMABLE] = carvable.flammable == substance.flammable();
         let usual_density = if elastic.is_some() {
             crate::elastic::DENSITY
@@ -397,6 +424,7 @@ impl Nature {
             && !carvable.surface.is_leafy;
         let mut can = [true; COUNT];
         can[FLEX..].fill(can_be_soft);
+        can[IMPRINT] = !carvable.unbreakable && !is_limb && carvable.hinge.is_none();
         Self {
             kind: carvable.kind.clone(),
             usual: Behaviour {
@@ -408,6 +436,7 @@ impl Nature {
                 surface_friction: (carvable.friction)
                     .or(carvable.surface_friction)
                     .unwrap_or(FRICTION),
+                imprint: carvable.imprint(),
                 flex: elastic.map_or(0.0, |e| e.flex.max(LEAST_FLEX)),
                 stiffness: usual_elastic.stiffness,
                 tears_at: usual_elastic.tears_at,
@@ -418,6 +447,7 @@ impl Nature {
             centre: carvable.shape.centre,
             unbreakable: carvable.unbreakable,
             left_out: false,
+            is_layer: false,
         }
     }
 
@@ -438,12 +468,31 @@ impl Nature {
             centre: Vec3::ZERO,
             unbreakable: false,
             left_out: false,
+            is_layer: false,
+        }
+    }
+
+    /// That of a layer of snow or sand. It can become the other of the two, and take prints better
+    /// or worse.
+    fn of_layer(plan: &Plan) -> Self {
+        let mut can = [false; COUNT];
+        can[IMPRINT] = true;
+        Self {
+            kind: plan.kind.clone(),
+            usual: Behaviour {
+                imprint: plan.imprint,
+                ..Behaviour::of(plan.substance)
+            },
+            can,
+            centre: plan.shape.centre,
+            is_layer: true,
+            ..Self::of_crates()
         }
     }
 
     /// Whether one of the [`TRAITS`] can be changed, once it is changed like this.
     pub fn can(&self, place: usize, change: &Change) -> bool {
-        self.can[place] || place == DENSITY && self.swap(change).is_some()
+        self.can[place] || place == DENSITY && !self.is_layer && self.swap(change).is_some()
     }
 
     /// One of the same kind that stays rigid, whatever is soft.
@@ -456,6 +505,10 @@ impl Nature {
 
     /// Whether it can be swapped for that. Not everything can be soft.
     pub fn can_become(&self, ready: &Ready) -> bool {
+        let is_loose = [Substance::Snow, Substance::Sand].contains(&ready.breaks_like);
+        if self.is_layer {
+            return is_loose;
+        }
         self.can[FLEX] || !ready.is_soft()
     }
 
@@ -485,6 +538,9 @@ impl Nature {
             }
             if is_usual(DENSITY) && now.flex == 0.0 {
                 now.density = like.density();
+            }
+            if is_usual(IMPRINT) {
+                now.imprint = like.imprint();
             }
             if is_usual(FLAMMABLE) {
                 now.flammable = like.flammable();
@@ -545,9 +601,26 @@ impl Level {
             carvable.density = Some(now.density);
             carvable.flammable = now.flammable;
             carvable.surface_friction = Some(now.surface_friction);
+            carvable.imprint = Some(now.imprint);
             // That of a loose block is what makes it one, so it stays there.
             carvable.friction = carvable.friction.map(|_| now.surface_friction);
             carvable.elastic = now.elastic().filter(|_| !nature.left_out);
+        }
+        natures
+    }
+}
+
+impl Level {
+    /// The same as [`Self::change_behaviour`] for the layers of snow and sand, by their number.
+    pub fn change_layers(&mut self, changes: &Changes) -> Vec<Nature> {
+        let natures: Vec<Nature> = self.snow.iter().map(Nature::of_layer).collect();
+        for (plan, nature) in self.snow.iter_mut().zip(&natures) {
+            if let Some(change) = changes.get(&nature.kind) {
+                plan.imprint = nature.with(change).imprint;
+                if let Some(ready) = nature.swap(change) {
+                    (plan.substance, plan.color) = (ready.breaks_like, ready.surface().color);
+                }
+            }
         }
         natures
     }
@@ -557,6 +630,8 @@ impl World {
     /// Changes what is there already. `of` says what the bodies of a tower are like now, or nothing for those that
     /// stay as they are. What only a new level can do is left out, see [`Behaviour::needs_rebuild`].
     pub fn change_behaviour(&mut self, of: impl Fn(u32) -> Option<Behaviour>) {
+        self.snow
+            .change_imprints(|layer| Some(of(snow::tower_of(layer))?.imprint));
         for body in &mut self.bodies {
             let Some(now) = of(body.tower) else {
                 continue;
@@ -576,7 +651,7 @@ impl World {
     }
 
     /// The first thing along a line: how far off it is, and the number of its tower if it is carvable. Things that
-    /// never move have none.
+    /// never move have none. Layers of snow have a number as well, see [`snow::tower_of`].
     pub fn first_thing(&self, origin: Vec3, dir: Vec3, range: f32) -> Option<(f32, Option<u32>)> {
         let bodies = self.bodies.iter();
         let bodies =
@@ -585,7 +660,9 @@ impl World {
         let elastic = elastic.map(|(far, tower)| (far, Some(tower)));
         let solids = self.solids.iter();
         let solids = solids.filter_map(|s| Some((s.stops_ball(origin, dir, 0.0)?.0, None)));
-        let hits = bodies.chain(elastic).chain(solids);
+        let snow = self.snow.first_hit(origin, dir, range);
+        let snow = snow.map(|(far, layer)| (far, Some(snow::tower_of(layer))));
+        let hits = bodies.chain(elastic).chain(solids).chain(snow);
         hits.filter(|(far, _)| *far < range)
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
@@ -598,6 +675,7 @@ impl Body {
         self.strength = Some(now.strength);
         self.crumble = Some(now.crumble);
         self.flammable = now.flammable;
+        self.imprint = Some(now.imprint);
         if self.friction() != now.surface_friction {
             self.surface_friction = Some(now.surface_friction);
             self.friction = self.friction.map(|_| now.surface_friction);
@@ -684,6 +762,41 @@ mod tests {
         assert_eq!(wood.strength, Substance::Wood.strength());
         assert_eq!((wood.crumble, wood.flammable), (0.9, 1.0));
         assert!(wood.needs_rebuild(&usual));
+    }
+
+    #[test]
+    fn a_layer_of_snow_can_become_sand() {
+        let mut level = scene("scene09-snow-garden");
+        let natures = level.change_layers(&Changes::new());
+        assert_eq!(natures[0].kind, "snow");
+        let named = |name: &str| &READY[Ready::named(name).unwrap()];
+        assert!(natures[0].can_become(named("sand")) && !natures[0].can_become(named("wood")));
+        let changes = Changes::from([("snow".into(), change(&[("substance", "sand")]))]);
+        level.change_layers(&changes);
+        let plan = &level.snow[0];
+        assert_eq!((plan.substance, plan.imprint), (Substance::Sand, 0.3));
+        let world = World::from_level(&mut level);
+        let from = Vec3::new(0.0, 3.0, 6.0);
+        let (far, tower) = world.first_thing(from, Vec3::NEG_Y, 9.0).unwrap();
+        assert!((far - 2.8).abs() < 0.03, "{far}");
+        assert_eq!(tower.and_then(snow::layer_of), Some(0));
+    }
+
+    #[test]
+    fn a_crate_can_become_a_block_of_snow() {
+        let mut world = World::default();
+        world.add_crate(Vec3::Y * 0.5, glam::Quat::IDENTITY, Vec3::ONE, Vec3::ZERO);
+        let coarse = world.bodies[0].piece.cell;
+        let snow = Nature::of_crates().with(&change(&[("substance", "snow")]));
+        assert_eq!(snow.imprint, 1.0);
+        for _ in 0..3 {
+            world.treat_crates(&snow);
+        }
+        let body = &world.bodies[0];
+        assert_eq!((body.imprint(), body.piece.cell), (1.0, coarse / 2.0));
+        assert_eq!(body.version, 1, "only the first time");
+        (0..600).for_each(|_| world.step(1.0 / 60.0));
+        assert!(world.bodies.len() == 1 && !world.bodies[0].is_fading());
     }
 
     #[test]

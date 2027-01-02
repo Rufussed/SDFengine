@@ -65,7 +65,9 @@ impl Makeup {
             (Substance::Wood, _) => ([(1.3, 1.9), (0.12, 0.25), (0.15, 0.35)], (0.2, 0.8)),
             (_, SurfaceStyle::Jagged) => ([(1.0, 1.0), (0.3, 0.6), (0.4, 0.8)], (0.5, 0.9)),
             (Substance::Iron, _) => ([(0.8, 0.8), (0.2, 0.4), (0.4, 0.8)], (0.0, 0.3)),
-            (Substance::Concrete, _) => ([(1.0, 1.0), (0.5, 0.9), (0.6, 1.0)], (0.0, 0.4)),
+            (Substance::Concrete | Substance::Snow | Substance::Sand, _) => {
+                ([(1.0, 1.0), (0.5, 0.9), (0.6, 1.0)], (0.0, 0.4))
+            }
         }
     }
 
@@ -76,6 +78,7 @@ impl Makeup {
             Substance::Concrete => 0.25,
             Substance::Wood => 0.4,
             Substance::Iron => 0.35,
+            Substance::Snow | Substance::Sand => 0.02,
         }
     }
 }
