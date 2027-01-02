@@ -5,6 +5,7 @@ use sdfengine_core::{
     elastic::Elasticity,
     level::Level,
     saber::{Blade, Slash},
+    solid::Solid,
 };
 
 const DT: f32 = 1.0 / 60.0;
@@ -284,4 +285,32 @@ fn the_usual_figure_can_be_of_jelly_wherever_it_stands() {
     let off = (middle - stance.at).with_y(0.0).length();
     assert!(off < 0.35, "{off}");
     assert!(stance.at.distance(feet) > 5.0);
+}
+
+#[test]
+fn somebody_who_turns_to_jelly_with_their_soles_in_the_floor_can_walk_off() {
+    let mut world = World::default();
+    // A floor whose top is 4 cm up, as a pyramid that hangs from it.
+    let [a, b, c] =
+        [(-30.0, -30.0), (0.0, 30.0), (30.0, -30.0)].map(|(x, z)| Vec3::new(x, 0.04, z));
+    let low = Vec3::new(0.0, -20.0, -10.0);
+    let floor = [[a, b, c], [b, a, low], [c, b, low], [a, c, low]];
+    world.solids = vec![Solid::from_triangles(&floor).unwrap()];
+    let jelly = Elasticity {
+        tears_at: 4.4,
+        ..Elasticity::default()
+    };
+    let man = JellyMan::of_figure(&mut world, Vec3::ZERO, 0.0, jelly, 1.0, 7).unwrap();
+    let mut lab = Lab {
+        soft_body: Some(man.id),
+        ..Lab::default()
+    };
+    lab.add_walker(&mut world, Vec3::Y * 0.04);
+    for _ in 0..120 {
+        step(&mut world, &man, &mut lab, Vec2::Y, false);
+    }
+    for bone in FEET {
+        assert_eq!(world.elastic(man.id).unwrap().bone_left(bone), 1.0);
+    }
+    assert!(world.effects.is_empty(), "nothing tore off");
 }

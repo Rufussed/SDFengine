@@ -182,6 +182,11 @@ impl Elastic {
         };
         skeleton.assign(&self.nodes);
         self.skeleton = Some(Box::new(skeleton));
+        // From now on it goes where its bones go. Somebody whose soles were a little inside the floor would leave them there.
+        for node in &mut self.nodes {
+            node.pinned = false;
+        }
+        self.weigh();
         self.wake();
     }
 
