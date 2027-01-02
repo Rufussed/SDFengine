@@ -17,7 +17,7 @@ from typing import Callable, NamedTuple
 
 import bpy
 
-from . import components, names
+from . import components, names, strings
 from .nodes import Builder
 from .scene_settings import FOLLOWS, GIVEN_INSIDE, GIVEN_OUTSIDE, SUBSTANCES
 
@@ -351,6 +351,19 @@ def get(kind, *, inside=False, name=None, color=None):
     return found
 
 
+def colored(name, color, roughness=1.0):
+    """A material that is nothing but this colour. The one with this name, if it has the same."""
+    found = bpy.data.materials.get(name)
+    if found and all(abs(a - b) < 1e-4 for a, b in zip(base_color(found), color)):
+        return found
+    made = bpy.data.materials.new(name)
+    made.use_nodes = True
+    shader = shader_of(made)
+    shader.inputs["Base Color"].default_value = made.diffuse_color = (*color, 1.0)
+    shader.inputs["Roughness"].default_value = roughness
+    return made
+
+
 def is_plain(material, color):
     """Whether it is nothing but this colour, as SDFify 1.2 made them."""
     shader = shader_of(material)
@@ -413,6 +426,8 @@ class glTF2ExportUserExtension:
                     and not any((solid.matrix, solid.rotation, solid.translation, solid.scale))):
                 solid.children = (solid.children or []) + [child for child in made.children if child is not solid]
                 made.children = [solid]
+        if isinstance(thing, bpy.types.Object):
+            strings.drop_edges(made, thing)
         if made.extras:
             for name in (FOLLOWS, GIVEN_OUTSIDE, GIVEN_INSIDE):
                 made.extras.pop(name, None)  # Only Blender needs them.

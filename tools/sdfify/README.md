@@ -116,19 +116,36 @@ They are in the sidebar and in the modifier. The modifier shows some of them gre
 
 A material is what something looks like. A substance is how it behaves, and it comes with materials too. They work like materials in Blender: define one, give it to many objects, and a change to it changes all of them. The game follows without being rebuilt.
 
-1. Open **Substances** in the SDFengine tab and press **New Substance**. **From Active Object** takes over the settings and materials that the object has now. The others start from the game's own concrete, stone, glass, wood or iron.
-2. Double-click its name in the list to change it, and set its properties below.
-3. Select objects and press **Give to Selected**, or pick it under **Substance** in the SDFify panel. That SDFifies them too, if they aren't yet.
+The quick way is to select objects and pick one under **Substance** in the SDFify panel. That menu has what the scene has already, and ready-made ones below. Picking one SDFifies the objects too, if they aren't yet.
 
-| Property | What it does |
-| --- | --- |
-| Breaks Like | The shape of cuts, and whether it can carry a building. |
-| Strength, Crumble | How much it carries, and into how many pieces it breaks. |
-| Density | How many times heavier than water it is. |
-| Loose Blocks, Friction | Objects made of it lie on each other without being joined. |
-| Outside Surface | Smooth, Flat Shaded or Faceted. |
-| Inside Surface | These, Chiselled or Jagged, where it is cut or broken. |
-| Outside, Inside | Its materials, for objects that have none of their own. |
+To make your own:
+
+1. Open **Substances** in the SDFengine tab and press **New Substance**. **From Active Object** takes over the settings and materials that the object has now. The others are ready-made ones to start from.
+2. Double-click its name in the list to change it.
+3. Choose its **Type**. Only what matters for that shows below. The grey numbers under each setting are for comparison.
+4. Select objects and press **Give to Selected**.
+
+| Type | For | Ready-made |
+| --- | --- | --- |
+| Rigid | What keeps its shape until it is cut or breaks | Concrete, Stone, Glass, Wood, Iron, Straw |
+| Soft | What [stretches and wobbles](../../docs/blender-naming.md#elastic-objects) | Jelly, Rubber |
+| String | [Objects made of edges only](#strings) | Silk, Rope, Chain |
+
+| Property | Type | What it does |
+| --- | --- | --- |
+| Breaks Like | Rigid | The shape of cuts, and whether it can carry a building. |
+| Strength, Crumble | Rigid | How much it carries, and into how many pieces it breaks. |
+| Density | all | How many times heavier than water it is. Under 1 it floats. |
+| Flammable | Rigid | How fast it [burns](../../docs/blender-naming.md#fire), where wood has 1. At 0 it never does. |
+| Loose Blocks, Friction | Rigid | Objects made of it lie on each other without being joined. |
+| Flex | Soft | How far a blow can bend it: 0 is rigid, and 1 floppy. |
+| Elastic | Soft, String | How hard it is to stretch, in kilopascals. Small things need less to wobble as much. |
+| Tears At | Soft, String | It tears where it is stretched to this many times its length. |
+| Diameter, Slack, Bends Every | String | See [Strings](#strings). |
+| Outside Surface | Rigid | Smooth, Flat Shaded or Faceted. |
+| Inside Surface | Rigid | These, Chiselled or Jagged, where it is cut or broken. |
+| Outside, Inside | Rigid | Its materials, for objects that have none of their own. |
+| Material | Soft, String | The same. The game only takes the colour and roughness of it. |
 
 - **Materials that you pick for an object** count for more than those of its substance, whether you pick them before or after you give it one. Outside and inside are apart: an object with only an outside of its own gets the inside of the substance. The arrow beside a material in the SDFify panel goes back to that of the substance, on all selected objects.
 - **The material called `Material`** that Blender's first cube comes with counts as picked too. Use the arrow to get rid of it.
@@ -137,6 +154,28 @@ A material is what something looks like. A substance is how it behaves, and it c
 - **None** makes an object behave as the name of its material says, as before.
 - **Opening a level** brings its substances. If the scene already has another one of the same name, the new one gets a number.
 - **A material that no object shows**, because none has the substance or all have their own, isn't in the GLB. Opening that again leaves its place in the substance empty.
+
+## Strings
+
+Ropes, chains, clotheslines and spider webs are objects made of edges without faces. Each edge is a thread, and where edges meet, they are bound together.
+
+1. Press **Generate > String**, also under Add > Mesh, for one at the 3D cursor. Or select any object of your own that has only edges and press **SDFify**. Its name then ends in `-string`.
+2. In Edit Mode, move the ends to what should hold them, to within 5 cm of its surface or into it. Extrude an end for more threads. Two points are enough for each, as the game puts in those that it bends at.
+3. Pick Silk, Rope, Chain or a String of your own under **Substance**.
+4. Press **Check**, which says if nothing holds it.
+
+The modifier shows how thick the threads are and about how they will hang. The game gets only the edges.
+
+| Setting | What it does |
+| --- | --- |
+| Diameter | How thick the threads are. Thicker ones carry more. |
+| Slack | How much longer a thread is than the way between its ends. 0.1 is a tenth longer, and hangs in an arc. Below 0 it is pulled tight. |
+| Bends Every | Distance between the points that a thread bends at. |
+
+- **Grey** means that the number is that of the substance. Change it to give the object its own, and use the arrow beside it to go back.
+- **Slack between three points:** pull a point in the middle down, and the thread hangs from there as well, as both halves are longer than the gap.
+- **Only strings can have a String,** and they can't have any other substance.
+- **A chain** looks like a plain string for now. Links that you model yourself can't be repeated along it yet.
 
 ## Scene settings
 
@@ -200,7 +239,9 @@ These buttons are under **Water** in the SDFengine tab.
 
 ## For developers
 
-`tools/test_sdfify.py` tests all this with Blender's Python module, and `tools/test_substances.py` the substances.
+`tools/test_sdfify.py` tests all this with Blender's Python module, `tools/test_substances.py` the substances, and `tools/test_strings.py` their types and the strings.
+
+`ready_made.py` has the types of substances, the ready-made ones and the numbers for comparison, all as tables.
 
 `castle.py` decides which parts a castle is made of, and doesn't need Blender either. `scenery.py` has what the generators share, for the next one.
 

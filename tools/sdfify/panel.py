@@ -5,7 +5,8 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
 from . import (
-    add_castle, add_skyscraper, bake, checks, components, hierarchy, holes, names, nodes, opening, scene_settings, settings, substances)
+    add_castle, add_skyscraper, bake, checks, components, hierarchy, holes, names, nodes, opening, ready_made,
+    scene_settings, settings, strings, substances)
 from .baking import models
 
 # What the last check found, by the name of the object.
@@ -21,6 +22,17 @@ def meshes(context):
 def active(context):
     """What the panel shows: the active object, or the component behind it."""
     return components.behind(context.object)
+
+
+def draw_reference(layout, context, key):
+    """The numbers to compare a setting with, small and grey below it, in lines as wide as the sidebar."""
+    region = context.region
+    letters = int((region.width / context.preferences.system.ui_scale - 50) / 6.2) if region else 36
+    column = layout.column(align=True)
+    column.scale_y = 0.65
+    column.active = False
+    for line in ready_made.reference_lines(key, max(20, letters)):
+        column.label(text=line)
 
 
 class NeedsMesh:
@@ -50,6 +62,10 @@ class SDFIFY_OT_add(NeedsMesh, bpy.types.Operator):
 
     @staticmethod
     def add(thing, context):
+        if strings.can_be(thing):
+            strings.make(thing)
+            strings.show(thing, substances.of(thing, context.scene))
+            return
         mesh = checks.original(thing, context)
         try:
             shape = names.carvable_shape(thing.name)
@@ -97,6 +113,9 @@ class SDFIFY_OT_use(NeedsMesh, bpy.types.Operator):
 
     def execute(self, context):
         for thing in meshes(context):
+            if strings.is_string(thing) or strings.can_be(thing):
+                self.report({"WARNING"}, f"{thing.name} is made of edges only, which can only be strings")
+                continue
             if not settings.modifier(thing):
                 SDFIFY_OT_add.add(thing, context)
             shape = names.carvable_shape(thing.name)
@@ -200,10 +219,15 @@ class SDFIFY_OT_remove(NeedsMesh, bpy.types.Operator):
 
     def execute(self, context):
         for thing in meshes(context):
-            one = settings.modifier(thing)
+            one = settings.modifier(thing) or strings.modifier(thing)
             if one:
                 thing.modifiers.remove(one)
-            if one or settings.is_carvable(thing):
+            if strings.is_string(thing):
+                for key in (*strings.KEYS, settings.SUBSTANCE):
+                    if key in thing:
+                        del thing[key]
+                thing.name = names.without_markers(thing.name)
+            elif one or settings.is_carvable(thing):
                 for key in (*settings.KEYS, settings.SUBSTANCE):
                     if key in thing:
                         del thing[key]
@@ -347,7 +371,7 @@ class SDFIFY_OT_export(bpy.types.Operator, ExportHelper):
         of every copy again, so it isn't done for nothing."""
         return any(
             thing.type not in {"MESH", "EMPTY", "CAMERA", "LIGHT"}
-            or any(m.show_viewport and m != settings.modifier(thing) for m in thing.modifiers)
+            or any(m.show_viewport and m not in (settings.modifier(thing), strings.modifier(thing)) for m in thing.modifiers)
             for thing in bpy.data.objects)
 
     def execute(self, context):
@@ -391,6 +415,13 @@ class SDFIFY_PT_main(bpy.types.Panel):
             layout.operator(hierarchy.SDFIFY_OT_hierarchy.bl_idname, icon="OUTLINER")
         if thing and thing.type == "MESH" and not one and thing.parent and settings.is_carvable(thing.parent):
             layout.label(text=f"Parent: {thing.parent.name}", icon="LINKED")
+        if thing and (strings.modifier(thing) or strings.is_string(thing) and strings.can_be(thing)):
+            self.draw_string(layout, context, thing)
+            return
+        if not one and thing and strings.can_be(thing):
+            layout.operator(SDFIFY_OT_add.bl_idname, icon="MOD_REMESH")
+            layout.label(text="Edges without faces become strings", icon="INFO")
+            return
         if not one:
             if thing and substances.is_door(thing):
                 layout.label(text="A door that nothing breaks", icon="INFO")
@@ -419,6 +450,31 @@ class SDFIFY_PT_main(bpy.types.Panel):
         self.draw_look(column, context, thing, one)
         self.draw_tools(layout, thing)
         layout.operator(SDFIFY_OT_apply.bl_idname, icon="CHECKMARK")
+        layout.operator(SDFIFY_OT_remove.bl_idname, icon="X")
+
+    @classmethod
+    def draw_string(cls, layout, context, thing):
+        """For threads. What they are made of is up to their substance. An object can have its own thickness and slack,
+        and then there is an arrow to go back."""
+        if not strings.modifier(thing):
+            layout.operator(SDFIFY_OT_add.bl_idname, icon="MOD_REMESH")
+        cls.draw_checks(layout, thing)
+        column = layout.column()
+        column.use_property_split = True
+        made_of = substances.of(thing, context.scene)
+        cls.draw_substance(column, context, thing)
+        if made_of:
+            column.operator("object.sdfify_show_substance", icon="TRIA_DOWN")
+        for key, (field, *_) in strings.SHAPE.items():
+            row = column.row(align=True)
+            value = row.row(align=True)
+            value.active = key in thing
+            value.prop(thing, f"sdfengine_{field}")
+            if key in thing:
+                row.operator("object.sdfify_follow_string", text="", icon="LOOP_BACK").key = key
+        row = cls.draw_material(column, made_of and made_of.outside,
+                                made_of and substances.has_own_outside(thing, made_of), inside=False)
+        row.prop(thing, "active_material", text="Material")
         layout.operator(SDFIFY_OT_remove.bl_idname, icon="X")
 
     @staticmethod
@@ -466,6 +522,8 @@ class SDFIFY_PT_main(bpy.types.Panel):
         row = cls.draw_material(layout, made_of and made_of.outside, made_of and substances.has_own_outside(thing, made_of),
                                 inside=False)
         row.prop(thing, "active_material", text="Outside Material")
+        if made_of and made_of.type != "rigid":
+            return  # The game draws those in the colour of the material outside.
         if one:
             row = cls.draw_material(layout, made_of, made_of and substances.has_own_inside(thing, made_of), inside=True)
             cls.draw_setting(row, one, "Inside Material")
@@ -556,6 +614,12 @@ class SDFIFY_PT_breaking(Section, bpy.types.Panel):
 class SDFIFY_PT_bonds(Section, bpy.types.Panel):
     bl_label = "Bonds"
 
+    @classmethod
+    def poll(cls, context):
+        # What is soft isn't joined to anything.
+        made_of = substances.of(active(context), context.scene) if Section.poll(context) else None
+        return Section.poll(context) and not (made_of and made_of.type == "soft")
+
     # A small unfolded cube, seen from above.
     LAYOUT = ((None, "back", None), ("left", "top", "right"), (None, "front", None),
               (None, "bottom", None))
@@ -584,6 +648,7 @@ class SDFIFY_PT_generate(bpy.types.Panel):
     def draw(self, _context):
         self.layout.operator(add_skyscraper.SDFIFY_OT_skyscraper.bl_idname, icon="MESH_CUBE")
         self.layout.operator(add_castle.SDFIFY_OT_castle.bl_idname, icon="HOME")
+        self.layout.operator("mesh.sdfify_string", icon="CURVE_PATH")
 
 
 class SDFIFY_PT_export(bpy.types.Panel):

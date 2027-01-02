@@ -3,8 +3,11 @@
 - nodes.py: the modifier, which previews an object as the game will see it
 - settings.py: copies the modifier's settings into the custom properties that the game reads
 - scene_settings.py: settings of the whole scene, such as which debris fades
+- ready_made.py: the types of substances, numbers to compare with, and substances to start from
 - substances.py: named substances that say how objects behave, and which materials they have
 - substance_panel.py: the part of the sidebar for those
+- strings.py: threads, ropes and webs made of edges, and how they look in Blender
+- string_panel.py: the part of the sidebar for those
 - holes.py: objects that are cut out of others, or set into them
 - components.py: the parts of a building, and the instances that it consists of
 - names.py: the endings that the game looks for in the names of objects
@@ -27,7 +30,7 @@ bl_info = {
     "name": "SDFify",
     "description": "Prepare objects to be carved and broken in SDFengine",
     "author": "SDFengine",
-    "version": (1, 20, 0),
+    "version": (2, 0, 0),
     # The modifier needs the SDF nodes, and the way that settings of modifiers are read since 5.2.
     "blender": (5, 2, 0),
     "location": "3D View > Sidebar > SDFengine",
@@ -39,7 +42,8 @@ import bpy
 from bpy.app.handlers import persistent
 
 from . import (
-    add_castle, add_skyscraper, components, nodes, opening, panel, scene_settings, settings, substance_panel, substances, water)
+    add_castle, add_skyscraper, components, names, nodes, opening, panel, scene_settings, settings, string_panel, strings,
+    substance_panel, substances, water)
 # Blender's glTF exporter and importer look for these here.
 from .materials import glTF2ExportUserExtension  # noqa: F401
 from .opening import glTF2ImportUserExtension  # noqa: F401
@@ -56,6 +60,8 @@ def keep_up(scene, depsgraph):
         if isinstance(thing, bpy.types.Object):
             substances.keep_up(thing, scene)
             settings.write(thing)
+            if names.is_string(thing.name):
+                strings.show(thing, substances.of(thing, scene))
         elif isinstance(thing, bpy.types.Scene):
             # Its custom properties can be edited without the panel.
             settings.follow_all(thing)
@@ -67,6 +73,7 @@ def bring_up_to_date(*_):
     addon got a new version while the file was open."""
     if nodes.is_outdated():
         nodes.group()
+    strings.bring_up_to_date()
     for scene in bpy.data.scenes:
         substances.bring_up_to_date(scene)
 
@@ -91,8 +98,9 @@ def glTF2_pre_export_callback(export_settings):
         substances.write(bpy.context.scene)
     settings.follow_all(bpy.context.scene)
     components.to_origin(bpy.context.scene)
+    strings.include_edges(export_settings)
     for thing in bpy.data.objects:
-        one = settings.modifier(thing)
+        one = settings.modifier(thing) or strings.modifier(thing)
         if not one:
             continue
         settings.write(thing)
@@ -117,6 +125,7 @@ def register():
     opening.register()
     panel.register()
     substance_panel.register()
+    string_panel.register()
     water.register()
     bpy.app.handlers.depsgraph_update_post.append(keep_up)
     bpy.app.handlers.load_post.append(bring_up_to_date)
@@ -126,6 +135,7 @@ def unregister():
     bpy.app.handlers.load_post.remove(bring_up_to_date)
     bpy.app.handlers.depsgraph_update_post.remove(keep_up)
     water.unregister()
+    string_panel.unregister()
     substance_panel.unregister()
     panel.unregister()
     opening.unregister()

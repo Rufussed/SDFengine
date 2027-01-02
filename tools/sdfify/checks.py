@@ -7,7 +7,7 @@ import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import bake, components, holes, names, settings, substances
+from . import bake, components, holes, names, settings, strings, substances
 
 # As in crates/sdfengine-core/src/level.rs.
 MAX_POINTS = 4_000_000
@@ -18,7 +18,7 @@ SAMPLES = 4000
 
 def original(thing, context):
     """The object's mesh in metres along its own axes, with all its modifiers but SDFify."""
-    one = settings.modifier(thing)
+    one = settings.modifier(thing) or strings.modifier(thing)
     shown = one.show_viewport if one else False
     if shown:
         one.show_viewport = False
@@ -129,12 +129,46 @@ def _substance(thing):
     # A material of its own is nothing special. The panel shows it.
     own = [key for key in settings.BEHAVIOUR + settings.ONLY_IN_FILES
            if key in thing and key not in settings.INSIDE_KEYS]
+    made_of = substances.of(thing, bpy.context.scene)
+    if made_of and not substances.fits(thing, made_of):
+        yield True, (f"{made_of.name} is for strings, which are objects made of edges only"
+                     if made_of.type == "string" else f"{made_of.name} isn't a String. Pick one that is")
     if own:
         yield False, (f"Its own {', '.join(own)} counts for more than its substance. Give it the substance "
                       "again to change that")
 
 
+def find_string(thing, mesh):
+    """The same as `find` for strings."""
+    if mesh.faces:
+        yield True, "It has faces. In Edit Mode, press X and choose Only Faces"
+    if not mesh.edges:
+        yield True, "It has no edges"
+        return
+    context = bpy.context
+    yield from _substance(thing)
+    places = [thing.matrix_world @ corner.co for corner in thing.data.vertices]
+    others = [one for one in context.scene.objects if one != thing and strings.is_string(one)]
+    held = strings.held(places, others, context.evaluated_depsgraph_get())
+    count = [0] * len(places)
+    for edge in thing.data.edges:
+        for n in edge.vertices:
+            count[n] += 1
+    ends = [n for n in range(len(places)) if count[n] == 1]
+    loose = sum(not held[n] for n in ends)
+    if not any(held):
+        yield True, "Nothing holds it, so it falls. Move an end to within 5 cm of something solid"
+    elif loose:
+        yield False, f"{loose} of its {len(ends)} loose ends hang free"
+    if any(bake.baked_by(slot.material) for slot in thing.material_slots):
+        yield True, "Threads are of one colour. Use a material without other nodes"
+    yield False, f"Threads: {len(thing.data.edges)}"
+
+
 def find(thing, mesh):
+    if names.is_string(thing.name):
+        yield from find_string(thing, mesh)
+        return
     if not mesh.faces:
         yield True, "It has no faces"
         return
