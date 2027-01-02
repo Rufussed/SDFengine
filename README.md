@@ -75,6 +75,8 @@ crumbliness, density, flammability and surface friction (0.05 is ice), and its f
   opens.
 - Soft things take a lot of work, so at most the 12 nearest objects of a kind become soft, and the others stay what they were.
 
+A right-click on a **player** opens everything that the panel has about players.
+
 Some things to know:
 
 - A new **grid cell size** starts the scene again, since the pieces of a building have to share the same cells. You

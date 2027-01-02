@@ -1,13 +1,17 @@
 //! The window of the desktop app that opens with a right click on an object. It shows what the substance of that is
-//! like, and changes it: see `substances.rs`.
+//! like, and changes it: see `substances.rs`. With one on a player it shows what there is to change about those, which is
+//! the same as in the panel.
 
 use crate::{
     camera::Pov,
     controls,
+    on_foot::OnFoot,
     panel::{self, FAINT, GREEN, Panel},
-    players::HasKeys,
+    players::{HasKeys, Player},
     saved::{Place, Saved},
+    settings::{GROUPS, Settings},
     substances::Substances,
+    weapons::Weapon,
 };
 use bevy::{prelude::*, window::PrimaryWindow};
 use bevy_egui::{
@@ -18,6 +22,7 @@ use bevy_egui::{
     },
 };
 use sdfengine_bevy::simulation::Simulation;
+use sdfengine_characters::ragdoll::fallen_player;
 use sdfengine_core::{
     behaviour::{BREAKS_LIKE, Change, FLEX, MOST_SOFT, Nature, TRAITS, Trait},
     ready::READY,
@@ -28,6 +33,9 @@ const REACH: f32 = 1000.0;
 /// How wide what is in the window is, in points.
 const WIDTH: f32 = 600.0;
 const EDGE: f32 = 14.0;
+/// A player is a pillar as thick as this for a click, and from so far below their middle to so far above it, in metres.
+const PLAYER_RADIUS: f32 = 0.35;
+const PLAYER_REACHES: [f32; 2] = [-1.0, 1.0];
 
 pub struct SubstanceEditorPlugin;
 
@@ -42,6 +50,7 @@ impl Plugin for SubstanceEditorPlugin {
 /// What the window is about.
 enum Target {
     Object(Nature),
+    Player(Player),
     /// There is nothing to change, and this is why.
     Nothing(&'static str),
 }
@@ -84,6 +93,7 @@ fn pick(
     buttons: Res<ButtonInput<MouseButton>>,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &Transform, &Pov), With<HasKeys>>,
+    players: Query<(&Player, &OnFoot)>,
     simulation: Res<Simulation>,
     saved: Res<Saved>,
     mut substances: ResMut<Substances>,
@@ -106,7 +116,22 @@ fn pick(
     // The camera is behind the player, and what is in between isn't meant.
     let from = ray.origin + *ray.direction * pov.distance();
     let hit = simulation.0.first_thing(from, *ray.direction, REACH);
+    let far = hit.map_or(REACH, |(far, _)| far + pov.distance());
+    // Somebody who lies on the ground is a ragdoll, which is a thing like any other.
+    let fallen = |player: &Player| hit.is_some_and(|(_, t)| t == Some(fallen_player(player.0)));
+    let standing = players.iter().filter_map(|(player, body)| {
+        let stance = body.stance()?;
+        let there = if fallen(player) {
+            Some(far)
+        } else {
+            let there = to_pillar(ray.origin, *ray.direction, stance.at);
+            there.filter(|there| stance.upright && *there < far)
+        };
+        Some((there?, *player))
+    });
+    let player = standing.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let target = match hit {
+        _ if let Some((_, player)) = player => Target::Player(player),
         None => {
             editor.close();
             return;
@@ -128,6 +153,22 @@ fn pick(
     editor.open(target, saved.scene());
 }
 
+/// How far along a line it meets a player whose middle is there, if it does.
+fn to_pillar(from: Vec3, dir: Vec3, middle: Vec3) -> Option<f32> {
+    let across = dir.with_y(0.0).length_squared();
+    let to = middle - from;
+    // Where it is closest to the axis. Looking straight down, that is the axis itself.
+    let along = if across > 1e-6 {
+        to.with_y(0.0).dot(dir) / across
+    } else {
+        to.y * dir.y
+    };
+    let off = dir * along - to;
+    let is_beside = off.with_y(0.0).length() < PLAYER_RADIUS;
+    let [low, high] = PLAYER_REACHES;
+    (along > 0.0 && is_beside && (low..high).contains(&off.y)).then_some(along)
+}
+
 /// A name with a capital.
 fn title(kind: &str) -> String {
     let mut letters = kind.chars();
@@ -140,6 +181,8 @@ fn draw(
     mut editor: ResMut<Editor>,
     mut substances: ResMut<Substances>,
     mut saved: ResMut<Saved>,
+    mut settings: ResMut<Settings>,
+    weapon: Single<&Weapon, With<HasKeys>>,
 ) -> Result {
     let context = contexts.ctx_mut()?;
     let editor = &mut *editor;
@@ -156,6 +199,10 @@ fn draw(
         let (name, about) = match target {
             Target::Nothing(why) => ("Nothing to change".into(), (*why).into()),
             Target::Object(nature) => (title(&nature.kind), describe(nature, &substances)),
+            Target::Player(player) => (
+                format!("Player {}", player.0 + 1),
+                "As in the controls panel, for all players.".into(),
+            ),
         };
         ui.horizontal(|ui| {
             ui.label(RichText::new(name).size(20.0).strong());
@@ -172,6 +219,10 @@ fn draw(
             let last = editor.told.as_deref();
             told = draw_saving(ui, &nature.kind, &mut substances, &mut saved, last);
         }
+        if let Target::Player(_) = target {
+            let last = editor.told.as_deref();
+            told = draw_player(ui, &mut settings, &mut saved, **weapon, last);
+        }
     });
     if told.is_some() {
         editor.told = told;
@@ -181,6 +232,24 @@ fn draw(
         editor.gives_back = editor.took_mouse;
     }
     Ok(())
+}
+
+/// The settings of the panel that are about players. Returns what came of saving them.
+fn draw_player(
+    ui: &mut Ui,
+    settings: &mut ResMut<Settings>,
+    saved: &mut Saved,
+    weapon: Weapon,
+    told: Option<&str>,
+) -> Option<String> {
+    let mut changed = settings.clone();
+    let mut done = None;
+    for group in GROUPS.iter().filter(|group| group.is_about_player()) {
+        let ask = panel::draw_group(ui, group, &mut changed, saved, weapon, told);
+        done = done.or(ask.map(|ask| ask.carry_out(group, &mut changed, saved)));
+    }
+    settings.set_if_neq(changed);
+    done
 }
 
 fn show(context: &Context, contents: impl FnOnce(&mut Ui)) {
@@ -386,4 +455,24 @@ fn draw_saving(
         Ok(text) => text.to_owned(),
         Err(problem) => format!("Not saved. {problem}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_meets_a_player_from_head_to_toe() {
+        let meets = |from: Vec3, to: Vec3| {
+            to_pillar(from, (to - from).normalize(), Vec3::Y).map(|far| far.round())
+        };
+        let from = Vec3::new(0.0, 1.0, 5.0);
+        assert_eq!(meets(from, Vec3::Y), Some(5.0));
+        assert_eq!(meets(from, Vec3::Y * 1.9), Some(5.0));
+        assert_eq!(meets(from, Vec3::Y * 2.2), None);
+        assert_eq!(meets(from, Vec3::new(0.6, 1.0, 0.0)), None);
+        // Not those behind, and from right above too.
+        assert_eq!(meets(from, Vec3::new(0.0, 1.0, 9.0)), None);
+        assert_eq!(meets(Vec3::Y * 9.0, Vec3::ZERO), Some(8.0));
+    }
 }
