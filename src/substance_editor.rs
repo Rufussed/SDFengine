@@ -292,9 +292,15 @@ fn draw_saving(
         ui.spacing_mut().item_spacing.x = panel::GAP;
         ui.set_min_height(24.0);
         ui.label(RichText::new("Save:").color(FAINT));
-        let scene = format!("Only for the scene that is showing: {}", saved.scene());
-        let all = "For this substance in all scenes that have nothing saved of their own";
-        for (n, help) in [scene, all.to_owned()].into_iter().enumerate() {
+        let scene = format!(
+            "Only for the scene that is showing, in {}",
+            saved.file_name(Place::Scene)
+        );
+        let all = format!(
+            "For this substance in all scenes that have nothing saved of their own, in {}",
+            saved.file_name(Place::Global)
+        );
+        for (n, help) in [scene, all].into_iter().enumerate() {
             let (place, name) = places[n];
             let is_hidden = place == Place::Global && is_saved[0];
             let border = if is_saved[n] && is_current && !is_hidden {

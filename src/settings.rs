@@ -29,6 +29,8 @@ pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::saved::old::move_all();
         let saved = Saved::load();
         let settings = saved.usual().clone();
         app.insert_resource(settings)
@@ -319,6 +321,7 @@ fn density(kilograms: f32, volume: f32) -> f32 {
 
 pub const METRES: &str = "m";
 const SPEED: &str = "m/s";
+const ACCELERATION: &str = "m/s²";
 const CUT: &str = "A cut is at least as wide as a grid cell";
 const HEAVIER: &str = "Follows the diameter, unless you change it after that";
 
@@ -458,6 +461,70 @@ pub const GROUPS: &[Group] = &[
                 (0.0, 50.0, 0.5),
                 |s| s.player.air_jump,
                 |s, to| s.player.air_jump = to,
+            ),
+            setting(
+                "weight",
+                "Weight",
+                "kg",
+                (20.0, 1000.0, 5.0),
+                |s| s.player.weight,
+                |s, to| s.player.weight = to,
+            )
+            .wide()
+            .note("More is shoved about less, and hits harder what it runs into"),
+            setting(
+                "grip",
+                "Footing strength",
+                "x",
+                (0.0, 10.0, 0.1),
+                |s| s.player.grip,
+                |s, to| s.player.grip = to,
+            )
+            .wide()
+            .note("What each foot holds, in times the own weight. Past that the player tumbles"),
+            setting(
+                "hurry",
+                "Speeding up, stopping",
+                ACCELERATION,
+                (3.0, 200.0, 1.0),
+                |s| s.player.hurry,
+                |s, to| s.player.hurry = to,
+            )
+            .wide()
+            .note("Less is more momentum"),
+            setting(
+                "air_hurry",
+                "Steering in the air",
+                ACCELERATION,
+                (0.0, 200.0, 1.0),
+                |s| s.player.air_hurry,
+                |s, to| s.player.air_hurry = to,
+            ),
+            setting(
+                "tension",
+                "Muscles in a tumble",
+                "x",
+                (0.0, 5.0, 0.1),
+                |s| s.player.tension,
+                |s, to| s.player.tension = to,
+            )
+            .wide()
+            .note("0 is a limp ragdoll"),
+            setting(
+                "lies_for",
+                "Lies still for",
+                "s",
+                (0.0, 10.0, 0.1),
+                |s| s.player.lies_for,
+                |s, to| s.player.lies_for = to,
+            ),
+            setting(
+                "rises_for",
+                "Gets up in",
+                "s",
+                (0.3, 6.0, 0.1),
+                |s| s.player.rises_for,
+                |s, to| s.player.rises_for = to,
             ),
             setting(
                 "camera_distance",

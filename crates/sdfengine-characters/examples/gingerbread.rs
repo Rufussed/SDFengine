@@ -19,7 +19,8 @@ fn main() {
     let mut world = World::from_level(&mut Level::from_glb(file).unwrap());
     let mut labs = Vec::new();
     for id in world.elastics.iter().map(|e| e.id).collect::<Vec<_>>() {
-        let (man, feet) = JellyMan::with_bones(&mut world, id, 0.03).unwrap();
+        let man = JellyMan::with_bones(&mut world, id, 0.03).unwrap();
+        let feet = man.stood.at;
         let elastic = world.elastic(id).unwrap();
         println!(
             "{:?} points and cells, {:.0} kg, at {feet}",
@@ -51,7 +52,8 @@ fn main() {
                 let [left, right] = lab.hold(&mut world, turn, hands).unwrap();
                 let arms = [right, left].map(|a| [a.shoulder, a.elbow, a.hand]);
                 // He looks the other way from -z.
-                man.follow(&mut world, &Joints::of_walker(&stance, facing(front), arms));
+                let joints = Joints::of_walker(&man.build, &stance, facing(front), arms);
+                man.follow(&mut world, &joints);
             }
             let start = Instant::now();
             world.step(DT);

@@ -36,15 +36,23 @@ def water_role(name):
     return next((role for role in ("source", "remover") if role in found), "fluid")
 
 
+def is_string(name):
+    """Whether the edges of an object are threads."""
+    found = words(name)
+    return "string" in found and not {"sdf", "water", "fluid", "snow"} & set(found)
+
+
 def is_solid(name):
     """Whether it is an ordinary collider, which nothing can carve."""
     found = words(name)
-    return "sdf" not in found and not water_role(name) and ("col" in found or "colvis" in found)
+    return "sdf" not in found and not water_role(name) and not is_string(name) and ("col" in found or "colvis" in found)
 
 
 def without_markers(name):
     """The part of a name that is the user's own."""
     name = re.sub(r"\.\d+$", "", name)
+    if is_string(name):
+        name = re.sub(r"(?i)(^|[\W_])string$", "", name)
     shapes = "|".join(SHAPES)
     if carvable_shape(name):
         name = re.sub(r"(?i)(^|[\W_])(sub|inset)(?=$|[\W_])", "", name)
@@ -58,6 +66,10 @@ ENDINGS = {"solid": "", "hole": "-sub", "inset": "-inset"}
 
 def carvable(name, shape, use="solid"):
     return f"{without_markers(name)}-{shape}-sdf{ENDINGS[use]}"
+
+
+def string(name):
+    return f"{without_markers(name)}-string"
 
 
 def fluid(name, simple):

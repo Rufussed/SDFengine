@@ -7,7 +7,11 @@ holds them, in its field `sdfengine_substances`. An object says which one it is 
 The game reads them from the custom property `substances` of the scene, which `write` keeps up to date. There, each has
 the same keys as the custom properties of objects (`crates/sdfengine-core/src/own_substances.rs`).
 
-To add a property, add a field to SDFIFY_PG_substance, and its key to `describe` and `_fill`.
+Each is of one of the types in ready_made.py: rigid, soft, or for strings. The file doesn't say which, as that is clear
+from its properties: only what is soft has `elastic`, and only strings have `string_diameter` too.
+
+To add a property, add a field to SDFIFY_PG_substance, its key to `describe` and `_fill`, and what the panel needs to
+know about it to ready_made.py.
 """
 
 import json
@@ -17,7 +21,7 @@ import bpy
 from bpy.props import (
     BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty)
 
-from . import materials, nodes, settings
+from . import materials, nodes, ready_made, settings, strings
 from .scene_settings import SUBSTANCES
 from .settings import SUBSTANCE
 
@@ -73,9 +77,41 @@ def _renamed(one, context):
     write(scene)
 
 
+def _retyped(one, context):
+    """Numbers that were as usual for the old type become those of the new one."""
+    global _quiet
+    if _quiet or one.type == one.known_type:
+        return
+    _quiet = True
+    try:
+        old, new = (_starts(type_, one.breaks_like) for type_ in (one.known_type, one.type))
+        for field in old.keys() & new.keys():
+            if round(getattr(one, field), 5) == old[field]:
+                setattr(one, field, new[field])
+        one.known_type = one.type
+    finally:
+        _quiet = False
+    update(context.scene)
+
+
+def _starts(type_, breaks_like):
+    """What the numbers of a type start at, by the names of their fields."""
+    rigid = {key: getattr(USUAL[breaks_like], key) for key in ("strength", "crumble", "density")}
+    more = {"rigid": {}, "soft": ready_made.SOFT, "string": ready_made.STRING}[type_]
+    # A type that doesn't have some of them leaves them ready for the one that does.
+    made = {**ready_made.STRING, **ready_made.SOFT, **rigid, **more}
+    made["string_section"] = made.pop("cell_size")
+    return made
+
+
 class SDFIFY_PG_substance(bpy.types.PropertyGroup):
     name: StringProperty(name="Name", update=_renamed)
     known_as: StringProperty(options={"HIDDEN"})  # The name that objects have.
+    type: EnumProperty(
+        name="Type", update=_retyped, items=ready_made.TYPES,
+        description="What kind of thing it is. Only what matters for that shows below")
+    # Empty in files from before SDFify 2.0. `bring_up_to_date` looks for that.
+    known_type: StringProperty(options={"HIDDEN"})
     breaks_like: EnumProperty(
         name="Breaks Like", update=_changed,
         description="What cuts and breaks look like",
@@ -91,6 +127,30 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
         name="Density", default=2.38, min=0.01, max=20, precision=2, step=10, update=_changed,
         description="How many times heavier than water it is, or tonnes in a cubic metre. "
                     "Concrete has 2.38, wood 0.71 and iron 7.62")
+    flammable: FloatProperty(
+        name="Flammable", default=0, min=0, max=20, precision=2, step=10, update=_changed,
+        description="How fast it burns, where wood has 1. At 0 it never does")
+    flex: FloatProperty(
+        name="Flex", default=0.3, min=0, max=1, subtype="FACTOR", update=_changed,
+        description="How far a blow can bend it: 0 is rigid, and 1 is as floppy as wet cloth")
+    elastic: FloatProperty(
+        name="Elastic", default=ready_made.SOFT["elastic"], min=5, max=5000, precision=0, step=1000, update=_changed,
+        description="How hard it is to stretch, in kilopascals. Something half the size needs half the number to "
+                    "wobble as much")
+    tears_at: FloatProperty(
+        name="Tears At", default=ready_made.SOFT["tears_at"], min=1.1, max=10, precision=2, step=10, update=_changed,
+        description="It tears where it is stretched to this many times its length")
+    string_diameter: FloatProperty(
+        name="Diameter", default=ready_made.STRING["string_diameter"], min=0.002, max=1, precision=3, step=0.5,
+        unit="LENGTH", update=_changed, description="How thick the threads are. Thicker ones carry more")
+    string_slack: FloatProperty(
+        name="Slack", default=ready_made.STRING["string_slack"], min=-0.5, max=3, precision=2, step=1, update=_changed,
+        description="How much longer a thread is than the way between its ends, as a share of that. Below 0 it is "
+                    "pulled tight")
+    string_section: FloatProperty(
+        name="Bends Every", default=ready_made.STRING["cell_size"], min=0.02, max=2, precision=3, step=5,
+        unit="LENGTH", update=_changed,
+        description="Distance between the points that a thread bends at. Smaller ones make rounder arcs, and more work")
     loose: BoolProperty(
         name="Loose Blocks", update=_changed,
         description="Objects lie on others without being joined to them, like the stones of a dry wall")
@@ -151,6 +211,38 @@ def free_name(scene, name, besides=None):
     return free
 
 
+def type_of(values):
+    """The type of a substance with these keys."""
+    if "string_diameter" in values or "string_slack" in values:
+        return "string"
+    return "soft" if "elastic" in values else "rigid"
+
+
+def _usual_flammable(one, outside):
+    """What the game takes if nothing says how fast something burns. The names of some materials count, as in
+    crates/sdfengine-core/src/fire.rs."""
+    name = outside.name.lower() if outside else ""
+    named = next((much for word, much in (
+        ("bark", 1.0), ("foliage", 0.5), ("leaf", 0.5), ("leaves", 0.5), ("needles", 0.5)) if word in name), None)
+    return named if named is not None else float(one.breaks_like == "wood")
+
+
+# The keys that SDFify hasn't known for as long as the others.
+SINCE_2 = ("flammable", "flex", "elastic", "tears_at", "string_diameter", "string_slack")
+
+
+def _fill_new(one, values, outside):
+    """Sets the type and what came with it. Needs `breaks_like`, and returns the keys that it has dealt with."""
+    one.type = one.known_type = type_of(values)
+    starts = _starts(one.type, one.breaks_like)
+    for key, field in [(key, key) for key in SINCE_2[1:]] + [("cell_size", "string_section")]:
+        value = values.get(key) if field != "string_section" or one.type == "string" else None
+        setattr(one, field, value if isinstance(value, (int, float)) else starts[field])
+    value = values.get("flammable")
+    one.flammable = value if isinstance(value, (int, float)) else _usual_flammable(one, outside)
+    return {*SINCE_2, *(("cell_size",) if one.type == "string" else ())}
+
+
 def _fill(one, values, outside, inside):
     """Sets everything but the name, from the keys that the game reads. What isn't there is as usual."""
     kind = str(values.get("breaks_like") or (outside and materials.kind_of(outside.name))).lower()
@@ -163,13 +255,14 @@ def _fill(one, values, outside, inside):
 
     one.strength = number("strength", usual.strength)
     one.crumble = number("crumble", usual.crumble)
-    one.density = number("density", usual.density)
+    new = _fill_new(one, values, outside)
+    one.density = number("density", _starts(one.type, one.breaks_like)["density"])
     one.loose = "friction" in values
     one.friction = number("friction", 0.6)
     one.outside_surface, one.inside_surface = settings.read_styles(values)
     one.outside, one.inside = outside, inside
     known = {"breaks_like", "strength", "crumble", "density", "friction", "surface", "inside_surface", "material",
-             "inside_material", "inside_color"}
+             "inside_material", "inside_color", *new}
     others = {key: value for key, value in values.items() if key not in known}
     one.others = json.dumps(others) if others else ""
 
@@ -206,32 +299,45 @@ def ensure(scene, name, values, outside=None, inside=None):
     return named(scene, made)
 
 
-def add_usual(scene, kind):
-    """One that is like those of the game, to start from."""
-    usual = USUAL[usual_of(kind)]
-    values = {"breaks_like": usual_of(kind), **usual._asdict()}
-    del values["breaks"]
-    return add(scene, kind.title(), values, materials.get(kind), materials.get(kind, inside=True))
+def add_ready(scene, name, again=True):
+    """One of the ready-made ones, to start from. With `again` off, one that is there and just like it will do."""
+    ready = ready_made.READY[name]
+    values = dict(ready.values)
+    if ready.color:
+        looks = materials.colored(name, ready.color, ready.roughness), None
+    else:
+        values["breaks_like"] = usual_of(name)
+        looks = materials.get(name), materials.get(name, inside=True)
+    return (add if again else ensure)(scene, name.title(), values, *looks)
+
+
+def fits(thing, one):
+    """Whether an object can be made of a substance. Threads are edges, and everything else has faces."""
+    return (one.type == "string") == (strings.is_string(thing) or strings.can_be(thing))
 
 
 def add_like(scene, thing):
     """One that behaves as an object does now."""
     outside = thing.active_material
     one = settings.modifier(thing)
-    values = {key: value for key, value in settings.wanted(thing, one).items() if key in settings.BEHAVIOUR}
-    values.update({key: thing[key] for key in ("breaks_like", "density") if key in thing})
+    values = {key: value for key, value in settings.wanted(thing, one).items() if key in settings.BEHAVIOUR} if one else {}
+    values.update({key: thing[key] for key in settings.ONLY_IN_FILES if key in thing})
+    if strings.is_string(thing):
+        values.update({key: thing.get(key, ready_made.STRING[key]) for key in strings.KEYS})
     name = outside.name.split(".")[0] if outside else "substance"
-    return add(scene, name.title(), values, outside, settings.setting(one, "Inside Material").value)
+    return add(scene, name.title(), values, outside, settings.setting(one, "Inside Material").value if one else None)
 
 
 def copy(scene, one, thing=None):
-    """Another like it. With the materials of an object, if there is one."""
+    """Another like it. With the materials of an object, if there is one, and the numbers that its threads have."""
     # All of it is read before `add`, after which Blender can have `one` in another place.
     outside, inside = one.outside, one.inside
     values = {key: value for key, value in describe(one).items() if key not in settings.INSIDE_KEYS}
     if thing:
         modifier = settings.modifier(thing)
         outside = thing.active_material or outside
+        if strings.is_string(thing):
+            values.update({key: thing[key] for key in strings.KEYS if key in thing})
         inside = settings.setting(modifier, "Inside Material").value if modifier else inside
     return add(scene, one.name.split(".")[0], values, outside, inside)
 
@@ -251,13 +357,22 @@ def remove(scene, one):
 def describe(one):
     """What the game gets to know about a substance."""
     made = json.loads(one.others) if one.others else {}
+    if one.type == "string":
+        # The game only reads the others with these two.
+        for key in ("string_diameter", "elastic"):
+            made[key] = round(getattr(one, key), 5)
+        _unusual(one, made, {"string_slack": "string_slack", "cell_size": "string_section", "tears_at": "tears_at",
+                             "density": "density"})
+        if one.outside:
+            made["material"] = one.outside.name
+        return made
     made.update(breaks_like=one.breaks_like, surface=one.outside_surface, inside_surface=one.inside_surface)
-    # Numbers that are as usual are left to the game, which has them more exactly.
-    usual = USUAL[one.breaks_like]
-    for key in ("strength", "crumble", "density"):
-        number = round(getattr(one, key), 5)
-        if number != getattr(usual, key):
-            made[key] = number
+    _unusual(one, made, {key: key for key in ("strength", "crumble", "density")})
+    if round(one.flammable, 5) != _usual_flammable(one, one.outside):
+        made["flammable"] = round(one.flammable, 5)
+    if one.type == "soft":
+        made["elastic"] = round(one.elastic, 5)
+        _unusual(one, made, {"tears_at": "tears_at", "flex": "flex"})
     if one.loose:
         made["friction"] = round(one.friction, 5)
     if one.outside:
@@ -265,6 +380,15 @@ def describe(one):
     if one.inside:
         made.update(settings.inside_keys(one.inside))
     return made
+
+
+def _unusual(one, made, fields):
+    """Adds the numbers that aren't as usual. Those that are, are left to the game, which has them more exactly."""
+    usual = _starts(one.type, one.breaks_like)
+    for key, field in fields.items():
+        number = round(getattr(one, field), 5)
+        if number != usual[field]:
+            made[key] = number
 
 
 def write(scene):
@@ -286,11 +410,28 @@ def bring_up_to_date(scene):
         for one in old:
             one.outside_surface, one.inside_surface = settings.read_styles({"surface": one.surface})
             one.property_unset("surface")
+        for one in of_scene(scene) if not scene.library else ():
+            if not one.known_type:
+                _add_type(one)
     finally:
         _quiet = False
     # Also for objects from before SDFify 1.15, which don't know yet which materials they got from it.
     if of_scene(scene) and not scene.library:
         update(scene)
+
+
+def _add_type(one):
+    """For a substance from before there were types. What makes it soft was only passed on then, in `others`."""
+    others = json.loads(one.others) if one.others else {}
+    flammable = one.flammable if one.is_property_set("flammable") else None
+    known = _fill_new(one, others, one.outside)
+    if flammable is not None:
+        one.flammable = flammable
+    if one.type != "rigid" and round(one.density, 5) == USUAL[one.breaks_like].density:
+        # It wasn't exported, and the game takes that of water then.
+        one.density = _starts(one.type, one.breaks_like)["density"]
+    others = {key: value for key, value in others.items() if key not in known}
+    one.others = json.dumps(others) if others else ""
 
 
 def update(scene):
@@ -305,6 +446,7 @@ def update(scene):
 def show(thing, one):
     """Makes an object look like its substance, except for materials of its own."""
     show_outside(thing, one)
+    strings.show(thing, one)
     modifier = settings.modifier(thing)
     if modifier:
         changed = settings.show_styles(modifier, one.outside_surface, one.inside_surface)
@@ -383,7 +525,8 @@ def dress(thing, material):
 
 def give(thing, one):
     """Makes an object of a substance. What it had set for itself goes, except for its materials."""
-    for key in settings.BEHAVIOUR + settings.ONLY_IN_FILES:
+    own = settings.BEHAVIOUR + settings.ONLY_IN_FILES + (strings.KEYS if strings.is_string(thing) else ())
+    for key in own:
         if key in thing:
             del thing[key]
     thing[SUBSTANCE] = one.name
@@ -395,6 +538,7 @@ def take(thing):
     """An object without a substance is up to its materials again."""
     if SUBSTANCE in thing:
         del thing[SUBSTANCE]
+    strings.show(thing, None)
     one = settings.modifier(thing)
     if one:
         for switch, _ in settings.NUMBERS.values():

@@ -21,6 +21,8 @@ pub mod strides;
 
 // The player.
 pub mod arms;
+mod fallen;
+mod footing;
 pub mod jelly_man;
 pub mod lab;
 mod parts;
@@ -31,10 +33,12 @@ pub mod spider;
 #[cfg(test)]
 mod passing_tests;
 #[cfg(test)]
+mod physical_tests;
+#[cfg(test)]
 mod snow_tests;
 #[cfg(test)]
 mod testing;
 
 /// The kinds of creatures that a level may have, for
 /// [`Level::from_glb_with`](sdfengine_core::level::Level::from_glb_with).
-pub const CREATURES: &[&str] = &[spider::KIND];
+pub const CREATURES: &[&str] = &[spider::KIND, jelly_man::KIND];

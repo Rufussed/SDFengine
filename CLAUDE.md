@@ -41,7 +41,8 @@ If you still can't tell, ask. Don't pick one silently.
   - `Draws`: whatever opens scenes or moves the camera comes before that
   - `WaterReport`: what the water has to say comes back as a message. Nothing in there writes on the page by itself
 - `src/` is the game.
-- `assets/scenes/` and `assets/settings.txt` are the game's levels and saved settings.
+- `assets/scenes/` has the game's levels, and beside them what was saved from the panel: `<level>-overrides.txt` for one
+  level, `global-overrides.txt` for all. `assets/settings.txt` is where that was before; `src/saved/old.rs` empties it.
 - `docs/blender-naming.md` is the contract between Blender and the engine core. SDFify writes those names and properties,
   and `names.rs` and `properties.rs` read them. Change all of them together, or none.
 

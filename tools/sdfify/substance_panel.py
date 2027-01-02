@@ -3,8 +3,8 @@
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 
-from . import components, settings, substances
-from .panel import NeedsMesh, SDFIFY_OT_add, active, meshes
+from . import components, ready_made, settings, strings, substances
+from .panel import NeedsMesh, SDFIFY_OT_add, active, draw_reference, meshes
 
 
 def chosen(scene):
@@ -29,17 +29,17 @@ class SDFIFY_OT_new_substance(bpy.types.Operator):
     like: EnumProperty(name="Like", items=[
         ("object", "From Active Object", "It gets the settings and materials of the active object, which is then "
                                          "made of it"),
-        *((kind, kind.title(), f"Start from the game's own {kind}") for kind in substances.KINDS)])
+        *ready_made.choices()])
 
     def execute(self, context):
         if self.like != "object":
-            substances.add_usual(context.scene, self.like)
+            substances.add_ready(context.scene, self.like)
             return {"FINISHED"}
         thing = active(context)
         if context.mode != "OBJECT" or not thing or thing.type != "MESH" or thing.library:
             self.report({"WARNING"}, "Select a mesh first, in Object Mode")
             return {"CANCELLED"}
-        if not settings.modifier(thing):
+        if not settings.modifier(thing) and not strings.modifier(thing):
             SDFIFY_OT_add.add(thing, context)
         old = substances.of(thing, context.scene)
         one = substances.copy(context.scene, old, thing) if old else substances.add_like(context.scene, thing)
@@ -81,24 +81,37 @@ class SDFIFY_OT_give_substance(NeedsMesh, bpy.types.Operator):
     bl_label = "Give to Selected"
 
     substance: StringProperty(name="Substance", description="Its name. Empty for none")
+    ready: StringProperty(name="Ready-Made", options={"HIDDEN", "SKIP_SAVE"},
+                          description="One of the ready-made ones instead, which the scene gets if it doesn't have it")
 
     def execute(self, context):
         scene = context.scene
-        one = substances.named(scene, self.substance)
+        if self.ready in ready_made.READY:
+            one = substances.add_ready(scene, self.ready, again=False)
+        else:
+            one = substances.named(scene, self.substance)
         if self.substance and not one:
             self.report({"WARNING"}, f"There is no substance {self.substance}")
             return {"CANCELLED"}
+        wrong = 0
         for thing in meshes(context):
             if not one:
                 substances.take(thing)
                 continue
+            if not substances.fits(thing, one):
+                wrong += 1
+                continue
             # Before SDFify looks at it, which goes by the material.
             substances.show_outside(thing, one)
-            if not settings.modifier(thing) and not substances.is_door(thing):
+            if not (settings.modifier(thing) or strings.modifier(thing) or substances.is_door(thing)):
                 SDFIFY_OT_add.add(thing, context)
             substances.give(thing, one)
         if one:
             choose(scene, one)
+        if wrong:
+            self.report({"WARNING"}, f"{one.name} is only for strings, so for objects made of edges without faces"
+                        if one.type == "string" else f"{one.name} isn't for strings. Pick Silk, Rope, Chain or a String "
+                                                     "of your own")
         return {"FINISHED"}
 
 
@@ -138,8 +151,16 @@ class SDFIFY_MT_substance(bpy.types.Menu):
     def draw(self, context):
         give = SDFIFY_OT_give_substance.bl_idname
         self.layout.operator(give, text="None, as its material says", icon="X").substance = ""
-        for one in substances.of_scene(context.scene):
+        thing = active(context)
+        known = [one for one in substances.of_scene(context.scene) if thing and substances.fits(thing, one)]
+        for one in known:
             self.layout.operator(give, text=one.name).substance = one.name
+        names = {one.name.lower() for one in known}
+        is_string = bool(thing) and (strings.is_string(thing) or strings.can_be(thing))
+        self.layout.separator()
+        for key, one in ready_made.READY.items():
+            if key not in names and (one.type == "string") == is_string:
+                self.layout.operator(give, text=key.title(), icon="ADD").ready = key
 
 
 class SDFIFY_PT_substances(bpy.types.Panel):
@@ -168,14 +189,21 @@ class SDFIFY_PT_substances(bpy.types.Panel):
         layout.operator(SDFIFY_OT_give_substance.bl_idname, icon="CHECKMARK").substance = one.name
         column = layout.column()
         column.use_property_split = True
-        for key in ("breaks_like", "strength", "crumble", "density", "loose"):
+        column.row().prop(one, "type", expand=True)
+        column.separator()
+        for key in ready_made.SHOWN[one.type]:
+            if key == "friction":
+                column.prop(one, "loose")
+                if not one.loose:
+                    continue
             column.prop(one, key)
-        if one.loose:
-            column.prop(one, "friction")
-        column.prop(one, "outside")
-        column.prop(one, "inside")
-        column.prop(one, "outside_surface")
-        column.prop(one, "inside_surface")
+            draw_reference(column, context, key)
+        # The game draws strings and soft things in the one colour of their material.
+        column.prop(one, "outside", text=None if one.type == "rigid" else "Material")
+        if one.type == "rigid":
+            column.prop(one, "inside")
+            column.prop(one, "outside_surface")
+            column.prop(one, "inside_surface")
         things = substances.users(scene, one)
         idle = components.of_scene(scene)
         count = len(set(things) - idle) + sum(components.behind(thing) in things for thing in scene.objects

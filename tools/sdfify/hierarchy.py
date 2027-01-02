@@ -56,7 +56,7 @@ class SDFIFY_OT_hierarchy(bpy.types.Operator):
         for obj in descendants(context, [context.object]):
             if (obj.type != "MESH" or obj.library or not obj.visible_get() or
                     settings.modifier(obj) or settings.is_carvable(obj) or names.is_solid(obj.name)
-                    or names.water_role(obj.name)):
+                    or names.water_role(obj.name) or names.is_string(obj.name)):
                 continue
             mesh = checks.original(obj, context)
             try:

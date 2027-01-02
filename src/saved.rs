@@ -1,11 +1,12 @@
-//! What was saved from the panel: numbers for one scene, or for all of them. They are in `assets/settings.txt`, which
-//! belongs to the project like the scenes do, so a commit makes them count for everybody. Only the desktop app
-//! writes it. The web page has the version from when it was built.
+//! What was saved from the panel: numbers for one scene, or for all of them. Those of a scene are beside its GLB file,
+//! in a file with the same name and `-overrides.txt`, such as `scene04-castle-overrides.txt`. Those for all scenes are
+//! in `assets/scenes/global-overrides.txt`. They belong to the project like the scenes do, so a commit makes them count
+//! for everybody. Only the desktop app writes them. The web page has the versions from when it was built.
 //!
 //! A number that is saved for the scene counts most, then one that is saved for all scenes, then what the scene's own
-//! file says, and then `Settings::default`.
+//! file says, and then `Settings::default`. Without any of these files, everything is as usual.
 //!
-//! Other parts of the game can keep texts of their own in it. Their keys start with a name and a dot, as in
+//! Other parts of the game can keep texts of their own in them. Their keys start with a name and a dot, as in
 //! `substance.Castle Stone 1.strength = 3`. See [`Saved::texts`] and [`Saved::save_texts`].
 
 // The page only reads what is saved.
@@ -16,14 +17,30 @@ use crate::{
     settings::{GROUPS, Group, SceneSettings, Setting, Settings},
 };
 use bevy::prelude::*;
-use std::{collections::BTreeMap, fmt::Write};
+use std::{collections::BTreeMap, fmt::Write, path::Path};
 
-/// The first lines of the file.
-const HEADER: &str = "\
-# Settings that were saved from the Controls panel of the Linux app. [global] counts for all scenes, and a part with
-# the name of a scene counts more than that in this scene. Lines can be changed or deleted by hand.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod old;
+
+/// The first lines of a file, for one scene and for all of them.
+const SCENE_HEADER: &str = "\
+# Saved from the Linux app, for the level with the same name as this file. Counts more than global-overrides.txt.
+# Lines can be changed or deleted by hand.
 ";
-const GLOBAL: &str = "global";
+const GLOBAL_HEADER: &str = "\
+# Saved from the Linux app, for all levels that have nothing else in a file of their own.
+# Lines can be changed or deleted by hand.
+";
+/// What the name of such a file has after that of its level.
+const ENDING: &str = "-overrides.txt";
+
+/// The name that the settings of a scene are kept under: the path of its GLB file, without the ending.
+pub fn key(path: &str) -> String {
+    Path::new(path)
+        .with_extension("")
+        .to_string_lossy()
+        .into_owned()
+}
 
 /// Where a group of settings can be saved.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,7 +51,7 @@ pub enum Place {
     Global,
 }
 
-/// The lines of one part of the file, by what is before the `=`: the name of a setting, or some other key.
+/// The lines of one file, by what is before the `=`: the name of a setting, or some other key.
 type Part = BTreeMap<String, String>;
 
 /// The number in a line, if there is one.
@@ -46,63 +63,51 @@ fn every_setting() -> impl Iterator<Item = &'static Setting> {
     GROUPS.iter().flat_map(|group| group.settings)
 }
 
-/// What is in the file.
+/// What a line says, if it makes sense.
+fn read_line(line: &str) -> Option<(String, String)> {
+    let (key, text) = line.split_once('=')?;
+    let (key, text) = (key.trim(), text.trim());
+    // Those of settings have to be numbers.
+    let fits = !key.is_empty() && (key.contains('.') || number(text).is_some());
+    fits.then(|| (key.to_owned(), text.to_owned()))
+}
+
+/// Reads a file. Also returns the lines that make no sense, which are left out.
+fn parse(text: &str) -> (Part, Vec<String>) {
+    let (mut part, mut problems) = (Part::new(), Vec::new());
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        match read_line(line) {
+            Some((key, text)) => _ = part.insert(key, text),
+            None => problems.push(line.to_owned()),
+        }
+    }
+    (part, problems)
+}
+
+/// The file with these lines in it, in the order of the panel.
+fn to_text(header: &str, part: &Part) -> String {
+    let mut text = format!("{header}\n");
+    let known = every_setting().filter_map(|s| part.get_key_value(s.id));
+    // Perhaps from a newer version of the game.
+    let others = (part.iter()).filter(|(id, _)| every_setting().all(|s| s.id != *id));
+    for (key, value) in known.chain(others) {
+        _ = writeln!(text, "{key} = {value}");
+    }
+    text
+}
+
+/// What is in the files that were read.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Values {
     global: Part,
+    /// By what [`key`] says.
     scenes: BTreeMap<String, Part>,
 }
 
 impl Values {
-    /// Reads the file. Also returns the lines that make no sense, which are left out.
-    fn parse(text: &str) -> (Self, Vec<String>) {
-        let (mut values, mut problems) = (Self::default(), Vec::new());
-        let mut part: Option<&mut Part> = None;
-        for line in text.lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let title = line.strip_prefix('[').and_then(|l| l.strip_suffix(']'));
-            if let Some(title) = title {
-                part = Some(match title {
-                    GLOBAL => &mut values.global,
-                    scene => values.scenes.entry(scene.to_owned()).or_default(),
-                });
-                continue;
-            }
-            let pair = line.split_once('=');
-            let pair = pair.map(|(key, text)| (key.trim().to_owned(), text.trim().to_owned()));
-            // Those of settings have to be numbers.
-            let fits = |(key, text): &(String, String)| {
-                !key.is_empty() && (key.contains('.') || number(text).is_some())
-            };
-            match (pair.filter(fits), &mut part) {
-                (Some((key, text)), Some(part)) => _ = part.insert(key, text),
-                _ => problems.push(line.to_owned()),
-            }
-        }
-        (values, problems)
-    }
-
-    /// The file with these numbers in it, in the order of the panel.
-    fn to_text(&self) -> String {
-        let mut text = HEADER.to_owned();
-        let scenes = self.scenes.iter().map(|(name, part)| (name.as_str(), part));
-        for (title, part) in std::iter::once((GLOBAL, &self.global)).chain(scenes) {
-            if part.is_empty() {
-                continue;
-            }
-            _ = writeln!(text, "\n[{title}]");
-            let known = every_setting().filter_map(|s| part.get_key_value(s.id));
-            // Perhaps from a newer version of the game.
-            let others = (part.iter()).filter(|(id, _)| every_setting().all(|s| s.id != *id));
-            for (key, value) in known.chain(others) {
-                _ = writeln!(text, "{key} = {value}");
-            }
-        }
-        text
-    }
-
     /// What is saved for a scene only.
     fn of_scene(&self, scene: &str, id: &str) -> Option<f32> {
         number(self.scenes.get(scene)?.get(id)?)
@@ -242,6 +247,19 @@ impl Default for Saved {
     }
 }
 
+/// Reads one of the files, as far as it makes sense.
+fn read_or_warn(path: &str) -> Part {
+    let text = file::read(path).unwrap_or_else(|problem| {
+        warn!("{problem}");
+        String::new()
+    });
+    let (part, problems) = parse(&text);
+    for line in problems {
+        warn!("{path}: this line makes no sense: {line}");
+    }
+    part
+}
+
 impl Saved {
     fn new(values: Values) -> Self {
         let own = SceneSettings::default();
@@ -253,13 +271,21 @@ impl Saved {
         }
     }
 
-    /// Reads the file when the game starts.
+    /// Reads what is saved for all scenes, when the game starts.
     pub fn load() -> Self {
-        let (values, problems) = Values::parse(&file::read().unwrap_or_default());
-        for line in problems {
-            warn!("{}: this line makes no sense: {line}", file::PATH);
-        }
-        Self::new(values)
+        Self::new(Values {
+            global: read_or_warn(&file::global()),
+            ..default()
+        })
+    }
+
+    /// Reads what is saved for a scene that is about to open. What is saved for all of them is read again too, as
+    /// both may have changed, for example by a pull. `scene` is what [`key`] says.
+    pub fn look_up(&mut self, scene: &str) {
+        self.values.global = read_or_warn(&file::global());
+        let part = read_or_warn(&file::of_scene(scene));
+        self.values.scenes.insert(scene.to_owned(), part);
+        self.values.scenes.retain(|_, part| !part.is_empty());
     }
 
     /// What everything is in this scene, unless somebody changes it.
@@ -273,12 +299,12 @@ impl Saved {
     }
 
     /// All texts that are saved for a scene or for all of them, and whose keys start like this. Those for the scene
-    /// count more. `scene` is its name, see `Choice::key` in `scenes.rs`, or [`Saved::scene`].
+    /// count more. `scene` is what [`key`] says of one that was looked up, or [`Saved::scene`].
     pub fn texts(&self, scene: &str, start: &str) -> BTreeMap<String, String> {
         self.values.texts(scene, start)
     }
 
-    /// The cell size of a scene that is about to open, if its file says `own`.
+    /// The cell size of a scene that was just looked up, if its GLB file says `own`.
     pub fn cell_of(&self, scene: &str, own: SceneSettings) -> f32 {
         self.values.usual(Some(scene), own).scene.cell
     }
@@ -310,6 +336,15 @@ impl Saved {
 /// Saving, which is up to the panel of the desktop app.
 #[cfg(not(target_arch = "wasm32"))]
 impl Saved {
+    /// The name of the file that is written there.
+    pub fn file_name(&self, place: Place) -> String {
+        let path = match place {
+            Place::Scene => file::of_scene(&self.scene),
+            Place::Global => file::global(),
+        };
+        crate::files::name(&path).to_owned()
+    }
+
     /// Whether something of this group is saved there.
     pub fn has(&self, group: &Group, place: Place) -> bool {
         let part = match place {
@@ -372,65 +407,122 @@ impl Saved {
     }
 
     fn write(&mut self, change: impl FnOnce(&mut Values)) -> Result<(), String> {
-        // It may have changed since the game started, for example by a pull.
-        let (mut values, problems) = Values::parse(&file::read()?);
-        if let Some(line) = problems.first() {
-            return Err(format!(
-                "{} has a line that makes no sense: {line}",
-                file::PATH
-            ));
-        }
+        let (global, own) = (file::global(), file::of_scene(&self.scene));
+        // They may have changed since the scene was opened, for example by a pull.
+        let before = Values {
+            global: read_all(&global)?,
+            scenes: [(self.scene.clone(), read_all(&own)?)].into(),
+        };
+        let mut values = before.clone();
         change(&mut values);
-        file::write(&values.to_text())?;
+        let none = Part::new();
+        let part = values.scenes.get(&self.scene).unwrap_or(&none);
+        // What counts for all scenes may have to go from the scene's own file, so that goes last.
+        if values.global != before.global {
+            write_part(&global, GLOBAL_HEADER, &values.global)?;
+        }
+        if *part != before.scenes[&self.scene] {
+            write_part(&own, SCENE_HEADER, part)?;
+        }
         self.usual = values.usual(Some(&self.scene), self.own);
         self.values = values;
         Ok(())
     }
 }
 
-/// The file in the folder of the project.
+/// Reads a file that is about to be written, which has to make sense, or something in it would get lost.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_all(path: &str) -> Result<Part, String> {
+    let (part, problems) = parse(&file::read(path)?);
+    match problems.first() {
+        Some(line) => Err(format!("{path} has a line that makes no sense: {line}")),
+        None => Ok(part),
+    }
+}
+
+/// Writes a file, or removes it if there is nothing to keep in it.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_part(path: &str, header: &str, part: &Part) -> Result<(), String> {
+    if part.is_empty() {
+        return file::remove(path);
+    }
+    file::write(path, &to_text(header, part))
+}
+
+/// The files beside the levels.
 #[cfg(not(target_arch = "wasm32"))]
 mod file {
+    use super::ENDING;
     use crate::files;
     use std::{fs, io::ErrorKind};
 
-    pub const PATH: &str = "assets/settings.txt";
+    /// The path of the file for all scenes.
+    pub fn global() -> String {
+        let path = files::in_project(&format!("assets/scenes/global{ENDING}"));
+        path.to_string_lossy().into_owned()
+    }
+
+    /// The path of the file of a scene, by what [`super::key`] says.
+    pub fn of_scene(scene: &str) -> String {
+        format!("{scene}{ENDING}")
+    }
 
     /// Without a file, nothing is saved yet.
-    pub fn read() -> Result<String, String> {
-        let path = files::in_project(PATH);
-        match fs::read_to_string(&path) {
+    pub fn read(path: &str) -> Result<String, String> {
+        match fs::read_to_string(path) {
             Err(problem) if problem.kind() != ErrorKind::NotFound => {
-                Err(format!("{}: {problem}", path.display()))
+                Err(format!("{path}: {problem}"))
             }
             text => Ok(text.unwrap_or_default()),
         }
     }
 
-    pub fn write(text: &str) -> Result<(), String> {
-        let path = files::in_project(PATH);
+    pub fn write(path: &str, text: &str) -> Result<(), String> {
         // A game that stops halfway leaves the old version.
-        let new = path.with_extension("new");
+        let new = format!("{path}.new");
         fs::write(&new, text)
-            .and_then(|()| fs::rename(&new, &path))
-            .map_err(|problem| format!("{}: {problem}", path.display()))
+            .and_then(|()| fs::rename(&new, path))
+            .map_err(|problem| format!("{path}: {problem}"))
+    }
+
+    pub fn remove(path: &str) -> Result<(), String> {
+        match fs::remove_file(path) {
+            Err(problem) if problem.kind() != ErrorKind::NotFound => {
+                Err(format!("{path}: {problem}"))
+            }
+            _ => Ok(()),
+        }
     }
 }
 
-/// The version of it from when the page was built.
+/// The versions of them from when the page was built.
 #[cfg(target_arch = "wasm32")]
 mod file {
-    pub const PATH: &str = "assets/settings.txt";
+    use super::ENDING;
 
-    pub fn read() -> Result<String, String> {
-        Ok(include_str!("../assets/settings.txt").to_owned())
+    /// The names and texts of the files, which `build.rs` wrote down.
+    const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/overrides.rs"));
+
+    pub fn global() -> String {
+        format!("global{ENDING}")
+    }
+
+    pub fn of_scene(scene: &str) -> String {
+        format!("{scene}{ENDING}")
+    }
+
+    /// Without a file, nothing is saved.
+    pub fn read(path: &str) -> Result<String, String> {
+        let name = crate::files::name(path);
+        let found = FILES.iter().find(|(file, _)| *file == name);
+        Ok(found.map_or_else(String::new, |(_, text)| (*text).to_owned()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::About;
+    use crate::{files, settings::About};
 
     fn group(about: About) -> &'static Group {
         GROUPS.iter().find(|group| group.about == about).unwrap()
@@ -440,19 +532,78 @@ mod tests {
         SceneSettings { cell, ..default() }
     }
 
-    #[test]
-    fn the_file_of_the_project_only_has_settings_that_there_are() {
-        let (values, problems) = Values::parse(include_str!("../assets/settings.txt"));
-        assert!(problems.is_empty(), "{problems:?}");
-        for id in values
-            .scenes
-            .values()
-            .chain([&values.global])
-            .flat_map(|part| part.keys())
-        {
-            let is_known = every_setting().any(|setting| setting.id == id);
-            assert!(is_known || id.contains('.'), "{id}");
+    /// Writes everything down and reads it again.
+    fn reread(values: &Values) -> Values {
+        let again = |part| {
+            let (read, problems) = parse(&to_text(SCENE_HEADER, part));
+            assert!(problems.is_empty(), "{problems:?}");
+            read
+        };
+        let scenes = values.scenes.iter();
+        Values {
+            global: again(&values.global),
+            scenes: scenes
+                .map(|(key, part)| (key.clone(), again(part)))
+                .collect(),
         }
+    }
+
+    #[test]
+    fn the_files_of_the_project_only_have_settings_that_there_are() {
+        let scenes = files::own_scenes().into_iter();
+        let paths = scenes.map(|scene| file::of_scene(&key(&files::listed(&scene.file))));
+        for path in paths.chain([file::global()]) {
+            for id in read_all(&path).unwrap().keys() {
+                let is_known = every_setting().any(|setting| setting.id == id);
+                assert!(is_known || id.contains('.'), "{path}: {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_overrides_file_of_the_project_has_its_level() {
+        let folder = files::in_project("assets/scenes");
+        for file in std::fs::read_dir(&folder).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            if let Some(level) = name.strip_suffix(ENDING).filter(|level| *level != "global") {
+                let level = folder.join(format!("{level}.glb"));
+                assert!(level.exists(), "{name} is for a level that isn't there");
+            }
+        }
+    }
+
+    #[test]
+    fn the_file_is_beside_the_level_and_called_like_it() {
+        let file = file::of_scene(&key("/levels/scene16-spider-room.glb"));
+        assert_eq!(file, "/levels/scene16-spider-room-overrides.txt");
+        assert_eq!(file::of_scene(&key("my.room.glb")), "my.room-overrides.txt");
+        assert!(file::global().ends_with("assets/scenes/global-overrides.txt"));
+    }
+
+    #[test]
+    fn a_file_is_there_as_long_as_something_is_saved() {
+        let folder = std::env::temp_dir().join(format!("sdfengine-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let scene = key(&folder.join("hall.glb").to_string_lossy());
+        let mut saved = Saved::default();
+        saved.look_up(&scene);
+        let mut settings = Settings::default();
+        saved.open_scene(&mut settings, &scene, own(0.5), false);
+        settings.sky.sun.size = 20.0;
+        let sun = group(About::Sun);
+        saved.save(sun, Place::Scene, &settings).unwrap();
+        let file = folder.join("hall-overrides.txt");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("sun_size = 20")
+        );
+        let mut other = Saved::default();
+        other.look_up(&scene);
+        assert_eq!(other.texts(&scene, "sun_size")["sun_size"], "20");
+        saved.forget(sun, Place::Scene, &mut settings).unwrap();
+        assert!(!file.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -465,8 +616,7 @@ mod tests {
         for group in GROUPS {
             values.save(group, Place::Scene, "castle", own(0.5), &settings);
         }
-        let (read, problems) = Values::parse(&values.to_text());
-        assert!(problems.is_empty(), "{problems:?}");
+        let read = reread(&values);
         assert_eq!(read, values);
         let usual = read.usual(Some("castle"), own(0.5));
         for setting in every_setting() {
@@ -505,7 +655,8 @@ mod tests {
         settings.scene.fade_seconds = 20.0;
         for place in [Place::Scene, Place::Global] {
             values.save(scene, place, "castle", own(0.2), &settings);
-            assert!(!values.to_text().contains("cell ="), "{place:?}");
+            let mut parts = values.scenes.values().chain([&values.global]);
+            assert!(parts.all(|part| !part.contains_key("cell")), "{place:?}");
         }
         assert_eq!(values.usual(Some("hut"), own(0.5)).scene.cell, 0.5);
         assert_eq!(values.usual(Some("hut"), own(0.5)).scene.fade_seconds, 20.0);
@@ -516,7 +667,10 @@ mod tests {
 
     #[test]
     fn what_was_changed_stays_as_long_as_it_belongs_there() {
-        let (values, _) = Values::parse("[castle]\nsun_size = 20\n");
+        let values = Values {
+            scenes: [("castle".to_owned(), parse("sun_size = 20\n").0)].into(),
+            ..default()
+        };
         let mut saved = Saved::new(values);
         let mut settings = saved.usual().clone();
         saved.open_scene(&mut settings, "hut", own(0.5), false);
@@ -534,9 +688,9 @@ mod tests {
 
     #[test]
     fn lines_without_sense_are_told() {
-        let (values, problems) = Values::parse("jump = 3\n[global]\njump = high\njump = 4\n<<<<\n");
-        assert_eq!(problems, ["jump = 3", "jump = high", "<<<<"]);
-        assert_eq!(values.global["jump"], "4");
+        let (part, problems) = parse("# jump = 3\njump = high\njump = 4\n<<<<\n");
+        assert_eq!(problems, ["jump = high", "<<<<"]);
+        assert_eq!(part["jump"], "4");
     }
 
     #[test]
@@ -550,8 +704,7 @@ mod tests {
             &[text(key, "3"), text("other.a", "b c")],
         );
         values.save_texts(Place::Scene, "castle", &[text(key, "5")]);
-        let (mut values, problems) = Values::parse(&values.to_text());
-        assert!(problems.is_empty(), "{problems:?}");
+        let mut values = reread(&values);
         let of = |values: &Values, scene| values.texts(scene, "substance.").remove(key);
         assert_eq!(of(&values, "castle").as_deref(), Some("5"));
         assert_eq!(of(&values, "hut").as_deref(), Some("3"));

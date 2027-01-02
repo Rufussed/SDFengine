@@ -17,7 +17,7 @@ use crate::{
     properties::{
         Properties, read_fade, read_patch_limits, read_scene_cell, read_scene_water_cell,
     },
-    rig::{self, RigPart},
+    rig::{self, Creature, RigPart},
     snow,
     solid::{Slab, Solid},
     springs::{Source, USUAL_FLOW},
@@ -70,6 +70,8 @@ pub struct Level {
     pub strings: Vec<(Plan, Surface)>,
     /// The parts of creatures among the carvable objects.
     pub rig_parts: Vec<RigPart>,
+    /// Those creatures as a whole.
+    pub creatures: Vec<Creature>,
     pub solids: Vec<Solid>,
     pub visuals: Vec<Visual>,
     /// The sun, if the level has one of its own.
@@ -99,8 +101,8 @@ pub struct Level {
     cell_factor: f32,
     /// The kinds of creatures that it may have. See `rig.rs`.
     kinds: &'static [&'static str],
-    /// How many creatures there are.
-    creatures: usize,
+    /// Where the armatures in the file put the meshes that are bound to them, by the number of the skin.
+    skins: Vec<Mat4>,
 }
 
 /// What an object is parented to, however far up.
@@ -127,6 +129,7 @@ impl Default for Level {
             snow: Vec::new(),
             strings: Vec::new(),
             rig_parts: Vec::new(),
+            creatures: Vec::new(),
             solids: Vec::new(),
             visuals: Vec::new(),
             sun: None,
@@ -143,7 +146,7 @@ impl Default for Level {
             asked_cells: Vec::new(),
             cell_factor: 1.0,
             kinds: &[],
-            creatures: 0,
+            skins: Vec::new(),
         }
     }
 }
@@ -319,6 +322,31 @@ struct Part {
     material: String,
 }
 
+/// Finds where each skin puts its mesh: its first bone is somewhere in the scene, and the skin says where that is as seen
+/// by the mesh. Bones don't bend anything here, so any of them would do.
+fn place_skins(
+    document: &gltf::Document,
+    node: &gltf::Node,
+    parent: Mat4,
+    blob: &[u8],
+    skins: &mut [Mat4],
+) {
+    let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+    for skin in document.skins() {
+        if skin.joints().next().map(|joint| joint.index()) == Some(node.index()) {
+            let reader = skin.reader(|_| Some(blob));
+            let first = reader
+                .read_inverse_bind_matrices()
+                .and_then(|mut m| m.next());
+            let seen = first.map_or(Mat4::IDENTITY, |m| Mat4::from_cols_array_2d(&m));
+            skins[skin.index()] = matrix * seen;
+        }
+    }
+    for child in node.children() {
+        place_skins(document, &child, matrix, blob, skins);
+    }
+}
+
 impl Level {
     /// Reads the contents of a GLB file. Fails only if the file itself is unusable.
     pub fn from_glb(bytes: &[u8]) -> Result<Self, String> {
@@ -327,7 +355,7 @@ impl Level {
 
     /// The same, but with the cells of all carvable objects this many times as big as the file says. Those of
     /// water stay as they are. `creatures` are the kinds of creatures that it may have, such as `spider`: their parts end up
-    /// in [`Level::rig_parts`].
+    /// in [`Level::rig_parts`], and whole ones in [`Level::creatures`].
     pub fn from_glb_with(
         bytes: &[u8],
         cell_factor: f32,
@@ -336,6 +364,7 @@ impl Level {
         let gltf::Gltf { document, blob } =
             gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
         let blob = blob.ok_or("the file has no data in it. Export it as GLB")?;
+        let mut skins = vec![Mat4::IDENTITY; document.skins().len()];
         let scene = document
             .default_scene()
             .or_else(|| document.scenes().next())
@@ -368,6 +397,10 @@ impl Level {
             problems.push(format!("{name} {problem}"));
         });
         level.problems.append(&mut problems);
+        for node in scene.nodes() {
+            place_skins(&document, &node, Mat4::IDENTITY, &blob, &mut skins);
+        }
+        level.skins = skins;
         let mut copies = Copies::default();
         for node in scene.nodes() {
             level.add_node(&node, Mat4::IDENTITY, Holder::default(), &blob, &mut copies);
@@ -402,12 +435,27 @@ impl Level {
     ) {
         let mut below = held_by;
         let held_by = held_by.carvable;
-        if below.creature.is_none() && rig::is_root(node.name().unwrap_or_default(), self.kinds) {
-            self.creatures += 1;
-            below.creature = Some(self.creatures);
-        }
         let matrix = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        let name = node.name().unwrap_or_default();
+        if let Some(n) = below.creature {
+            if node.mesh().is_none() {
+                let at = matrix.w_axis.truncate();
+                self.creatures[n - 1].joints.push((name.to_owned(), at));
+            }
+        } else if let Some(kind) = rig::root_kind(name, self.kinds) {
+            self.creatures.push(Creature {
+                kind,
+                name: name.to_owned(),
+                carvables: Vec::new(),
+                words: vec![name.to_lowercase()],
+                joints: Vec::new(),
+            });
+            below.creature = Some(self.creatures.len());
+        }
         if let Some(mesh) = node.mesh() {
+            // A mesh that is bound to an armature is where its bones are, wherever its object is.
+            let skin = node.skin().map(|skin| self.skins[skin.index()]);
+            let matrix = skin.unwrap_or(matrix);
             let name = node.name().unwrap_or("an object without a name");
             let is_space = matches!(
                 role(name),
@@ -437,6 +485,11 @@ impl Level {
             self.add_object(name, matrix, parts, properties, held_by, copies);
             if self.carvables.len() > before {
                 below.carvable = Some(before);
+                if let Some(n) = below.creature {
+                    let creature = &mut self.creatures[n - 1];
+                    creature.carvables.push(before);
+                    creature.words.push(name.to_lowercase());
+                }
                 if let Some((kind, part)) = rig::part_name(name, self.kinds) {
                     let creature = below.creature.unwrap_or_default();
                     self.rig_parts

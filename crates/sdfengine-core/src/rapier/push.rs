@@ -39,6 +39,11 @@ impl Strength {
         Self(newtons / CONCRETE * dt)
     }
 
+    /// How much of it is gone by then, as an impulse.
+    pub fn spent_until(&self, then: &Self) -> f32 {
+        self.0 - then.0
+    }
+
     /// Pushes something at a point, until that goes this fast in the direction, which is 1 long.
     pub fn push(&mut self, body: &mut RigidBody, at: Vector, dir: Vector, speed: f32) {
         if !body.is_dynamic() {
