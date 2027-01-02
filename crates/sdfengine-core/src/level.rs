@@ -647,6 +647,7 @@ impl Level {
             thickness: properties.string_diameter.unwrap_or(usual.thickness),
             slack: properties.string_slack.unwrap_or(usual.slack),
             section: properties.cell_size.unwrap_or(usual.section).max(0.02),
+            stickiness: properties.stickiness.unwrap_or(usual.stickiness),
         };
         let first = mesh.primitives().next();
         let surface = first.map_or_else(Surface::default, |p| Surface::read(&p.material()));

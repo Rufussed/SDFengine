@@ -168,6 +168,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `tears_at` | elastic objects, strings | Float | It tears where it is stretched to this many times its length, from 1.1 to 10. 2.2 if left out, and 3 for strings. |
 | `string_diameter` | strings | Float | How thick the threads are, in metres, from 0.002 to 1. 0.03 if left out. |
 | `string_slack` | strings | Float | How much longer a thread is than the way between its ends, as a share of that, from -0.5 to 3. Below 0 it is pulled tight. -0.06 if left out. |
+| `stickiness` | strings | Float | How hard something has to be pulled to come off a metre of thread, in newtons, from 0 to 100000. 0 if left out, which is not sticky. |
 | `flex` | elastic objects | Float | From rigid to floppy, 0 to 1: how far any part can be knocked from where it would be if the object were rigid, as a share of its longest side. 0.3 if left out. |
 | `flammable` | carvable objects, visual objects parented to them | Float | How fast it [burns](#fire), from 0 to 20. 1 for wood and 0 for everything else if left out, and 0 never burns. |
 | `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
@@ -218,8 +219,9 @@ An object whose name ends in `-string` is made of stretchy threads: each of its 
 - **What holds them:** whatever a vertex touches or is inside of, within 5 cm: `-col`, `-colvis`, the ground, or something carvable. If that breaks off, falls or is shot away there, the thread goes along or comes loose.
 - **How they hang:** with a `string_slack` of 0.1 a thread is a tenth longer than it needs to be and sags like a clothesline. At -0.06 it is tight, and springs back when it is cut.
 - **How strong they are:** `elastic` is how hard they are to stretch, in kilopascals, up to 5000. 4000 if left out. They snap at `tears_at`, thread by thread. Thicker ones carry more.
+- **Stickiness:** with a `stickiness` above 0, whatever touches a thread hangs on to it: crates, debris, ragdolls, the ground, and whoever walks. It is the force that pulls something off a metre of thread, in newtons. Only the edge of what sticks holds at any time, so it has to be far more than what hangs there weighs: at 10000 a web catches a crate of 0.8 m, which weighs 2400 N, and at 4000 that peels off again. People who walk come off at 0.3 of that, so they can struggle out, and spiders never stick. Real webs are sticky around and dry from the middle outwards, for which those have to be two objects.
 - **Cutting:** blades and shots cut them in two, and what takes a wide bite out of something takes that much of the thread. What holds on to nothing any more falls.
-- **Not yet:** they don't stick to anything, and threads don't bump into each other. Water, fire, the fireball and the patchGun do nothing to them, and the gingerbread men walk through them.
+- **Not yet:** threads don't bump into each other. Water, fire, the fireball and the patchGun do nothing to them, and the gingerbread men walk through them.
 
 ### Fire
 

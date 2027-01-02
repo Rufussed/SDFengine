@@ -29,6 +29,7 @@ impl Strings {
                 any = true;
             }
         }
+        any |= self.forget_bonds(bodies);
         if any {
             self.weigh();
             self.wake();
@@ -134,6 +135,8 @@ impl Strings {
                         ends,
                         rest: section.rest * (start - from),
                         used_to: section.used_to * (start - from),
+                        // Its samples are elsewhere now. What still touches it sticks again at once.
+                        stuck: Default::default(),
                         ..section
                     });
                 }

@@ -23,6 +23,8 @@ from output import scene_file
 SILK = {"elastic": 4000, "tears_at": 3.0}
 # How thick the threads are: the ones from the middle outwards, and those that go around.
 SPOKE, RING = 0.045, 0.028
+# The rings of the upright one are sticky: how hard something has to be pulled to come off a metre of them, in newtons.
+STICKINESS = 10000
 # The upright web: how many threads from the middle, how many around, and the middle of it.
 SPOKES, RINGS = 14, 9
 MIDDLE = (0.0, 3.3)
@@ -102,7 +104,7 @@ def upright(edges):
 
 
 scene.strings("web-spokes-string", upright(spokes + bridge), silk, string_diameter=SPOKE, **SILK)
-scene.strings("web-rings-string", upright(rings), silk, string_diameter=RING, **SILK)
+scene.strings("web-rings-string", upright(rings), silk, string_diameter=RING, stickiness=STICKINESS, **SILK)
 
 # The one that lies flat.
 inside, up, thick = FRAME

@@ -239,7 +239,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
-| `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), how they are cut and snap (`cuts.rs`), and their shape (`skin.rs`). |
+| `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), what sticks to them (`glue.rs`), how they are cut and snap (`cuts.rs`), and their shape (`skin.rs`). |
 | `src/links.rs` | What belongs together without being one piece: links between bodies, and which part of what each one is. |
 | `src/props.rs` | Crates, and what small things have in common: how big the holes in them are, and what is left as scrap. |
 | `src/saber.rs` | What a blade cuts as it moves. |
@@ -402,7 +402,7 @@ Her feet don't hold on for ever. Whatever hits or pushes her is shared out among
 
 **Your own humanoids.** The `Humanoids` menu of [DungeonBuilder](tools/dungeon_builder.py) adds the same man to any level, with an armature, or only the armature for a mesh of your own. The game finds the joints by the names of the bones, so you can move them to fit another shape. The first humanoid in a level is the player, and the others go round in circles. [What they need](docs/blender-naming.md#humanoids).
 
-**18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. Nothing sticks to them yet. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
+**18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. The rings of the upright one are sticky: crates hang in them, and you get caught, until you pull hard enough or cut yourself out. Its threads from the middle outwards are dry, and so is all of the flat one. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
 
 A thread is a single line of points, about 25 cm apart, and looks round because a smooth tube is drawn around that. Where threads cross they share a point. Between two points are two springs side by side, and one of them gives way after a moment, which is what makes a web swallow a blow instead of throwing it back. A web of some 800 such sections takes about half a millisecond of a step natively while it moves, and nothing once it hangs still.
 

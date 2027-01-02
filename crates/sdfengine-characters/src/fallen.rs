@@ -136,6 +136,7 @@ impl Fallen {
                     turn: Quat::IDENTITY,
                     size: 1.0,
                     fades: false,
+                    sticks: true,
                     sole: None,
                 };
                 Some((i, limb))

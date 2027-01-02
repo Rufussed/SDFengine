@@ -31,10 +31,14 @@ const MOST_ACROSS: usize = 4;
 /// A capsule that pushes elastic things away with a limited force, such as the body of somebody who walks.
 #[derive(Clone, Copy, Debug)]
 pub struct Pusher {
+    /// Tells it from the others, for as long as it is there. Only matters to what sticks to it.
+    pub id: u32,
     pub ends: [Vec3; 2],
     pub radius: f32,
     /// In kilonewtons, over the density of concrete in tonnes: what moves a cubic metre of that by 1 m/s in a second.
     pub force: f32,
+    /// How well sticky threads hold on to it, as a share of how well they do to anything else.
+    pub sticks: f32,
 }
 
 /// A body as it moves along here.

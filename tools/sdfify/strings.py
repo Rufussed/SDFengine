@@ -23,7 +23,7 @@ SHAPE = {
     "cell_size": ("string_section", "Bends Every", 0.02, 2.0),
 }
 # All that an object can say about its threads.
-KEYS = (*SHAPE, "elastic", "tears_at", "density")
+KEYS = (*SHAPE, "elastic", "tears_at", "stickiness", "density")
 # How far a thread sags if it is longer than the way between its ends: this times the root of the difference between the
 # squares of the two. That fits a parabola that sags little.
 SAG = 0.433

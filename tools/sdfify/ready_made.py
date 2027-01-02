@@ -15,14 +15,14 @@ TYPES = (
 SHOWN = {
     "rigid": ("breaks_like", "strength", "crumble", "density", "flammable", "friction"),
     "soft": ("flex", "elastic", "tears_at", "density"),
-    "string": ("string_diameter", "string_slack", "string_section", "elastic", "tears_at", "density"),
+    "string": ("string_diameter", "string_slack", "string_section", "elastic", "tears_at", "stickiness", "density"),
 }
 
 # What a new one starts with that isn't up to what it breaks like.
 SOFT = {"density": 1.0, "elastic": 30.0, "tears_at": 2.2, "flex": 0.3}
 # As `Silk::default` in crates/sdfengine-core/src/strings.rs.
 STRING = {"density": 1.0, "elastic": 4000.0, "tears_at": 3.0,
-          "string_diameter": 0.03, "string_slack": -0.06, "cell_size": 0.25}
+          "string_diameter": 0.03, "string_slack": -0.06, "cell_size": 0.25, "stickiness": 0.0}
 
 # Shown below each slider.
 REFERENCES = {
@@ -37,6 +37,7 @@ REFERENCES = {
     "string_diameter": (("web", 0.03), ("rope", 0.05), ("chain", 0.06)),
     "string_slack": (("web", -0.06), ("straight", 0), ("clothesline", 0.1)),
     "string_section": (("usual", 0.25),),
+    "stickiness": (("dry", 0), ("sticky web", 10000)),
 }
 
 
@@ -58,6 +59,8 @@ READY = {
     "rubber": Ready("soft", "Gives way a little, springs back, and hardly tears", {
         "elastic": 1000.0, "tears_at": 4.0, "flex": 0.2, "density": 1.1}, (0.05, 0.05, 0.055), 0.6),
     "silk": Ready("string", "Tight and stretchy threads, as of a spider's web", STRING, (0.86, 0.88, 0.92), 0.35),
+    "sticky silk": Ready("string", "Thin threads that catch what touches them, as of the rings of a spider's web", {
+        **STRING, "string_diameter": 0.028, "stickiness": 10000.0}, (0.86, 0.88, 0.92), 0.35),
     "rope": Ready("string", "Hangs in an arc, and stretches little", {
         "string_diameter": 0.05, "string_slack": 0.1, "cell_size": 0.2, "elastic": 5000.0, "tears_at": 1.5,
         "density": 0.9}, (0.42, 0.29, 0.14), 1.0),

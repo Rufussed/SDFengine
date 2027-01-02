@@ -118,7 +118,10 @@ one.type = "soft"
 assert one.density == 1 and scene["substances"][one.name]["elastic"] == 30
 one.elastic = 500
 one.type = "string"
-assert one.elastic == 500 and one.tears_at == 3
+assert one.elastic == 500 and one.tears_at == 3 and one.stickiness == 0
+assert "stickiness" not in scene["substances"][one.name]
+one.stickiness = 500
+assert scene["substances"][one.name]["stickiness"] == 500
 one.type = "rigid"
 assert is_near(one.density, 2.38) and "elastic" not in scene["substances"][one.name]
 one.flammable = 2
