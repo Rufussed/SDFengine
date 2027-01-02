@@ -18,11 +18,30 @@ use crate::{
 };
 use glam::{Mat3, Quat, Vec3};
 use sdfengine_core::{
+    behaviour::Behaviour,
     collections::{HashMap, HashSet},
     links::{Link, Member},
     physics::{Body, World},
 };
 use std::f32::consts::PI;
+
+/// What somebody is made of, if that isn't just flesh and blood.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MadeOf {
+    /// It is, but so flammable, where wood has 1.
+    Flesh { flammable: f32 },
+    /// Something rigid, which doesn't bleed.
+    Other(Behaviour),
+}
+
+impl MadeOf {
+    fn make(&self, body: &mut Body) {
+        match self {
+            Self::Flesh { flammable } => body.flammable = *flammable,
+            Self::Other(now) => body.become_all(now),
+        }
+    }
+}
 
 /// What the limbs of players are as [`Member`]s, as long as they are theirs.
 pub(crate) const OF_PLAYER: &str = "player";
@@ -51,6 +70,8 @@ pub(crate) struct Flesh {
     /// The version of each body when this last looked for wounds.
     known: Vec<(u32, u32)>,
     pub limbs: [Limb; COUNT],
+    /// Whether all of them are in the world to be seen, and not only those that were cut.
+    pub is_seen: bool,
 }
 
 /// What became of them since the last time.
@@ -63,7 +84,13 @@ pub(crate) struct Wounds {
 
 impl Flesh {
     /// The limbs of the player with this [`seat`](crate::lab::Lab::seat), somewhere in the world.
-    pub fn new(world: &mut World, seat: u32, at: Vec3, velocity: Vec3) -> Self {
+    pub fn new(
+        world: &mut World,
+        seat: u32,
+        at: Vec3,
+        velocity: Vec3,
+        made_of: Option<MadeOf>,
+    ) -> Self {
         let first = world.add_doll(at, Quat::IDENTITY, fallen_player(seat), velocity);
         let whole = first[SPINE2];
         for (part, &id) in first.iter().enumerate() {
@@ -84,7 +111,7 @@ impl Flesh {
         }
         let mut known: Vec<(u32, u32)> = first.iter().map(|id| (*id, 0)).collect();
         known.sort_unstable();
-        Self {
+        let mut flesh = Self {
             whole,
             known,
             first,
@@ -92,7 +119,26 @@ impl Flesh {
             members: Vec::new(),
             links: Vec::new(),
             limbs: [Limb::Whole; COUNT],
+            is_seen: false,
+        };
+        if let Some(made_of) = made_of {
+            flesh.make_of(world, made_of);
         }
+        flesh
+    }
+
+    /// Turns what there is of them into something else. There is no way back to flesh.
+    pub fn make_of(&mut self, world: &mut World, made_of: MadeOf) {
+        let ids = self.ids(world);
+        let there = (world.bodies.iter_mut()).filter(|body| ids.contains(&body.id));
+        for body in there.chain(&mut self.bodies) {
+            made_of.make(body);
+        }
+    }
+
+    /// Whether any of them burns, or did.
+    fn is_burnt(&self) -> bool {
+        self.bodies.iter().any(|body| body.burn.is_some())
     }
 
     /// The id that a [limb](LIMBS) had at first.
@@ -137,12 +183,19 @@ impl Flesh {
         world.links.append(&mut self.links);
     }
 
-    /// Puts only those into the world that were cut, for them to be seen and to bleed. Nothing holds them together then, so
-    /// they have to be [hidden](Self::hide) before the world makes its next step.
-    pub fn show_cut(&mut self, world: &mut World) {
-        let cut: HashSet<u32> = (self.bodies.iter().filter(|body| body.version > 0))
-            .map(|body| body.id)
-            .collect();
+    /// Puts only those into the world that were cut, for them to be seen and to bleed, or all if `shows_all` or if there is
+    /// fire or soot on any. Nothing holds them together then, so they have to be [hidden](Self::hide) before the world makes its
+    /// next step. Fire goes on here, as they miss that.
+    pub fn show_changed(&mut self, world: &mut World, shows_all: bool) {
+        if self.bodies.iter().any(|body| body.flammable > 0.0) {
+            self.show(world);
+            world.burn_late(&self.ids(world));
+            self.hide(world);
+        }
+        self.is_seen = shows_all || self.is_burnt();
+        let is_shown = |body: &&Body| self.is_seen || body.version > 0;
+        let cut = self.bodies.iter().filter(is_shown);
+        let cut: HashSet<u32> = cut.map(|body| body.id).collect();
         (world.bodies).extend(self.bodies.extract_if(.., |body| cut.contains(&body.id)));
         (world.members).extend(self.members.extract_if(.., |(id, _)| cut.contains(id)));
     }
@@ -168,9 +221,9 @@ impl Flesh {
         }
     }
 
-    /// Where those are that were cut, if the limbs are in these places.
-    pub fn cut_places(&self, world: &World, places: &[Place; COUNT]) -> Vec<(u32, Place)> {
-        if !self.is_hurt() {
+    /// Where those are that are shown, if the limbs are in these places.
+    pub fn shown_places(&self, world: &World, places: &[Place; COUNT]) -> Vec<(u32, Place)> {
+        if !self.is_hurt() && !self.is_seen {
             return Vec::new();
         }
         let parts = self.ids(world).into_iter();
@@ -432,7 +485,7 @@ mod tests {
     fn limbs_come_and_go_and_what_is_cut_off_stays() {
         let mut world = World::default();
         let crate_id = world.add_crate(Vec3::X * 9.0, Quat::IDENTITY, Vec3::ONE, Vec3::ZERO);
-        let mut flesh = Flesh::new(&mut world, 0, Vec3::ZERO, Vec3::ZERO);
+        let mut flesh = Flesh::new(&mut world, 0, Vec3::ZERO, Vec3::ZERO, None);
         let links = world.links.len();
         flesh.hide(&mut world);
         assert_eq!(
@@ -470,7 +523,7 @@ mod tests {
         assert_eq!((world.bodies.len(), world.links.len()), (3, 1));
         assert!(world.bodies.iter().any(|body| body.id == crate_id));
         assert!(world.members.values().all(|part| part.kind == KIND));
-        flesh.show_cut(&mut world);
+        flesh.show_changed(&mut world, false);
         assert_eq!(world.bodies.len(), 4);
     }
 }

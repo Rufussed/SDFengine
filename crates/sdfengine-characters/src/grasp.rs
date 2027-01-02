@@ -126,6 +126,9 @@ impl Grip {
             }
             let local = body.rotation.inverse();
             Some((body.id, body.version, body.to_local(at), local * out))
+        } else if data == 0 {
+            // Something soft, or another player.
+            return None;
         } else {
             None
         };

@@ -8,7 +8,7 @@ use crate::{
     cast::{self, Cast},
     enemies, fireball, gingerbread, input,
     lab::{self, LabState},
-    lobber, on_foot, patches,
+    lobber, made_of, on_foot, patches,
     players::Player,
     replay, respawn, rifle, ripples,
     saber::{self, Saber},
@@ -27,6 +27,7 @@ impl Plugin for TurnsPlugin {
             respawn::hide_wounds,
             lab::start_blasts,
             on_foot::swap_view,
+            made_of::turn,
             on_foot::walk,
             saber::start,
             saber::move_on,
@@ -61,6 +62,7 @@ impl Plugin for TurnsPlugin {
         );
         let others = (
             gingerbread::follow_player,
+            made_of::follow,
             gingerbread::go_round,
             enemies::flee,
             enemies::walk_spiders,

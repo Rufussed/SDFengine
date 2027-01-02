@@ -9,6 +9,7 @@ use crate::{
     figure::BRISK,
     input::PlayerInput,
     lab::LabState,
+    made_of,
     on_foot::OnFoot,
     players::HasKeys,
     settings::Settings,
@@ -157,7 +158,7 @@ impl Gingerbread {
 }
 
 /// The joints of an arm, for the bones.
-fn joints(arm: Arm) -> [Vec3; 3] {
+pub fn joints(arm: Arm) -> [Vec3; 3] {
     [arm.shoulder, arm.elbow, arm.hand]
 }
 
@@ -168,21 +169,9 @@ pub fn follow_player(
     player: Single<(&OnFoot, &Arms, &PlayerInput), With<HasKeys>>,
 ) {
     let (body, arms, input) = *player;
-    let (Some(man), Some(stance)) = (&state.gingerbread.player, body.stance()) else {
-        return;
-    };
-    let (Some((feet, turn)), Some(held)) = (arms::stand(body, &input.pov), arms.now) else {
-        return;
-    };
-    // The arms are as the player sees them, with the left one first.
-    let [left, right] = held.map(|arm| joints(arm.map(|p| feet + turn * p)));
-    let joints = Joints::of_walker(
-        &man.build,
-        &stance,
-        facing(turn * Vec3::NEG_Z),
-        [right, left],
-    );
-    man.follow(&mut simulation.0, &joints);
+    if let Some(man) = &state.gingerbread.player {
+        made_of::pose(man, &mut simulation.0, body, arms, input);
+    }
 }
 
 impl Circler {

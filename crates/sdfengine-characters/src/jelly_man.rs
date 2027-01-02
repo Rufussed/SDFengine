@@ -9,7 +9,8 @@
 
 use crate::{
     arms::{BONE, SHOULDER},
-    boot, figure,
+    boot,
+    figure::nods,
     lab::Stance,
     strides::{self, Strides},
 };
@@ -23,6 +24,7 @@ use sdfengine_core::{
 use std::{array, f32::consts::PI};
 
 pub mod build;
+mod figure;
 
 /// What the names of such a character and its parts start with in a level: all of it hangs on `humanoidCreature`.
 pub const KIND: &str = "humanoid";
@@ -124,10 +126,7 @@ impl Joints {
         Self {
             hips: (feet + hips * (build.hips + straighter), hips),
             chest: (on_torso(build.chest), chest),
-            head: (
-                on_torso(build.neck),
-                front.slerp(chest, figure::nods(stance)),
-            ),
+            head: (on_torso(build.neck), front.slerp(chest, nods(stance))),
             arms: array::from_fn(|n| {
                 let [shoulder, elbow, hand] = arms[n];
                 let down = chest * Vec3::NEG_Y;

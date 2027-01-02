@@ -2,8 +2,10 @@ use super::*;
 use crate::lab::Lab;
 use glam::Vec2;
 use sdfengine_core::{
+    elastic::Elasticity,
     level::Level,
     saber::{Blade, Slash},
+    solid::Solid,
 };
 
 const DT: f32 = 1.0 / 60.0;
@@ -247,4 +249,68 @@ fn a_body_that_is_bound_to_the_bones_is_where_they_are() {
     let man = wake(&mut world, &creatures[0]).unwrap();
     assert!(man.stood.at.distance(Vec3::X * 5.0) < 0.01);
     assert!((man.stood.faces - 1.0).abs() < 1e-3 && man.can_walk(&world));
+}
+
+#[test]
+fn the_usual_figure_can_be_of_jelly_wherever_it_stands() {
+    let mut world = World::default();
+    let (feet, faces) = (Vec3::new(3.0, 0.0, -2.0), 0.7);
+    let jelly = Elasticity {
+        stiffness: 30.0,
+        // Of less, their toes and fingers come off when they run.
+        tears_at: 4.4,
+        ..Elasticity::default()
+    };
+    let man = JellyMan::of_figure(&mut world, feet, faces, jelly, 0.4, 7).unwrap();
+    for bone in 0..COUNT {
+        let left = world.elastic(man.id).unwrap().bone_left(bone);
+        assert!(left > 0.95, "{}: {left}", NAMES[bone]);
+    }
+    let mut lab = Lab {
+        soft_body: Some(man.id),
+        ..Lab::default()
+    };
+    lab.add_walker(&mut world, feet);
+    for n in 0..480 {
+        let go = Vec2::Y * (n / 120) as f32 * 0.7;
+        step(&mut world, &man, &mut lab, go, n % 100 == 99);
+    }
+    assert!(man.can_walk(&world));
+    assert_eq!(world.elastics.len(), 1, "nothing tore off");
+    let (lo, hi) = world.elastic(man.id).unwrap().skin_bounds();
+    let stance = lab.stance().unwrap();
+    let height = hi.y - lo.y;
+    assert!((1.6..2.2).contains(&height), "{height}");
+    let middle = (lo + hi) * 0.5;
+    let off = (middle - stance.at).with_y(0.0).length();
+    assert!(off < 0.35, "{off}");
+    assert!(stance.at.distance(feet) > 5.0);
+}
+
+#[test]
+fn somebody_who_turns_to_jelly_with_their_soles_in_the_floor_can_walk_off() {
+    let mut world = World::default();
+    // A floor whose top is 4 cm up, as a pyramid that hangs from it.
+    let [a, b, c] =
+        [(-30.0, -30.0), (0.0, 30.0), (30.0, -30.0)].map(|(x, z)| Vec3::new(x, 0.04, z));
+    let low = Vec3::new(0.0, -20.0, -10.0);
+    let floor = [[a, b, c], [b, a, low], [c, b, low], [a, c, low]];
+    world.solids = vec![Solid::from_triangles(&floor).unwrap()];
+    let jelly = Elasticity {
+        tears_at: 4.4,
+        ..Elasticity::default()
+    };
+    let man = JellyMan::of_figure(&mut world, Vec3::ZERO, 0.0, jelly, 1.0, 7).unwrap();
+    let mut lab = Lab {
+        soft_body: Some(man.id),
+        ..Lab::default()
+    };
+    lab.add_walker(&mut world, Vec3::Y * 0.04);
+    for _ in 0..120 {
+        step(&mut world, &man, &mut lab, Vec2::Y, false);
+    }
+    for bone in FEET {
+        assert_eq!(world.elastic(man.id).unwrap().bone_left(bone), 1.0);
+    }
+    assert!(world.effects.is_empty(), "nothing tore off");
 }

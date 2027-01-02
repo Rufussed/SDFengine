@@ -9,7 +9,7 @@ use crate::{
     enemies::Enemies,
     fallen::{Fallen, Next, Toughness},
     figure,
-    flesh::{Flesh, Limb},
+    flesh::{Flesh, Limb, MadeOf},
     footing::{self, Ride},
     grasp::{self, Grasp},
     hanging::{self, Hanging},
@@ -226,6 +226,7 @@ pub struct Walker {
     down: Option<Fallen>,
     /// Their limbs, once something came close enough to hurt them. While they are down, those are in there.
     flesh: Option<Flesh>,
+    made_of: Option<MadeOf>,
     /// What shots did to their speed since the last step, in metres a second, and whether anything hurt them in this one.
     shot: Vec3,
     is_hit: bool,
@@ -423,6 +424,7 @@ impl Lab {
             finds_feet: 0.0,
             down: None,
             flesh: None,
+            made_of: None,
             shot: Vec3::ZERO,
             is_hit: false,
             arms: None,
@@ -917,7 +919,8 @@ impl Walker {
         let tips = (Vec3::Y.cross(torn) * TIPS).clamp_length_max(TIPS_MOST);
         let velocity = self.ride.velocity + own;
         let flesh = self.flesh.take();
-        let flesh = flesh.unwrap_or_else(|| Flesh::new(world, self.seat, pose.root, velocity));
+        let flesh = flesh
+            .unwrap_or_else(|| Flesh::new(world, self.seat, pose.root, velocity, self.made_of));
         let fallen = Fallen::new(world, flesh, &pose, velocity, tips);
         self.stop();
         fallen
