@@ -42,7 +42,9 @@ SPIRAL, TURNS, GROWS = (2.1, 0.95), 10, 0.4
 # be stretched to. She weighs about two tonnes, so they are thick.
 SILK = {"elastic": 5000, "tears_at": 3.0, "string_slack": -0.3}
 SPOKE, RING = 0.085, 0.055
-STICKY = 10000              # How many newtons it takes to pull something off a metre of the spiral.
+# How many newtons it takes to pull something off a metre of the spiral. A lot, as it is so wide that whoever hangs in it
+# touches only one or two of its threads.
+STICKY = 80000
 NECK_PIECES, NECK_LENGTH = 12, 1.5      # As in scene 16.
 SHE_STARTS = (0.0, -0.3, 0.12)          # From the middle of the web. Her feet are not in the threads.
 

@@ -23,7 +23,17 @@ On a laptop or desktop, click the game to take control:
 - **C** opens and closes the panel with all keys and settings.
 - **Esc** lets go of the mouse.
 
-The Linux app has the same mouse and keyboard controls. Start it with `cargo run --release`. Its only button on the screen is the one for the panel. The others are part of the web page.
+With a game controller, in the browser or the Linux app:
+
+- The **left stick** walks or flies, and the **right stick** looks around.
+- The **right trigger** fires at the crosshair. Hold it for the laserBeam.
+- **A** jumps, and **Y** goes from flying to walking and back.
+- **B** swaps weapons. **X** goes back to the one you used before, and pressed again to this one. Those you only passed on the way don't count.
+- The **right bumper** goes to the next scene, and the **left bumper** to the one before.
+
+Browsers only tell the page about a controller once one of its buttons is pressed.
+
+The Linux app has the same controls. Start it with `cargo run --release`. Building it needs `libudev`, for the controllers: that is `libudev-dev` on Ubuntu, and already there on Arch. Its only button on the screen is the one for the panel. The others are part of the web page.
 
 ### Changing things while you play
 
@@ -309,7 +319,8 @@ The game, at the top of the repository:
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
-| `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
+| `src/camera.rs` | The flying camera, and the touches, keys, mouse and game controller that steer it. |
+| `src/gamepad.rs` | What each stick and button of a game controller does. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
@@ -404,7 +415,7 @@ Her feet don't hold on for ever. Whatever hits or pushes her is shared out among
 
 **Your own humanoids.** The `Humanoids` menu of [DungeonBuilder](tools/dungeon_builder.py) adds the same man to any level, with an armature, or only the armature for a mesh of your own. The game finds the joints by the names of the bones, so you can move them to fit another shape. The first humanoid in a level is the player, and the others go round in circles. [What they need](docs/blender-naming.md#humanoids).
 
-**18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. The rings of the upright one are sticky: crates hang in them, and you get caught, until you pull hard enough or cut yourself out. Stuck with nothing under your feet, press forward to fold your body to a V and back to arch it. Each gives you a small push, and in the rhythm of the web, about once a second each way, they add up as on a swing. Hard swinging wears off the glue, and after a few strokes you slip out. Jumping hardly helps until then, which the slider "Jumping in a web" can change. Its threads from the middle outwards are dry, and so is all of the flat one. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
+**18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. The rings of the upright one are sticky: crates hang in them, and you get caught, until you pull hard enough or cut yourself out. With your feet on something, just walk away from it: it stretches, and then you tear loose. The slider "Tears loose from a web at" says how hard it has to pull back for that. Stuck with nothing under your feet, press forward to fold your body to a V and back to arch it. Each gives you a small push, and in the rhythm of the web, about once a second each way, they add up as on a swing. Hard swinging wears off the glue, and after a few strokes you slip out. Jumping hardly helps until then, which the slider "Jumping in a web" can change. Its threads from the middle outwards are dry, and so is all of the flat one. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
 
 A thread is a single line of points, about 25 cm apart, and looks round because a smooth tube is drawn around that. Where threads cross they share a point. Between two points are two springs side by side, and one of them gives way after a moment, which is what makes a web swallow a blow instead of throwing it back. A web of some 800 such sections takes about half a millisecond of a step natively while it moves, and nothing once it hangs still.
 

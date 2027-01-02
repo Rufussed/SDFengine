@@ -25,6 +25,8 @@ const WEARS: f32 = 0.06;
 const HOLDS_AGAIN: [f32; 2] = [0.05, 0.3];
 /// Once all of it wore off, this much more has to come back before any of it holds them, so that they get away.
 const FREE: f32 = 0.3;
+/// A jolt of the web isn't enough to tear them loose. They have to strain against it for this long, in seconds.
+const STRAINS_FOR: f32 = 0.1;
 /// Somebody who jumps can steer for this long, as in the air, in seconds.
 const JUMPS_FOR: f32 = 0.5;
 
@@ -68,6 +70,8 @@ pub(crate) struct Hanging {
     works: f32,
     /// How much of the glue has worn off. At 1 nothing holds them.
     worn: f32,
+    /// For how long they have strained against it, in seconds.
+    strains: f32,
     /// For how much longer they can steer after a jump, in seconds.
     steers: f32,
 }
@@ -93,6 +97,14 @@ impl Hanging {
             if self.worn >= 1.0 {
                 self.worn = 1.0 + FREE;
             }
+        }
+    }
+
+    /// Notes whether they strain against the web with their feet on something, hard enough to tear loose.
+    pub fn strain(&mut self, is_enough: bool, dt: f32) {
+        self.strains = if is_enough { self.strains + dt } else { 0.0 };
+        if self.strains > STRAINS_FOR {
+            self.worn = 1.0 + FREE;
         }
     }
 

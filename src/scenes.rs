@@ -5,6 +5,7 @@ use crate::{
     camera::{self, Pov},
     controls, figure,
     files::{self, OwnScene},
+    gamepad::Pad,
     lab,
     saved::{self, Saved},
     settings::{SceneSettings, Settings},
@@ -234,10 +235,10 @@ fn with_number(number: usize) -> Option<OwnScene> {
 }
 
 /// Opens the first scene when the game starts, the next one when the page asks for it or + is
-/// pressed, the one before for -, and any other when its number key is pressed. The key of the scene
+/// pressed, the one before for -, the same for a controller's bumpers, and any other when its number key is pressed. The key of the scene
 /// that is showing starts it afresh, and so does Enter. The player can also open a file.
 fn choose_scene(
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
     mut presses: MessageReader<KeyboardInput>,
     mut showing: ResMut<Showing>,
 ) {
@@ -246,6 +247,7 @@ fn choose_scene(
         .or_else(controls::take_scene)
         .and_then(with_number);
     let mut step: isize = presses.read().map(|press| scene_step(press, &keys)).sum();
+    step += pad.scene_step;
     if controls::take_next_scene() {
         step += 1;
     }
