@@ -110,6 +110,7 @@ fn they_ride_on_the_back_of_the_spider() {
         walks_for: 1000.0,
         rests_for: 0.1,
         grip: 0.7,
+        overlaps: 0.3,
         gets_up: 3.0,
     };
     let file = include_bytes!("../../sdfengine-core/tests/data/spider-room.glb");
