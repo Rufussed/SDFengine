@@ -27,6 +27,7 @@ use crate::{
     strings::Strings,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
+    timing,
     touch::Touch,
 };
 use glam::{Mat3, Quat, Vec3};
@@ -894,6 +895,7 @@ impl World {
 
     /// Puts the chunks of a broken body in its place, moving as they did when they were part of it.
     pub fn replace(&mut self, old: Body, mut chunks: Vec<(Piece, Vec3)>, ids: &mut Vec<u32>) {
+        let _time = timing::span("breaking: splitting pieces");
         if old.is_fading() {
             // Nothing that is left of it would be worth keeping.
             chunks.clear();
@@ -1028,6 +1030,7 @@ impl World {
 
     /// Finds the bodies that are being hit hard enough to crack, hardest hits first.
     fn find_cracks(&self, contacts: &[Contact]) -> Vec<Crack> {
+        let _time = timing::span("breaking: splitting pieces");
         let mut cracks: Vec<Crack> = Vec::new();
         // Contacts between the same two things are next to each other in the list.
         for hits in contacts.chunk_by(|x, y| (x.a, x.b, x.solid) == (y.a, y.b, y.solid)) {
@@ -1074,6 +1077,7 @@ impl World {
     }
 
     pub fn step(&mut self, dt: f32) {
+        let _time = timing::span("physics: the rest");
         self.bodies.retain(|body| body.position.y > ABYSS);
         self.fade_debris(dt);
         self.step_fires(dt);

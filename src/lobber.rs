@@ -16,7 +16,7 @@ use sdfengine_bevy::{
     sky_image::SkyImage,
     surfaces::{Pictures, Stack},
 };
-use sdfengine_core::scoops::Scoop;
+use sdfengine_core::{scoops::Scoop, timing};
 
 /// A scoop starts out around the camera, and only shows once its outside is this far away, in metres.
 const SHOWS_FROM: f32 = 1.0;
@@ -48,6 +48,7 @@ pub fn fire(
     mirrors: Res<Mirrors>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     let fired = fires
         .read()
         .filter(|fire| fire.weapon == Weapon::IcecreamLobber);
@@ -99,6 +100,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut scoop, _) in scoops.iter_mut().sort::<&Launched>() {
         simulation.0.advance_scoop(&mut scoop.0, time.delta_secs());
         let scoop = &scoop.0;

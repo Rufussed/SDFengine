@@ -4,6 +4,7 @@ mod aim;
 mod arms;
 mod beam;
 mod blood;
+mod busy;
 mod camera;
 mod cast;
 mod chase;
@@ -95,7 +96,7 @@ fn main() {
             }),
         (sky::SkyPlugin, sdfengine_bevy::DrawingPlugin),
         (camera::CameraPlugin, gamepad::GamepadPlugin),
-        (scenes::ScenesPlugin, replay::ReplayPlugin),
+        (scenes::ScenesPlugin, replay::ReplayPlugin, busy::BusyPlugin),
         (input::InputPlugin, turns::TurnsPlugin),
         weapons::WeaponsPlugin,
         shots::ShotsPlugin,

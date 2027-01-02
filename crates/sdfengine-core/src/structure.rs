@@ -22,6 +22,7 @@ use crate::{
     rubble::{LUMP, is_lump},
     substance::Substance,
     surface_style::SurfaceStyles,
+    timing,
 };
 use glam::{Mat3, Quat, UVec3, Vec2, Vec3};
 use std::sync::Arc;
@@ -690,6 +691,7 @@ impl World {
 
     /// Works out which bodies still hang together, and lets go of the ones nothing holds up.
     pub fn regroup(&mut self) {
+        let _time = timing::span("breaking: what still holds together");
         let mut changed = std::mem::take(&mut self.disturbed);
         let mut touched: HashSet<u32> = changed.iter().copied().collect();
         let mut sizes: HashMap<u32, usize> = HashMap::default();
@@ -832,6 +834,7 @@ impl World {
     /// Grinds away the ends of columns that are being driven into something, bursts the edges of glass,
     /// and shears off floors that can't take what lands on them. Returns whether it did any of it.
     pub fn crush(&mut self, contacts: &[Contact]) -> bool {
+        let _time = timing::span("breaking: crushing and shocks");
         // The body, the contact point, the direction into the body in its own space, and where the middle
         // of what it hit is.
         let mut hits: Vec<(u32, Vec3, Vec3, Vec3)> = Vec::new();
@@ -1022,6 +1025,7 @@ impl World {
     /// Shakes falling buildings apart when they slam into something. The part that was moving fastest
     /// comes off, and glass that takes the blow shatters. Returns whether anything did.
     pub fn shock(&mut self, contacts: &[Contact]) -> bool {
+        let _time = timing::span("breaking: crushing and shocks");
         // The hardest hit on each cluster, as the speed and the direction into it.
         let mut hits: HashMap<u32, (f32, Vec3)> = HashMap::default();
         let mut shattered = Vec::new();

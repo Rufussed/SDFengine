@@ -16,7 +16,7 @@ use sdfengine_bevy::{
     simulation::{SceneObject, Simulation},
     water_view::Flood,
 };
-use sdfengine_core::{fire::Fireball, physics::Effect};
+use sdfengine_core::{fire::Fireball, physics::Effect, timing};
 
 const SHADER: &str = "embedded://sdfengine/fireball.wesl";
 /// How far a ball gets before it goes out, in metres.
@@ -102,6 +102,7 @@ pub fn fire(
     look: Res<BallLook>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     let FireballSize { radius, speed } = settings.fireball;
     for Fire {
         from, dir, number, ..
@@ -136,6 +137,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
         let world = &mut simulation.0;
         let is_wet = flood.use_up(ball.0.position);

@@ -18,7 +18,7 @@ use bevy::{
     },
     shader::ShaderRef,
 };
-use sdfengine_core::soot::Corner;
+use sdfengine_core::{soot::Corner, timing};
 
 const SHADER: &str = "embedded://sdfengine_bevy/soot.wesl";
 
@@ -107,6 +107,7 @@ fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown: Local<u32>,
 ) {
+    let _time = timing::span("picture: soot");
     let soot = &simulation.0.soot;
     if soot.version == *shown {
         return;

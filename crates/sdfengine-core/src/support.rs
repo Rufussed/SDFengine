@@ -12,6 +12,7 @@
 use crate::{
     physics::{Body, Contact, World},
     piece::points_within,
+    timing,
 };
 use glam::Vec3;
 
@@ -29,6 +30,7 @@ const CLOSE: f32 = 0.06;
 impl World {
     /// Looks at the next few sleeping things, and wakes those that hang in the air.
     pub(crate) fn wake_hanging(&mut self) {
+        let _time = timing::span("physics: waking what hangs");
         let mut clusters: Vec<u32> = (self.bodies.iter())
             .filter(|b| b.asleep && !b.anchored)
             .map(|b| b.cluster)

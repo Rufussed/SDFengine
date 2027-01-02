@@ -13,7 +13,7 @@ use sdfengine_bevy::{
     simulation::{SceneObject, Simulation},
     water_view::{Flood, WaterLook, to_mesh},
 };
-use sdfengine_core::{maths, splashes::Flight, water_jets::Drop, water_surface::Surface};
+use sdfengine_core::{maths, splashes::Flight, timing, water_jets::Drop, water_surface::Surface};
 
 /// A ball starts out around the camera, and only shows once its outside is this far away, in metres.
 const SHOWS_FROM: f32 = 0.5;
@@ -69,6 +69,7 @@ pub fn fire(
     look: Res<WaterLook>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     for Fire {
         from, dir, number, ..
     } in fires
@@ -100,6 +101,7 @@ pub fn advance(
     mut lab: ResMut<LabState>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     let dt = time.delta_secs();
     let random = &mut lab.random;
     for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {

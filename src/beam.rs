@@ -13,7 +13,10 @@ use crate::{
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
-use sdfengine_core::saber::{Blade, Slash};
+use sdfengine_core::{
+    saber::{Blade, Slash},
+    timing,
+};
 
 /// How long the arm takes to reach out, and to sink again, in seconds. The beam is there once it is stretched out.
 const REACH_OUT: f32 = 0.14;
@@ -133,6 +136,7 @@ pub fn cut(
     mut simulation: ResMut<Simulation>,
     size: Res<BeamSize>,
 ) {
+    let _time = timing::span("weapons: blades");
     for (_, mut beam, body, arms, input) in players.iter_mut().sort::<&Player>() {
         let pov = &input.pov;
         let hilt = if body.is_walking() {

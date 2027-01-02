@@ -24,6 +24,7 @@ use bevy::{
     },
 };
 use sdfengine_bevy::sky_image::{ROWS, SkyImage, WIDTH};
+use sdfengine_core::timing;
 use std::sync::{Arc, Mutex};
 
 /// Each frame draws one of this many bands of it. The clouds have `CLOUD_BANDS`.
@@ -307,6 +308,7 @@ fn draw(
     mut prepared: Local<Option<Prepared>>,
     mut turn: Local<u32>,
 ) {
+    let _time = timing::span("picture: sky");
     let (Some(images), Some(buffer)) = (images, buffer) else {
         return;
     };

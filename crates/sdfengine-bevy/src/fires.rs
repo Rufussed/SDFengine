@@ -22,7 +22,7 @@ use bevy::{
         texture::GpuImage,
     },
 };
-use sdfengine_core::{fire::Burn, piece::Piece};
+use sdfengine_core::{fire::Burn, piece::Piece, timing};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub struct FiresPlugin;
@@ -52,6 +52,7 @@ pub fn burn(
     mut flood: ResMut<Flood>,
     mut ticks: Local<u32>,
 ) {
+    let _time = timing::span("fire: putting it out");
     let world = &mut simulation.0;
     if *ticks == world.fires.ticks {
         return;
@@ -109,6 +110,7 @@ impl Uploads {
 }
 
 fn upload(uploads: Res<Uploads>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>) {
+    let _time = timing::span("fire: new textures");
     let mut waiting = uploads.0.lock().unwrap_or_else(PoisonError::into_inner);
     waiting.retain(|&id, upload| {
         // Otherwise it was only just made or is gone.

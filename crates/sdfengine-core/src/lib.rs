@@ -95,6 +95,9 @@ pub mod water_jets;
 pub mod water_simple;
 pub mod water_surface;
 
+// Where the time goes.
+pub mod timing;
+
 // Levels from Blender.
 pub mod attached;
 pub mod behaviour;

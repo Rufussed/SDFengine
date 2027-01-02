@@ -26,6 +26,7 @@ use crate::{
     physics::{Body, Effect, World},
     piece::Piece,
     random::Random,
+    timing,
 };
 use glam::{IVec3, UVec3, Vec3};
 
@@ -407,7 +408,7 @@ impl Body {
         }
     }
 
-    fn can_burn(&self) -> bool {
+    pub fn can_burn(&self) -> bool {
         self.flammable > 0.0 && !self.unbreakable && !self.is_fading() && !self.is_stone()
     }
 
@@ -478,6 +479,7 @@ impl World {
 
     /// Lets everything burn on for a while.
     pub(crate) fn step_fires(&mut self, dt: f32) {
+        let _time = timing::span("fire: spreading");
         // Whatever is left over from a slow frame can wait.
         self.fires.clock = (self.fires.clock + dt).min(2.0 * TICK);
         if self.fires.clock < TICK {
@@ -597,6 +599,7 @@ impl World {
     /// there and how wide the burning bit is. It should also use up that water. Only looks once in each step of
     /// the fire, so call it after every [`World::step`].
     pub fn douse(&mut self, mut is_wet: impl FnMut(Vec3, Vec3, f32) -> bool) {
+        let _time = timing::span("fire: putting it out");
         let mut steam = Vec::new();
         self.douse_leaves(&mut is_wet, &mut steam);
         for body in &mut self.bodies {

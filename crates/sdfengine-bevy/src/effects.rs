@@ -19,7 +19,10 @@ use bevy::{
     },
     shader::ShaderRef,
 };
-use sdfengine_core::particles::{Particles, Vertices};
+use sdfengine_core::{
+    particles::{Particles, Vertices},
+    timing,
+};
 
 const SHADER: &str = "embedded://sdfengine_bevy/particle.wesl";
 
@@ -113,6 +116,7 @@ pub fn update_cloud(
     cameras: Query<(&Transform, &View), With<Camera3d>>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("picture: dust, sparks and smoke");
     for effect in std::mem::take(&mut simulation.0.effects) {
         // Nothing flies off an invisible tower.
         let hidden = (effect.tower()).is_some_and(|tower| look.glass_tint(tower).is_none());

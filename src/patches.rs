@@ -13,7 +13,7 @@ use sdfengine_bevy::{
     pieces::{self, ICE_CREAM},
     simulation::{SceneObject, Simulation},
 };
-use sdfengine_core::patch_gun::Cube;
+use sdfengine_core::{patch_gun::Cube, timing};
 
 /// A flying cube is drawn this wide, in metres. Its collider is much smaller.
 pub const WIDTH: f32 = 0.5;
@@ -60,6 +60,7 @@ fn make_look(
 
 /// Fires a cube from the camera straight at whatever is under the tapped point.
 pub fn fire(mut fires: MessageReader<Fire>, mut commands: Commands, look: Res<CubeLook>) {
+    let _time = timing::span("weapons");
     for Fire {
         from, dir, number, ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::PatchGun)
@@ -86,6 +87,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut cube, _) in cubes.iter_mut().sort::<&Launched>() {
         let cube = &mut cube.0;
         simulation.0.advance_cube(cube, time.delta_secs());

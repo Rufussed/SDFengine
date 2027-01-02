@@ -8,7 +8,10 @@ use crate::{
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::{SceneObject, Simulation};
-use sdfengine_core::bullets::{Bullet, Hole};
+use sdfengine_core::{
+    bullets::{Bullet, Hole},
+    timing,
+};
 
 /// How far a round flies if it hits nothing, in metres.
 const BULLET_RANGE: f32 = 1000.0;
@@ -67,6 +70,7 @@ pub fn fire(
     simulation: Res<Simulation>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     let wide = bullet_radius(settings.hole);
     for Fire {
         from, dir, number, ..
@@ -97,6 +101,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut round, _) in rounds.iter_mut().sort::<&Launched>() {
         round.is_new = false;
         let distance = round.speed * time.delta_secs();

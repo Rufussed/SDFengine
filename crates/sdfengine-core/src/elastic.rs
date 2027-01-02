@@ -33,6 +33,7 @@ use crate::{
     physics::World,
     piece::{Bounds, Piece},
     solid::Solid,
+    timing,
 };
 use bones::Skeleton;
 use glam::{Quat, UVec3, Vec3};
@@ -334,6 +335,7 @@ impl World {
 
     /// Moves everything elastic by one step, and pushes what it touches. Comes before the bodies move.
     pub(crate) fn step_elastics(&mut self, dt: f32) {
+        let _time = timing::span("jelly");
         self.elastics.retain(|e| e.bounds().1.y > ABYSS);
         if self.elastics.is_empty() {
             return;

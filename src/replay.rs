@@ -8,7 +8,7 @@
 //! second player too. What both do is recorded.
 
 use crate::{
-    blood::Spilt, camera::Pov, controls, files, input::PlayerInput, on_foot::OnFoot,
+    blood::Spilt, busy, camera::Pov, controls, files, input::PlayerInput, on_foot::OnFoot,
     players::Player, scenes, weapons::Weapon,
 };
 use bevy::prelude::*;
@@ -19,6 +19,7 @@ use sdfengine_bevy::{
 use sdfengine_core::{
     fingerprint::{Fingerprint, Print},
     maths,
+    physics::World as Physics,
 };
 use std::{collections::VecDeque, mem};
 
@@ -27,6 +28,8 @@ const EVERY: usize = 60;
 /// How long the made-up player plays each scene, in steps, and how long they keep each weapon.
 const CHECKS_FOR: usize = 480;
 const KEEPS: usize = 40;
+/// Every so many weapons, they throw a fireball at something that can burn.
+const LIGHTS: usize = 4;
 /// The check goes this many times as fast as the game, if the computer can. That changes nothing about what happens.
 const HURRIES: f32 = 4.0;
 
@@ -45,6 +48,8 @@ enum Doing {
     Recording,
     Playing,
     Checking,
+    /// For `busy.rs`. All players are made up, and it goes like a real game.
+    Busy,
 }
 
 /// The state of everything that happens, in short.
@@ -150,6 +155,7 @@ impl Tape {
     pub fn next(
         &mut self,
         scene: u32,
+        physics: &Physics,
         bodies: &[&OnFoot],
         inputs: &[PlayerInput],
     ) -> Option<Vec<PlayerInput>> {
@@ -176,8 +182,15 @@ impl Tape {
             Doing::Checking => {
                 // Anybody else just stands there.
                 let others = bodies.iter().skip(1).map(|_| PlayerInput::default());
-                let first = bodies.first().map(|body| made_up(step, body));
+                let first = bodies.first().map(|body| made_up(step, 0, body, physics));
                 Some(first.into_iter().chain(others).collect())
+            }
+            Doing::Busy => {
+                let all = bodies.iter().enumerate();
+                Some(
+                    all.map(|(n, body)| made_up(step, n, body, physics))
+                        .collect(),
+                )
             }
         }
     }
@@ -187,14 +200,30 @@ impl Tape {
         mem::take(&mut self.restarts)
     }
 
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         (self.doing, self.next) = (Doing::Nothing, Doing::Nothing);
+    }
+
+    /// Has made-up players play the next scene that is opened.
+    pub fn start_busy(&mut self) {
+        self.stop();
+        self.next = Doing::Busy;
+    }
+
+    /// Whether that scene isn't there yet.
+    pub fn is_waiting(&self) -> bool {
+        self.next == Doing::Busy
+    }
+
+    /// How many steps they have played.
+    pub fn busy_step(&self) -> Option<usize> {
+        (self.doing == Doing::Busy).then_some(self.step)
     }
 
     /// Takes in the state after a whole second.
     fn compare(&mut self, second: usize, state: State) {
         match self.doing {
-            Doing::Nothing => {}
+            Doing::Nothing | Doing::Busy => {}
             Doing::Recording => self.states.push(state),
             Doing::Checking => state.add_to(&mut self.check.print),
             Doing::Playing => {
@@ -221,9 +250,13 @@ impl Tape {
 }
 
 /// What somebody does who doesn't need to be there: walks about in front of everything, and fires one weapon after the other.
-fn made_up(step: usize, body: &OnFoot) -> PlayerInput {
-    let time = step as f32 / 60.0;
-    let (turn, within) = (step / KEEPS, step % KEEPS);
+/// Every now and then they set fire to what can burn. `seat` is their number, as each does something else.
+fn made_up(step: usize, seat: usize, body: &OnFoot, physics: &Physics) -> PlayerInput {
+    let time = step as f32 / 60.0 + seat as f32 * 2.3;
+    let (turn, within) = (step / KEEPS + seat * 5, step % KEEPS);
+    let kindling = (body.stance())
+        .filter(|_| turn % LIGHTS == 1)
+        .and_then(|stance| kindling(physics, stance.at));
     let pov = body.stance().map_or(Pov::default(), |stance| {
         // Towards the middle of the level, more or less.
         let to_middle = maths::atan2(stance.at.x, stance.at.z);
@@ -231,6 +264,13 @@ fn made_up(step: usize, body: &OnFoot) -> PlayerInput {
         let pitch = 0.2 * maths::sin(1.7 * time) - 0.05;
         Pov::behind(stance.at + Vec3::Y * 1.6, yaw, pitch, 4.0)
     });
+    let (weapon, pov) = match kindling {
+        Some((ahead, from)) => {
+            let to = Pov::looking(from, ahead);
+            (Weapon::Fireball, to)
+        }
+        None => (Weapon::ALL[turn % Weapon::ALL.len()], pov),
+    };
     PlayerInput {
         go: Vec2::new(maths::sin(0.5 * time), 1.0),
         runs: turn % 3 == 1,
@@ -244,10 +284,20 @@ fn made_up(step: usize, body: &OnFoot) -> PlayerInput {
             Vec::new()
         },
         levels: step == 200,
-        weapon: Weapon::ALL[turn % Weapon::ALL.len()],
+        weapon,
         pov,
         ..default()
     }
+}
+
+/// The way to the nearest thing of the scene that can burn and doesn't yet, and where somebody at `from` has their eyes.
+fn kindling(physics: &Physics, from: Vec3) -> Option<(Vec3, Vec3)> {
+    let eyes = from + Vec3::Y * 1.6;
+    let fuel = (physics.bodies.iter())
+        .filter(|body| body.can_burn() && !body.is_burning() && !body.is_spawned())
+        .map(|body| body.position - eyes);
+    let nearest = fuel.min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))?;
+    Some((nearest.try_normalize()?, eyes))
 }
 
 /// O records, then plays back, and stops whatever goes on after that.
@@ -276,9 +326,10 @@ pub fn press(
         tape.next = next;
         tape.restarts = next != Doing::Nothing;
     }
-    let is_busy = (tape.doing, tape.next) != (Doing::Nothing, Doing::Nothing);
-    if steady.0 != is_busy {
-        steady.0 = is_busy;
+    let is_steady = |doing| !matches!(doing, Doing::Nothing | Doing::Busy);
+    let is_steady = is_steady(tape.doing) || is_steady(tape.next);
+    if steady.0 != is_steady {
+        steady.0 = is_steady;
     }
     let checks = [tape.doing, tape.next].contains(&Doing::Checking);
     let speed = if checks { HURRIES } else { 1.0 };
@@ -304,6 +355,7 @@ pub fn note(
     }
     if tape.step == 1 && tape.doing == Doing::Checking {
         controls::show_problems(&tape.check.text());
+        busy::start_check();
     }
     if tape.step.is_multiple_of(EVERY) {
         let state = {
@@ -328,7 +380,10 @@ fn go_on(tape: &mut Tape) {
     let number = check.left.pop_front().unwrap_or(0);
     let code = check.print.short();
     check.all.whole(code);
-    check.lines.push(format!("Scene {number}: {}", spelt(code)));
+    let times = busy::end_check(CHECKS_FOR);
+    check
+        .lines
+        .push(format!("Scene {number}: {}, {times}", spelt(code)));
     let next = check.left.front().copied();
     controls::show_problems(&check.text());
     tape.stop();
@@ -360,6 +415,7 @@ mod tests {
 
     #[test]
     fn a_tape_plays_what_was_recorded_and_finds_where_it_parts() {
+        let world = Physics::default();
         let mut tape = Tape {
             next: Doing::Recording,
             ..default()
@@ -372,7 +428,7 @@ mod tests {
             })
         });
         for input in &inputs {
-            assert_eq!(tape.next(1, &[], input), None);
+            assert_eq!(tape.next(1, &world, &[], input), None);
         }
         tape.compare(0, state(1.0));
         tape.compare(1, state(2.0));
@@ -380,14 +436,17 @@ mod tests {
         tape.next = Doing::Playing;
         let other = [PlayerInput::default(), PlayerInput::default()];
         for input in &inputs {
-            assert_eq!(tape.next(2, &[], &other).as_deref(), Some(&input[..]));
+            assert_eq!(
+                tape.next(2, &world, &[], &other).as_deref(),
+                Some(&input[..])
+            );
         }
         tape.compare(0, state(1.0));
         assert!(tape.result().contains("the same"));
         tape.compare(1, state(2.1));
         assert_eq!(tape.parted, Some((2, vec!["player"])));
         // Another scene ends it.
-        assert_eq!(tape.next(3, &[], &other), None);
+        assert_eq!(tape.next(3, &world, &[], &other), None);
         assert_eq!(tape.doing, Doing::Nothing);
     }
 }

@@ -22,6 +22,7 @@ use crate::{
     nets::{self, Net},
     physics::{Body, World},
     substance::noise,
+    timing,
 };
 use glam::{IVec3, Quat, UVec2, UVec3, Vec3, Vec3Swizzles, Vec4};
 use std::collections::VecDeque;
@@ -576,6 +577,7 @@ impl Snow {
 impl World {
     /// Presses everything that moves into the snow, and has the feet of those who walk leave prints.
     pub(crate) fn press_snow(&mut self) {
+        let _time = timing::span("snow");
         if self.snow.is_empty() {
             return;
         }

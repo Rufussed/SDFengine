@@ -23,6 +23,7 @@ use sdfengine_characters::{
     boot, figure,
     ragdoll::{DOLL, HEAD, LIMBS, fallen_player},
 };
+use sdfengine_core::timing;
 
 /// Ragdolls look like ice cream, but orange, and everybody is flesh inside.
 const DOLL_COLOR: Color = Color::linear_rgba(0.8, 0.3, 0.05, PLAIN_ALPHA);
@@ -92,6 +93,7 @@ fn draw(
     size: Res<SaberSize>,
     steps: Res<Time<Fixed>>,
 ) {
+    let _time = timing::span("picture: players");
     let share_of_step = steps.overstep_fraction();
     for (player, mut on_screen, mut arms, body, weapon, pov) in &mut players {
         if on_screen.scene != lab.scene() {
