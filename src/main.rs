@@ -51,8 +51,8 @@ mod substances;
 mod trebuchet;
 mod turns;
 mod water_strike;
-#[cfg(not(target_arch = "wasm32"))]
 mod weapon_substance;
+#[cfg(not(target_arch = "wasm32"))]
 mod weapon_tag;
 mod weapons;
 
