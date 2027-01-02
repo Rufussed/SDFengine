@@ -247,6 +247,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/strain.rs`, `src/blocks.rs` | Breaks whatever is too thin for what it carries, in any direction, standing or fallen. Works on a coarse version of each piece. |
 | `src/bonds.rs` | Which sides of an object are fused to its neighbours. |
 | `src/fade.rs` | The fade rule: which debris shrinks away, and how fast. |
+| `src/spawned.rs` | Counts what is thrown in during play, and lets the oldest of it fade when there is too much. |
 | `src/fire.rs` | Fire: the stages, how it spreads from cell to cell and between things, how water puts it out, and what a fireball hits. |
 | `src/foliage.rs` | Carvable leaves, which burn as a whole. |
 | `src/soot.rs` | The soot that fireballs leave on what can't be carved. |
@@ -370,6 +371,7 @@ The game, at the top of the repository:
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and halos of the sky, the wind, and the shader that draws it and the ocean. |
+| `src/spawned.rs` | How many crates, ragdolls, stones and scoops that were thrown can stay: 20 altogether. |
 | `src/ripples.rs` | What falls into the sea vanishes there and leaves ripples. |
 | `src/sky_settings.rs` | What can be changed about the sky: each orbit, the clock and the clouds, with their usual numbers. |
 | `src/clouds.wesl`, `src/now.wesl` | The painted clouds, and what the shaders of the sky know about the moment. |
@@ -391,7 +393,7 @@ Every tower has its own grid, with a node every 0.5 m. An object from Blender ca
 
 Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
 
-A scoop of ice cream is white stone, as strong and as heavy as the blocks of the castle. While it flies, about 250 points spread through it are tested against everything near, and once 30% of them are inside something it stops there and becomes a carvable sphere, welded to what it hit. It then moves along with that, and drops when its hold is shot away. Scoops never hold anything up. A trebuchet stone, a hard landing (from 10 m/s) or something heavy that falls on it breaks a scoop into up to four pieces, which are ordinary rubble and don't stick any more. There can be 300 of them, after which the oldest disappear.
+A scoop of ice cream is white stone, as strong and as heavy as the blocks of the castle. While it flies, about 250 points spread through it are tested against everything near, and once 30% of them are inside something it stops there and becomes a carvable sphere, welded to what it hit. It then moves along with that, and drops when its hold is shot away. Scoops never hold anything up. A trebuchet stone, a hard landing (from 10 m/s) or something heavy that falls on it breaks a scoop into up to four pieces, which are ordinary rubble and don't stick any more. The engine allows 300 of them, and the game lets the oldest fade long before that (see below).
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 
@@ -408,6 +410,8 @@ Two numbers decide how things break, and objects can have their own (see [custom
 | All others | 2 cubic metres, as much as 1 x 1 x 2 m |
 
 The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#settings-of-the-whole-scene), which counts for more. To try others without building anything, add them to the address of the page: `?scene=3&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=3&fade=2,4,6` debris under 2 x 2 x 4 m.
+
+**Thrown things** have a limit: 20 crates, ragdolls, trebuchet stones and scoops altogether, from all players. With one more, the oldest fades as debris does, with everything that broke off it, even if it is an enemy who still runs about. A soft crate just goes, as elastic things can't shrink. What a scene came with doesn't count, and patches don't either. The number is `MOST` in `src/spawned.rs`.
 
 Every scene is a GLB file in `assets/scenes`, and the game shows those as they are. Each is called `scene`, its number and a name, such as `scene02-skyscraper.glb`. The number decides the order, and a new one with the next number joins in by itself. The name is optional, and what the code does specially for a scene goes by it, so scenes can get other numbers without a change to the code. To change one, open it in Blender with [SDFify](tools/sdfify/README.md) and export it to the same file. `tools` has the scripts that first made them. Nothing runs those by itself, and they only replace a scene when told to with `--replace`.
 

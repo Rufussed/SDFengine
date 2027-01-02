@@ -2,7 +2,7 @@
 //! its physics takes. Meanwhile it gives off a little dust, see `Particles::trickle`.
 //!
 //! It is for loose bits that broke off something. Whatever still stands, hangs on something else or was
-//! never broken stays, however small it is, and so do trebuchet stones. A scoop that is only nicked stays as
+//! never broken stays, however small it is, and so do trebuchet stones, until the game throws them out, see `spawned.rs`. A scoop that is only nicked stays as
 //! well, but the bits of one that was smashed are ordinary rubble, see `scoops.rs`.
 
 use crate::{
@@ -141,6 +141,9 @@ impl World {
         let small: Vec<usize> = (0..self.bodies.len())
             .filter(|&i| {
                 let body = &self.bodies[i];
+                if body.discarded {
+                    return true;
+                }
                 if sizes[&body.cluster] > 1 {
                     return false;
                 }
@@ -169,14 +172,22 @@ impl World {
                 continue;
             }
             body.piece.shrink(scale / body.scale);
+            body.radius *= scale / body.scale;
             body.scale = scale;
-            // It has to follow the ground as it gets smaller.
-            body.wake();
+            // It has to follow the ground as it gets smaller, unless it sticks to something.
+            if sizes[&body.cluster] == 1 {
+                body.wake();
+            }
         }
         for id in gone {
             let Some(i) = self.bodies.iter().position(|b| b.id == id) else {
                 continue;
             };
+            if self.bodies[i].is_scoop() {
+                // Others may stick to it.
+                self.remove(id);
+                continue;
+            }
             let bounds = self.bodies.swap_remove(i).bounds();
             // Water can go there now.
             self.changed.push(bounds);

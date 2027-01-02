@@ -88,6 +88,7 @@ pub mod rig;
 // The two kinds of water, and the meshes to draw them with.
 pub mod flip;
 pub mod foliage;
+mod spawned;
 pub mod splashes;
 mod springs;
 pub mod water_jets;
