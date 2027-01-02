@@ -86,7 +86,7 @@ impl Behaviour {
     }
 
     /// That of a ready-made substance.
-    fn of_ready(ready: &Ready) -> Self {
+    pub fn of_ready(ready: &Ready) -> Self {
         let mut now = Self::of(ready.breaks_like);
         for of in &TRAITS {
             if let Some((_, to)) = ready.values.iter().find(|(name, _)| *name == of.name) {

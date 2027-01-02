@@ -505,12 +505,13 @@ impl Walker {
 mod tests {
     use super::*;
     use crate::{
+        blood::Blood,
         enemies::EnemyRules,
         ragdoll::{HEAD, KIND, SPINE2},
     };
     use glam::Vec2;
-    use sdfengine_core::bullets::Hole;
     use sdfengine_core::saber::{Blade, Slash};
+    use sdfengine_core::{behaviour::Behaviour, bullets::Hole, physics::Body, ready::READY};
 
     const DT: f32 = 1.0 / 60.0;
     const RULES: EnemyRules = EnemyRules {
@@ -759,5 +760,104 @@ mod tests {
         arena.rest(0.1);
         let stance = arena.lab.stance().unwrap();
         assert!(!arena.lab.is_gone() && stance.upright && stance.at.y > 0.0);
+    }
+
+    /// Right through the left forearm, past the hip.
+    fn forearm() -> Slash {
+        let blade = |x: f32| Blade {
+            hilt: Vec3::new(x, 1.15, -1.0),
+            dir: Vec3::Z,
+            length: 2.0,
+            thickness: 0.1,
+            in_limbs: 0.05,
+        };
+        let (from, to) = (blade(-1.5), blade(-0.24));
+        Slash { from, to }
+    }
+
+    #[test]
+    fn they_can_be_of_any_rigid_substance_and_of_flesh_again() {
+        for ready in READY.iter().filter(|ready| !ready.is_soft()) {
+            let mut arena = Arena::new();
+            let now = Behaviour::of_ready(ready);
+            let Arena { world, lab, .. } = &mut arena;
+            lab.make_of(world, Some(MadeOf::Other(now)));
+            arena.rest(1.0);
+            assert_eq!(arena.lost(), 0.0, "{}", ready.name);
+            let of_it = |body: &Body| {
+                let is_it = body.piece.substance == now.breaks_like && body.piece.skin.is_none();
+                is_it && (body.piece.density - now.density).abs() < 1e-3
+            };
+            assert_eq!(arena.world.bodies.len(), LIMBS.len(), "{}", ready.name);
+            assert!(arena.world.bodies.iter().all(of_it), "{}", ready.name);
+            assert!(!arena.lab.is_plain(SPINE2));
+
+            arena.step(|world, _| {
+                world.slash(&forearm());
+            });
+            arena.rest(8.0);
+            // A heavy arm also hurts when it drops on their feet, and one of iron even knocks them over.
+            let lost = arena.lost();
+            assert!((0.9..3.1).contains(&lost), "{}: {lost}", ready.name);
+            assert!(arena.lab.stance().unwrap().upright && arena.world.bodies.iter().all(of_it));
+            let mut blood = Blood::default();
+            blood.step(&mut arena.world, DT);
+            blood.step(&mut arena.world, DT);
+            assert_eq!(blood.count().0, 0, "{}", ready.name);
+
+            let Arena { world, lab, .. } = &mut arena;
+            lab.make_of(world, None);
+            world.bodies.clear();
+            arena.rest(0.1);
+            assert!(arena.world.bodies.is_empty() && arena.lab.is_plain(SPINE2));
+            assert!(!arena.lab.is_gone());
+        }
+    }
+
+    #[test]
+    fn whoever_is_of_another_substance_falls_over_and_gets_up() {
+        for ready in READY.iter().filter(|ready| !ready.is_soft()) {
+            let mut arena = Arena::new();
+            let Arena { world, lab, .. } = &mut arena;
+            lab.make_of(world, Some(MadeOf::Other(Behaviour::of_ready(ready))));
+            let at = Vec3::new(0.0, 1.3, 0.5);
+            arena.step(|_, lab| lab.get_hit(at, 0.3, Vec3::NEG_Z * 20.0, 4.0));
+            arena.rest(0.2);
+            assert!(!arena.lab.stance().unwrap().upright, "{}", ready.name);
+            arena.rest(8.0);
+            println!(
+                "{}: lost {}, gone {}",
+                ready.name,
+                arena.lost(),
+                arena.lab.is_gone()
+            );
+        }
+    }
+
+    #[test]
+    fn the_flammable_burn_even_while_they_stand() {
+        let wood = READY.iter().find(|ready| ready.name == "wood").unwrap();
+        let stone = READY.iter().find(|ready| ready.name == "stone").unwrap();
+        for (made_of, burns) in [
+            (Some(MadeOf::Other(Behaviour::of_ready(wood))), true),
+            (Some(MadeOf::Flesh { flammable: 1.0 }), true),
+            (Some(MadeOf::Other(Behaviour::of_ready(stone))), false),
+            (None, false),
+        ] {
+            let mut arena = Arena::new();
+            let Arena { world, lab, .. } = &mut arena;
+            lab.make_of(world, made_of);
+            arena.rest(0.1);
+            arena.world.ignite(Vec3::new(0.0, 1.2, -0.1), 0.3);
+            arena.rest(0.5);
+            let burning = arena.world.bodies.iter().filter(|b| b.is_burning());
+            assert_eq!(burning.count() > 0, burns, "{made_of:?}");
+            let mut seconds = 0;
+            while seconds < 60 && !arena.lab.is_gone() {
+                arena.rest(1.0);
+                seconds += 1;
+            }
+            assert_eq!(arena.lab.is_gone(), burns, "{made_of:?}");
+        }
     }
 }

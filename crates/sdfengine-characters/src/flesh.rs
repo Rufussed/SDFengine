@@ -187,13 +187,17 @@ impl Flesh {
     /// fire or soot on any. Nothing holds them together then, so they have to be [hidden](Self::hide) before the world makes its
     /// next step. Fire goes on here, as they miss that.
     pub fn show_changed(&mut self, world: &mut World, shows_all: bool) {
+        if self.bodies.iter().any(|body| body.flammable > 0.0) {
+            self.show(world);
+            world.burn_late(&self.ids(world));
+            self.hide(world);
+        }
         self.is_seen = shows_all || self.is_burnt();
         let is_shown = |body: &&Body| self.is_seen || body.version > 0;
         let cut = self.bodies.iter().filter(is_shown);
         let cut: HashSet<u32> = cut.map(|body| body.id).collect();
         (world.bodies).extend(self.bodies.extract_if(.., |body| cut.contains(&body.id)));
         (world.members).extend(self.members.extract_if(.., |(id, _)| cut.contains(id)));
-        world.burn_late(&cut);
     }
 
     /// Moves all of them, where each belongs to the limb that is in one of these places. `motion` is how fast something in
@@ -519,7 +523,7 @@ mod tests {
         assert_eq!((world.bodies.len(), world.links.len()), (3, 1));
         assert!(world.bodies.iter().any(|body| body.id == crate_id));
         assert!(world.members.values().all(|part| part.kind == KIND));
-        flesh.show_cut(&mut world);
+        flesh.show_changed(&mut world, false);
         assert_eq!(world.bodies.len(), 4);
     }
 }

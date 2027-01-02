@@ -3,7 +3,7 @@
 use crate::on_foot::OnFoot;
 use bevy::{light::NotShadowCaster, prelude::*};
 use sdfengine_bevy::{
-    pieces::{self},
+    pieces::{self, PlacedBetween},
     simulation::{SceneObject, Simulation},
 };
 use sdfengine_characters::ragdoll::{EYE_RADIUS, EYES, Ragdolls};
@@ -79,13 +79,21 @@ fn draw(
     look: Res<EyeLook>,
     simulation: Res<Simulation>,
     players: Query<&OnFoot>,
+    placed: Res<PlacedBetween>,
     mut known: Query<(Entity, &Eye, &mut Transform)>,
 ) {
     let heads: Vec<u32> = players.iter().filter_map(OnFoot::fallen_head).collect();
     let eyes = simulation.0.eyes(&heads);
     let mut eyes: HashMap<(u32, usize), (Vec3, f32)> = eyes
         .into_iter()
-        .map(|(body, n, at, radius)| ((body, n), (at, radius)))
+        .map(|(body, n, at, radius)| {
+            // Those of somebody on their feet go along with what is drawn, which is between two steps.
+            let drawn = placed.0.get(&body).and_then(|(to, turn)| {
+                let body = simulation.0.bodies.iter().find(|other| other.id == body)?;
+                Some(*to + *turn * body.to_local(at))
+            });
+            ((body, n), (drawn.unwrap_or(at), radius))
+        })
         .collect();
     for (entity, eye, mut transform) in &mut known {
         if let Some((at, radius)) = eyes.remove(&(eye.0, eye.1)) {

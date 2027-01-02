@@ -75,7 +75,9 @@ crumbliness, density, flammability and surface friction (0.05 is ice), and its f
   opens.
 - Soft things take a lot of work, so at most the 12 nearest objects of a kind become soft, and the others stay what they were.
 
-A right-click on a **player** opens everything that the panel has about players.
+A right-click on a **player** swaps that player for anything in the same list, and sets how flammable they are. Who isn't of
+flesh doesn't bleed, whoever is flammable burns, and a soft one wobbles and has no hit points, but dies without a leg. Below that
+is everything that the panel has about players, such as hit points and what costs how many of them. That is for both.
 
 Some things to know:
 
@@ -313,7 +315,7 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/rising.rs` | How somebody gets up with the help of their arms, as poses and nothing else. |
 | `src/thud.rs` | How hard the player presses on what is below when they land or jump off. |
 | `src/hanging.rs` | How the player swings in a web that they are stuck in, to get out of it. |
-| `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
+| `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`), and the usual figure can become one too (`figure.rs`). |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). How she hangs on a web (`web.rs`). |
 | `examples/same_everywhere.rs` | Plays levels with made-up input and prints the state, to compare computers. `tools/run_wasi.mjs` runs it in WebAssembly. |
 
@@ -393,6 +395,7 @@ The game, at the top of the repository:
 | `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |
 | `src/saved.rs`, `assets/scenes/*-overrides.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
 | `src/saved/old.rs`, `assets/settings.txt` | Moves what was saved in the old file into the new ones. |
+| `src/made_of.rs` | Players who are of something else than flesh: gives them the body for that, and its look. |
 | `src/substances.rs`, `src/substance_editor.rs` | What was changed about substances, and the window for that. The engine's part is `behaviour.rs`. |
 | `src/shortcuts.rs` | The list of keys that the panel shows. |
 | `src/panel.rs`, `web/panel.js`, `web/panel.css` | That panel, in the Linux app and on the web page. |
