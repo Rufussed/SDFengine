@@ -118,8 +118,9 @@ In scene 18 you can walk into a spider web (`?scene=18`).
   unless they run into it: then it gets all of their momentum.
 - The player weighs 80 kg and always balances, but isn't nailed down. What they stand on takes them along, such as a sliding slab or the
   back of the spiderCreature, and a jump keeps that speed. They need a moment to stop, and steer less in the air. What hits
-  them shoves them. Each foot holds 0.7 times their weight, like hers, and friction does the rest. A hit that would change their speed by more than about 2 m/s
-  breaks that, 1.5 m/s with only one foot down. Then they tumble as a ragdoll with tense muscles, and once they lie still
+  them pushes them. Each foot holds 0.7 times their weight, like hers, and friction does the rest. Past that they slide, and only
+  if they slide faster than 5 m/s they fall over. That goes for everything: legs, crates, falling walls and a floor that jerks away.
+  Then they tumble as a ragdoll with tense muscles, and once they lie still
   they get up limb by limb, to their knees and then to their feet. It's in `footing.rs` and `fallen.rs` of the characters, and the panel has the numbers.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.

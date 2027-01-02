@@ -481,7 +481,17 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.player.grip = to,
             )
             .wide()
-            .note("What each foot holds, in times the own weight. Past that the player tumbles"),
+            .note("What each foot holds, in times the own weight. Past that the player slides"),
+            setting(
+                "trips_at",
+                "Falls when sliding at",
+                SPEED,
+                (0.5, 50.0, 0.5),
+                |s| s.player.trips_at,
+                |s, to| s.player.trips_at = to,
+            )
+            .wide()
+            .note("Pushed slower than this, the player stays upright"),
             setting(
                 "hurry",
                 "Speeding up, stopping",

@@ -6,7 +6,7 @@ use crate::{
     enemies::Enemies,
     fallen::{Fallen, Next, Toughness},
     figure,
-    footing::{self, Bond, Ride},
+    footing::{self, Ride},
     parts::{self, Parts},
     pose::{Gait, Pose as Figure},
     ragdoll::{DOLL, HEAD, Ragdolls},
@@ -53,13 +53,15 @@ const GRIP: f32 = 0.7;
 /// How quickly their speed changes, on their feet and in the air, in metres per second squared.
 const HURRY: f32 = 30.0;
 const AIR_HURRY: f32 = 12.0;
-/// When something shoves them, their feet slow that down by this much, in metres per second squared.
-const BRACES: f32 = 8.0;
+/// Whoever slides faster than this over what they stand on falls over, in metres a second.
+const TRIPS_AT: f32 = 5.0;
 /// Whoever runs into something heavy faster than this does so with all of their weight, in metres a second. Slower than
 /// that, they only push.
 const BUMPS: f32 = 1.5;
 /// What they stand on feels their weight, but something light no more than this many times its own.
 const PRESSES: f32 = 2.0;
+/// Something light that hits them doesn't do so again within this time, in seconds.
+const SAME_HIT: f32 = 0.1;
 /// Nothing knocks somebody over who got up less than this long ago, in seconds. Else whatever lay on them would do so again.
 const FINDS_FEET: f32 = 0.7;
 /// How quickly somebody tips over who loses their footing, in radians a second for each metre a second of what
@@ -89,9 +91,11 @@ pub struct Abilities {
     pub style: Style,
     /// How hard they push, with their body and arms together, in newtons.
     pub push: f32,
-    /// How much they weigh, in kilograms, and how many times that each foot holds before they lose their footing.
+    /// How much they weigh, in kilograms, and how many times that each foot holds before they slide.
     pub weight: f32,
     pub grip: f32,
+    /// How fast they slide before they fall over, in metres a second.
+    pub trips_at: f32,
     /// How quickly they get faster and slower, on their feet and in the air, in metres per second squared.
     pub hurry: f32,
     pub air_hurry: f32,
@@ -113,6 +117,7 @@ impl Default for Abilities {
             push: push::NEWTONS,
             weight: WEIGHT,
             grip: GRIP,
+            trips_at: TRIPS_AT,
             hurry: HURRY,
             air_hurry: AIR_HURRY,
             tension: 1.0,
@@ -142,7 +147,8 @@ pub struct Walker {
     shove: Vec3,
     /// What they stand on, and how well.
     ride: Ride,
-    bond: Bond,
+    /// The ids of light things that hit them just now, and for how much longer those don't count again, in seconds.
+    struck: Vec<(u32, f32)>,
     /// For how much longer nothing knocks them over, in seconds.
     finds_feet: f32,
     /// After they lost their footing, until they are up again.
@@ -283,7 +289,7 @@ impl Lab {
             moves: Vec3::ZERO,
             shove: Vec3::ZERO,
             ride: Ride::default(),
-            bond: Bond::default(),
+            struck: Vec::new(),
             finds_feet: 0.0,
             down: None,
         });
@@ -420,8 +426,7 @@ impl Lab {
                     walker.get_up(&mut engine);
                 }
             }
-        } else if let Some(torn) =
-            walker.feel(&engine, &world.bodies, able, is_soft, dt, &mut wake.pushes)
+        } else if let Some(torn) = walker.feel(&engine, world, able, is_soft, dt, &mut wake.pushes)
         {
             engine.rapier.bodies[walker.body].set_enabled(false);
             walker.parts.hide(&mut engine);
@@ -507,7 +512,7 @@ impl Walker {
     /// Forgets how they moved.
     fn stop(&mut self) {
         (self.velocity, self.moves, self.shove) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
-        (self.ride, self.bond) = (Ride::default(), Bond::default());
+        self.ride = Ride::default();
     }
 
     /// Goes along with what they stand on, and feels what hits them. If that is too much for their feet, returns how
@@ -515,12 +520,13 @@ impl Walker {
     fn feel(
         &mut self,
         engine: &Engine,
-        bodies: &[Body],
+        world: &World,
         able: &Abilities,
         is_soft: bool,
         dt: f32,
         pushes: &mut Vec<Push>,
     ) -> Option<Vec3> {
+        let bodies = &world.bodies;
         let mut jolt = Vec3::ZERO;
         if self.strides.is_held() {
             let queries = engine.rapier.query_pipeline_with_filter(self.obstacles());
@@ -532,6 +538,10 @@ impl Walker {
         }
         let mass = able.weight / push::CONCRETE;
         let ground = self.ride.velocity;
+        for (_, left) in &mut self.struck {
+            *left -= dt;
+        }
+        self.struck.retain(|(_, left)| *left > 0.0);
         let mut change = Vec3::ZERO;
         for hit in footing::hits(
             bodies,
@@ -540,21 +550,32 @@ impl Walker {
             mass,
             dt,
         ) {
+            if hit.mass < push::LIGHT {
+                // It may take it another step to get here and bounce off, but that is still the same hit.
+                if self.struck.iter().any(|(id, _)| *id == hit.id) {
+                    continue;
+                }
+                self.struck.push((hit.id, SAME_HIT));
+            }
             change += hit.change;
             // Light things bounce off by themselves, as Rapier sees to that.
             if hit.mass >= push::LIGHT {
                 pushes.push((hit.id, hit.at, -hit.change * mass));
             }
         }
-        self.shove += change.with_y(0.0);
-        let stand = self
-            .strides
-            .footing()
-            .iter()
-            .filter(|leg| leg.stands)
-            .count();
-        let holds = (self.bond).feel(jolt + change, stand, able.grip, dt);
-        (!holds).then_some(jolt + change)
+        // If the ground goes off below them, they stay behind, unless their feet hold.
+        self.shove += (change - jolt).with_y(0.0);
+        let mut slides = change.with_y(0.0).length();
+        if self.strides.is_held() {
+            let legs = self.strides.footing();
+            let stand = legs.iter().filter(|leg| leg.stands).count();
+            let left = self.shove.length() - footing::holds(stand, able.grip) * dt;
+            self.shove = self.shove.clamp_length_max(left.max(0.0));
+            slides = self.shove.length();
+        }
+        // Something that comes down on them counts too.
+        let trips = slides.hypot(change.y.min(0.0)) > able.trips_at;
+        trips.then_some(change - jolt)
     }
 
     /// Loses their footing. `torn` is what did that, as how much it changed their speed.
@@ -567,7 +588,7 @@ impl Walker {
             looks: 0.0,
         };
         let pose = Figure::running(strides, self.faces, gait);
-        let own = self.moves + self.shove + Vec3::Y * strides.fall;
+        let own = self.moves + torn + Vec3::Y * strides.fall;
         let tips = (Vec3::Y.cross(torn) * TIPS).clamp_length_max(TIPS_MOST);
         let fallen = Fallen::new(world, &pose, self.ride.velocity + own, tips);
         self.stop();
@@ -674,10 +695,6 @@ fn step_walker(
     let hurry = if was_held { able.hurry } else { able.air_hurry };
     let missing = ahead * able.walk_speed - walker.velocity;
     walker.velocity += missing.clamp_length_max(hurry * dt);
-    if was_held {
-        let left = (walker.shove.length() - BRACES * dt).max(0.0);
-        walker.shove = walker.shove.clamp_length_max(left);
-    }
 
     let mut hits = Vec::new();
     let from = walker.strides.at;

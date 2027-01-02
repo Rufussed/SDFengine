@@ -1,6 +1,6 @@
 //! What the feet of the one who walks stand on, and how well they hold. If that moves, they move with it. Whatever
-//! hits them, and whatever jerks the ground away, pulls at their feet. Up to a point they keep their balance and are
-//! only shoved about. Past that they lose their footing, see `fallen.rs`.
+//! hits them, and whatever jerks the ground away, pulls at their feet. Up to a point those hold. Past that they slide, and if
+//! they slide too fast, they fall over, see `fallen.rs`.
 //!
 //! The feet of the spiderCreature hold in a similar way, see `spider/grip.rs`.
 
@@ -19,8 +19,6 @@ const BELOW: f32 = 0.2;
 const JUMPS: f32 = 0.5;
 /// Slower than this, in metres a second, it only trembles.
 const STILL: f32 = 0.02;
-/// Knees give, so that the feet feel a hit spread out over about this long, in seconds.
-const GIVES: f32 = 0.1;
 /// Even without holding on to anything, feet bear this share of the weight to any side, by friction.
 const FRICTION: f32 = 0.8;
 /// Nothing that gets closer more slowly than this is a hit, in metres a second.
@@ -172,22 +170,12 @@ impl Ride {
     }
 }
 
-/// What pulls at their feet.
-#[derive(Default)]
-pub(crate) struct Bond {
-    /// As an acceleration, in metres per second squared.
-    pull: Vec3,
-}
-
-impl Bond {
-    /// Feels something that would change their speed by this much. Returns whether their feet still hold. `grip` is how
-    /// many times their weight each of them holds besides what friction does.
-    pub fn feel(&mut self, change: Vec3, feet: usize, grip: f32, dt: f32) -> bool {
-        self.pull += (change / dt - self.pull) * (dt / GIVES).min(1.0);
-        // Somebody who runs has both in the air for a moment, and isn't any weaker then.
-        let holds = (FRICTION + grip * feet.max(1) as f32) * GRAVITY.length();
-        self.pull.length() <= holds
-    }
+/// How quickly feet stop somebody who was pushed, in metres per second squared. Anything that pushes them less than that doesn't
+/// move them at all, and past it they slide. `grip` is how many times their weight each of the `feet` that stand holds besides
+/// what friction does.
+pub(crate) fn holds(feet: usize, grip: f32) -> f32 {
+    // Somebody who runs has both in the air for a moment, and isn't any weaker then.
+    (FRICTION + grip * feet.max(1) as f32) * GRAVITY.length()
 }
 
 /// Something that hits them, as what it does to their speed.

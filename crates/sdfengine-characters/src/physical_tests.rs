@@ -5,7 +5,7 @@ use crate::{
     enemies::ease,
     lab::{Abilities, Lab},
     ragdoll::HIPS,
-    spider::{SpiderRules, Spiders},
+    spider::{SpiderRules, Spiders, Stance},
 };
 use glam::{Quat, Vec2, Vec3};
 use sdfengine_core::{level::Level, physics::World, piece::Piece};
@@ -101,18 +101,23 @@ fn a_jerk_of_the_ground_throws_them_off_and_a_jump_keeps_its_speed() {
     assert!(!stance.grounded && (on.x - 1.5).abs() < 0.2, "{on}");
 }
 
-#[test]
-fn they_ride_on_the_back_of_the_spider() {
-    const RULES: SpiderRules = SpiderRules {
-        speed: 1.0,
-        turn: 0.4,
-        strays: 100.0,
-        walks_for: 1000.0,
-        rests_for: 0.1,
-        grip: 0.7,
-        overlaps: 0.3,
-        gets_up: 3.0,
-    };
+const RULES: SpiderRules = SpiderRules {
+    speed: 1.0,
+    turn: 0.4,
+    strays: 100.0,
+    walks_for: 1000.0,
+    rests_for: 0.1,
+    grip: 0.7,
+    overlaps: 0.3,
+    gets_up: 3.0,
+};
+
+fn her(lab: &Lab) -> Stance {
+    lab.spiders.stances()[0]
+}
+
+/// The spiderCreature on level ground, after she found her feet.
+fn spider() -> (World, Lab) {
     let file = include_bytes!("../../sdfengine-core/tests/data/spider-room.glb");
     let mut level = Level::from_glb_with(file, 1.0, crate::CREATURES).unwrap();
     let mut world = World::from_level(&mut level);
@@ -125,11 +130,16 @@ fn they_ride_on_the_back_of_the_spider() {
         spiders,
         ..Lab::default()
     };
-    let her = |lab: &Lab| lab.spiders.stances()[0];
     for _ in 0..60 {
         lab.spiders.step(&mut world, None, &RULES, DT);
         world.step(DT);
     }
+    (world, lab)
+}
+
+#[test]
+fn they_ride_on_the_back_of_the_spider() {
+    let (mut world, mut lab) = spider();
     let start = her(&lab).at;
     lab.add_walker(&mut world, start + Vec3::Y * 1.5);
     let mut rode = 0;
@@ -149,15 +159,20 @@ fn they_ride_on_the_back_of_the_spider() {
     assert!(went > 3.0 && rode > 420, "{rode} steps, {went} m");
 }
 
-/// Throws a cube of wood at somebody, 48 kg for half a metre and 0.8 of it. Returns how far that moves them, and
-/// whether they fall.
-fn thrown(size: f32, speed: f32) -> (f32, bool, World, Lab) {
+/// Throws something at somebody: a crate of half a metre, which weighs 60 kg, or a block of concrete of 300 kg. Returns how far
+/// that moves them, and whether they fall.
+fn thrown(is_crate: bool, speed: f32) -> (f32, bool, World, Lab) {
     let mut world = World::default();
     let mut lab = Lab::default();
     lab.add_walker(&mut world, Vec3::ZERO);
     run(&mut world, &mut lab, Vec2::ZERO, 0.5);
-    let at = Vec3::new(0.0, 1.4, -2.0);
-    world.add_crate(at, Quat::IDENTITY, Vec3::splat(size), Vec3::Z * speed);
+    let (at, size) = (Vec3::new(0.0, 1.4, -2.0), Vec3::splat(0.5));
+    if is_crate {
+        world.add_crate(at, Quat::IDENTITY, size, Vec3::Z * speed);
+    } else {
+        let n = world.place(Piece::with_cell(size, 0.1), at, Quat::IDENTITY, false);
+        world.bodies[n].velocity = Vec3::Z * speed;
+    }
     let mut falls = false;
     for _ in 0..90 {
         step(&mut world, &mut lab, Vec2::ZERO);
@@ -167,11 +182,17 @@ fn thrown(size: f32, speed: f32) -> (f32, bool, World, Lab) {
 }
 
 #[test]
-fn a_soft_hit_shoves_them_and_a_hard_one_knocks_them_over() {
-    let (soft, falls, ..) = thrown(0.5, 4.0);
-    println!("moved by {soft}");
-    assert!(!falls && soft > 0.05 && soft < 1.0, "{soft} {falls}");
-    let (.., falls, mut world, mut lab) = thrown(0.5, 14.0);
+fn a_push_makes_them_slide_and_a_hard_one_fall() {
+    let moved = [4.0, 6.0, 9.0].map(|speed| {
+        let (moved, falls, ..) = thrown(true, speed);
+        println!("{speed} m/s: moved by {moved}");
+        assert!(!falls, "{speed} m/s");
+        moved
+    });
+    assert!(moved[0] > 0.02 && moved[1] > moved[0] && moved[2] > moved[1]);
+    assert!(moved[2] < 1.5, "{}", moved[2]);
+    assert!(thrown(true, 25.0).1, "that is too fast to stay upright");
+    let (.., falls, mut world, mut lab) = thrown(false, 10.0);
     assert!(falls);
     // They get up again by themselves, and get to their knees before that.
     let mut heights = Vec::new();
@@ -249,4 +270,47 @@ fn what_lies_still_stays_so_with_somebody_on_it() {
     let (at, on) = (lab.stance().unwrap().at, world.bodies[0].position);
     assert!(at.distance(Vec3::new(0.3, 1.5, 0.2)) < 0.03, "{at}");
     assert!(on.distance(Vec3::Y * 0.25) < 0.02, "{on}");
+}
+
+#[test]
+fn her_legs_shove_them_and_do_not_knock_them_over() {
+    let (mut falls, mut furthest) = (Vec::new(), 0.0_f32);
+    // In her way, beside her, among her legs, and on her back near the edge.
+    for (x, y, z) in [
+        (0.0, 0.0, 3.5),
+        (0.8, 0.0, 3.0),
+        (-1.2, 0.0, 2.0),
+        (1.5, 0.0, 1.0),
+        (-1.5, 0.0, 0.0),
+        (1.2, 0.0, -1.0),
+        (0.5, 1.5, 0.3),
+        (-0.5, 1.5, -0.4),
+    ] {
+        for go in [Vec2::ZERO, Vec2::NEG_Y] {
+            let (mut world, mut lab) = spider();
+            let start = (her(&lab).at * Vec3::new(1.0, f32::min(y, 1.0), 1.0)) + Vec3::new(x, y, z);
+            lab.add_walker(&mut world, start);
+            for n in 0..480 {
+                lab.walk(&mut world, go * 0.3, false, DT);
+                lab.spiders.step(&mut world, None, &RULES, DT);
+                world.step(DT);
+                let stance = lab.stance().unwrap();
+                if her(&lab).is_falling {
+                    // All of her on top of them is another matter.
+                    break;
+                }
+                if !stance.upright {
+                    falls.push((x, z, go.y, n));
+                    break;
+                }
+                if go == Vec2::ZERO && y == 0.0 {
+                    furthest = furthest.max((stance.at - start).with_y(0.0).length());
+                }
+            }
+        }
+    }
+    println!("fell {falls:?}, shoved by {furthest} m");
+    // She walks a little differently on each computer, and one of her legs may hit harder there.
+    assert!(falls.len() <= 2, "{falls:?}");
+    assert!((0.3..12.0).contains(&furthest), "{furthest}");
 }
