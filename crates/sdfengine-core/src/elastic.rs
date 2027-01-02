@@ -141,8 +141,8 @@ pub struct Elastic {
     tear_pause: u32,
     /// What moves it from the inside, if anything does.
     skeleton: Option<Box<Skeleton>>,
-    /// Shots and blades go past it, and it isn't what anybody aims at. For the body of whoever fires them.
-    pub is_spared: bool,
+    /// See [`World::sparing`].
+    is_spared: bool,
 }
 
 impl Elastic {

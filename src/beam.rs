@@ -152,7 +152,9 @@ pub fn cut(
             simulation.0.spark(&to);
         }
         if let Some(from) = beam.cuts_from(to) {
-            simulation.0.slash(&Slash { from, to });
+            // Not their own body.
+            let own = body.lab.soft_body;
+            simulation.0.sparing(own, |w| w.slash(&Slash { from, to }));
         }
     }
 }

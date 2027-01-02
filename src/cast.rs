@@ -20,13 +20,18 @@ const SINK: f32 = 0.5;
 /// Shots that wait for the arms leave one after the other, this many seconds apart.
 const GAP: f32 = 0.07;
 const MOST_WAITING: usize = 6;
-/// Where shots start: this far ahead of the player's chest, and that above the feet, in metres.
-const AHEAD: f32 = 1.0;
+/// Where shots start: all of what is fired is this far ahead of the player, and its middle that far above the feet, in
+/// metres. Big balls would start around the player or even the camera otherwise.
+const AHEAD: f32 = 2.0;
 const CHEST: f32 = 1.4;
 /// If something is closer than that, they start this far in front of it.
 const SPARE: f32 = 0.3;
-/// What is closer to the chest than this, in metres, isn't worth turning a shot for.
-const BESIDE: f32 = 2.0;
+/// What bores through that anyway starts inside of it, if it would touch the player otherwise. This much room is left
+/// between them, in metres.
+const CLEAR: f32 = 0.5;
+/// Shots turn to what is aimed at, unless that is further off from where the player looks than this. It is the cosine of
+/// the angle.
+const TURNS: f32 = 0.8;
 /// Shots go to what is under the crosshair, as far as this.
 const SIGHT: f32 = 400.0;
 
@@ -94,7 +99,7 @@ pub fn cast(
     mut players: Query<(&Player, &PlayerInput, &mut Cast, &OnFoot)>,
     mut fires: MessageWriter<Fire>,
     mut lab: ResMut<LabState>,
-    simulation: Res<Simulation>,
+    mut simulation: ResMut<Simulation>,
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
@@ -137,7 +142,11 @@ pub fn cast(
         aim.eye += (stance.at - pov.player()).with_y(0.0);
         let chest = stance.at + Vec3::Y * (CHEST - 1.0);
         let radius = weapon.radius(&settings);
-        let (from, dir) = from_chest(&simulation.0, chest, aim, radius);
+        let bores = weapon == Weapon::SingularityLauncher;
+        // They look and fire past their own body.
+        let (from, dir) = (simulation.0).sparing(body.lab.soft_body, |world| {
+            from_chest(world, chest, aim, radius, bores)
+        });
         fires.write(Fire {
             weapon,
             from,
@@ -147,32 +156,36 @@ pub fn cast(
     }
 }
 
-/// A shot from in front of the chest to what is aimed at, of something with this radius.
+/// A shot from in front of the chest to what is aimed at, of something with this radius. `bores` says whether it goes
+/// through whatever can be carved.
 fn from_chest(
     world: &sdfengine_core::physics::World,
     chest: Vec3,
     Aim { eye, dir }: Aim,
     radius: f32,
+    bores: bool,
 ) -> (Vec3, Dir3) {
     let target = eye + *dir * world.first_hit(eye, *dir, SIGHT).unwrap_or(SIGHT);
-    let dir = if (target - chest).dot(*dir) > BESIDE {
-        Dir3::new(target - chest).unwrap_or(dir)
-    } else {
-        dir
-    };
-    let ahead = match world.first_hit(chest, *dir, AHEAD + SPARE) {
-        Some(far) => (far - SPARE).max(0.0),
-        None => AHEAD,
-    };
-    let mut from = chest + *dir * ahead;
+    // It starts in front of them also if they look up or down. Otherwise it would start in the floor or above their head,
+    // and the camera is there.
+    let front = dir.with_y(0.0).normalize_or(*dir);
+    let wanted = AHEAD + radius;
+    let clear = radius + CLEAR;
+    let wall = world.first_hit(chest, front, wanted + SPARE);
+    let mut ahead = wall.map_or(wanted, |far| (far - SPARE).max(0.0));
+    // No further than what they aim at, such as a place on the floor.
+    ahead = ahead.min((target - chest).dot(front).max(clear));
+    let stops = || world.first_solid(chest, front, 0.0, clear).is_some();
+    if bores && ahead < clear && !stops() {
+        ahead = clear;
+    }
+    let mut from = chest + front * ahead;
     // Whatever is fired doesn't start in the floor. From higher up, it still goes to the same place.
     if let Some(gap) = world.first_hit(from, Vec3::NEG_Y, radius) {
         from.y += radius - gap;
     }
-    let dir = Dir3::new(target - from)
-        .ok()
-        .filter(|to| to.dot(*dir) > 0.5)
-        .unwrap_or(dir);
+    let to = Dir3::new(target - from).ok();
+    let dir = to.filter(|to| to.dot(*dir) > TURNS).unwrap_or(dir);
     (from, dir)
 }
 
@@ -217,20 +230,46 @@ mod tests {
     }
 
     #[test]
-    fn shots_start_one_metre_ahead_and_never_behind_a_wall() {
+    fn shots_start_ahead_of_the_player_and_never_behind_a_wall() {
         let mut world = World::default();
         // Its front is at -20.
         world.add_tower(0.0, -26.0, Vec3::new(12.0, 40.0, 12.0), 0.0);
         let chest = Vec3::new(0.0, 1.4, 0.0);
         let eye = Vec3::new(0.0, 2.6, 0.0);
-        let (from, dir) = from_chest(&world, chest, ahead(eye), 0.25);
-        assert!((from.distance(chest) - AHEAD).abs() < 1e-3);
+        let (from, dir) = from_chest(&world, chest, ahead(eye), 0.25, false);
+        assert!((from.distance(chest) - AHEAD - 0.25).abs() < 1e-3);
         // It meets the wall where the crosshair is.
         let at = from + *dir * ((-20.0 - from.z) / dir.z);
         assert!(at.distance(Vec3::new(0.0, 2.6, -20.0)) < 0.1, "{at}");
         let close = Vec3::NEG_Z * 19.0;
-        let (from, _) = from_chest(&world, chest + close, ahead(eye + close), 0.25);
+        let (from, _) = from_chest(&world, chest + close, ahead(eye + close), 0.25, false);
         assert!(from.z > -19.8 && from.z < -19.5, "{}", from);
+        // A big ball that bores through it doesn't touch the player either.
+        let (from, _) = from_chest(&world, chest + close, ahead(eye + close), 3.0, true);
+        assert!(from.z < -22.4, "{}", from);
+    }
+
+    #[test]
+    fn nothing_starts_around_the_player_wherever_they_look() {
+        let world = World::default();
+        let chest = Vec3::new(0.0, 1.4, 0.0);
+        let eye = Vec3::new(0.0, 2.6, 0.0);
+        for n in -14..=14 {
+            let pitch = n as f32 * 0.1;
+            let dir = Dir3::new(Quat::from_rotation_x(pitch) * Vec3::NEG_Z).unwrap();
+            for radius in [0.25, 1.0, 3.0] {
+                let (from, flies) =
+                    from_chest(&world, chest, Aim { eye, dir }, radius, radius > 2.0);
+                let gap = -from.z - radius;
+                // All the way ahead, unless they look at the floor in front of that.
+                let least = if pitch < -0.3 { CLEAR } else { AHEAD };
+                assert!(gap > least - 1e-3, "{pitch} {radius}: {from}");
+                assert!(
+                    flies.dot(*dir) > TURNS - 1e-3,
+                    "{pitch} {radius}: {flies:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -242,7 +281,7 @@ mod tests {
             let turn = Quat::from_rotation_y(n as f32 * std::f32::consts::FRAC_PI_4);
             let dir = Dir3::new(turn * Vec3::new(0.0, 0.2, -1.0)).unwrap();
             for radius in [0.25, 3.0] {
-                let (from, dir) = from_chest(&world, chest, Aim { eye, dir }, radius);
+                let (from, dir) = from_chest(&world, chest, Aim { eye, dir }, radius, false);
                 // As seen by the player, neither to the left nor to the right.
                 let start = turn.inverse() * (from - chest);
                 let flies = turn.inverse() * *dir;
@@ -250,7 +289,7 @@ mod tests {
                     start.x.abs() < 1e-3 && flies.x.abs() < 1e-3,
                     "{start} {flies}"
                 );
-                assert!(start.z < -0.9 && start.z > -1.01, "{start}");
+                assert!((start.z + AHEAD + radius).abs() < 1e-3, "{start}");
             }
         }
     }
@@ -262,7 +301,7 @@ mod tests {
         let eye = Vec3::new(0.0, 2.6, 0.0);
         let down = Dir3::new(Vec3::new(0.0, -0.1, -1.0)).unwrap();
         for radius in [0.25, 1.0, 3.0] {
-            let (from, dir) = from_chest(&world, chest, Aim { eye, dir: down }, radius);
+            let (from, dir) = from_chest(&world, chest, Aim { eye, dir: down }, radius, false);
             assert!(from.y >= radius - 1e-3, "{radius}: {}", from);
             let at = from + *dir * (-from.y / dir.y);
             assert!(at.distance(Vec3::NEG_Z * 26.0) < 0.1, "{radius}: {at}");
@@ -270,7 +309,7 @@ mod tests {
         // The same on a roof.
         world.add_tower(0.0, 0.0, Vec3::new(12.0, 40.0, 12.0), 0.0);
         let up = Vec3::Y * 40.0;
-        let (from, _) = from_chest(&world, chest + up, ahead(eye + up), 3.0);
+        let (from, _) = from_chest(&world, chest + up, ahead(eye + up), 3.0, true);
         assert!(from.y > 42.9, "{}", from);
     }
 }

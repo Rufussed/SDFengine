@@ -211,6 +211,20 @@ impl World {
         any
     }
 
+    /// Does something that goes past the elastic thing with this id, and neither cuts nor finds it. For somebody who holds
+    /// a blade, and mustn't cut their own body, or who aims past that.
+    pub fn sparing<T>(&mut self, id: Option<u32>, act: impl FnOnce(&mut Self) -> T) -> T {
+        let set = |world: &mut Self, spared: bool| {
+            if let Some(elastic) = id.and_then(|id| world.elastic_mut(id)) {
+                elastic.is_spared = spared;
+            }
+        };
+        set(self, true);
+        let done = act(self);
+        set(self, false);
+        done
+    }
+
     pub(super) fn tear_elastics(&mut self) {
         for elastic in self.elastics.iter_mut().filter(|e| !e.asleep) {
             elastic.tear();
