@@ -130,6 +130,10 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
     flammable: FloatProperty(
         name="Flammable", default=0, min=0, max=20, precision=2, step=10, update=_changed,
         description="How fast it burns, where wood has 1. At 0 it never does")
+    surface_friction: FloatProperty(
+        name="Surface Friction", default=0.6, min=0, max=5, precision=2, step=5, update=_changed,
+        description="How well things and feet hold on to it, without making it a loose block. Ice has 0.05. Of two "
+                    "things that touch, the more slippery one counts")
     flex: FloatProperty(
         name="Flex", default=0.3, min=0, max=1, subtype="FACTOR", update=_changed,
         description="How far a blow can bend it: 0 is rigid, and 1 is as floppy as wet cloth")
@@ -257,12 +261,13 @@ def _fill(one, values, outside, inside):
     one.crumble = number("crumble", usual.crumble)
     new = _fill_new(one, values, outside)
     one.density = number("density", _starts(one.type, one.breaks_like)["density"])
+    one.surface_friction = number("surface_friction", 0.6)
     one.loose = "friction" in values
     one.friction = number("friction", 0.6)
     one.outside_surface, one.inside_surface = settings.read_styles(values)
     one.outside, one.inside = outside, inside
-    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface", "inside_surface", "material",
-             "inside_material", "inside_color", *new}
+    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface_friction", "surface",
+             "inside_surface", "material", "inside_material", "inside_color", *new}
     others = {key: value for key, value in values.items() if key not in known}
     one.others = json.dumps(others) if others else ""
 
@@ -370,6 +375,8 @@ def describe(one):
     _unusual(one, made, {key: key for key in ("strength", "crumble", "density")})
     if round(one.flammable, 5) != _usual_flammable(one, one.outside):
         made["flammable"] = round(one.flammable, 5)
+    if one.type == "rigid" and not one.loose and round(one.surface_friction, 5) != 0.6:
+        made["surface_friction"] = round(one.surface_friction, 5)
     if one.type == "soft":
         made["elastic"] = round(one.elastic, 5)
         _unusual(one, made, {"tears_at": "tears_at", "flex": "flex"})

@@ -46,7 +46,7 @@ In the Linux app, each section can be saved with the two buttons below it:
   another name, give its `-overrides` file the same one.
 
 In the Linux app, a **right-click** on an object opens what its substance is like: what it breaks like, its strength,
-crumbliness, density and flammability, and its flex, from rigid at 0 to floppy as wet cloth at 1.
+crumbliness, density, flammability and surface friction (0.05 is ice), and its flex, from rigid at 0 to floppy as wet cloth at 1.
 
 - A change is about every object of the same kind: those with the same `substance` from Blender, or else the same
   material. Numbers at the end of names don't count, so all stones of a castle change together.
@@ -122,6 +122,7 @@ In scene 18 you can walk into a spider web (`?scene=18`).
   if they slide faster than 5 m/s they fall over. That goes for everything: legs, crates, falling walls and a floor that jerks away.
   Then they tumble as a ragdoll with tense muscles, and once they lie still
   they get up limb by limb, to their knees and then to their feet. It's in `footing.rs` and `fallen.rs` of the characters, and the panel has the numbers.
+  On [ice](docs/blender-naming.md#ice) their feet hold much less, so they hardly get going, and glide on after they stop.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - Ragdolls are the enemies. The ragdollThrower fires them in random sizes from 2 to 5 m, and the big ones run faster

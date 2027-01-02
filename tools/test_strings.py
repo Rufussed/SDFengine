@@ -112,6 +112,11 @@ for key, ready in ready_made.READY.items():
 assert scene["substances"]["Wood"].to_dict().keys() == {
     "breaks_like", "surface", "inside_surface", "material", "inside_material", "inside_color"}
 assert scene["substances"]["Straw"]["flammable"] == 4
+ice = substances.named(scene, "Ice")
+assert is_near(scene["substances"]["Ice"]["surface_friction"], 0.05)
+ice.loose = True  # Then it has the friction of a loose block instead.
+assert "surface_friction" not in scene["substances"]["Ice"] and "friction" in scene["substances"]["Ice"]
+ice.loose = False
 bpy.ops.scene.sdfify_new_substance(like="concrete")
 one = substances.named(scene, "Concrete.001")
 one.type = "soft"

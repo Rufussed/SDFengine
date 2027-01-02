@@ -145,6 +145,11 @@ pub struct Walker {
     /// How fast they really go over what they stand on, and the part of that which others gave them.
     moves: Vec3,
     shove: Vec3,
+    /// How fast their own steps make them slide on something slippery: their legs go faster or slower than they do. That
+    /// never knocks them over.
+    slip: Vec3,
+    /// How fast their legs took them in the last step.
+    legs: Vec3,
     /// What they stand on, and how well.
     ride: Ride,
     /// The ids of light things that hit them just now, and for how much longer those don't count again, in seconds.
@@ -288,6 +293,8 @@ impl Lab {
             velocity: Vec3::ZERO,
             moves: Vec3::ZERO,
             shove: Vec3::ZERO,
+            slip: Vec3::ZERO,
+            legs: Vec3::ZERO,
             ride: Ride::default(),
             struck: Vec::new(),
             finds_feet: 0.0,
@@ -511,7 +518,8 @@ impl Walker {
 
     /// Forgets how they moved.
     fn stop(&mut self) {
-        (self.velocity, self.moves, self.shove) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+        (self.velocity, self.moves) = (Vec3::ZERO, Vec3::ZERO);
+        (self.shove, self.slip, self.legs) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
         self.ride = Ride::default();
     }
 
@@ -567,15 +575,20 @@ impl Walker {
         self.shove += (change - jolt).with_y(0.0);
         let mut slides = change.with_y(0.0).length();
         if self.strides.is_held() {
-            let legs = self.strides.footing();
-            let stand = legs.iter().filter(|leg| leg.stands).count();
-            let left = self.shove.length() - footing::holds(stand, able.grip) * dt;
-            self.shove = self.shove.clamp_length_max(left.max(0.0));
+            self.shove = self.brake(self.shove, able, dt);
             slides = self.shove.length();
         }
         // Something that comes down on them counts too.
         let trips = slides.hypot(change.y.min(0.0)) > able.trips_at;
         trips.then_some(change - jolt)
+    }
+
+    /// What their feet leave of a slide after this step.
+    fn brake(&self, slide: Vec3, able: &Abilities, dt: f32) -> Vec3 {
+        let legs = self.strides.footing();
+        let stand = legs.iter().filter(|leg| leg.stands).count();
+        let holds = footing::holds(stand, able.grip) * self.ride.sticks();
+        slide.clamp_length_max((slide.length() - holds * dt).max(0.0))
     }
 
     /// Loses their footing. `torn` is what did that, as how much it changed their speed.
@@ -703,6 +716,7 @@ fn step_walker(
     // Their feet slide with it, or they would only sway.
     let slid = walker.shove * dt;
     (walker.strides).carry(&queries, [slid; 2], slid, 0.0);
+    let was = walker.strides.at;
     (walker.strides).go(
         &queries,
         walker.velocity,
@@ -711,6 +725,15 @@ fn step_walker(
         dt,
         &mut hits,
     );
+    // On ice their legs go as fast as they like, but the rest of them hardly does.
+    let legs = ((walker.strides.at - was) / dt - aside).with_y(0.0);
+    let faster = legs - std::mem::replace(&mut walker.legs, legs);
+    if was_held && walker.strides.is_held() {
+        walker.slip -= faster * (1.0 - walker.ride.sticks());
+        walker.slip = walker.brake(walker.slip, able, dt);
+    }
+    let slips = walker.slip * dt;
+    (walker.strides).carry(&queries, [slips; 2], slips, 0.0);
 
     let before = std::mem::replace(
         &mut walker.moves,
@@ -726,7 +749,7 @@ fn step_walker(
         walker.leave();
     } else if let Some(dir) = walker.shove.try_normalize() {
         // A wall in the air stops them too.
-        let should = (walker.shove + walker.velocity).dot(dir);
+        let should = (walker.shove + walker.slip + walker.velocity).dot(dir);
         if walker.moves.dot(dir) < 0.25 * should {
             walker.shove *= 0.5;
         }

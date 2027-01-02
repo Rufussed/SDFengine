@@ -244,6 +244,8 @@ pub struct Carvable {
     pub flammable: f32,
     /// How much it resists sliding, if it is a block of a dry-stacked wall.
     pub friction: Option<f32>,
+    /// How slippery its surface is, if that isn't as usual. See `Properties`.
+    pub surface_friction: Option<f32>,
     /// Which of its sides are fused to what they touch.
     pub bonds: Bonds,
     /// Whether it is set into what it overlaps, which makes room for it.
@@ -794,6 +796,7 @@ impl Level {
                         crumble: properties.crumble,
                         flammable,
                         friction: properties.friction,
+                        surface_friction: properties.surface_friction,
                         bonds,
                         inset,
                         hinge: properties.hinge,
@@ -863,6 +866,7 @@ impl Level {
                             crumble: properties.crumble,
                             flammable,
                             friction: properties.friction,
+                            surface_friction: properties.surface_friction,
                             bonds,
                             inset,
                             hinge: properties.hinge,

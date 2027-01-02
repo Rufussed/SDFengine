@@ -412,6 +412,11 @@ impl Engine {
         let mut changed = is_new;
         for (member, &i) in group.members.iter_mut().zip(&mover.members) {
             let body = &bodies[i];
+            let collider = self.rapier.colliders.get(member.collider);
+            if collider.is_some_and(|collider| collider.friction() != body.friction()) {
+                // Somebody made it more or less slippery.
+                self.rapier.colliders[member.collider].set_friction(body.friction());
+            }
             if member.cell == body.piece.cell {
                 continue;
             }

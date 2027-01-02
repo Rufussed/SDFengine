@@ -192,6 +192,8 @@ class SDFIFY_PT_substances(bpy.types.Panel):
         column.row().prop(one, "type", expand=True)
         column.separator()
         for key in ready_made.SHOWN[one.type]:
+            if key == "surface_friction" and one.loose:
+                continue  # Loose blocks have that of their own, which comes next.
             if key == "friction":
                 column.prop(one, "loose")
                 if not one.loose:

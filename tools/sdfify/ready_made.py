@@ -13,7 +13,7 @@ TYPES = (
 
 # The properties that matter for each type, in the order of the panel. `friction` has a switch of its own there.
 SHOWN = {
-    "rigid": ("breaks_like", "strength", "crumble", "density", "flammable", "friction"),
+    "rigid": ("breaks_like", "strength", "crumble", "density", "flammable", "surface_friction", "friction"),
     "soft": ("flex", "elastic", "tears_at", "density"),
     "string": ("string_diameter", "string_slack", "string_section", "elastic", "tears_at", "density"),
 }
@@ -30,6 +30,7 @@ REFERENCES = {
     "crumble": (("iron", 0), ("concrete", 0.4), ("wood", 0.5), ("glass", 0.7)),
     "density": (("wood", 0.71), ("water", 1), ("concrete", 2.4), ("iron", 7.6)),
     "flammable": (("never", 0), ("leaves", 0.5), ("wood", 1), ("straw", 4)),
+    "surface_friction": (("ice", 0.05), ("usual", 0.6)),
     "friction": (("slippery", 0.2), ("rough stone", 0.6)),
     "flex": (("rigid", 0), ("gingerbread", 0.1), ("usual", 0.3), ("wet cloth", 1)),
     "elastic": (("gingerbread", 15), ("jelly", 30), ("soft rubber", 1000), ("web", 4000)),
@@ -54,6 +55,9 @@ READY = {
     "straw": Ready("rigid", "Light and weak, and burns four times as fast as wood", {
         "breaks_like": "wood", "strength": 300.0, "crumble": 0.9, "density": 0.1, "flammable": 4.0},
         (0.62, 0.45, 0.16), 1.0),
+    "ice": Ready("rigid", "So slippery that feet and loose things slide on it. Breaks like glass, and floats", {
+        "breaks_like": "glass", "strength": 1000.0, "crumble": 0.6, "density": 0.92, "surface_friction": 0.05},
+        (0.55, 0.74, 0.84), 0.08),
     "jelly": Ready("soft", "Wobbles at every touch, and tears easily", SOFT, (0.16, 0.62, 0.10), 0.2),
     "rubber": Ready("soft", "Gives way a little, springs back, and hardly tears", {
         "elastic": 1000.0, "tears_at": 4.0, "flex": 0.2, "density": 1.1}, (0.05, 0.05, 0.055), 0.6),

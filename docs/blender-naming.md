@@ -174,6 +174,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood` or `iron`. |
 | `substance` | carvable objects, strings | String | The name of a [substance](#substances), which has all of these at once. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
+| `surface_friction` | carvable objects | Float | How well things and feet hold on to its surface, from 0 to 5. 0.6 if left out, and 0.05 for [ice](#ice). It doesn't make it a loose block. Loose blocks have `friction` instead. |
 | `hinge` | carvable objects, colliders | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
 | `hinge_friction` | doors | Float | How hard it is to turn, from 0 to 1000. 0.02 if left out. See [Doors](#doors). |
 | `surface` | carvable objects | String | [How smooth or faceted](#smooth-or-faceted) it looks: `smooth`, `flat` or `faceted`. `smooth` if left out. |
@@ -231,6 +232,16 @@ Fireballs set fire to anything with a `flammable` above 0, and only blacken ever
 - **Unbreakable things** never burn.
 - **Smaller cells** each burn away sooner, but there are more of them, so the whole object takes longer.
 
+### Ice
+
+Give a carvable object the custom property `surface_friction` with a low number, and things slide on it. SDFify has a ready-made substance Ice with 0.05.
+
+- **Of two things that touch, the more slippery one counts.** So a crate slides on ice, and so does a block of ice on concrete. At 0 there is no friction at all.
+- **Feet** lose both their friction and their grip there, by the same share. Somebody who starts to run on ice hardly gets anywhere at first, and glides on for a long way after they stop. A push sends them further too.
+- **On a substance** it works like the other properties: `{"ice": {"breaks_like": "glass", "density": 0.92, "surface_friction": 0.05}}`.
+- **More than 0.6** makes no difference to feet, and only to things that touch something else with as much.
+- **Not yet:** the spiderCreature and the enemies walk on it as on anything else. Colliders (`-col`) and elastic things have no `surface_friction`.
+
 ### Which cell size counts
 
 For a carvable object, the first of these that is set:
@@ -254,7 +265,7 @@ You can define as many as you like, and many objects can share one. [SDFify](../
                   "inside_surface": "jagged", "inside_material": "caramel", "inside_color": [0.5, 0.2, 0.05]}}
 
 - **An object** has a custom property `substance` with one of those names. Capitals don't matter.
-- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `flammable`, `friction`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
+- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `flammable`, `friction`, `surface_friction`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
 - **What an object says itself** counts for more than its substance.
 - **`breaks_like` decides what no number does:** the shape of cuts, and whether it can carry a building. Glass can't, unless it is very thick. It also fills in the numbers you leave out. If it is left out, the name of the material decides.
 - **`material`** is the name of the material outside. The game takes that from the object's faces, so this is only a note for SDFify.

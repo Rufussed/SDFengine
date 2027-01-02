@@ -33,7 +33,7 @@ use std::{f32::consts::TAU, sync::OnceLock};
 
 pub const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 /// Friction of everything that has none of its own.
-const FRICTION: f32 = 0.6;
+pub const FRICTION: f32 = 0.6;
 /// Overlap that is left alone, so resting contacts persist from step to step.
 const SLOP: f32 = 0.02;
 /// Contacts with the ground and with solids are created this far ahead of touching.
@@ -123,6 +123,8 @@ pub struct Body {
     /// How much it resists sliding, if that isn't as usual. Only blocks for dry-stacked walls have
     /// this. See `masonry.rs`.
     pub friction: Option<f32>,
+    /// The same for anything else. Ice has very little. It doesn't make a loose block of it.
+    pub surface_friction: Option<f32>,
     /// Whether nothing can cut or break it. It can still be pushed about, like an iron door.
     pub unbreakable: bool,
     /// How fast it burns, where wood has 1. It can't at 0. See `fire.rs`.
@@ -302,7 +304,7 @@ impl Body {
     }
 
     pub fn friction(&self) -> f32 {
-        self.friction.unwrap_or(FRICTION)
+        self.friction.or(self.surface_friction).unwrap_or(FRICTION)
     }
 
     /// How it breaks, as in `substance.rs`.
@@ -633,6 +635,7 @@ impl World {
             strength: None,
             crumble: None,
             friction: None,
+            surface_friction: None,
             unbreakable: false,
             flammable: 0.0,
             foliage: None,
@@ -924,6 +927,7 @@ impl World {
                 strength: old.strength,
                 crumble: old.crumble,
                 friction: old.friction,
+                surface_friction: old.surface_friction,
                 unbreakable: old.unbreakable,
                 flammable: old.flammable,
                 foliage: old.foliage,
