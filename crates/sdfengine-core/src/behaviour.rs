@@ -610,6 +610,13 @@ impl World {
 }
 
 impl Body {
+    /// Turns it into something rigid that is all of this, also where it was covered by something else until now.
+    pub fn become_all(&mut self, now: &Behaviour) {
+        self.piece.substance = now.breaks_like;
+        self.piece.skin = None;
+        self.behave(now);
+    }
+
     /// Returns whether it can bear another load than before, or is another one itself.
     pub(crate) fn behave(&mut self, now: &Behaviour) -> bool {
         let strength = self.strength();

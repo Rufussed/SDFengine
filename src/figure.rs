@@ -21,7 +21,7 @@ use sdfengine_bevy::{
 };
 use sdfengine_characters::{
     boot, figure,
-    flesh::{self, Limb},
+    flesh,
     ragdoll::{DOLL, HEAD, LIMBS, fallen_player},
 };
 
@@ -162,10 +162,10 @@ fn draw(
         }
 
         if !(player.0 == 0 && lab.gingerbread.is_player()) {
-            // The engine draws what is left of limbs that were cut.
+            // The engine draws what is left of limbs that were cut, and all of those that aren't of flesh.
             for (n, limb) in on_screen.limbs.iter().enumerate() {
-                let is_whole = body.lab.limb(n) == Limb::Whole;
-                commands.entity(*limb).insert(shown(is_whole));
+                let is_plain = !is_soft && body.lab.is_plain(n);
+                commands.entity(*limb).insert(shown(is_plain));
             }
         }
 
@@ -204,7 +204,7 @@ fn draw(
             let feet = place.translation;
             let held = now.map(|arm| arm.map(|p| feet + place.rotation * p));
             let places = flesh::places(&stance, &held, place.rotation);
-            placed.0.extend(body.lab.cut_places(&simulation.0, &places));
+            placed.0.extend(body.lab.shown_places(&simulation.0, &places));
         }
         // From the palm, wherever that got to, as something may be in its way.
         let at = glow::place(now[1].palm, dir, size.length);

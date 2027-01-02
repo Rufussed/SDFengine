@@ -9,7 +9,7 @@
 use super::{HURTS, Lab, Walker};
 use crate::{
     enemies::{Dying, End, Enemies},
-    flesh::{self, Limb},
+    flesh::{self, Limb, MadeOf},
     pose::Pose as Figure,
     ragdoll::{HANDS, LIMBS},
     strides::Strides,
@@ -123,19 +123,25 @@ impl Lab {
         flesh.map_or(Limb::Whole, |flesh| flesh.limbs[limb])
     }
 
+    /// Whether a [limb](LIMBS) is as it should be, and nothing stands for it in the world.
+    pub fn is_plain(&self, limb: usize) -> bool {
+        let flesh = self.walker.as_ref().and_then(|w| w.flesh.as_ref());
+        flesh.is_none_or(|flesh| !flesh.is_seen && flesh.limbs[limb] == Limb::Whole)
+    }
+
     /// Whether they still have the right hand, which holds blades.
     pub fn has_right_hand(&self) -> bool {
         self.limb(HANDS[0]) != Limb::Lost
     }
 
-    /// Where the bodies are that stand for limbs that were cut, if all limbs are in these places.
-    pub fn cut_places(
+    /// Where the bodies are that stand for limbs, such as those that were cut, if all limbs are in these places.
+    pub fn shown_places(
         &self,
         world: &World,
         places: &[(Vec3, Quat); LIMBS.len()],
     ) -> Vec<(u32, (Vec3, Quat))> {
         let flesh = self.walker.as_ref().and_then(|w| w.flesh.as_ref());
-        flesh.map_or(Vec::new(), |flesh| flesh.cut_places(world, places))
+        flesh.map_or(Vec::new(), |flesh| flesh.shown_places(world, places))
     }
 
     /// Takes away some of their hit points.
@@ -196,9 +202,9 @@ impl Lab {
         };
         let velocity = walker.goes();
         let places = flesh::places(&walker.stance(), &arms, facing);
-        let seat = walker.seat;
+        let (seat, made_of) = (walker.seat, walker.made_of);
         let flesh = (walker.flesh)
-            .get_or_insert_with(|| flesh::Flesh::new(world, seat, walker.strides.at, velocity));
+            .get_or_insert_with(|| flesh::Flesh::new(world, seat, walker.strides.at, velocity, made_of));
         flesh.show(world);
         flesh.place(world, &places, |_| (velocity, Vec3::ZERO));
     }
@@ -271,6 +277,52 @@ impl Lab {
         done
     }
 
+    /// Whether they have limbs that are kept from one step to the next, which [`Self::conceal`] has to find in the world.
+    pub fn has_limbs(&self) -> bool {
+        let walker = self.walker.as_ref().filter(|_| self.soft_body.is_none());
+        walker.is_some_and(|walker| walker.flesh.is_some() || walker.made_of.is_some())
+    }
+
+    /// Makes them of something else, or of flesh and blood with `None`. What is left of somebody who died stays as it was, and
+    /// flesh comes as a new body without any wounds, as soon as they are on their feet.
+    pub fn make_of(&mut self, world: &mut World, made_of: Option<MadeOf>) {
+        let is_gone = self.is_gone();
+        let Some(walker) = self.walker.as_mut().filter(|w| w.made_of != made_of) else {
+            return;
+        };
+        let is_other = |made_of: Option<MadeOf>| matches!(made_of, Some(MadeOf::Other(_)));
+        let is_fresh = is_other(walker.made_of) && !is_other(made_of);
+        if is_gone || is_fresh && walker.down.is_some() {
+            return;
+        }
+        walker.made_of = made_of;
+        if is_fresh {
+            walker.forget_flesh(world);
+        }
+        let fallen = walker.down.as_mut().map(|fallen| &mut fallen.flesh);
+        if let Some(flesh) = fallen.or(walker.flesh.as_mut()) {
+            flesh.make_of(world, made_of.unwrap_or(MadeOf::Flesh { flammable: 0.0 }));
+        }
+    }
+
+    /// Gives them this elastic thing as their body, in place of their limbs.
+    pub fn soften(&mut self, world: &mut World, body: u32) {
+        self.soft_body = Some(body);
+        if let Some(walker) = &mut self.walker {
+            walker.made_of = None;
+            walker.forget_flesh(world);
+        }
+    }
+
+    /// Somebody soft can't stand any more, and is dead. Their body stays where it is.
+    pub fn collapse(&mut self, world: &mut World) {
+        self.soft_body = None;
+        if let Some(walker) = &mut self.walker {
+            walker.step_out(world);
+        }
+        self.end_without_body();
+    }
+
     /// Puts limbs that were cut into the world, to be seen and to bleed, after its step.
     pub fn show_wounds(&mut self, world: &mut World) {
         let walker = self.walker.as_mut().filter(|w| w.down.is_none());
@@ -279,9 +331,10 @@ impl Lab {
             return;
         };
         let places = flesh::places(&walker.stance(), &arms, facing);
-        if let Some(flesh) = walker.flesh.as_mut().filter(|flesh| flesh.is_hurt()) {
+        if let Some(flesh) = &mut walker.flesh {
+            let is_other = matches!(walker.made_of, Some(MadeOf::Other(_)));
             flesh.place(world, &places, |_| (velocity, Vec3::ZERO));
-            flesh.show_cut(world);
+            flesh.show_changed(world, is_other);
         }
     }
 
@@ -382,10 +435,10 @@ impl Lab {
         let flesh = match walker.down.take() {
             Some(fallen) => fallen.flesh,
             None => {
-                let (seat, at) = (walker.seat, walker.strides.at);
+                let (seat, at, made_of) = (walker.seat, walker.strides.at, walker.made_of);
                 let known = walker.flesh.take();
                 let mut flesh =
-                    known.unwrap_or_else(|| flesh::Flesh::new(world, seat, at, velocity));
+                    known.unwrap_or_else(|| flesh::Flesh::new(world, seat, at, velocity, made_of));
                 flesh.show(world);
                 let places = match walker.arms {
                     Some((arms, facing)) => flesh::places(&walker.stance(), &arms, facing),

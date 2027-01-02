@@ -1,5 +1,7 @@
-//! What players are made of, if that isn't flesh and blood. Somebody soft gets a body of jelly, which hangs on bones that
-//! go wherever their limbs would be, see `jelly_man.rs` of the characters. What it is to be comes from `substances.rs`.
+//! What players are made of, if that isn't flesh and blood. That can be anything in the list of `ready.rs` of the core, and
+//! `substances.rs` knows what it is to be. Somebody soft gets a body of jelly, which hangs on bones that go wherever their
+//! limbs would be, see `jelly_man.rs` of the characters. Somebody rigid has the same limbs as ever, but of that, see `flesh.rs`
+//! there.
 
 use crate::{
     arms::{self, Arms},
@@ -19,6 +21,7 @@ use sdfengine_bevy::{
     surfaces::SurfaceUniform,
 };
 use sdfengine_characters::{
+    flesh::MadeOf,
     jelly_man::{JellyMan, Joints, facing},
     ragdoll::{EYE_RADIUS, EYES, HEAD, LIMBS, fallen_player},
 };
@@ -50,12 +53,12 @@ struct Soft {
 }
 
 #[derive(Component, Default)]
-pub struct MadeOf {
+pub struct Made {
     soft: Option<Soft>,
     scene: u32,
 }
 
-impl MadeOf {
+impl Made {
     /// Gives a player a soft body where they stand, who faces along `ahead`.
     fn soften(
         &mut self,
@@ -82,7 +85,7 @@ impl MadeOf {
         };
         let turn = Quat::from_rotation_y(faces);
         let eyes = EYES.map(|eye| elastic.at_rest(feet + turn * (LIMBS[HEAD].at + eye)));
-        body.lab.soft_body = Some(man.id);
+        body.lab.soften(physics, man.id);
         self.soft = Some(Soft { man, eyes });
     }
 
@@ -99,7 +102,7 @@ impl MadeOf {
 
 /// Turns players into what they are to be. Comes before they walk.
 pub fn turn(
-    mut players: Query<(&Player, &mut MadeOf, &mut OnFoot, &PlayerInput)>,
+    mut players: Query<(&Player, &mut Made, &mut OnFoot, &PlayerInput)>,
     substances: Res<Substances>,
     lab: Res<LabState>,
     mut simulation: ResMut<Simulation>,
@@ -108,7 +111,7 @@ pub fn turn(
     for (player, mut made, mut body, input) in players.iter_mut().sort::<&Player>() {
         if made.scene != lab.scene() {
             // The body went with its world.
-            *made = MadeOf {
+            *made = Made {
                 scene: lab.scene(),
                 ..default()
             };
@@ -117,9 +120,26 @@ pub fn turn(
             // The level has a body for them.
             continue;
         }
-        let (_, mut now) = substances.of_player(*player);
+        if body.lab.is_gone() {
+            continue;
+        }
+        if let Some(soft) = made.soft.take_if(|soft| !soft.man.can_walk(physics)) {
+            // They lost a leg, their head or their middle.
+            soft.man.go_limp(physics);
+            body.lab.collapse(physics);
+            continue;
+        }
+        let (ready, mut now) = substances.of_player(*player);
         now.tears_at *= TOUGHER;
         let is_soft = now.elastic().is_some() && body.lab.walker.is_some();
+        if !is_soft {
+            let flammable = now.flammable;
+            let made_of = match ready {
+                Some(_) => Some(MadeOf::Other(now)),
+                None => (flammable > 0.0).then_some(MadeOf::Flesh { flammable }),
+            };
+            body.lab.make_of(physics, made_of);
+        }
         if is_soft && made.soft.is_none() {
             made.soften(physics, *player, &mut body, input.pov.ahead(), &now);
         } else if !is_soft {
@@ -133,7 +153,7 @@ pub fn turn(
 
 /// Moves soft bodies to where the legs and arms of their players are.
 pub fn follow(
-    players: Query<(&Player, &MadeOf, &OnFoot, &Arms, &PlayerInput)>,
+    players: Query<(&Player, &Made, &OnFoot, &Arms, &PlayerInput)>,
     mut simulation: ResMut<Simulation>,
 ) {
     for (_, made, body, arms, input) in players.iter().sort::<&Player>() {
@@ -191,7 +211,7 @@ fn paint(players: Query<&Player>, substances: Res<Substances>, mut look: ResMut<
 struct SoftEye(Player, usize);
 
 fn draw_eyes(
-    players: Query<(&Player, &MadeOf)>,
+    players: Query<(&Player, &Made)>,
     simulation: Res<Simulation>,
     look: Res<EyeLook>,
     steps: Res<Time<Fixed>>,
