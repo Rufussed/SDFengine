@@ -25,6 +25,8 @@ const SAFE: f32 = 1.0;
 /// than that, in metres, and it gets there this quickly, per second.
 const CHEST: f32 = 0.6;
 const SINKS: f32 = 5.0;
+/// Even the heaviest shot doesn't throw them faster than this, in metres a second, or they would fly off any level.
+const THROWS: f32 = 12.0;
 /// Something this close to their capsule touches them, in metres.
 const TOUCHES: f32 = 0.1;
 
@@ -163,7 +165,8 @@ impl Lab {
         self.harm(Harm::Impact);
         let (kilos, weight) = (mass * push::CONCRETE, self.abilities.weight.max(1.0));
         if let Some(walker) = self.walker.as_mut().filter(|w| w.down.is_none()) {
-            walker.shot += (velocity - walker.goes()) * kilos / (kilos + weight);
+            let change = (velocity - walker.goes()) * kilos / (kilos + weight);
+            walker.shot += change.clamp_length_max(THROWS);
         }
     }
 
@@ -449,6 +452,7 @@ mod tests {
         ragdoll::{HEAD, KIND, SPINE2},
     };
     use glam::Vec2;
+    use sdfengine_core::bullets::Hole;
     use sdfengine_core::saber::{Blade, Slash};
 
     const DT: f32 = 1.0 / 60.0;
@@ -637,6 +641,20 @@ mod tests {
         });
         arena.rest(0.2);
         assert!((arena.lost() - 1.0).abs() < 1e-3, "{}", arena.lost());
+    }
+
+    #[test]
+    fn a_shot_in_the_chest_brings_them_to_their_knees() {
+        let mut arena = Arena::new();
+        let from = Vec3::new(0.0, 1.42, 1.0);
+        let world = &arena.world;
+        let mut bullet = world.launch_bullet(from, Vec3::NEG_Z, 100.0, Hole::default());
+        for n in 0..120 {
+            arena.step(|world, _| world.advance_bullet(&mut bullet, 2.5));
+            if n % 10 < 2 { eprintln!("{n} {:?} {:?}", arena.enemies.count(), arena.lab.stance().unwrap().at); }
+        }
+        assert_eq!(arena.enemies.count().kneeling, 1);
+        assert!(!arena.lab.is_dead(&arena.enemies));
     }
 
     #[test]

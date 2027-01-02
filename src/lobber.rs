@@ -98,19 +98,21 @@ pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut scoops: Query<(Entity, &mut Flying, &Launched)>,
     mut shooters: Shooters,
+    settings: Res<Settings>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let mass = settings.scoop.piece().mass;
     for (entity, mut scoop, launched) in scoops.iter_mut().sort::<&Launched>() {
         let (now, velocity) = ((scoop.0.position, scoop.0.ball.radius), scoop.0.velocity);
         shooters.spare(launched, now, &mut simulation.0, |world| {
             world.advance_scoop(&mut scoop.0, time.delta_secs());
         });
+        // It goes through somebody like through soft snow, and takes them along.
+        let now = (scoop.0.position, now.1);
+        shooters.land(launched, now, velocity, mass);
         if scoop.0.finished() {
             commands.entity(entity).despawn();
-            let now = (scoop.0.position, now.1);
-            let mass = scoop.0.ball.piece().mass;
-            shooters.land(launched, now, velocity, mass);
         }
     }
 }
