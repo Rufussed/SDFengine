@@ -64,6 +64,9 @@ If a file seems to be in the wrong part, say so. **Don't move it as part of anot
   - `crate::collections` for hash maps in the engine, never `std`'s or Bevy's. Theirs have another order on other computers.
   - Time is the number of steps. No clocks, no frame times, and nothing that depends on how long something took.
   - Random numbers come from a `Random` that starts afresh with the scene, and not from one that is also used for looks.
+  - In the game, a system that decides what happens gets its turn in `src/turns.rs`, and reads what the player does from `PlayerInput`
+    (`src/input.rs`), never from keys, the mouse or the camera. Key O and `?check` show whether it can be played again.
+  - `vendor/glamx` is a copy with one mistake put right, as the README says. Check when updating Rapier whether it is still needed.
 - WebGPU only. Don't add WebGL fallbacks.
 - A new setting is one entry in `src/settings.rs`. A new key also goes into `src/shortcuts.rs`.
 - When you add, move or remove a file, update the tables in the README.
