@@ -15,7 +15,10 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
-use sdfengine_bevy::simulation::{Draws, Simulation};
+use sdfengine_bevy::{
+    simulation::{Draws, Simulation},
+    views,
+};
 
 const MOVE_SPEED: f32 = 25.0;
 /// The camera can't fly higher than this, in metres.
@@ -165,6 +168,7 @@ fn spawn_camera(
     let pov = Pov::default();
     commands.spawn((
         Camera3d::default(),
+        views::camera(0),
         Projection::from(PerspectiveProjection {
             fov: 1.05,
             far: 3000.0,
@@ -181,6 +185,7 @@ fn spawn_camera(
         pov,
         // Moves with the camera, so it always surrounds it.
         children![(
+            views::View(0).alone(),
             Mesh3d(meshes.add(Cuboid::from_length(100.0))),
             MeshMaterial3d(sky_materials.add(SkyMaterial::new(&heavens, &clouds))),
         )],

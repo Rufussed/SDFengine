@@ -4,7 +4,7 @@
 use crate::{
     enemies::ease,
     lab::{Abilities, Lab},
-    ragdoll::HIPS,
+    ragdoll::{FORE_ARMS, HIPS, LIMBS, SPINE2},
     spider::{SpiderRules, Spiders, Stance},
 };
 use glam::{Quat, Vec2, Vec3};
@@ -383,4 +383,44 @@ fn a_floor_can_turn_to_ice_under_a_crate() {
     let (usual, ice) = (slid(false), slid(true));
     println!("{usual} {ice}");
     assert!(usual < 2.0 && ice > 5.0, "{usual} {ice}");
+}
+
+#[test]
+fn they_push_themselves_up_with_their_hands() {
+    // Run off their feet, to either side, backwards and ahead.
+    for way in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+        let mut world = World::default();
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::ZERO);
+        run(&mut world, &mut lab, Vec2::ZERO, 0.5);
+        let at = lab.stance().unwrap().at;
+        world.add_crate(at - way * 2.0, Quat::IDENTITY, Vec3::splat(0.8), way * 14.0);
+        let (mut pushed, mut down, mut highest) = (0, 0, 0.0_f32);
+        for n in 0..60 * 12 {
+            step(&mut world, &mut lab, Vec2::ZERO);
+            let Some(places) = lab.fallen_places(&world) else {
+                if down > 0 {
+                    break;
+                }
+                continue;
+            };
+            down += 1;
+            let chest = places[SPINE2].0.y;
+            // The lower end of each forearm, with the chest well off the ground and above it.
+            let hands = FORE_ARMS.map(|arm| {
+                let (at, turn) = places[arm];
+                at.y - (turn * Vec3::Y).y.abs() * LIMBS[arm].half - LIMBS[arm].radius
+            });
+            let is_pushing = chest > 0.35 && hands.iter().all(|y| *y < 0.1);
+            pushed += usize::from(is_pushing);
+            highest = highest.max(if is_pushing { chest } else { 0.0 });
+            assert!(n < 60 * 11, "still down");
+        }
+        println!("{way}: down for {down} steps, pushed for {pushed}, up to {highest}");
+        assert!(
+            down > 0 && pushed > 20 && highest > 0.5,
+            "{way}: {pushed} {highest}"
+        );
+        assert!(lab.stance().unwrap().upright);
+    }
 }

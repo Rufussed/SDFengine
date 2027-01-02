@@ -154,7 +154,8 @@ const fn joint(limbs: [usize; 2], at: [f32; 3], limits: [[f32; 2]; 3]) -> Joint 
 const SHOULDER: [[f32; 2]; 3] = [[-1.4, 1.4], [-1.2, 1.2], [-1.4, 1.4]];
 /// Shoulders give way a little, as if there were a collarbone.
 const COLLAR: [[f32; 2]; 3] = [[-0.15, 0.15], [-0.15, 0.15], [-0.15, 0.15]];
-const WRIST: [[f32; 2]; 3] = [[-0.1, 0.1], [-0.3, 0.3], [-1.3, 1.3]];
+/// So far that a hand can lie flat on the ground whichever way the forearm comes down, as that doesn't twist by itself.
+const WRIST: [[f32; 2]; 3] = [[-1.7, 1.7], [-1.7, 1.7], [-1.7, 1.7]];
 const KNEE: [[f32; 2]; 3] = [[0.0, 2.2], [-0.05, 0.05], [-0.05, 0.05]];
 /// The toes go down further than up.
 const ANKLE: [[f32; 2]; 3] = [[-0.8, 1.3], [-0.2, 0.2], [-0.2, 0.2]];
