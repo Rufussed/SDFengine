@@ -24,8 +24,6 @@ const CELL: f32 = 0.035;
 const MELTS: f32 = 0.08;
 /// How thick its bones are, as a radius in metres.
 const BONES: f32 = 0.03;
-/// It tears no sooner than this, as a share of its length, or it would lose its toes and fingers when it runs.
-const TEARS_AT: f32 = 4.0;
 
 /// How far a place is from a limb, as seen from between the feet, and negative in it.
 fn to_limb(limb: &Limb, p: Vec3) -> f32 {
@@ -115,10 +113,6 @@ impl JellyMan {
         let (piece, middle) = piece();
         let turn = Quat::from_rotation_y(faces);
         let at = feet + turn * *middle;
-        let elasticity = Elasticity {
-            tears_at: elasticity.tears_at.max(TEARS_AT),
-            ..elasticity
-        };
         let elastic = Elastic::new(piece, at, turn, elasticity, Some(density));
         let id = world.add_elastic(elastic, tower);
         let stood = Standing { at: feet, faces };

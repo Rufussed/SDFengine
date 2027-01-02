@@ -53,6 +53,16 @@ impl EyeLook {
         )
     }
 
+    /// One that sits in something soft.
+    pub fn soft(&self, at: Transform) -> impl Bundle {
+        (
+            Mesh3d(self.ball.clone()),
+            MeshMaterial3d(self.black.clone()),
+            at,
+            NotShadowCaster,
+        )
+    }
+
     /// The eyes of the player's figure, which faces -z, as seen from the middle of its head.
     pub fn of_player(&self) -> [impl Bundle; 2] {
         EYES.map(|eye| self.ball(eye.with_z(-eye.z), EYE_RADIUS))

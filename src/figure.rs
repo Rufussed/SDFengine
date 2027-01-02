@@ -32,22 +32,27 @@ const MIDDLE: f32 = 1.0;
 /// The arms swing all the way from this speed on, in metres a second.
 pub const BRISK: f32 = 5.0;
 
-/// Tells the engine what ragdolls look like, and the player who fell over. No chunks fly off them.
+/// Tells the engine what ragdolls look like, and the player who fell over.
 pub fn add_looks(look: &mut SceneLook) {
-    let players = (0..Player::MOST).map(|n| {
-        let color = Player(n).color().with_alpha(PLAIN_ALPHA);
-        (fallen_player(n), color)
-    });
-    let colors = players.chain([(DOLL, DOLL_COLOR)]);
-    look.own.extend(colors.map(|(tower, tint)| {
-        let own = OwnLook {
-            tint,
-            inside: Some(FLESH),
-            surfaces: [SurfaceUniform::NONE; 2],
-            makeup: None,
-        };
-        (tower, own)
-    }));
+    let players = (0..Player::MOST).map(Player);
+    let players = players.map(|player| (fallen_player(player.0), look_of(player)));
+    look.own
+        .extend(players.chain([(DOLL, of_flesh(DOLL_COLOR))]));
+}
+
+/// What a player looks like who is of flesh and blood.
+pub fn look_of(player: Player) -> OwnLook {
+    of_flesh(player.color().with_alpha(PLAIN_ALPHA))
+}
+
+/// Something alive of this colour. No chunks fly off it.
+fn of_flesh(tint: Color) -> OwnLook {
+    OwnLook {
+        tint,
+        inside: Some(FLESH),
+        surfaces: [SurfaceUniform::NONE; 2],
+        makeup: None,
+    }
 }
 
 pub struct FigurePlugin;
@@ -68,6 +73,8 @@ pub struct OnScreen {
     scene: u32,
     root: Option<Entity>,
     limbs: Vec<Entity>,
+    /// Whether the limbs are hidden, because something soft is there instead.
+    is_soft: bool,
     blade: Vec<(Entity, Layer)>,
     /// What the blade was drawn for.
     size: SaberSize,
@@ -139,10 +146,12 @@ fn draw(
             .with_rotation(Quat::from_rotation_y(yaw));
         commands.entity(root).insert((place, shown(stance.upright)));
 
-        if is_new && player.0 == 0 && lab.gingerbread.is_player() {
-            // They have another body. All that is left of this one is what it holds.
+        let is_soft = body.lab.soft_body.is_some();
+        if is_new && is_soft || on_screen.is_soft != is_soft {
+            // They have another body then. All that is left of this one is what it holds.
+            on_screen.is_soft = is_soft;
             for limb in &on_screen.limbs {
-                commands.entity(*limb).insert(Visibility::Hidden);
+                commands.entity(*limb).insert(shown(!is_soft));
             }
         }
 

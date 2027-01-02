@@ -256,6 +256,8 @@ fn the_usual_figure_can_be_of_jelly_wherever_it_stands() {
     let (feet, faces) = (Vec3::new(3.0, 0.0, -2.0), 0.7);
     let jelly = Elasticity {
         stiffness: 30.0,
+        // Of less, their toes and fingers come off when they run.
+        tears_at: 4.4,
         ..Elasticity::default()
     };
     let man = JellyMan::of_figure(&mut world, feet, faces, jelly, 0.4, 7).unwrap();
@@ -268,9 +270,9 @@ fn the_usual_figure_can_be_of_jelly_wherever_it_stands() {
         ..Lab::default()
     };
     lab.add_walker(&mut world, feet);
-    for n in 0..240 {
-        let go = Vec2::Y * if n < 60 { 0.0 } else { 1.0 };
-        step(&mut world, &man, &mut lab, go, n == 180);
+    for n in 0..480 {
+        let go = Vec2::Y * (n / 120) as f32 * 0.7;
+        step(&mut world, &man, &mut lab, go, n % 100 == 99);
     }
     assert!(man.can_walk(&world));
     assert_eq!(world.elastics.len(), 1, "nothing tore off");
