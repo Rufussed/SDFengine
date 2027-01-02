@@ -2,6 +2,7 @@ use super::*;
 use crate::lab::Lab;
 use glam::Vec2;
 use sdfengine_core::{
+    elastic::Elasticity,
     level::Level,
     saber::{Blade, Slash},
 };
@@ -247,4 +248,38 @@ fn a_body_that_is_bound_to_the_bones_is_where_they_are() {
     let man = wake(&mut world, &creatures[0]).unwrap();
     assert!(man.stood.at.distance(Vec3::X * 5.0) < 0.01);
     assert!((man.stood.faces - 1.0).abs() < 1e-3 && man.can_walk(&world));
+}
+
+#[test]
+fn the_usual_figure_can_be_of_jelly_wherever_it_stands() {
+    let mut world = World::default();
+    let (feet, faces) = (Vec3::new(3.0, 0.0, -2.0), 0.7);
+    let jelly = Elasticity {
+        stiffness: 30.0,
+        ..Elasticity::default()
+    };
+    let man = JellyMan::of_figure(&mut world, feet, faces, jelly, 0.4, 7).unwrap();
+    for bone in 0..COUNT {
+        let left = world.elastic(man.id).unwrap().bone_left(bone);
+        assert!(left > 0.95, "{}: {left}", NAMES[bone]);
+    }
+    let mut lab = Lab {
+        soft_body: Some(man.id),
+        ..Lab::default()
+    };
+    lab.add_walker(&mut world, feet);
+    for n in 0..240 {
+        let go = Vec2::Y * if n < 60 { 0.0 } else { 1.0 };
+        step(&mut world, &man, &mut lab, go, n == 180);
+    }
+    assert!(man.can_walk(&world));
+    assert_eq!(world.elastics.len(), 1, "nothing tore off");
+    let (lo, hi) = world.elastic(man.id).unwrap().skin_bounds();
+    let stance = lab.stance().unwrap();
+    let height = hi.y - lo.y;
+    assert!((1.6..2.2).contains(&height), "{height}");
+    let middle = (lo + hi) * 0.5;
+    let off = (middle - stance.at).with_y(0.0).length();
+    assert!(off < 0.35, "{off}");
+    assert!(stance.at.distance(feet) > 5.0);
 }

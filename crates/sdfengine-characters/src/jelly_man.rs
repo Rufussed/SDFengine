@@ -23,6 +23,7 @@ use sdfengine_core::{
 use std::{array, f32::consts::PI};
 
 pub mod build;
+mod figure;
 
 /// What the names of such a character and its parts start with in a level: all of it hangs on `humanoidCreature`.
 pub const KIND: &str = "humanoid";
