@@ -3,10 +3,27 @@
 
 use std::{fs, path::Path};
 
-/// All of the engine core and the characters.
-const WHOLE: [&str; 2] = [
+/// All of the engine core and the characters, and what `src/turns.rs` of the game goes through.
+const WHOLE: [&str; 19] = [
     "crates/sdfengine-core/src",
     "crates/sdfengine-characters/src",
+    "src/arms.rs",
+    "src/beam.rs",
+    "src/camera.rs",
+    "src/cast.rs",
+    "src/enemies.rs",
+    "src/fireball.rs",
+    "src/gingerbread.rs",
+    "src/input.rs",
+    "src/lab.rs",
+    "src/lobber.rs",
+    "src/patches.rs",
+    "src/replay.rs",
+    "src/rifle.rs",
+    "src/saber.rs",
+    "src/shots.rs",
+    "src/substances.rs",
+    "src/water_strike.rs",
 ];
 
 /// The functions that every system rounds in its own way. `maths` has them too.

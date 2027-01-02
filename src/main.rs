@@ -15,6 +15,7 @@ mod gamepad;
 mod gingerbread;
 mod glow;
 mod heavens;
+mod input;
 mod lab;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +23,7 @@ mod mouse;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod patches;
+mod replay;
 mod rifle;
 mod saber;
 mod saved;
@@ -38,6 +40,7 @@ mod sky_settings;
 mod substance_editor;
 mod substances;
 mod trebuchet;
+mod turns;
 mod water_strike;
 mod weapons;
 
@@ -79,7 +82,8 @@ fn main() {
             }),
         (sky::SkyPlugin, sdfengine_bevy::DrawingPlugin),
         (camera::CameraPlugin, gamepad::GamepadPlugin),
-        scenes::ScenesPlugin,
+        (scenes::ScenesPlugin, replay::ReplayPlugin),
+        (input::InputPlugin, turns::TurnsPlugin),
         weapons::WeaponsPlugin,
         shots::ShotsPlugin,
         rifle::RiflePlugin,
@@ -89,7 +93,6 @@ fn main() {
             patches::PatchesPlugin,
             (
                 lab::LabPlugin,
-                enemies::EnemiesPlugin,
                 eyes::EyesPlugin,
                 gingerbread::GingerbreadPlugin,
             ),

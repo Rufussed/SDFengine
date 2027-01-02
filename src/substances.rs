@@ -7,7 +7,7 @@
 
 use crate::saved::{Place, Saved};
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, Simulation};
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_core::{
     behaviour::{Behaviour, Change, Changes, Nature, TRAITS},
     level::Level,
@@ -25,7 +25,6 @@ pub struct SubstancesPlugin;
 impl Plugin for SubstancesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Substances>()
-            .add_systems(FixedUpdate, treat_crates.before(simulation::step))
             .add_systems(Update, use_changes);
     }
 }
@@ -246,7 +245,7 @@ fn use_changes(
 }
 
 /// Crates come flying at any time, and are made without knowing of any change.
-fn treat_crates(substances: Res<Substances>, mut simulation: ResMut<Simulation>) {
+pub fn treat_crates(substances: Res<Substances>, mut simulation: ResMut<Simulation>) {
     if of(&substances.used, &substances.crates.kind).is_empty() {
         return;
     }

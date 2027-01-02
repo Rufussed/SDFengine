@@ -4,13 +4,14 @@
 
 use crate::{
     arms::{self, Arms},
-    camera::{self, Held, Pov},
+    camera::{self, Pov},
     glow::{self, Layer},
-    lab::{self, LabState},
+    input::PlayerInput,
+    lab::LabState,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, Simulation};
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_core::saber::{Blade, Slash};
 
 /// How long the arm takes to reach out, and to sink again, in seconds. The beam is there once it is stretched out.
@@ -34,13 +35,6 @@ impl Plugin for BeamPlugin {
         app.init_resource::<Beam>()
             .init_resource::<BeamSize>()
             .add_systems(Startup, spawn)
-            .add_systems(
-                FixedUpdate,
-                (
-                    reach.after(lab::walk).before(arms::hold),
-                    cut.after(arms::hold).before(simulation::step),
-                ),
-            )
             .add_systems(Update, draw.after(camera::fly).after(weapons::swap));
     }
 }
@@ -120,38 +114,32 @@ fn beside_camera(pov: &Pov) -> Vec3 {
 }
 
 /// Stretches the arm out while the button is held, before the arms move.
-fn reach(
-    mut beam: ResMut<Beam>,
-    held: Res<Held>,
-    weapon: Res<Weapon>,
-    lab: Res<LabState>,
-    time: Res<Time>,
-) {
+pub fn reach(mut beam: ResMut<Beam>, input: Res<PlayerInput>, lab: Res<LabState>, time: Res<Time>) {
     let on_feet = lab.stance().is_some_and(|stance| stance.upright);
-    let can = *weapon == Weapon::LaserBeam && (on_feet || !lab.is_walking());
-    beam.step(can && held.is_down(), time.delta_secs());
+    let can = input.weapon == Weapon::LaserBeam && (on_feet || !lab.is_walking());
+    beam.step(can && input.holds_fire, time.delta_secs());
 }
 
 /// Cuts what it went through since the last time.
-fn cut(
+pub fn cut(
     mut beam: ResMut<Beam>,
     mut simulation: ResMut<Simulation>,
     lab: Res<LabState>,
     arms: Res<Arms>,
     size: Res<BeamSize>,
-    pov: Single<&Pov>,
+    input: Res<PlayerInput>,
 ) {
     let hilt = if lab.is_walking() {
-        let stand = arms::stand(&lab, &pov);
+        let stand = arms::stand(&lab, &input.pov);
         (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.hand)
     } else {
-        Some(beside_camera(&pov))
+        Some(beside_camera(&input.pov))
     };
     let Some(hilt) = hilt.filter(|_| beam.is_on) else {
         beam.last = None;
         return;
     };
-    let to = aimed(hilt, &pov, &size);
+    let to = aimed(hilt, &input.pov, &size);
     beam.dark += 1;
     if beam.dark >= SPARKS_EVERY {
         beam.dark = 0;

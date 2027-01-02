@@ -82,6 +82,10 @@ pub const TOPICS: &[Topic] = &[
                 "Change the substance of an object, in the Linux app",
             ),
             ("Esc", "Let go of the mouse"),
+            (
+                "O",
+                "Start the scene again and record what you do. Again: play it back and compare",
+            ),
             ("B", "Shoot the foot of the building away, in scene 2"),
         ],
         is_touch: false,

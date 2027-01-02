@@ -4,12 +4,7 @@
 //!
 //! Every weapon but the lightsaber and the laserBeam waits for a [`Fire`] and not for a tap.
 
-use crate::{
-    camera::{self, Pov, Tap},
-    lab::LabState,
-    settings::Settings,
-    weapons::{self, Weapon},
-};
+use crate::{input::PlayerInput, lab::LabState, settings::Settings, weapons::Weapon};
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
 use std::collections::VecDeque;
@@ -35,13 +30,21 @@ const SIGHT: f32 = 400.0;
 pub struct Fire {
     pub from: Vec3,
     pub dir: Dir3,
+    /// See [`Launched`].
+    pub number: u32,
 }
+
+/// The number of something in the air. What was launched first moves first, whatever order Bevy keeps them in.
+#[derive(Component, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Launched(pub u32);
 
 /// The shots that wait for the arms, and how far those are.
 #[derive(Resource, Default)]
 pub struct Cast {
-    /// Where on the screen each was aimed at.
-    waiting: VecDeque<Vec2>,
+    /// Where each was aimed at, as seen from the camera.
+    waiting: VecDeque<Vec3>,
+    /// What they are to be fired with.
+    weapon: Weapon,
     /// From 0, where they hang down, to 1.
     reach: f32,
     /// Seconds since the last shot.
@@ -55,7 +58,7 @@ impl Cast {
     }
 
     /// Moves the arms. Returns where a shot is aimed at that leaves now.
-    fn step(&mut self, dt: f32) -> Option<Vec2> {
+    fn step(&mut self, dt: f32) -> Option<Vec3> {
         self.since += dt;
         if self.waiting.is_empty() {
             if self.since > LINGER {
@@ -76,48 +79,48 @@ pub struct CastPlugin;
 
 impl Plugin for CastPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<Fire>()
-            .init_resource::<Cast>()
-            .add_systems(Update, cast.after(camera::fly).after(weapons::swap));
+        app.add_message::<Fire>().init_resource::<Cast>();
     }
 }
 
 /// Turns taps into shots.
-#[allow(clippy::too_many_arguments)]
 pub fn cast(
-    mut taps: MessageReader<Tap>,
+    input: Res<PlayerInput>,
     mut fires: MessageWriter<Fire>,
     mut cast: ResMut<Cast>,
-    weapon: Res<Weapon>,
-    lab: Res<LabState>,
+    mut lab: ResMut<LabState>,
     simulation: Res<Simulation>,
-    camera: Single<(&Camera, &Transform, &Pov)>,
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
-    let (camera, transform, pov) = *camera;
-    let aim = |tapped: Vec2| {
-        let ray = camera.viewport_to_world(&GlobalTransform::from(*transform), tapped);
-        ray.ok().map(|ray| ray.direction)
-    };
-    if weapon.is_changed() || weapon.is_blade() {
+    let (weapon, pov) = (input.weapon, &input.pov);
+    let camera = pov.transform();
+    let aim = |seen: Vec3| Dir3::new(camera.rotation * seen).ok();
+    if weapon != cast.weapon || weapon.is_blade() {
         cast.waiting.clear();
+        cast.weapon = weapon;
     }
-    let tapped = taps.read().map(|Tap(at)| *at);
     if weapon.is_blade() {
-        // The lightsaber has its own use for them.
-        tapped.for_each(drop);
+        // The lightsaber has its own use for taps.
         cast.reach = 0.0;
         return;
     }
     let walker = lab.stance().filter(|_| lab.is_walking());
     let Some(stance) = walker else {
-        *cast = Cast::default();
-        let from = transform.translation;
-        fires.write_batch(tapped.filter_map(aim).map(|dir| Fire { from, dir }));
+        *cast = Cast {
+            weapon,
+            ..default()
+        };
+        for dir in input.taps.iter().copied().filter_map(aim) {
+            fires.write(Fire {
+                from: camera.translation,
+                dir,
+                number: lab.launch(),
+            });
+        }
         return;
     };
-    cast.waiting.extend(tapped);
+    cast.waiting.extend(&input.taps);
     cast.waiting.truncate(MOST_WAITING);
     if !stance.upright {
         cast.waiting.clear();
@@ -127,9 +130,11 @@ pub fn cast(
     };
     let chest = stance.at + Vec3::Y * (CHEST - 1.0);
     // The camera is behind the player, so what they aim at is looked for from beside them.
-    let eye = transform.translation + *dir * pov.distance();
+    let eye = camera.translation + *dir * pov.distance();
     let radius = weapon.radius(&settings);
-    fires.write(from_chest(&simulation.0, chest, eye, dir, radius));
+    let (from, dir) = from_chest(&simulation.0, chest, eye, dir, radius);
+    let number = lab.launch();
+    fires.write(Fire { from, dir, number });
 }
 
 /// A shot from in front of the chest to what is seen from `eye`, of something with this radius.
@@ -139,7 +144,7 @@ fn from_chest(
     eye: Vec3,
     dir: Dir3,
     radius: f32,
-) -> Fire {
+) -> (Vec3, Dir3) {
     let target = eye + *dir * world.first_hit(eye, *dir, SIGHT).unwrap_or(SIGHT);
     // What is right beside the player isn't worth turning for.
     let dir = if (target - chest).dot(*dir) > AHEAD {
@@ -160,7 +165,7 @@ fn from_chest(
         .ok()
         .filter(|to| to.dot(*dir) > 0.5)
         .unwrap_or(dir);
-    Fire { from, dir }
+    (from, dir)
 }
 
 #[cfg(test)]
@@ -180,18 +185,18 @@ mod tests {
     #[test]
     fn arms_reach_out_before_a_shot_and_stay_there_for_the_next() {
         let mut cast = Cast::default();
-        cast.waiting.push_back(Vec2::ZERO);
+        cast.waiting.push_back(Vec3::NEG_Z);
         let first = wait(&mut cast);
         assert!((8..=10).contains(&first), "{first}");
         assert_eq!(cast.share(), 1.0);
         // Another one soon after leaves at once.
         (0..6).for_each(|_| assert!(cast.step(DT).is_none()));
-        cast.waiting.push_back(Vec2::ZERO);
+        cast.waiting.push_back(Vec3::NEG_Z);
         assert_eq!(wait(&mut cast), 1);
         // While they sink, it takes a part of the time.
         (0..30).for_each(|_| assert!(cast.step(DT).is_none()));
         assert!((0.1..0.9).contains(&cast.share()));
-        cast.waiting.push_back(Vec2::ZERO);
+        cast.waiting.push_back(Vec3::NEG_Z);
         assert!((2..first).contains(&wait(&mut cast)));
         (0..60).for_each(|_| assert!(cast.step(DT).is_none()));
         assert_eq!(cast.share(), 0.0);
@@ -204,14 +209,14 @@ mod tests {
         world.add_tower(0.0, -26.0, Vec3::new(12.0, 40.0, 12.0), 0.0);
         let chest = Vec3::new(0.0, 1.4, 0.0);
         let eye = Vec3::new(0.0, 2.6, 0.0);
-        let fire = from_chest(&world, chest, eye, Dir3::NEG_Z, 0.25);
-        assert!((fire.from.distance(chest) - AHEAD).abs() < 1e-3);
+        let (from, dir) = from_chest(&world, chest, eye, Dir3::NEG_Z, 0.25);
+        assert!((from.distance(chest) - AHEAD).abs() < 1e-3);
         // It meets the wall where the crosshair is.
-        let at = fire.from + *fire.dir * ((-20.0 - fire.from.z) / fire.dir.z);
+        let at = from + *dir * ((-20.0 - from.z) / dir.z);
         assert!(at.distance(Vec3::new(0.0, 2.6, -20.0)) < 0.1, "{at}");
         let close = Vec3::NEG_Z * 19.0;
-        let fire = from_chest(&world, chest + close, eye + close, Dir3::NEG_Z, 0.25);
-        assert!(fire.from.z > -19.8 && fire.from.z < -19.5, "{}", fire.from);
+        let (from, _) = from_chest(&world, chest + close, eye + close, Dir3::NEG_Z, 0.25);
+        assert!(from.z > -19.8 && from.z < -19.5, "{}", from);
     }
 
     #[test]
@@ -221,15 +226,15 @@ mod tests {
         let eye = Vec3::new(0.0, 2.6, 0.0);
         let down = Dir3::new(Vec3::new(0.0, -0.1, -1.0)).unwrap();
         for radius in [0.25, 1.0, 3.0] {
-            let fire = from_chest(&world, chest, eye, down, radius);
-            assert!(fire.from.y >= radius - 1e-3, "{radius}: {}", fire.from);
-            let at = fire.from + *fire.dir * (-fire.from.y / fire.dir.y);
+            let (from, dir) = from_chest(&world, chest, eye, down, radius);
+            assert!(from.y >= radius - 1e-3, "{radius}: {}", from);
+            let at = from + *dir * (-from.y / dir.y);
             assert!(at.distance(Vec3::NEG_Z * 26.0) < 0.1, "{radius}: {at}");
         }
         // The same on a roof.
         world.add_tower(0.0, 0.0, Vec3::new(12.0, 40.0, 12.0), 0.0);
         let up = Vec3::Y * 40.0;
-        let fire = from_chest(&world, chest + up, eye + up, Dir3::NEG_Z, 3.0);
-        assert!(fire.from.y > 42.9, "{}", fire.from);
+        let (from, _) = from_chest(&world, chest + up, eye + up, Dir3::NEG_Z, 3.0);
+        assert!(from.y > 42.9, "{}", from);
     }
 }

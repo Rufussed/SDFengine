@@ -46,7 +46,7 @@ impl Plugin for FiresPlugin {
 }
 
 /// Lets leaves and the like burn along with the rest, and water put it all out.
-fn burn(
+pub fn burn(
     mut simulation: ResMut<Simulation>,
     mut attachments: ResMut<Attachments>,
     mut flood: ResMut<Flood>,

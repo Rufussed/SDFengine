@@ -19,6 +19,7 @@ use sdfengine_bevy::{
     simulation::{Draws, Simulation},
     views,
 };
+use sdfengine_core::maths;
 
 const MOVE_SPEED: f32 = 25.0;
 /// The camera can't fly higher than this, in metres.
@@ -71,7 +72,7 @@ impl Held {
 }
 
 /// The camera's rig: where it pivots, and which way it faces.
-#[derive(Component, Clone)]
+#[derive(Component, Clone, Debug, PartialEq)]
 pub struct Pov {
     pivot: Vec3,
     yaw: f32,
@@ -97,9 +98,19 @@ impl Pov {
     pub fn looking(position: Vec3, ahead: Vec3) -> Self {
         Self {
             pivot: position + ahead * PIVOT_DISTANCE,
-            yaw: (-ahead.x).atan2(-ahead.z),
-            pitch: ahead.y.clamp(-1.0, 1.0).asin(),
+            yaw: maths::atan2(-ahead.x, -ahead.z),
+            pitch: maths::asin(ahead.y.clamp(-1.0, 1.0)),
             distance: PIVOT_DISTANCE,
+        }
+    }
+
+    /// A camera this far behind something at `pivot`, turned by these angles.
+    pub fn behind(pivot: Vec3, yaw: f32, pitch: f32, distance: f32) -> Self {
+        Self {
+            pivot,
+            yaw,
+            pitch,
+            distance,
         }
     }
 

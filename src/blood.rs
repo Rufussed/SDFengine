@@ -7,7 +7,7 @@ use bevy::{
 };
 use sdfengine_bevy::{
     pieces::{self},
-    simulation::{self, SceneObject, Simulation},
+    simulation::{SceneObject, Simulation},
     sky_image::SkyImage,
     water_view::to_mesh,
 };
@@ -23,7 +23,6 @@ impl Plugin for BloodPlugin {
         app.add_plugins(MaterialPlugin::<BloodMaterial>::default())
             .init_resource::<Spilt>()
             .add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, flow.after(simulation::step))
             .add_systems(Update, draw.after(pieces::draw_pieces));
     }
 }
@@ -34,6 +33,13 @@ pub struct Spilt {
     blood: Blood,
     /// The entity that shows each block. They are removed with the rest of the scene.
     drawn: HashMap<BlockId, Entity>,
+}
+
+impl Spilt {
+    /// How much blood there is, in litres.
+    pub fn litres(&self) -> f32 {
+        self.blood.litres()
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -70,7 +76,7 @@ fn prepare_look(
     ));
 }
 
-fn flow(
+pub fn flow(
     mut spilt: ResMut<Spilt>,
     mut simulation: ResMut<Simulation>,
     settings: Res<Settings>,

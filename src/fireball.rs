@@ -1,7 +1,9 @@
 //! The fireball: the weapon, and the ball while it flies. What it does to what it hits is in the engine's `fire.rs`.
 
 use crate::{
-    cast::{self, Fire},
+    camera,
+    cast::{Fire, Launched},
+    input::PlayerInput,
     settings::Settings,
     weapons::Weapon,
 };
@@ -12,7 +14,7 @@ use bevy::{
 use sdfengine_bevy::{
     effects::Trails,
     rehearsal,
-    simulation::{self, SceneObject, Simulation},
+    simulation::{SceneObject, Simulation},
     water_view::Flood,
 };
 use sdfengine_core::{fire::Fireball, physics::Effect};
@@ -33,8 +35,7 @@ impl Plugin for FireballPlugin {
         embedded_asset!(app, "fireball.wesl");
         app.add_plugins(MaterialPlugin::<FlameMaterial>::default())
             .add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, advance.before(simulation::step))
-            .add_systems(Update, (fire, draw_balls).chain().after(cast::cast));
+            .add_systems(Update, draw_balls.after(camera::fly));
     }
 }
 
@@ -55,7 +56,7 @@ impl Default for FireballSize {
 }
 
 #[derive(Component)]
-struct Ball(Fireball);
+pub struct Ball(Fireball);
 
 /// A ball of flames that lets some of what is behind it through. The shader does it all.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -81,7 +82,7 @@ impl Material for FlameMaterial {
 
 /// The mesh and material that all balls share. The mesh has a radius of 1.
 #[derive(Resource)]
-struct BallLook(Handle<Mesh>, Handle<FlameMaterial>);
+pub struct BallLook(Handle<Mesh>, Handle<FlameMaterial>);
 
 fn prepare_look(
     mut commands: Commands,
@@ -96,19 +97,19 @@ fn prepare_look(
     commands.insert_resource(look);
 }
 
-fn fire(
+pub fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<BallLook>,
-    weapon: Res<Weapon>,
+    input: Res<PlayerInput>,
     settings: Res<Settings>,
 ) {
-    if *weapon != Weapon::Fireball {
+    if input.weapon != Weapon::Fireball {
         fires.clear();
         return;
     }
     let FireballSize { radius, speed } = settings.fireball;
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, number } in fires.read() {
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
@@ -125,19 +126,20 @@ fn fire(
             }),
             NotShadowCaster,
             SceneObject,
+            Launched(*number),
         ));
     }
 }
 
 /// Moves the balls until they hit something or fall into water.
-fn advance(
+pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut flood: ResMut<Flood>,
     mut balls: Query<(Entity, &mut Ball)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut ball) in &mut balls {
+    for (entity, mut ball) in balls.iter_mut().sort::<&Launched>() {
         let world = &mut simulation.0;
         let is_wet = flood.use_up(ball.0.position);
         if is_wet {
