@@ -84,6 +84,8 @@ const CLINGS: f32 = 0.3;
 const DRAGS: f32 = 0.6;
 /// How much faster somebody gets who hangs in a web and throws their body forward or back, in metres a second.
 const PUMPS: f32 = 1.0;
+/// How high they can jump while they are stuck in a web, as a share of how high they usually do.
+const STUCK_JUMP: f32 = 0.05;
 
 /// Below this height, in metres, somebody who fell off the level is back where they started. Low enough to see them
 /// fall for four seconds.
@@ -109,6 +111,8 @@ pub struct Abilities {
     pub trips_at: f32,
     /// How much faster they get with each stroke when they swing in a web, in metres a second. See `hanging.rs`.
     pub pumps: f32,
+    /// How high they can jump while they are stuck in one, as a share of how high they usually do.
+    pub stuck_jump: f32,
     /// How quickly they get faster and slower, on their feet and in the air, in metres per second squared.
     pub hurry: f32,
     pub air_hurry: f32,
@@ -132,6 +136,7 @@ impl Default for Abilities {
             grip: GRIP,
             trips_at: TRIPS_AT,
             pumps: PUMPS,
+            stuck_jump: STUCK_JUMP,
             hurry: HURRY,
             air_hurry: AIR_HURRY,
             tension: 1.0,
@@ -772,12 +777,12 @@ fn step_walker(
         } else {
             able.air_jump
         };
+        let height = height * walker.hanging.jump(able.stuck_jump);
         // The second part makes up for the length of the steps.
         walker
             .strides
             .jump((2.0 * FALLS * height).sqrt() + 0.5 * FALLS * dt);
         walker.leave();
-        walker.hanging.jump();
         walker.strides.in_air = GROUNDED_FOR;
     }
     walker.strides.style = able.style;
@@ -1288,18 +1293,25 @@ mod tests {
     }
 
     #[test]
-    fn who_jumps_into_a_sticky_web_hangs_in_it_until_they_jump_out() {
-        let (mut world, mut lab) = caught(10_000.0);
-        let before = lab.stance().unwrap().at;
-        run(&mut world, &mut lab, Vec2::ZERO, 2.0);
-        let at = lab.stance().unwrap().at;
-        assert!(at.y > 2.5 && at.distance(before) < 0.1, "{before} {at}");
-        let is_out = (0..300).any(|n| {
-            lab.walk(&mut world, Vec2::Y, n % 30 == 0, DT);
-            world.step(DT);
-            lab.stance().unwrap().at.z > 0.0
-        });
-        assert!(is_out, "{}", lab.stance().unwrap().at);
+    fn who_jumps_into_a_sticky_web_hangs_in_it_and_cant_just_jump_out() {
+        // However often they try, unless they are allowed to jump as high as ever.
+        for (share, every) in [(STUCK_JUMP, 30), (STUCK_JUMP, 8), (1.0, 30)] {
+            let (mut world, mut lab) = caught(10_000.0);
+            lab.abilities.stuck_jump = share;
+            let before = lab.stance().unwrap().at;
+            run(&mut world, &mut lab, Vec2::ZERO, 2.0);
+            let at = lab.stance().unwrap().at;
+            assert!(at.y > 2.5 && at.distance(before) < 0.1, "{before} {at}");
+            let out = (0..600).find(|n| {
+                lab.walk(&mut world, Vec2::Y, n % every == 0, DT);
+                world.step(DT);
+                let stance = lab.stance().unwrap();
+                stance.at.z > 0.0 || stance.grounded
+            });
+            let at = lab.stance().unwrap().at;
+            println!("{share} of a jump, every {every} steps: out after {out:?} steps, at {at}");
+            assert_eq!(out.is_some(), share == 1.0, "{share} {every}: {at}");
+        }
     }
 
     /// Somebody who was caught by a web in the air and hangs in it, still.

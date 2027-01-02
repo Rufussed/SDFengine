@@ -26,7 +26,7 @@ const FRICTION: f32 = 0.8;
 const SHOVES: f32 = 0.3;
 
 /// What faces up by at least this much is a floor, as the cosine of an angle.
-const FLOOR: f32 = 0.7;
+pub(super) const FLOOR: f32 = 0.7;
 /// Slower than this she has stopped sliding, in metres a second.
 const STILL: f32 = 0.01;
 
@@ -114,7 +114,7 @@ impl Grip {
         holds: f32,
     ) -> Option<usize> {
         let on_floor = floor(feet).is_some();
-        let of = |(n, load): (usize, Load)| (n, load.tears(on_floor));
+        let of = |(n, load): (usize, Load)| ((n, load.sticks), load.tears(on_floor));
         let loads = loads(feet, motion, self.force, self.moment)
             .into_iter()
             .map(of);
@@ -123,10 +123,13 @@ impl Grip {
             return None;
         }
         let torn = (loads.zip(usual))
-            .filter(|(load, usual)| load.1 > holds && load.1 - usual.1 > SHOVES * holds)
+            .filter(|(load, usual)| {
+                let holds = holds * load.0.1;
+                load.1 > holds && load.1 - usual.1 > SHOVES * holds
+            })
             .max_by(|(a, _), (b, _)| a.1.total_cmp(&b.1))?;
         self.since = 0.0;
-        Some(torn.0.0)
+        Some(torn.0.0.0)
     }
 
     /// Slides on by one step, if she stands on a floor: what pushes her along it makes her faster, and her feet brake her.
@@ -143,7 +146,7 @@ impl Grip {
             return Vec3::ZERO;
         };
         let brakes: f32 = (loads(feet, motion, self.force, self.moment).iter())
-            .map(|(_, load)| (holds + FRICTION * load.press - load.off).max(0.0))
+            .map(|(_, load)| ((holds + FRICTION * load.press) * load.sticks - load.off).max(0.0))
             .sum();
         let faster = self.slides + self.last.0 / motion.mass;
         let faster = faster.reject_from_normalized(up);
@@ -197,12 +200,14 @@ struct Load {
     aside: f32,
     off: f32,
     press: f32,
+    /// How well it holds on to that, see [`Footing::sticks`].
+    sticks: f32,
 }
 
 impl Load {
     /// How much of it tears the foot off. On a floor it slides before anything to the side does that.
     fn tears(self, on_floor: bool) -> f32 {
-        let aside = (self.aside - FRICTION * self.press).max(0.0);
+        let aside = (self.aside - FRICTION * self.sticks * self.press).max(0.0);
         if on_floor {
             self.off
         } else {
@@ -254,6 +259,7 @@ fn loads(
                 aside: pull.reject_from_normalized(foot.normal).length() / weight,
                 off: off.max(0.0),
                 press: (-off).max(0.0),
+                sticks: foot.sticks,
             };
             (n, load)
         })

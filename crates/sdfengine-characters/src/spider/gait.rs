@@ -5,6 +5,7 @@
 
 use super::{
     Place,
+    grip::FLOOR,
     limbs::{Limbs, SINKS},
     rig::{Leg, Rig},
 };
@@ -170,6 +171,9 @@ const HOOKS: f32 = 0.75;
 /// A surface in the same place as a thread comes first, unless the thread is closer than this, in metres.
 const ON_THREAD: f32 = 0.2;
 
+/// How quickly her body gets to the speed that she wants, as a share of what is missing in each second.
+const HURRY: f32 = 10.0;
+
 /// What a foot stands on, if that can move.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum On {
@@ -184,6 +188,8 @@ pub(super) struct Footing {
     pub at: Vec3,
     pub normal: Vec3,
     pub on: Option<On>,
+    /// How well feet hold on to that, from 0 to 1 for as usual. Ice has next to nothing.
+    pub sticks: f32,
 }
 
 impl Footing {
@@ -341,6 +347,7 @@ impl Gait {
                 at,
                 normal,
                 on: None,
+                sticks: 1.0,
             })
         };
         Self {
@@ -1154,7 +1161,12 @@ impl Gait {
         let back = if speed == 0.0 { along } else { Vec3::ZERO };
         let velocity =
             front * speed + high * RISES + (off - up * off.dot(up) - along + back) * FOLLOWS;
-        self.velocity += (velocity - self.velocity) * (10.0 * dt).min(1.0);
+        let change = (velocity - self.velocity) * (HURRY * dt).min(1.0);
+        // On a slippery floor she hardly gets going, and glides on. Her feet still carry her.
+        let slips = |(_, footing): &(usize, Footing)| 1.0 - footing.sticks;
+        let slips = held.iter().map(slips).sum::<f32>() * share;
+        let slips = if up.y > FLOOR { slips } else { 0.0 };
+        self.velocity += change - change.reject_from_normalized(up) * slips;
         let next = self.body.translation + self.velocity * dt;
         let next = self.make_room(next, turn, ground, dt);
         let next = Place::from_parts(next, turn);

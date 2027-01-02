@@ -505,6 +505,16 @@ pub const GROUPS: &[Group] = &[
             .wide()
             .note("The push from throwing the body forward or back while stuck, with the keys for forward and back"),
             setting(
+                "stuck_jump",
+                "Jumping in a web",
+                "x",
+                (0.0, 1.0, 0.05),
+                |s| s.player.stuck_jump,
+                |s, to| s.player.stuck_jump = to,
+            )
+            .wide()
+            .note("How high a jump goes while stuck, as a share of the usual. At 1 you can jump right out"),
+            setting(
                 "hurry",
                 "Speeding up, stopping",
                 ACCELERATION,

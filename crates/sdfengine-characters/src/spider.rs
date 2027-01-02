@@ -22,6 +22,7 @@ mod web;
 #[cfg(test)]
 mod web_tests;
 
+use crate::footing::sticks;
 use gait::{Footing, Gait, Ground, On, Wish};
 use glam::{Quat, Vec3};
 use grip::Grip;
@@ -186,6 +187,7 @@ impl Feet<'_> {
             at: grasp.at,
             normal: normal.normalize_or(self.up),
             on: Some(On::Thread(grasp)),
+            sticks: 1.0,
         }
     }
 }
@@ -239,11 +241,16 @@ impl Ground for Feet<'_> {
         let body = (data & !0xFFFF_FFFF == BODY)
             .then(|| self.firm.get(&(data as u32)))
             .flatten()
-            .map(|&i| &self.bodies[i])
-            .filter(|body| !body.anchored);
-        let on =
-            body.map(|body| On::Body(body.id, body.to_local(at), body.rotation.inverse() * normal));
-        Some(Footing { at, normal, on })
+            .map(|&i| &self.bodies[i]);
+        let sticks = body.map_or(1.0, sticks);
+        let on = (body.filter(|body| !body.anchored))
+            .map(|body| On::Body(body.id, body.to_local(at), body.rotation.inverse() * normal));
+        Some(Footing {
+            at,
+            normal,
+            on,
+            sticks,
+        })
     }
 
     fn threads(&self, from: Vec3, to: Vec3, reach: f32) -> Vec<(f32, Footing)> {
@@ -272,6 +279,7 @@ impl Ground for Feet<'_> {
             at: body.to_world(at),
             normal: body.rotation * normal,
             on: footing.on,
+            sticks: footing.sticks,
         })
     }
 }
@@ -1384,6 +1392,60 @@ mod tests {
         assert!(loose > 30, "{loose}");
     }
 
+    /// Her on a wide floor, which may be of ice.
+    fn on_floor(is_ice: bool) -> Scene {
+        let mut scene = Scene::new(&[(Vec3::new(0.0, -0.5, 0.0), Vec3::new(60.0, 1.0, 60.0))]);
+        scene.world.ground = false;
+        let floor = scene.world.bodies.last_mut().unwrap();
+        floor.surface_friction = is_ice.then_some(0.05);
+        scene
+    }
+
+    #[test]
+    fn on_ice_she_slides_far_and_hardly_gets_going() {
+        let [usual, ice] = [false, true].map(|is_ice| {
+            let mut scene = on_floor(is_ice);
+            scene.spiders.all[0].walks = (false, 1e9);
+            (0..60).for_each(|_| scene.step());
+            // A push.
+            let start = scene.at().at;
+            hit(&mut scene, Vec3::X * 2.0);
+            let (mut off, mut loose) = (0.0f32, 0);
+            for _ in 0..60 * 4 {
+                scene.step();
+                off = off.max(scene.off());
+                loose += usize::from(scene.at().is_falling);
+            }
+            let pushed = scene.at().at.distance(start);
+            // Her own steps.
+            let mut scene = on_floor(is_ice);
+            scene.spiders.all[0].walks = (false, 1e9);
+            (0..60).for_each(|_| scene.step());
+            scene.spiders.all[0].walks = (true, 1e9);
+            let mut was = scene.at().at;
+            let mut gets = [0.0; 12];
+            for get in &mut gets {
+                for _ in 0..60 {
+                    scene.step();
+                    off = off.max(scene.off());
+                    loose += usize::from(scene.at().is_falling);
+                }
+                *get = scene.at().at.distance(was);
+                was = scene.at().at;
+            }
+            scene.spiders.all[0].walks = (false, 1e9);
+            (0..60 * 4).for_each(|_| scene.step());
+            let glides = scene.at().at.distance(was);
+            println!("ice {is_ice}: pushed {pushed}, each second {gets:.2?}, then {glides}, off {off}, loose {loose}");
+            (pushed, gets, glides, loose)
+        });
+        assert!(ice.0 > 3.0 * usual.0 && ice.1[0] < 0.5 * usual.1[0]);
+        // She takes a while to stop anywhere, as she slows down by herself.
+        assert!(ice.2 > usual.2 + 1.0, "in metres");
+        assert!(ice.1[11] > 0.5 * usual.1[11], "she gets there in the end");
+        assert_eq!((usual.3, ice.3), (0, 0));
+    }
+
     #[test]
     fn on_her_back_she_waves_her_legs_until_she_has_turned_over() {
         let (mut on_back, mut waved) = (0, 0.0);
@@ -1435,6 +1497,7 @@ mod tests {
                         at,
                         normal,
                         on: None,
+                        sticks: 1.0,
                     },
                 )
             })
@@ -1460,6 +1523,7 @@ mod tests {
                 at: Vec3::Y * 3.0,
                 normal: Vec3::NEG_Y,
                 on: None,
+                sticks: 1.0,
             },
         );
         assert_eq!(

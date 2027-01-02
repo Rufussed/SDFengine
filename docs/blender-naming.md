@@ -242,7 +242,8 @@ Give a carvable object the custom property `surface_friction` with a low number,
 - **Feet** lose both their friction and their grip there, by the same share. Somebody who starts to run on ice hardly gets anywhere at first, and glides on for a long way after they stop. A push sends them further too.
 - **On a substance** it works like the other properties: `{"ice": {"breaks_like": "glass", "density": 0.92, "surface_friction": 0.05}}`.
 - **More than 0.6** makes no difference to feet, and only to things that touch something else with as much.
-- **Not yet:** the spiderCreature and the enemies walk on it as on anything else. Colliders (`-col`) and elastic things have no `surface_friction`.
+- **The spiderCreature** slips like that too. Pushed on an icy floor she slides far, and on icy walls and ceilings the slightest push tears her off.
+- **Not yet:** the enemies walk on it as on anything else. Colliders (`-col`) and elastic things have no `surface_friction`.
 
 ### Which cell size counts
 

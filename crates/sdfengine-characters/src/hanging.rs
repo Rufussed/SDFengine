@@ -100,8 +100,16 @@ impl Hanging {
         (1.0 - self.worn).max(0.0)
     }
 
-    pub fn jump(&mut self) {
-        self.steers = JUMPS_FOR;
+    /// They jump. Returns how high, as a share of what they usually can, if it is `share` while the glue has all of its hold
+    /// on them. They can steer for as much shorter.
+    pub fn jump(&mut self, share: f32) -> f32 {
+        let share = if self.is_held() {
+            share + (1.0 - share) * (1.0 - self.sticks())
+        } else {
+            1.0
+        };
+        self.steers = JUMPS_FOR * share;
+        share
     }
 
     pub fn jumps(&self) -> bool {
