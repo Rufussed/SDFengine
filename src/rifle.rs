@@ -30,6 +30,9 @@ struct Round {
     bullet: Bullet,
     /// In metres per second.
     speed: f32,
+    /// How long after the last step of the physics it was fired, in seconds. It is drawn that much later, or it
+    /// would be metres away the first time it shows.
+    late: f32,
 }
 
 /// The radius of the visible part of a round that leaves such a hole.
@@ -57,7 +60,7 @@ fn prepare_look(
     ));
 }
 
-/// Launches one round from the camera straight at whatever is under the tapped point.
+/// Launches one round straight at whatever is under the tapped point.
 fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
@@ -65,6 +68,7 @@ fn fire(
     weapon: Res<Weapon>,
     simulation: Res<Simulation>,
     settings: Res<Settings>,
+    time: Res<Time<Fixed>>,
 ) {
     if *weapon != Weapon::AutoRifle {
         fires.clear();
@@ -82,6 +86,7 @@ fn fire(
             Round {
                 bullet,
                 speed: settings.bullet_speed,
+                late: time.overstep().as_secs_f32(),
             },
             SceneObject,
         ));
@@ -106,8 +111,13 @@ fn advance(
 
 /// Places the rounds, a little ahead of the simulation so that they move smoothly.
 fn draw_rounds(mut rounds: Query<(&Round, &mut Transform)>, time: Res<Time<Fixed>>) {
-    for (Round { bullet, speed }, mut transform) in &mut rounds {
-        let ahead = speed * time.overstep().as_secs_f32();
+    for (round, mut transform) in &mut rounds {
+        let Round {
+            bullet,
+            speed,
+            late,
+        } = round;
+        let ahead = speed * (time.overstep().as_secs_f32() - late);
         transform.translation = bullet.nose() + bullet.dir * (ahead - BULLET_LENGTH * 0.5);
     }
 }
