@@ -271,6 +271,7 @@ The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
 | File | What it does |
 | --- | --- |
 | `src/simulation.rs` | Running the physics, and when everything else has its turn. |
+| `src/views.rs` | Several cameras at once, each for its own player, and what only one of them sees. |
 | `src/scene_look.rs`, `src/visuals.rs` | Turns a level into a world and what that looks like, and into meshes for what is drawn as it was modelled. |
 | `src/pieces.rs` | Keeping the carvable pieces on screen in step with the physics. |
 | `src/render.rs`, `src/piece.wesl` | Uploads each grid as a 3D texture and raymarches it inside a box mesh, including shadows. |

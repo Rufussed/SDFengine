@@ -12,7 +12,7 @@
 //!    [`step`](simulation::step).
 //! 4. Put an image of the sky into [`SkyImage`](sky_image::SkyImage), or mirrors show nothing but white.
 //!
-//! There can only be one `Camera3d`.
+//! There can be several `Camera3d`, for several players. Each needs [`views::camera`] with a number of its own.
 
 // The world, and when what happens.
 pub mod simulation;
@@ -36,6 +36,7 @@ pub mod jelly;
 pub mod snow;
 pub mod soot;
 pub mod strings;
+pub mod views;
 pub mod water_view;
 
 // Light.

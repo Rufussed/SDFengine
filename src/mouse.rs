@@ -9,6 +9,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
 };
 use bevy_egui::EguiPreUpdateSet;
+use sdfengine_bevy::views::View;
 
 /// How far in front of the camera the crosshair floats, in metres. Nothing solid gets this close,
 /// because the camera keeps a larger distance from walls.
@@ -88,10 +89,12 @@ struct Crosshair;
 /// nothing for drawing user interfaces.
 fn add_crosshair(
     camera: On<Add<Camera3d>>,
+    views: Query<&View>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+) -> Result {
+    let only_here = views.get(camera.entity)?.alone();
     let crosshair = commands
         .spawn((
             Crosshair,
@@ -118,10 +121,12 @@ fn add_crosshair(
                 Transform::from_translation(centre.extend(z))
                     .with_rotation(Quat::from_rotation_z(direction.to_angle())),
                 NotShadowCaster,
+                only_here.clone(),
                 ChildOf(crosshair),
             ));
         }
     }
+    Ok(())
 }
 
 /// The crosshair only shows while the mouse is captured, because that is when clicks fire at it.
