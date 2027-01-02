@@ -4,7 +4,7 @@
 //! changed during play, in the panel that C opens. How they move is in the crate of the characters, in `enemies.rs` and `pose.rs`, and how much they bleed
 //! is in `BloodRule` in its `blood.rs`.
 
-use crate::{camera::Pov, lab::LabState, settings::Settings};
+use crate::{camera::Pov, lab::LabState, on_foot::OnFoot, settings::Settings};
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
@@ -82,29 +82,39 @@ impl Plugin for EnemiesPlugin {
             FixedUpdate,
             (flee, walk_spiders)
                 .chain()
-                .after(crate::lab::walk)
+                .after(crate::on_foot::walk)
                 .before(sdfengine_bevy::simulation::step),
         );
     }
 }
 
-/// Lets them run away from the player, or from the camera while that flies.
+/// Where each player is, this far above their middle, or their camera while that flies.
+fn places(players: &Query<(&OnFoot, &Pov)>, above: f32) -> Vec<Vec3> {
+    let place = |(body, pov): (&OnFoot, &Pov)| {
+        let walker = body.stance().filter(|_| body.is_walking());
+        walker.map_or(pov.transform().translation, |stance| {
+            stance.at + Vec3::Y * above
+        })
+    };
+    players.iter().map(place).collect()
+}
+
+/// Lets them run away from the players, or from the camera while that flies.
 fn flee(
     settings: Res<Settings>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
-    pov: Single<&Pov>,
+    players: Query<(&OnFoot, &Pov)>,
     time: Res<Time>,
 ) {
-    let walker = state.stance().filter(|_| state.is_walking());
-    let player = walker.map_or(pov.transform().translation, |stance| stance.at);
+    let threats = places(&players, 0.0);
     let rules = EnemyRules {
         walk_speed: settings.player.walk_speed,
         jump: settings.player.jump,
         ..settings.enemies
     };
     let enemies = state.enemies();
-    enemies.step(&mut simulation.0, Some(player), &rules, time.delta_secs());
+    enemies.step(&mut simulation.0, &threats, &rules, time.delta_secs());
 }
 
 /// How high the player's face is above the middle of their body, in metres.
@@ -115,19 +125,16 @@ fn walk_spiders(
     settings: Res<Settings>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
-    pov: Single<&Pov>,
+    players: Query<(&OnFoot, &Pov)>,
     time: Res<Time>,
 ) {
-    let walker = state.stance().filter(|_| state.is_walking());
-    let face = walker.map_or(pov.transform().translation, |stance| {
-        stance.at + Vec3::Y * FACE
-    });
+    let faces = places(&players, FACE);
     let rules = SpiderRules {
         trips_at: settings.player.trips_at,
         ..settings.spider
     };
     let spiders = state.spiders();
-    spiders.step(&mut simulation.0, Some(face), &rules, time.delta_secs());
+    spiders.step(&mut simulation.0, &faces, &rules, time.delta_secs());
 }
 
 /// Fires one of a random size, whose middle starts at `from`.

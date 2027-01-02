@@ -4,7 +4,9 @@
 
 use crate::{
     controls,
+    players::HasKeys,
     saved::{Place, Saved},
+    second_player::SecondPlayer,
     settings::{About, GROUPS, Group, Setting, Settings},
     shortcuts::{TOPICS, Topic},
     substance_editor::Editor,
@@ -92,8 +94,9 @@ fn draw(
     mut panel: ResMut<Panel>,
     mut settings: ResMut<Settings>,
     mut saved: ResMut<Saved>,
-    mut weapon: ResMut<Weapon>,
+    mut weapon: Single<&mut Weapon, With<HasKeys>>,
     editor: Res<Editor>,
+    mut second: ResMut<SecondPlayer>,
 ) -> Result {
     let context = contexts.ctx_mut()?;
     if draw_button(context) {
@@ -107,7 +110,7 @@ fn draw(
     }
     // Only what really changes counts as a change, because a new cell size loads the scene again.
     let mut changed = settings.clone();
-    let mut chosen = *weapon;
+    let mut chosen = **weapon;
     let mut goes_on = false;
     let window = context.content_rect();
     let height = window.height() - BELOW_BUTTON - EDGE - 36.0;
@@ -124,10 +127,30 @@ fn draw(
                     ui.set_width(width);
                     let player = RichText::new("Player on / off (P)").strong();
                     let player = Button::new(player.size(14.0)).min_size(Vec2::new(150.0, 30.0));
-                    if ui.add(player).clicked() {
-                        controls::press_lab("walk");
-                        goes_on = true;
-                    }
+                    let text = if second.is_wanted {
+                        "Remove Player 2"
+                    } else {
+                        "Spawn Player 2"
+                    };
+                    let other = RichText::new(text).strong();
+                    let other = Button::new(other.size(14.0)).min_size(Vec2::new(150.0, 30.0));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        if ui.add(player).clicked() {
+                            controls::press_lab("walk");
+                            goes_on = true;
+                        }
+                        let help = "Opens a second window, for another player with a game controller. Move it to \
+                                    another monitor if there is one. With a single controller, player 2 has that.";
+                        let mut other = ui.add(other);
+                        if !second.is_wanted {
+                            other = other.on_hover_text(help);
+                        }
+                        if other.clicked() {
+                            second.is_wanted = !second.is_wanted;
+                            goes_on = true;
+                        }
+                    });
                     ui.add_space(8.0);
                     draw_keys(ui, width);
                     draw_weapons(ui, width, &mut chosen);

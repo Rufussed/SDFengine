@@ -208,7 +208,7 @@ fn enemies_in_a_corner_stay_out_of_each_other_and_of_themselves() {
     let mut enemies = Enemies::default();
     let mut depths = Depths::default();
     for step in 0..600 {
-        enemies.step(&mut world, Some(Vec3::new(0.0, 1.0, 8.0)), &RULES, DT);
+        enemies.step(&mut world, &[Vec3::new(0.0, 1.0, 8.0)], &RULES, DT);
         world.step(DT);
         if step % 5 == 0 {
             depths.look_at(&world);
@@ -276,7 +276,7 @@ fn walk(
         let middle = lab.stance().unwrap().at;
         let hands = hands(way, time).map(|hand| middle - Vec3::Y + facing * hand);
         let arms = lab.hold(world, facing, hands);
-        enemies.step(world, Some(middle), &rules, DT);
+        enemies.step(world, &[middle], &rules, DT);
         let limbs = limbs(&lab, facing, arms);
         world.step(DT);
         if step % 3 > 0 {

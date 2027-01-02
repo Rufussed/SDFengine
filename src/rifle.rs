@@ -65,17 +65,12 @@ fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<RoundLook>,
-    weapon: Res<Weapon>,
     simulation: Res<Simulation>,
     settings: Res<Settings>,
     time: Res<Time<Fixed>>,
 ) {
-    if *weapon != Weapon::AutoRifle {
-        fires.clear();
-        return;
-    }
     let wide = bullet_radius(settings.hole);
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, .. } in fires.read().filter(|fire| fire.weapon == Weapon::AutoRifle) {
         let bullet = (simulation.0).launch_bullet(*from, **dir, BULLET_RANGE, settings.hole);
         commands.spawn((
             Mesh3d(look.0.clone()),

@@ -75,7 +75,7 @@ fn enemies_leave_prints_and_no_trench() {
     let mut enemies = Enemies::default();
     let mut prints = 0;
     for _ in 0..200 {
-        enemies.step(&mut world, Some(Vec3::new(0.0, 1.0, 14.0)), &rules, DT);
+        enemies.step(&mut world, &[Vec3::new(0.0, 1.0, 14.0)], &rules, DT);
         world.step(DT);
         let changed = std::mem::take(&mut world.snow.changed);
         prints += if world.treading.is_empty() {

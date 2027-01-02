@@ -36,6 +36,10 @@ Browsers only tell the page about a controller once one of its buttons is presse
 
 The Linux app has the same controls. Start it with `cargo run --release`. Building it needs `libudev`, for the controllers: that is `libudev-dev` on Ubuntu, and already there on Arch. Its only button on the screen is the one for the panel. The others are part of the web page.
 
+The Linux app can also be played by two: "Spawn Player 2" in the panel opens a second window, which can be put on another monitor. Each
+player has a controller of their own. If there is only one, player 2 has that, and player 1 the keyboard and the mouse. Player 2 is
+red. Closing their window takes them out of the game again, and so does the button.
+
 ### Changing things while you play
 
 The **Controls** button at the top left, or **C**, opens a panel with all keys, a grid of weapons to pick from, and sliders for the scene, the
@@ -328,7 +332,10 @@ The game, at the top of the repository:
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
 | `src/camera.rs` | The flying camera, and the touches, keys, mouse and game controller that steer it. |
 | `src/aim.rs` | Where the player aims, by their own eyes and not by where the picture is taken from. |
-| `src/gamepad.rs` | What each stick and button of a game controller does. |
+| `src/players.rs` | Who plays. Each player is one entity, which is also their camera. Everything that is theirs is a component on it. |
+| `src/on_foot.rs` | How a player's controls move their body, and how the camera follows that. |
+| `src/second_player.rs` | The second player and their window: how they come and go. |
+| `src/gamepad.rs` | What each stick and button of a game controller does, and which player has which controller. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |

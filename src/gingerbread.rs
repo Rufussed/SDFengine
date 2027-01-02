@@ -8,7 +8,9 @@ use crate::{
     arms::{self, Arms},
     camera::Pov,
     figure::BRISK,
-    lab::{self, LabState},
+    lab::LabState,
+    on_foot::{self, OnFoot},
+    players::HasKeys,
     settings::Settings,
 };
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
@@ -52,7 +54,7 @@ impl Plugin for GingerbreadPlugin {
             FixedUpdate,
             (follow_player, go_round)
                 .after(arms::hold)
-                .after(lab::walk)
+                .after(on_foot::walk)
                 .before(simulation::step),
         )
         .add_systems(Update, decorate.after(pieces::draw_pieces));
@@ -174,13 +176,13 @@ fn joints(arm: Arm) -> [Vec3; 3] {
 fn follow_player(
     state: Res<LabState>,
     mut simulation: ResMut<Simulation>,
-    arms: Res<Arms>,
-    pov: Single<&Pov>,
+    player: Single<(&OnFoot, &Arms, &Pov), With<HasKeys>>,
 ) {
-    let (Some(man), Some(stance)) = (&state.gingerbread.player, state.stance()) else {
+    let (body, arms, pov) = *player;
+    let (Some(man), Some(stance)) = (&state.gingerbread.player, body.stance()) else {
         return;
     };
-    let (Some((feet, turn)), Some(held)) = (arms::stand(&state, &pov), arms.now) else {
+    let (Some((feet, turn)), Some(held)) = (arms::stand(body, pov), arms.now) else {
         return;
     };
     // The arms are as the player sees them, with the left one first.

@@ -2,7 +2,7 @@
 //! `scoops.rs`.
 
 use crate::{
-    camera::Pov,
+    camera::{Eyes, Pov},
     cast::{self, Fire},
     settings::Settings,
     weapons::Weapon,
@@ -46,11 +46,13 @@ fn fire(
     mut materials: ResMut<Assets<PieceMaterial>>,
     sky: Res<SkyImage>,
     mirrors: Res<Mirrors>,
-    weapon: Res<Weapon>,
     settings: Res<Settings>,
 ) {
-    if *weapon != Weapon::IcecreamLobber {
-        fires.clear();
+    let fired = fires
+        .read()
+        .filter(|fire| fire.weapon == Weapon::IcecreamLobber);
+    let fired: Vec<_> = fired.collect();
+    if fired.is_empty() {
         return;
     }
     let ball = settings.scoop;
@@ -73,7 +75,7 @@ fn fire(
             )),
         )
     });
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, .. } in fired {
         commands.spawn((
             Mesh3d(look.1.clone()),
             MeshMaterial3d(look.2.clone()),
@@ -103,12 +105,12 @@ fn advance(
 /// Places the scoops, a little ahead of the simulation so that they move smoothly.
 fn draw_scoops(
     mut scoops: Query<(&Flying, &mut Transform, &mut Visibility), Without<Pov>>,
-    camera: Single<&Transform, With<Pov>>,
+    eyes: Eyes,
     time: Res<Time<Fixed>>,
 ) {
     for (Flying(scoop), mut transform, mut visibility) in &mut scoops {
         transform.translation = scoop.position + scoop.velocity * time.overstep().as_secs_f32();
-        let away = transform.translation.distance(camera.translation);
+        let away = eyes.distance(transform.translation);
         let shown = if away > scoop.ball.radius + SHOWS_FROM {
             Visibility::Inherited
         } else {

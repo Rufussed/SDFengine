@@ -132,7 +132,7 @@ fn spider() -> (World, Lab) {
         ..Lab::default()
     };
     for _ in 0..60 {
-        lab.spiders.step(&mut world, None, &RULES, DT);
+        lab.spiders.step(&mut world, &[], &RULES, DT);
         world.step(DT);
     }
     (world, lab)
@@ -146,7 +146,7 @@ fn they_ride_on_the_back_of_the_spider() {
     let mut rode = 0;
     for n in 0..480 {
         lab.walk(&mut world, Vec2::ZERO, false, DT);
-        lab.spiders.step(&mut world, None, &RULES, DT);
+        lab.spiders.step(&mut world, &[], &RULES, DT);
         world.step(DT);
         let (stance, at) = (lab.stance().unwrap(), her(&lab).at);
         if n % 60 == 0 {
@@ -293,7 +293,7 @@ fn her_legs_shove_them_and_do_not_knock_them_over() {
             lab.add_walker(&mut world, start);
             for n in 0..480 {
                 lab.walk(&mut world, go * 0.3, false, DT);
-                lab.spiders.step(&mut world, None, &RULES, DT);
+                lab.spiders.step(&mut world, &[], &RULES, DT);
                 world.step(DT);
                 let stance = lab.stance().unwrap();
                 if her(&lab).is_falling {

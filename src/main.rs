@@ -20,13 +20,16 @@ mod lab;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
+mod on_foot;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod patches;
+mod players;
 mod rifle;
 mod saber;
 mod saved;
 mod scenes;
+mod second_player;
 mod settings;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod sharpness;
@@ -46,6 +49,7 @@ use bevy::{
     asset::AssetMetaCheck,
     prelude::*,
     render::error_handler::{ErrorType, RenderError, RenderErrorHandler, RenderErrorPolicy},
+    window::ExitCondition,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -72,6 +76,8 @@ fn main() {
                     fit_canvas_to_parent: true,
                     ..default()
                 }),
+                // The game ends with the first player's window, also if there is a second one.
+                exit_condition: ExitCondition::OnPrimaryClosed,
                 ..default()
             })
             .set(AssetPlugin {
@@ -90,6 +96,8 @@ fn main() {
             patches::PatchesPlugin,
             (
                 lab::LabPlugin,
+                on_foot::OnFootPlugin,
+                second_player::SecondPlayerPlugin,
                 enemies::EnemiesPlugin,
                 eyes::EyesPlugin,
                 gingerbread::GingerbreadPlugin,

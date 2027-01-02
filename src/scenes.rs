@@ -7,7 +7,10 @@ use crate::{
     files::{self, OwnScene},
     gamepad::Pad,
     lab,
+    on_foot::OnFoot,
+    players::Player,
     saved::{self, Saved},
+    second_player,
     settings::{SceneSettings, Settings},
     sky::{SkyShine, SkySun},
     substances::Substances,
@@ -238,7 +241,8 @@ fn with_number(number: usize) -> Option<OwnScene> {
 /// pressed, the one before for -, the same for a controller's bumpers, and any other when its number key is pressed. The key of the scene
 /// that is showing starts it afresh, and so does Enter. The player can also open a file.
 fn choose_scene(
-    (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
+    keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Pad>,
     mut presses: MessageReader<KeyboardInput>,
     mut showing: ResMut<Showing>,
 ) {
@@ -247,7 +251,7 @@ fn choose_scene(
         .or_else(controls::take_scene)
         .and_then(with_number);
     let mut step: isize = presses.read().map(|press| scene_step(press, &keys)).sum();
-    step += pad.scene_step;
+    step += pads.iter().map(|pad| pad.scene_step).sum::<isize>();
     if controls::take_next_scene() {
         step += 1;
     }
@@ -361,7 +365,7 @@ fn change_scene(
     mut look: ResMut<SceneLook>,
     mut on_screen: ResMut<OnScreen>,
     (mut flood, mut spilt, mut attachments): (ResMut<Flood>, ResMut<Spilt>, ResMut<Attachments>),
-    camera: Single<(Entity, &mut Pov)>,
+    mut players: Query<(Entity, &Player, &mut Pov, &mut OnFoot)>,
     sun: Single<(Entity, &mut DirectionalLight, &mut Transform), With<Sun>>,
     mut lab: ResMut<lab::LabState>,
     shine: Res<SkyShine>,
@@ -412,10 +416,11 @@ fn change_scene(
         commands.entity(entity).despawn();
     }
     on_screen.0.clear();
-    let (camera, mut pov) = camera.into_inner();
-    commands.entity(camera).remove::<EnvironmentMapLight>();
-    if !keep_view {
-        *pov = Pov::default();
+    for (camera, _, mut pov, _) in &mut players {
+        commands.entity(camera).remove::<EnvironmentMapLight>();
+        if !keep_view {
+            *pov = Pov::default();
+        }
     }
 
     let mut problems = Vec::new();
@@ -431,7 +436,9 @@ fn change_scene(
     let mut pictures = Pictures::of(&mut level);
     let shiny = level.visuals.iter().any(|visual| mirrors(&visual.surface));
     if shiny {
-        commands.entity(camera).insert(shine.light());
+        for (camera, ..) in &players {
+            commands.entity(camera).insert(shine.light());
+        }
     }
     // In a scene with something shiny, the sky shows a little in everything.
     let mut material_of = |visual: &Visual| {
@@ -476,7 +483,9 @@ fn change_scene(
     if let Some((position, ahead)) = level.start
         && !keep_view
     {
-        *pov = Pov::looking(position, ahead);
+        for (_, _, mut pov, _) in &mut players {
+            *pov = Pov::looking(position, ahead);
+        }
     }
     let spaces = std::mem::take(&mut level.water);
     let sources = std::mem::take(&mut level.sources);
@@ -493,7 +502,16 @@ fn change_scene(
         Choice::Listed(scene) => scene.name(),
         Choice::Opened(_) => "",
     };
-    problems.extend(lab.open(&mut simulation.0, &parts, &creatures, name, keep_view));
+    let physics = &mut simulation.0;
+    let mut first = None;
+    for (_, _, pov, mut body) in players.iter_mut().sort::<&Player>() {
+        if let Some(first) = first {
+            second_player::join(physics, &mut body, first, keep_view);
+        } else {
+            problems.extend(lab.open(physics, &parts, &creatures, name, &mut body, keep_view));
+            first = Some(second_player::place_of(&body, &pov));
+        }
+    }
     if !spaces.is_empty() || !sources.is_empty() {
         let made = if simple {
             Water::new(&spaces, &simulation.0).map(|water| flood.simple = Some(water))

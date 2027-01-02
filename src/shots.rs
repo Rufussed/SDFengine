@@ -76,7 +76,6 @@ fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<BallLook>,
-    weapon: Res<Weapon>,
     simulation: Res<Simulation>,
     settings: Res<Settings>,
     mut lab: ResMut<LabState>,
@@ -87,11 +86,10 @@ fn fire(
     for (from, dir) in lab.blasts() {
         launch(&mut commands, &simulation, &look, ball, from, dir, late);
     }
-    if *weapon != Weapon::SingularityLauncher {
-        fires.clear();
-        return;
-    }
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, .. } in fires
+        .read()
+        .filter(|fire| fire.weapon == Weapon::SingularityLauncher)
+    {
         launch(&mut commands, &simulation, &look, ball, *from, **dir, late);
     }
 }

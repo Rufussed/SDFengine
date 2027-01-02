@@ -3,7 +3,7 @@
 //! also lets it grow.
 
 use crate::{
-    camera::Pov,
+    camera::{Eyes, Pov},
     cast::{self, Fire},
     weapons::Weapon,
 };
@@ -64,17 +64,8 @@ fn make_look(
 }
 
 /// Fires a cube from the camera straight at whatever is under the tapped point.
-fn fire(
-    mut fires: MessageReader<Fire>,
-    mut commands: Commands,
-    look: Res<CubeLook>,
-    weapon: Res<Weapon>,
-) {
-    if *weapon != Weapon::PatchGun {
-        fires.clear();
-        return;
-    }
-    for Fire { from, dir } in fires.read() {
+fn fire(mut fires: MessageReader<Fire>, mut commands: Commands, look: Res<CubeLook>) {
+    for Fire { from, dir, .. } in fires.read().filter(|fire| fire.weapon == Weapon::PatchGun) {
         // It never turns, so it is always lined up with the axes of the world.
         commands.spawn((
             Mesh3d(look.0.clone()),
@@ -114,12 +105,12 @@ fn advance(
 /// Places the cubes, a little ahead of the simulation so that they move smoothly.
 fn draw_cubes(
     mut cubes: Query<(&Fired, &mut Transform, &mut Visibility), Without<Pov>>,
-    camera: Single<&Transform, With<Pov>>,
+    eyes: Eyes,
     time: Res<Time<Fixed>>,
 ) {
     for (Fired(cube), mut transform, mut visibility) in &mut cubes {
         transform.translation = cube.position + cube.velocity() * time.overstep().as_secs_f32();
-        let away = transform.translation.distance(camera.translation);
+        let away = eyes.distance(transform.translation);
         let shown = if away > SHOWS_FROM {
             Visibility::Inherited
         } else {

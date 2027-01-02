@@ -63,7 +63,7 @@ impl Scene {
 
     fn run(&mut self, threat: Option<Vec3>, seconds: f32) {
         for _ in 0..(seconds / DT).round() as usize {
-            (self.enemies).step(&mut self.world, threat, &self.rules, DT);
+            (self.enemies).step(&mut self.world, threat.as_slice(), &self.rules, DT);
             self.world.step(DT);
         }
     }

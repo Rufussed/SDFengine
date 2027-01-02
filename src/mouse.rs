@@ -1,9 +1,12 @@
 //! Capturing the mouse in the desktop app, and the crosshair it then aims with. On the web, the page
 //! does both: see `index.html`.
 
-use crate::{controls, gamepad::Pad, panel::Panel, scenes::ctrl_held, substance_editor::Editor};
+use crate::{
+    controls, gamepad::Pad, panel::Panel, players::HasKeys, scenes::ctrl_held,
+    substance_editor::Editor,
+};
 use bevy::{
-    input::InputSystems,
+    input::{InputSystems, mouse::MouseButtonInput},
     light::NotShadowCaster,
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
@@ -35,7 +38,7 @@ impl Plugin for MousePlugin {
                 .after(EguiPreUpdateSet::ProcessInput),
         )
         .add_observer(add_crosshair)
-        .add_systems(Update, show_crosshair);
+        .add_systems(Update, show_crosshairs);
     }
 }
 
@@ -44,19 +47,25 @@ impl Plugin for MousePlugin {
 /// same.
 fn capture(
     buttons: Res<ButtonInput<MouseButton>>,
+    mut presses: MessageReader<MouseButtonInput>,
     keys: Res<ButtonInput<KeyCode>>,
     mut focus: MessageReader<WindowFocused>,
-    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    window: Single<(Entity, &mut CursorOptions), With<PrimaryWindow>>,
     mut panel: ResMut<Panel>,
     mut editor: ResMut<Editor>,
 ) {
-    let left = focus.read().any(|change| !change.focused);
+    let (window, mut cursor) = window.into_inner();
+    let left = focus
+        .read()
+        .any(|change| !change.focused && change.window == window);
     let captured = controls::mouse_captured();
     if keys.just_pressed(KeyCode::KeyC) && !ctrl_held(&keys) {
         panel.toggle(captured);
         editor.close();
     }
-    let clicked = buttons.just_pressed(MouseButton::Left);
+    // The mouse is the first player's, so clicks in another window are only there to switch to that.
+    let elsewhere = presses.read().any(|press| press.window != window);
+    let clicked = buttons.just_pressed(MouseButton::Left) && !elsewhere;
     if clicked || keys.just_pressed(KeyCode::Escape) {
         panel.is_open = false;
         editor.close();
@@ -129,11 +138,19 @@ fn add_crosshair(
     Ok(())
 }
 
-/// The crosshair only shows while the mouse is captured or a controller is used, because that is when shots go to it.
-fn show_crosshair(pad: Res<Pad>, mut crosshair: Single<&mut Visibility, With<Crosshair>>) {
-    crosshair.set_if_neq(if controls::mouse_captured() || pad.aims {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    });
+/// A crosshair only shows while the mouse of its player is captured or a controller is used, because that is when shots go to
+/// it.
+fn show_crosshairs(
+    mut crosshairs: Query<(&ChildOf, &mut Visibility), With<Crosshair>>,
+    players: Query<(&Pad, Has<HasKeys>)>,
+) {
+    for (of, mut crosshair) in &mut crosshairs {
+        let aims = (players.get(of.parent()))
+            .is_ok_and(|(pad, has_keys)| pad.aims || has_keys && controls::mouse_captured());
+        crosshair.set_if_neq(if aims {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
 }

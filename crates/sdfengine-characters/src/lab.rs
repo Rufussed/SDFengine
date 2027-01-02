@@ -12,7 +12,7 @@ use crate::{
     leap::Leap,
     parts::{self, Parts},
     pose::{Gait, Pose as Figure},
-    ragdoll::{DOLL, HEAD, Ragdolls},
+    ragdoll::{DOLL, HEAD, Ragdolls, fallen_player},
     spider::Spiders,
     strides::{self, Footing, Strides, Style},
 };
@@ -80,7 +80,7 @@ const BRISK: f32 = 8.0;
 const SOLE: f32 = 0.12;
 const LEANS: f32 = 0.06;
 
-/// The ids of what the walker pushes elastic things and strings with: their body, and the soles of their feet.
+/// For the first player, the ids of what the walker pushes elastic things and strings with: their body, and the soles of their feet.
 const PUSHERS: [u32; 3] = [0, 1, 2];
 /// How well sticky threads hold on to somebody who walks, as a share of how well they do to other things. Clothes give
 /// way, and with this they can struggle out of a web that a crate hangs in for good.
@@ -162,6 +162,8 @@ impl Default for Abilities {
 
 /// Somebody who walks about, or lies on the ground for a while.
 pub struct Walker {
+    /// See [`Lab::seat`].
+    seat: u32,
     /// The torso, which is all of them that walls stop.
     body: RigidBodyHandle,
     collider: ColliderHandle,
@@ -248,6 +250,9 @@ pub struct Lab {
     /// The elastic thing that is the walker's body, if they are soft. That pushes others by itself, and takes up
     /// blows, so they never lose their footing.
     pub soft_body: Option<u32>,
+    /// Tells several players apart who walk in the same world, counted from 0. What they leave in it goes by that: what they
+    /// push webs with, their footprints, and the ragdolls that they become. Set it before [`Self::add_walker`].
+    pub seat: u32,
 }
 
 impl Lab {
@@ -344,6 +349,7 @@ impl Lab {
         self.walker = Some(Walker {
             body,
             collider,
+            seat: self.seat,
             crouches: false,
             parts: Parts::new(engine),
             strides,
@@ -367,7 +373,13 @@ impl Lab {
 
     /// Takes the walker out of the world.
     pub fn remove_walker(&mut self, world: &mut World) {
-        let (Some(walker), Some(engine)) = (self.walker.take(), &mut world.engine) else {
+        let Some(mut walker) = self.walker.take() else {
+            return;
+        };
+        if let Some(fallen) = walker.down.take() {
+            fallen.remove(world);
+        }
+        let Some(engine) = &mut world.engine else {
             return;
         };
         walker.parts.remove(engine);
@@ -535,7 +547,9 @@ impl Lab {
                 &mut wake,
             );
             for (n, leg) in walker.strides.footing().iter().enumerate() {
-                world.snow.tread(Foot::Walker(n), leg.boot());
+                world
+                    .snow
+                    .tread(Foot::Walker(2 * walker.seat as usize + n), leg.boot());
             }
             if !is_soft {
                 walker.lean_on_elastics(world, able);
@@ -573,6 +587,11 @@ pub fn stack_crates(world: &mut World, foot: Vec3, rows: usize) {
 }
 
 impl Walker {
+    /// The ids of what they push with. No other player has the same.
+    fn pushers(&self) -> [u32; 3] {
+        PUSHERS.map(|id| PUSHERS.len() as u32 * self.seat + id)
+    }
+
     /// Which way they face.
     fn ahead(&self) -> Vec3 {
         Vec3::new(self.faces.sin(), 0.0, self.faces.cos())
@@ -682,7 +701,7 @@ impl Walker {
                 pushes.push((hit.id, hit.at, -hit.change * mass));
             }
         }
-        let pulls = PUSHERS.map(|id| world.pull_of_strings(id));
+        let pulls = self.pushers().map(|id| world.pull_of_strings(id));
         let tug = (pulls.iter()).fold(Pull::default(), |sum, pull| sum.plus(pull));
         self.tugged = tug.force / mass;
         self.web_side = tug.side;
@@ -738,7 +757,13 @@ impl Walker {
         let pose = Figure::running(strides, self.faces, gait);
         let own = self.moves + torn + Vec3::Y * strides.fall;
         let tips = (Vec3::Y.cross(torn) * TIPS).clamp_length_max(TIPS_MOST);
-        let fallen = Fallen::new(world, &pose, self.ride.velocity + own, tips);
+        let fallen = Fallen::new(
+            world,
+            fallen_player(self.seat),
+            &pose,
+            self.ride.velocity + own,
+            tips,
+        );
         self.stop();
         fallen
     }
@@ -768,7 +793,7 @@ impl Walker {
         let soles = self.strides.at;
         let along = |end: Vec3| soles + Strides::leaned(self.lean(), self.torso() + end - soles);
         world.pushers.push(Pusher {
-            id: PUSHERS[0],
+            id: self.pushers()[0],
             ends: [along(shape.segment.a), along(shape.segment.b)],
             radius: shape.radius + LEANS,
             force: able.push / push::CONCRETE,
@@ -782,7 +807,7 @@ impl Walker {
         if self.hanging.bend != 0.0 {
             soles = self.stance().legs.map(|leg| hanging::sole(&leg));
         }
-        for (id, sole) in PUSHERS[1..].iter().zip(soles) {
+        for (id, sole) in self.pushers()[1..].iter().zip(soles) {
             world.pushers.push(Pusher {
                 id: *id,
                 // Its lowest point is a little below the sole, so that it presses.
@@ -1046,6 +1071,43 @@ mod tests {
             lab.walk(world, go, false, DT);
             world.step(DT);
         }
+    }
+
+    #[test]
+    fn two_players_stop_each_other_and_leave_nothing_behind() {
+        let mut world = World::default();
+        let mut labs = [0, 1].map(|seat| Lab {
+            seat,
+            ..Lab::default()
+        });
+        for (lab, x) in labs.iter_mut().zip([-1.5, 1.5]) {
+            lab.add_walker(&mut world, Vec3::X * x);
+        }
+        let pushers = labs
+            .each_ref()
+            .map(|lab| lab.walker.as_ref().unwrap().pushers());
+        assert!(pushers[0].iter().all(|id| !pushers[1].contains(id)));
+        let step = |world: &mut World, labs: &mut [Lab; 2]| {
+            for (lab, go) in labs.iter_mut().zip([Vec2::X, Vec2::NEG_X]) {
+                lab.walk(world, go, false, DT);
+            }
+            world.step(DT);
+        };
+        // They get past each other in the end, but not through.
+        for _ in 0..120 {
+            step(&mut world, &mut labs);
+            let [one, other] = labs.each_ref().map(|lab| lab.stance().unwrap().at);
+            assert!(one.distance(other) > 2.0 * RADIUS - 0.1, "{one} {other}");
+        }
+
+        // The second one leaves while lying on the ground.
+        let walker = labs[1].walker.as_mut().unwrap();
+        let fallen = walker.fall(&mut world, Vec3::X);
+        walker.down = Some(fallen);
+        let is_theirs = |body: &Body| body.tower == fallen_player(1);
+        assert!(world.bodies.iter().any(is_theirs));
+        labs[1].remove_walker(&mut world);
+        assert!(!world.bodies.iter().any(is_theirs) && labs[1].stance().is_none());
     }
 
     #[test]

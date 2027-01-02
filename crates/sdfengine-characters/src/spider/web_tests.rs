@@ -30,7 +30,7 @@ fn she_walks_about_on_the_web_in_the_hoop() {
     let (mut falls, mut walked, mut on_web, mut held, mut sags) = (0, 0.0, 0, 0, 0.0f32);
     let steps = 60 * 60;
     for step in 0..steps {
-        scene.spiders.step(&mut scene.world, None, &rules, DT);
+        scene.spiders.step(&mut scene.world, &[], &rules, DT);
         scene.world.step(DT);
         let stance = scene.at();
         let (threads, all, off) = feet(&scene, Vec3::ZERO, Vec3::Z);

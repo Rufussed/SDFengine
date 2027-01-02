@@ -13,10 +13,13 @@ use sdfengine_core::{
 };
 use std::{f32::consts::PI, sync::Mutex};
 
-/// The tower numbers of ragdolls, which decide their colour: one of them, and the one that the player becomes when knocked
-/// over.
+/// The tower number of ragdolls, which decides their colour.
 pub const DOLL: u32 = props::CRATE - 1;
-pub const FALLEN_PLAYER: u32 = props::CRATE - 2;
+
+/// The one of the ragdoll that a player becomes when knocked over. Each [`seat`](crate::lab::Lab::seat) has its own.
+pub const fn fallen_player(seat: u32) -> u32 {
+    DOLL - 1 - seat
+}
 
 /// What they are as [`Member`]s. The number of a whole one is the id that its chest had at first. A part is its place in
 /// [`LIMBS`], and is as big as in there times the size.
@@ -258,7 +261,7 @@ pub(crate) fn limb_pieces(size: f32) -> Vec<Piece> {
 /// What a [`World`] can do with ragdolls.
 pub trait Ragdolls {
     /// Somebody without any strength, 2 m tall, who stands at `feet`. Returns the ids of their
-    /// [limbs](LIMBS). `tower` is [`DOLL`] or [`FALLEN_PLAYER`].
+    /// [limbs](LIMBS). `tower` is [`DOLL`] or that of a [`fallen_player`].
     fn add_doll(&mut self, feet: Vec3, turn: Quat, tower: u32, velocity: Vec3) -> Vec<u32>;
 
     /// The same for somebody of another height and weight.
@@ -272,8 +275,8 @@ pub trait Ragdolls {
     ) -> Vec<u32>;
 
     /// The eyes that ragdolls have, as far as there is still some head behind them: the body and which of
-    /// [`EYES`] it is, its middle and its radius. `player` is the head of the fallen player.
-    fn eyes(&self, player: Option<u32>) -> Vec<(u32, usize, Vec3, f32)>;
+    /// [`EYES`] it is, its middle and its radius. `players` are the heads of those players who fell.
+    fn eyes(&self, players: &[u32]) -> Vec<(u32, usize, Vec3, f32)>;
 
     /// Lets everything that is left of a ragdoll fade, also what was cut off it, and its blood.
     fn bury(&mut self, doll: u32);
@@ -342,12 +345,12 @@ impl Ragdolls for World {
         ids
     }
 
-    fn eyes(&self, player: Option<u32>) -> Vec<(u32, usize, Vec3, f32)> {
+    fn eyes(&self, players: &[u32]) -> Vec<(u32, usize, Vec3, f32)> {
         let mut eyes = Vec::new();
         for body in self.bodies.iter().filter(|b| b.is_limb()) {
             let (size, shift) = match self.members.get(&body.id) {
                 Some(part) if part.part == HEAD => (part.size, part.at),
-                None if player == Some(body.id) => (1.0, Vec3::ZERO),
+                None if players.contains(&body.id) => (1.0, Vec3::ZERO),
                 _ => continue,
             };
             for (n, eye) in EYES.into_iter().enumerate() {

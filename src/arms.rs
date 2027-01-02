@@ -1,7 +1,10 @@
 //! What the player does with their arms: they swing along with the legs, hold the lightsaber, or reach out to
 //! fire. This is where the hands want to be. `arms.rs` of the characters says how far they get.
 
-use crate::{beam::Beam, camera::Pov, cast::Cast, lab::LabState, saber::Saber, weapons::Weapon};
+use crate::{
+    beam::Beam, camera::Pov, cast::Cast, on_foot::OnFoot, players::Player, saber::Saber,
+    weapons::Weapon,
+};
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
@@ -24,7 +27,7 @@ const CAST_ASIDE: f32 = 0.12;
 const CAST_BELOW: f32 = 0.1;
 
 /// The arms as they are now. All of it is as seen by the player, from between their feet, with -z ahead.
-#[derive(Resource, Default)]
+#[derive(Component, Default)]
 pub struct Arms {
     /// The left and the right one, unless there is nobody on their feet.
     pub now: Option<[Arm; 2]>,
@@ -37,7 +40,7 @@ pub struct Arms {
 }
 
 impl Arms {
-    /// The arms and the way of the blade for drawing, between the last two steps. See `LabState::seen`.
+    /// The arms and the way of the blade for drawing, between the last two steps. See `OnFoot::seen`.
     pub fn seen(&self, share: f32) -> Option<([Arm; 2], Vec3)> {
         let now = self.now?;
         let Some((before, blade)) = self.before else {
@@ -54,8 +57,8 @@ impl Arms {
 }
 
 /// The turn from the player to the world, and where they stand.
-pub fn stand(lab: &LabState, pov: &Pov) -> Option<(Vec3, Quat)> {
-    let stance = lab.stance().filter(|stance| stance.upright)?;
+pub fn stand(body: &OnFoot, pov: &Pov) -> Option<(Vec3, Quat)> {
+    let stance = body.stance().filter(|stance| stance.upright)?;
     let ahead = pov.ahead();
     let turn = Quat::from_rotation_y((-ahead.x).atan2(-ahead.z));
     Some((stance.at - Vec3::Y, turn))
@@ -91,52 +94,59 @@ fn casting(side: f32, pitch: f32) -> Vec3 {
 }
 
 /// Moves the arms by one step, after the walker.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub fn hold(
-    mut arms: ResMut<Arms>,
-    mut lab: ResMut<LabState>,
+    mut players: Query<(
+        &Player,
+        &mut Arms,
+        &mut OnFoot,
+        &Weapon,
+        &Saber,
+        &Beam,
+        &Cast,
+        &Pov,
+    )>,
     mut simulation: ResMut<Simulation>,
-    weapon: Res<Weapon>,
-    saber: Res<Saber>,
-    beam: Res<Beam>,
-    cast: Res<Cast>,
-    pov: Single<&Pov>,
 ) {
-    arms.before = arms.now.map(|now| (now, arms.blade));
-    let Some((feet, turn)) = stand(&lab, &pov) else {
-        arms.now = None;
-        // Takes the colliders away.
-        lab.hold(&mut simulation.0, Quat::IDENTITY, [Vec3::ZERO; 2]);
-        return;
-    };
-    let Some(stance) = lab.stance() else {
-        return;
-    };
-    let Stance { lean, bend, .. } = stance;
-    // As the player sees it.
-    let lean = turn.inverse() * lean * turn;
-    let pitch = pov.ahead().y.asin();
-    arms.blade = saber.grip(pitch).dir;
-    let hands = [-1.0, 1.0].map(|side| {
-        let shoulder = SHOULDER * Vec3::new(side, 1.0, 1.0);
-        let shoulder = Strides::leaned(lean, shoulder);
-        // Thrown forward or back if they swing in a web.
-        let (way, share) = hanging::arms(bend);
-        let thrown = shoulder + (way * 2.0 + Vec3::X * side * 0.3) * BONE;
-        let hangs = hanging(side, shoulder, arms.gait, &stance).lerp(thrown, share);
-        let hand = match *weapon {
-            Weapon::Lightsaber if side > 0.0 => saber.grip(pitch).hand,
-            Weapon::Lightsaber => hangs,
-            // Not while the beam comes from the camera.
-            Weapon::LaserBeam if side > 0.0 && lab.is_walking() => {
-                hangs.lerp(casting(side, pitch), beam.share())
-            }
-            Weapon::LaserBeam => hangs,
-            _ => hangs.lerp(casting(side, pitch), cast.share()),
+    for (_, mut arms, mut body, weapon, saber, beam, cast, pov) in
+        players.iter_mut().sort::<&Player>()
+    {
+        arms.before = arms.now.map(|now| (now, arms.blade));
+        let Some((feet, turn)) = stand(&body, pov) else {
+            arms.now = None;
+            // Takes the colliders away.
+            body.hold(&mut simulation.0, Quat::IDENTITY, [Vec3::ZERO; 2]);
+            continue;
         };
-        feet + turn * hand
-    });
-    let held = lab.hold(&mut simulation.0, turn, hands);
-    let back = turn.inverse();
-    arms.now = held.map(|both| both.map(|arm| arm.map(|p| back * (p - feet))));
+        let Some(stance) = body.stance() else {
+            continue;
+        };
+        let Stance { lean, bend, .. } = stance;
+        // As the player sees it.
+        let lean = turn.inverse() * lean * turn;
+        let pitch = pov.ahead().y.asin();
+        arms.blade = saber.grip(pitch).dir;
+        let hands = [-1.0, 1.0].map(|side| {
+            let shoulder = SHOULDER * Vec3::new(side, 1.0, 1.0);
+            let shoulder = Strides::leaned(lean, shoulder);
+            // Thrown forward or back if they swing in a web.
+            let (way, share) = hanging::arms(bend);
+            let thrown = shoulder + (way * 2.0 + Vec3::X * side * 0.3) * BONE;
+            let hangs = hanging(side, shoulder, arms.gait, &stance).lerp(thrown, share);
+            let hand = match *weapon {
+                Weapon::Lightsaber if side > 0.0 => saber.grip(pitch).hand,
+                Weapon::Lightsaber => hangs,
+                // Not while the beam comes from the camera.
+                Weapon::LaserBeam if side > 0.0 && body.is_walking() => {
+                    hangs.lerp(casting(side, pitch), beam.share())
+                }
+                Weapon::LaserBeam => hangs,
+                _ => hangs.lerp(casting(side, pitch), cast.share()),
+            };
+            feet + turn * hand
+        });
+        let held = body.hold(&mut simulation.0, turn, hands);
+        let back = turn.inverse();
+        arms.now = held.map(|both| both.map(|arm| arm.map(|p| back * (p - feet))));
+    }
 }

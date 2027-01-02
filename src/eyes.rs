@@ -1,6 +1,6 @@
 //! The black eyes of ragdolls and of the player's figure. Where they are is up to the engine's `props.rs`.
 
-use crate::lab::LabState;
+use crate::on_foot::OnFoot;
 use bevy::{light::NotShadowCaster, prelude::*};
 use sdfengine_bevy::{
     pieces::{self},
@@ -68,10 +68,11 @@ fn draw(
     mut commands: Commands,
     look: Res<EyeLook>,
     simulation: Res<Simulation>,
-    state: Res<LabState>,
+    players: Query<&OnFoot>,
     mut known: Query<(Entity, &Eye, &mut Transform)>,
 ) {
-    let eyes = simulation.0.eyes(state.fallen_head());
+    let heads: Vec<u32> = players.iter().filter_map(OnFoot::fallen_head).collect();
+    let eyes = simulation.0.eyes(&heads);
     let mut eyes: HashMap<(u32, usize), (Vec3, f32)> = eyes
         .into_iter()
         .map(|(body, n, at, radius)| ((body, n), (at, radius)))

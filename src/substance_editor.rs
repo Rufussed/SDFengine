@@ -5,6 +5,7 @@ use crate::{
     camera::Pov,
     controls,
     panel::{self, FAINT, GREEN, Panel},
+    players::HasKeys,
     saved::{Place, Saved},
     substances::Substances,
 };
@@ -79,7 +80,7 @@ impl Editor {
 fn pick(
     buttons: Res<ButtonInput<MouseButton>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<(&Camera, &Transform, &Pov)>,
+    camera: Single<(&Camera, &Transform, &Pov), With<HasKeys>>,
     simulation: Res<Simulation>,
     saved: Res<Saved>,
     mut substances: ResMut<Substances>,

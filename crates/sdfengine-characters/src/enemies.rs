@@ -190,10 +190,16 @@ struct Runner {
     kneels: Option<f32>,
 }
 
+/// The one of them that is closest to somewhere.
+pub(crate) fn closest(all: &[Vec3], to: Vec3) -> Option<Vec3> {
+    let far = |p: &Vec3| p.distance_squared(to);
+    (all.iter().copied()).min_by(|a, b| far(a).total_cmp(&far(b)))
+}
+
 /// What a runner has to know about the world around it.
 struct Around<'a> {
     engine: &'a Engine,
-    threat: Option<Vec3>,
+    threats: &'a [Vec3],
     /// Where all who are up are, which ragdolls those are, and their sizes.
     others: &'a [(u32, Vec3, f32)],
     rules: &'a EnemyRules,
@@ -237,8 +243,8 @@ impl Enemies {
         count
     }
 
-    /// Moves them all by one step, before the physics. They run away from `threat`. Only with Rapier.
-    pub fn step(&mut self, world: &mut World, threat: Option<Vec3>, rules: &EnemyRules, dt: f32) {
+    /// Moves them all by one step, before the physics. They run away from the closest of `threats`. Only with Rapier.
+    pub fn step(&mut self, world: &mut World, threats: &[Vec3], rules: &EnemyRules, dt: f32) {
         if world.members.is_empty() && self.known.is_empty() {
             return;
         }
@@ -265,7 +271,7 @@ impl Enemies {
             .collect();
         let around = Around {
             engine: &engine,
-            threat,
+            threats,
             others: &others,
             rules,
         };
@@ -559,7 +565,8 @@ impl Runner {
         random: &mut Random,
         dt: f32,
     ) -> bool {
-        let Around { threat, rules, .. } = *around;
+        let Around { threats, rules, .. } = *around;
+        let threat = closest(threats, self.at());
         let size = self.size;
         let allowed = if self.changes.is_some() {
             STUCK

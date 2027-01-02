@@ -100,15 +100,10 @@ fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<BallLook>,
-    weapon: Res<Weapon>,
     settings: Res<Settings>,
 ) {
-    if *weapon != Weapon::Fireball {
-        fires.clear();
-        return;
-    }
     let FireballSize { radius, speed } = settings.fireball;
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, .. } in fires.read().filter(|fire| fire.weapon == Weapon::Fireball) {
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),

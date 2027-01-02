@@ -6,7 +6,8 @@ use crate::{
     arms::{self, Arms},
     camera::{self, Held, Pov},
     glow::{self, Layer},
-    lab::{self, LabState},
+    on_foot::{self, OnFoot},
+    players::Player,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
@@ -31,17 +32,21 @@ pub struct BeamPlugin;
 
 impl Plugin for BeamPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Beam>()
-            .init_resource::<BeamSize>()
-            .add_systems(Startup, spawn)
+        app.init_resource::<BeamSize>()
             .add_systems(
                 FixedUpdate,
                 (
-                    reach.after(lab::walk).before(arms::hold),
+                    reach.after(on_foot::walk).before(arms::hold),
                     cut.after(arms::hold).before(simulation::step),
                 ),
             )
-            .add_systems(Update, draw.after(camera::fly).after(weapons::swap));
+            .add_systems(
+                Update,
+                (spawn, draw)
+                    .chain()
+                    .after(camera::fly)
+                    .after(weapons::swap),
+            );
     }
 }
 
@@ -61,7 +66,7 @@ impl Default for BeamSize {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Component, Default)]
 pub struct Beam {
     /// How far the arm is stretched out, from 0 to 1.
     reach: f32,
@@ -120,91 +125,97 @@ fn beside_camera(pov: &Pov) -> Vec3 {
 }
 
 /// Stretches the arm out while the button is held, before the arms move.
-fn reach(
-    mut beam: ResMut<Beam>,
-    held: Res<Held>,
-    weapon: Res<Weapon>,
-    lab: Res<LabState>,
-    time: Res<Time>,
-) {
-    let on_feet = lab.stance().is_some_and(|stance| stance.upright);
-    let can = *weapon == Weapon::LaserBeam && (on_feet || !lab.is_walking());
-    beam.step(can && held.is_down(), time.delta_secs());
+fn reach(mut players: Query<(&mut Beam, &Held, &Weapon, &OnFoot)>, time: Res<Time>) {
+    for (mut beam, held, weapon, body) in &mut players {
+        let on_feet = body.stance().is_some_and(|stance| stance.upright);
+        let can = *weapon == Weapon::LaserBeam && (on_feet || !body.is_walking());
+        beam.step(can && held.is_down(), time.delta_secs());
+    }
 }
 
 /// Cuts what it went through since the last time.
 fn cut(
-    mut beam: ResMut<Beam>,
+    mut players: Query<(&Player, &mut Beam, &OnFoot, &Arms, &Pov)>,
     mut simulation: ResMut<Simulation>,
-    lab: Res<LabState>,
-    arms: Res<Arms>,
     size: Res<BeamSize>,
-    pov: Single<&Pov>,
 ) {
-    let hilt = if lab.is_walking() {
-        let stand = arms::stand(&lab, &pov);
-        (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.hand)
-    } else {
-        Some(beside_camera(&pov))
-    };
-    let Some(hilt) = hilt.filter(|_| beam.is_on) else {
-        beam.last = None;
-        return;
-    };
-    let to = aimed(hilt, &pov, &size);
-    beam.dark += 1;
-    if beam.dark >= SPARKS_EVERY {
-        beam.dark = 0;
-        simulation.0.spark(&to);
-    }
-    if let Some(from) = beam.cuts_from(to) {
-        simulation.0.slash(&Slash { from, to });
-    }
-}
-
-fn spawn(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let (middle, glow) = (Color::srgb(0.75, 1.0, 0.7), Color::srgb(0.05, 1.0, 0.1));
-    for (layer, _) in glow::spawn(&mut commands, &mut materials, middle, glow) {
-        commands.entity(layer).insert(OfBeam);
+    for (_, mut beam, body, arms, pov) in players.iter_mut().sort::<&Player>() {
+        let hilt = if body.is_walking() {
+            let stand = arms::stand(body, pov);
+            (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.hand)
+        } else {
+            Some(beside_camera(pov))
+        };
+        let Some(hilt) = hilt.filter(|_| beam.is_on) else {
+            beam.last = None;
+            continue;
+        };
+        let to = aimed(hilt, pov, &size);
+        beam.dark += 1;
+        if beam.dark >= SPARKS_EVERY {
+            beam.dark = 0;
+            simulation.0.spark(&to);
+        }
+        if let Some(from) = beam.cuts_from(to) {
+            simulation.0.slash(&Slash { from, to });
+        }
     }
 }
 
-/// The entities that show it.
+/// Is on the entities that show the beam of this player.
 #[derive(Component)]
-struct OfBeam;
+struct OfBeam(Entity);
 
-#[allow(clippy::too_many_arguments)]
+/// Makes what shows the beams of new players, and takes away that of those who left.
+fn spawn(
+    new: Query<Entity, Added<Beam>>,
+    players: Query<&Beam>,
+    shown: Query<(Entity, &OfBeam)>,
+    mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (layer, OfBeam(player)) in &shown {
+        if !players.contains(*player) {
+            commands.entity(layer).despawn();
+        }
+    }
+    let (middle, glow) = (Color::srgb(0.75, 1.0, 0.7), Color::srgb(0.05, 1.0, 0.1));
+    for player in &new {
+        for (layer, _) in glow::spawn(&mut commands, &mut materials, middle, glow) {
+            commands.entity(layer).insert(OfBeam(player));
+        }
+    }
+}
+
 fn draw(
-    beam: Res<Beam>,
-    lab: Res<LabState>,
-    arms: Res<Arms>,
+    players: Query<(&Beam, &OnFoot, &Arms, &Pov)>,
     size: Res<BeamSize>,
-    pov: Single<&Pov>,
     steps: Res<Time<Fixed>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    layers: Query<(Entity, &Layer), With<OfBeam>>,
+    layers: Query<(Entity, Ref<Layer>, &OfBeam)>,
 ) {
-    if size.is_changed() {
-        for (entity, layer) in &layers {
+    // Between the last two steps, like the one who holds it.
+    let share = steps.overstep_fraction();
+    for (entity, layer, OfBeam(player)) in &layers {
+        if size.is_changed() || layer.is_added() {
             let mesh = meshes.add(layer.mesh(size.length, size.thickness));
             commands.entity(entity).insert(Mesh3d(mesh));
         }
-    }
-    // Between the last two steps, like the one who holds it.
-    let share = steps.overstep_fraction();
-    let hilt = if lab.is_walking() {
-        let feet = lab.seen(share).map(|stance| stance.at - Vec3::Y);
-        let turn = arms::stand(&lab, &pov).map(|(_, turn)| turn);
-        let hand = arms.seen(share).map(|(arms, _)| arms[1].hand);
-        (feet.zip(turn).zip(hand)).map(|((feet, turn), hand)| feet + turn * hand)
-    } else {
-        Some(beside_camera(&pov))
-    };
-    let blade = hilt
-        .filter(|_| beam.is_on)
-        .map(|hilt| aimed(hilt, &pov, &size));
-    for (entity, _) in &layers {
+        let Ok((beam, body, arms, pov)) = players.get(*player) else {
+            continue;
+        };
+        let hilt = if body.is_walking() {
+            let feet = body.seen(share).map(|stance| stance.at - Vec3::Y);
+            let turn = arms::stand(body, pov).map(|(_, turn)| turn);
+            let hand = arms.seen(share).map(|(arms, _)| arms[1].hand);
+            (feet.zip(turn).zip(hand)).map(|((feet, turn), hand)| feet + turn * hand)
+        } else {
+            Some(beside_camera(pov))
+        };
+        let blade = hilt
+            .filter(|_| beam.is_on)
+            .map(|hilt| aimed(hilt, pov, &size));
         match blade {
             Some(blade) => {
                 let at = glow::place(blade.hilt, blade.dir, blade.length);

@@ -270,7 +270,7 @@ fn none_of_it_is_left_hanging_in_the_air() {
     world.add_doll(Vec3::Y, Quat::IDENTITY, DOLL, Vec3::ZERO);
     let mut enemies = Enemies::default();
     for _ in 0..330 {
-        enemies.step(&mut world, None, &rules, DT);
+        enemies.step(&mut world, &[], &rules, DT);
         world.step(DT);
     }
     let is_arm = |b: &&sdfengine_core::physics::Body| {
@@ -295,11 +295,11 @@ fn none_of_it_is_left_hanging_in_the_air() {
     let mut shown: HashMap<BlockId, Surface> = HashMap::default();
     // Since which step a block shows blood where there is none.
     let mut hangs: HashMap<BlockId, usize> = HashMap::default();
-    let threat = Some(Vec3::new(0.0, 1.0, 10.0));
+    let threat = [Vec3::new(0.0, 1.0, 10.0)];
     let key = |p: Vec3| (p / NEAR).floor().as_ivec3();
     let mut highest = 0.0f32;
     for step in 0..300 {
-        enemies.step(&mut world, threat, &rules, DT);
+        enemies.step(&mut world, &threat, &rules, DT);
         world.step(DT);
         blood.step(&mut world, DT);
         shown.extend(blood.take_changes());

@@ -7,6 +7,8 @@ use crate::{
     eyes::EyeLook,
     glow::{self, Layer},
     lab::LabState,
+    on_foot::OnFoot,
+    players::Player,
     saber::SaberSize,
     weapons::Weapon,
 };
@@ -18,10 +20,9 @@ use sdfengine_bevy::{
 };
 use sdfengine_characters::{
     boot, figure,
-    ragdoll::{DOLL, FALLEN_PLAYER, HEAD, LIMBS},
+    ragdoll::{DOLL, HEAD, LIMBS, fallen_player},
 };
 
-pub const COLOR: Color = Color::linear_rgb(0.05, 0.25, 0.8);
 /// Ragdolls look like ice cream, but orange, and everybody is flesh inside.
 const DOLL_COLOR: Color = Color::linear_rgba(0.8, 0.3, 0.05, PLAIN_ALPHA);
 const FLESH: Color = Color::linear_rgba(0.3, 0.01, 0.01, FLESH_ALPHA);
@@ -32,10 +33,11 @@ pub const BRISK: f32 = 5.0;
 
 /// Tells the engine what ragdolls look like, and the player who fell over. No chunks fly off them.
 pub fn add_looks(look: &mut SceneLook) {
-    let colors = [
-        (DOLL, DOLL_COLOR),
-        (FALLEN_PLAYER, COLOR.with_alpha(PLAIN_ALPHA)),
-    ];
+    let players = (0..Player::MOST).map(|n| {
+        let color = Player(n).color().with_alpha(PLAIN_ALPHA);
+        (fallen_player(n), color)
+    });
+    let colors = players.chain([(DOLL, DOLL_COLOR)]);
     look.own.extend(colors.map(|(tower, tint)| {
         let own = OwnLook {
             tint,
@@ -50,16 +52,17 @@ pub struct FigurePlugin;
 
 impl Plugin for FigurePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<OnScreen>().add_systems(
+        app.add_systems(
             Update,
             draw.after(crate::camera::fly).after(crate::weapons::swap),
-        );
+        )
+        .add_observer(remove);
     }
 }
 
 /// The entities of the figure: one for each limb, and those that the blade is made of.
-#[derive(Default, Resource)]
-struct OnScreen {
+#[derive(Component, Default)]
+pub struct OnScreen {
     scene: u32,
     root: Option<Entity>,
     limbs: Vec<Entity>,
@@ -68,105 +71,113 @@ struct OnScreen {
     size: SaberSize,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Whoever left takes their figure along.
+fn remove(left: On<Remove<OnScreen>>, figures: Query<&OnScreen>, mut commands: Commands) {
+    let figure = figures.get(left.entity).ok();
+    if let Some(root) = figure.and_then(|figure| figure.root) {
+        commands.entity(root).try_despawn();
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw(
-    mut on_screen: ResMut<OnScreen>,
+    mut players: Query<(&Player, &mut OnScreen, &mut Arms, &OnFoot, &Weapon, &Pov)>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     eyes: Res<EyeLook>,
     lab: Res<LabState>,
-    weapon: Res<Weapon>,
     size: Res<SaberSize>,
-    mut arms: ResMut<Arms>,
-    pov: Single<&Pov>,
     steps: Res<Time<Fixed>>,
 ) {
-    if on_screen.scene != lab.scene() {
-        // The entities went with the old scene.
-        *on_screen = OnScreen {
-            scene: lab.scene(),
-            ..default()
-        };
-    }
     let share_of_step = steps.overstep_fraction();
-    let Some(stance) = lab.seen(share_of_step) else {
-        return;
-    };
-    let is_new = on_screen.root.is_none();
-    if is_new {
-        spawn(
-            &mut on_screen,
-            &mut commands,
-            &mut meshes,
-            &mut materials,
-            &eyes,
-        );
-    }
-    if is_new || on_screen.size != *size {
-        on_screen.size = *size;
-        for (part, layer) in &on_screen.blade {
-            let mesh = meshes.add(layer.mesh(size.length, size.thickness));
-            commands.entity(*part).insert(Mesh3d(mesh));
+    for (player, mut on_screen, mut arms, body, weapon, pov) in &mut players {
+        if on_screen.scene != lab.scene() {
+            // The entities went with the old scene.
+            *on_screen = OnScreen {
+                scene: lab.scene(),
+                ..default()
+            };
         }
-    }
-    let Some(root) = on_screen.root else { return };
-    // While it lies on the ground, there is a ragdoll in its place.
-    let shown = |yes: bool| {
-        if yes {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        }
-    };
-    let ahead = pov.ahead();
-    let yaw = (-ahead.x).atan2(-ahead.z);
-    let place = Transform::from_translation(stance.at - Vec3::Y * MIDDLE)
-        .with_rotation(Quat::from_rotation_y(yaw));
-    commands.entity(root).insert((place, shown(stance.upright)));
-
-    if is_new && lab.gingerbread.is_player() {
-        // They have another body. All that is left of this one is what it holds.
-        for limb in &on_screen.limbs {
-            commands.entity(*limb).insert(Visibility::Hidden);
-        }
-    }
-
-    arms.gait = gait(&stance, BRISK);
-    let mut set = |limb: usize, at: Transform| {
-        commands.entity(on_screen.limbs[limb]).insert(at);
-    };
-    let back = place.rotation.inverse();
-    // As the root sees it.
-    let seen = |(at, turn): (Vec3, Quat)| {
-        Transform::from_translation(back * (at - place.translation)).with_rotation(back * turn)
-    };
-    for (limb, at) in figure::legs(&stance) {
-        let at = seen(at);
-        // The mesh of a boot begins at the ankle, and the limb in its middle.
-        let to_ankle = if LIMBS[limb].is_boot() {
-            boot::ANKLE - boot::MIDDLE
-        } else {
-            Vec3::ZERO
+        let Some(stance) = body.seen(share_of_step) else {
+            continue;
         };
-        set(limb, at * Transform::from_translation(to_ankle));
-    }
-    for (limb, at) in figure::torso(&stance, place.rotation) {
-        set(limb, seen(at));
-    }
-    let holds = *weapon == Weapon::Lightsaber;
-    let Some((now, dir)) = arms.seen(share_of_step) else {
-        return;
-    };
-    for (n, arm) in now.iter().enumerate() {
-        for (limb, (at, turn)) in figure::arm(n, arm) {
-            set(limb, Transform::from_translation(at).with_rotation(turn));
+        let is_new = on_screen.root.is_none();
+        if is_new {
+            spawn(
+                &mut on_screen,
+                &mut commands,
+                &mut meshes,
+                &mut materials,
+                &eyes,
+                player.color(),
+            );
         }
-    }
-    // From where the hand got to, as something may be in its way.
-    let at = glow::place(now[1].hand, dir, size.length);
-    for &(part, _) in &on_screen.blade {
-        commands.entity(part).insert((at, shown(holds)));
+        if is_new || on_screen.size != *size {
+            on_screen.size = *size;
+            for (part, layer) in &on_screen.blade {
+                let mesh = meshes.add(layer.mesh(size.length, size.thickness));
+                commands.entity(*part).insert(Mesh3d(mesh));
+            }
+        }
+        let Some(root) = on_screen.root else { return };
+        // While it lies on the ground, there is a ragdoll in its place.
+        let shown = |yes: bool| {
+            if yes {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            }
+        };
+        let ahead = pov.ahead();
+        let yaw = (-ahead.x).atan2(-ahead.z);
+        let place = Transform::from_translation(stance.at - Vec3::Y * MIDDLE)
+            .with_rotation(Quat::from_rotation_y(yaw));
+        commands.entity(root).insert((place, shown(stance.upright)));
+
+        if is_new && player.0 == 0 && lab.gingerbread.is_player() {
+            // They have another body. All that is left of this one is what it holds.
+            for limb in &on_screen.limbs {
+                commands.entity(*limb).insert(Visibility::Hidden);
+            }
+        }
+
+        arms.gait = gait(&stance, BRISK);
+        let mut set = |limb: usize, at: Transform| {
+            commands.entity(on_screen.limbs[limb]).insert(at);
+        };
+        let back = place.rotation.inverse();
+        // As the root sees it.
+        let seen = |(at, turn): (Vec3, Quat)| {
+            Transform::from_translation(back * (at - place.translation)).with_rotation(back * turn)
+        };
+        for (limb, at) in figure::legs(&stance) {
+            let at = seen(at);
+            // The mesh of a boot begins at the ankle, and the limb in its middle.
+            let to_ankle = if LIMBS[limb].is_boot() {
+                boot::ANKLE - boot::MIDDLE
+            } else {
+                Vec3::ZERO
+            };
+            set(limb, at * Transform::from_translation(to_ankle));
+        }
+        for (limb, at) in figure::torso(&stance, place.rotation) {
+            set(limb, seen(at));
+        }
+        let holds = *weapon == Weapon::Lightsaber;
+        let Some((now, dir)) = arms.seen(share_of_step) else {
+            continue;
+        };
+        for (n, arm) in now.iter().enumerate() {
+            for (limb, (at, turn)) in figure::arm(n, arm) {
+                set(limb, Transform::from_translation(at).with_rotation(turn));
+            }
+        }
+        // From where the hand got to, as something may be in its way.
+        let at = glow::place(now[1].hand, dir, size.length);
+        for &(part, _) in &on_screen.blade {
+            commands.entity(part).insert((at, shown(holds)));
+        }
     }
 }
 
@@ -176,9 +187,10 @@ fn spawn(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     eyes: &EyeLook,
+    color: Color,
 ) {
     let skin = materials.add(StandardMaterial {
-        base_color: COLOR,
+        base_color: color,
         perceptual_roughness: 0.8,
         ..default()
     });

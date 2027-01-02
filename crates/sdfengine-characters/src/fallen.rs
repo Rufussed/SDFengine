@@ -6,7 +6,7 @@ use crate::{
     enemies::{self, Held},
     footing::Hold,
     pose::Pose,
-    ragdoll::{FALLEN_PLAYER, HIPS, JOINTS, KIND, LIMBS, Ragdolls, SPINE2},
+    ragdoll::{HIPS, JOINTS, KIND, LIMBS, Ragdolls, SPINE2},
     rising::{self, Rising},
 };
 use glam::{Mat3, Quat, Vec3};
@@ -84,8 +84,8 @@ pub(crate) enum Next {
 impl Fallen {
     /// Somebody who stood or ran like this loses their footing. `velocity` is that of the whole body, and `spin` how it
     /// tips over, in radians a second.
-    pub fn new(world: &mut World, pose: &Pose, velocity: Vec3, spin: Vec3) -> Self {
-        let limbs = world.add_doll(pose.root, Quat::IDENTITY, FALLEN_PLAYER, velocity);
+    pub fn new(world: &mut World, tower: u32, pose: &Pose, velocity: Vec3, spin: Vec3) -> Self {
+        let limbs = world.add_doll(pose.root, Quat::IDENTITY, tower, velocity);
         let places = pose.places();
         for (id, (at, turn)) in limbs.iter().zip(places) {
             if let Some(body) = world.bodies.iter_mut().find(|body| body.id == *id) {

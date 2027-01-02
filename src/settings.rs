@@ -6,6 +6,7 @@ use crate::{
     beam::BeamSize,
     controls, enemies,
     fireball::FireballSize,
+    players::HasKeys,
     saber::SaberSize,
     saved::Saved,
     shortcuts::{self, json_text},
@@ -1039,9 +1040,13 @@ fn use_in_hand(settings: Res<Settings>, mut saber: ResMut<SaberSize>, mut beam: 
 }
 
 /// Tells the page what there is to show, whenever that changes.
-fn tell_page(settings: Res<Settings>, saved: Res<Saved>, weapon: Res<Weapon>) {
+fn tell_page(
+    settings: Res<Settings>,
+    saved: Res<Saved>,
+    weapon: Single<Ref<Weapon>, With<HasKeys>>,
+) {
     if cfg!(target_arch = "wasm32") && (settings.is_changed() || weapon.is_changed()) {
-        controls::show_settings(&to_json(&settings, saved.usual(), *weapon));
+        controls::show_settings(&to_json(&settings, saved.usual(), **weapon));
     }
 }
 

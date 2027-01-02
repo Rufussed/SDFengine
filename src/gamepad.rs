@@ -1,12 +1,14 @@
 //! Game controllers. This turns what is held on them into one [`Pad`], and the files that read the keys read that too.
 //! Which button does what is decided here, and listed in `shortcuts.rs`. Bevy knows the buttons by where they are, so
-//! they are in the same places on any make of controller.
+//! they are in the same places on any make of controller. With two players, this also says whose controller is whose.
 
-use crate::controls;
+use crate::{
+    controls,
+    players::{HasKeys, Player},
+};
 use bevy::{
     input::{InputSystems, touch::Touches},
     prelude::*,
-    window::PrimaryWindow,
 };
 
 /// Sticks seldom rest exactly in the middle. Closer to it than this share of the way, they count as let go.
@@ -23,14 +25,13 @@ pub struct GamepadPlugin;
 
 impl Plugin for GamepadPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Pad>()
-            .add_systems(PreUpdate, read.after(InputSystems))
+        app.add_systems(PreUpdate, read.after(InputSystems))
             .add_systems(Update, show_aim);
     }
 }
 
-/// What the player does with the controller in this frame. With several of them, all count.
-#[derive(Resource, Default, Clone, Debug, PartialEq)]
+/// What a player does with their controller in this frame. If they have several, all count.
+#[derive(Component, Default, Clone, Debug, PartialEq)]
 pub struct Pad {
     /// Where to walk or fly: right and forward, at most 1 long. Less for a stick that is only pushed a little.
     pub go: Vec2,
@@ -93,24 +94,51 @@ fn past_dead(stick: Vec2) -> Vec2 {
     stick.normalize_or_zero() * share
 }
 
+/// Which player has the controller that was connected as number `n` of `pads`, for so many players. On their own, somebody
+/// has all of them. Two have one each, in the order in which they were connected. If there is only one, it is the
+/// second player's, as the first has the keyboard and the mouse.
+fn owner(n: usize, pads: usize, players: usize) -> Option<u32> {
+    match (players, pads) {
+        (..=1, _) => Some(0),
+        (_, 1) => Some(1),
+        _ => (n < players).then_some(n as u32),
+    }
+}
+
 fn read(
-    mut pad: ResMut<Pad>,
-    pads: Query<&Gamepad>,
+    mut players: Query<(&Player, &mut Pad, Has<HasKeys>)>,
+    pads: Query<(Entity, &Gamepad)>,
+    // Those that are connected, in that order.
+    mut known: Local<Vec<Entity>>,
     touches: Res<Touches>,
     buttons: Res<ButtonInput<MouseButton>>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    windows: Query<&Window>,
 ) {
+    known.retain(|&pad| pads.contains(pad));
+    let mut new: Vec<Entity> = pads.iter().map(|(pad, _)| pad).collect();
+    new.retain(|pad| !known.contains(pad));
+    new.sort_unstable();
+    known.append(&mut new);
     // Controllers also reach a window that is behind another one. Browsers look after that themselves, and there it
-    // would be wrong to ask, as the page only has the focus once it was clicked.
-    let listens = cfg!(target_arch = "wasm32") || window.focused;
-    *pad = pad.next(pads.iter().filter(|_| listens));
-    if touches.any_just_pressed() || buttons.get_just_pressed().len() > 0 || pads.is_empty() {
-        pad.aims = false;
+    // would be wrong to ask, as the page only has the focus once it was clicked. With two windows, either will do.
+    let listens = cfg!(target_arch = "wasm32") || windows.iter().any(|window| window.focused);
+    let is_clicked = touches.any_just_pressed() || buttons.get_just_pressed().len() > 0;
+    let count = players.iter().count();
+    for (player, mut pad, has_keys) in &mut players {
+        let is_own = |n: usize| owner(n, known.len(), count) == Some(player.0);
+        let own = known.iter().enumerate().filter(|(n, _)| is_own(*n));
+        let own: Vec<&Gamepad> = own
+            .filter_map(|(_, id)| Some(pads.get(*id).ok()?.1))
+            .collect();
+        *pad = pad.next(own.iter().copied().filter(|_| listens));
+        if own.is_empty() || has_keys && is_clicked {
+            pad.aims = false;
+        }
     }
 }
 
 /// Has the page show its crosshair. The desktop app has its own, see `mouse.rs`.
-fn show_aim(pad: Res<Pad>, mut shown: Local<bool>) {
+fn show_aim(pad: Single<&Pad, With<HasKeys>>, mut shown: Local<bool>) {
     if pad.aims != *shown {
         *shown = pad.aims;
         controls::show_aim(pad.aims);
@@ -130,6 +158,17 @@ mod tests {
         }
         pad.analog_mut().set(GamepadButton::RightTrigger2, trigger);
         pad
+    }
+
+    #[test]
+    fn each_player_gets_a_controller_and_a_single_one_goes_to_the_second() {
+        let owners = |pads: usize, players| -> Vec<_> {
+            (0..pads).map(|n| owner(n, pads, players)).collect()
+        };
+        assert_eq!(owners(3, 1), [Some(0); 3]);
+        assert_eq!(owners(1, 2), [Some(1)]);
+        assert_eq!(owners(2, 2), [Some(0), Some(1)]);
+        assert_eq!(owners(3, 2), [Some(0), Some(1), None]);
     }
 
     #[test]

@@ -69,7 +69,7 @@ fn main() {
         let stance = lab.stance().unwrap();
         lab.hold(&mut world, Quat::IDENTITY, [stance.at; 2]);
         let clock = Instant::now();
-        (lab.enemies).step(&mut world, Some(stance.at), &RULES, DT);
+        (lab.enemies).step(&mut world, &[stance.at], &RULES, DT);
         flights.push(clock.elapsed().as_secs_f32() * 1e3);
         let clock = Instant::now();
         world.step(DT);

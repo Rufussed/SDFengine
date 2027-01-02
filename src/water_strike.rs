@@ -2,7 +2,7 @@
 //! `water_view.rs` shows the water that it turns into. This fires the balls, and draws them in the air.
 
 use crate::{
-    camera::Pov,
+    camera::{Eyes, Pov},
     cast::{self, Fire},
     settings::Settings,
     weapons::Weapon,
@@ -67,14 +67,12 @@ fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<WaterLook>,
-    weapon: Res<Weapon>,
     settings: Res<Settings>,
 ) {
-    if *weapon != Weapon::WaterStrike {
-        fires.clear();
-        return;
-    }
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, .. } in fires
+        .read()
+        .filter(|fire| fire.weapon == Weapon::WaterStrike)
+    {
         commands.spawn((
             MeshMaterial3d(look.drops.clone()),
             Transform::from_translation(*from),
@@ -130,7 +128,7 @@ fn advance(
 /// Draws the balls, a little ahead of the simulation so that they move smoothly.
 fn draw_balls(
     mut balls: Query<(Entity, &Ball, &mut Transform, &mut Visibility), Without<Pov>>,
-    camera: Single<&Transform, With<Pov>>,
+    eyes: Eyes,
     shape: Res<Shape>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -143,7 +141,7 @@ fn draw_balls(
         } = ball.flight;
         let radius = ball.flight.ball.radius;
         transform.translation = position + velocity * ahead;
-        let away = transform.translation.distance(camera.translation);
+        let away = eyes.distance(transform.translation);
         let shown = if away > radius + SHOWS_FROM {
             Visibility::Inherited
         } else {

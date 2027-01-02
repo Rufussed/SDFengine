@@ -3,13 +3,15 @@
 use crate::{
     controls,
     gamepad::Pad,
-    lab::LabState,
+    on_foot::OnFoot,
+    players::{HasKeys, Player},
     sky::SkyMaterial,
     sky_map::{CloudImage, HeavensBuffer},
 };
 use bevy::{
     camera::Exposure,
     core_pipeline::tonemapping::Tonemapping,
+    ecs::system::SystemParam,
     input::{mouse::AccumulatedMouseMotion, touch::Touches},
     light::cluster::{ClusterConfig, GlobalClusterSettings},
     prelude::*,
@@ -41,8 +43,7 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Tap>()
-            .init_resource::<Held>()
-            .add_systems(Startup, (spawn_camera, dont_sort_lamps))
+            .add_systems(Startup, (spawn_first, dont_sort_lamps))
             .add_systems(
                 Update,
                 (follow_touch, follow_mouse, follow_pad, fly)
@@ -52,12 +53,15 @@ impl Plugin for CameraPlugin {
     }
 }
 
-/// A tap or click, at this position on the screen.
+/// A tap or click of this player, at this position in their view.
 #[derive(Message)]
-pub struct Tap(pub Vec2);
+pub struct Tap {
+    pub by: Entity,
+    pub at: Vec2,
+}
 
 /// Whether the mouse button or the controller's trigger is held down, or a finger after a long press. For what lasts as long as that.
-#[derive(Resource, Default)]
+#[derive(Component, Default)]
 pub struct Held {
     mouse: bool,
     finger: bool,
@@ -159,37 +163,53 @@ pub fn haze_in_air() -> DistanceFog {
     }
 }
 
-fn spawn_camera(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut sky_materials: ResMut<Assets<SkyMaterial>>,
-    (heavens, clouds): (Res<HeavensBuffer>, Res<CloudImage>),
-) {
-    let pov = Pov::default();
-    commands.spawn((
-        Camera3d::default(),
-        views::camera(0),
-        Projection::from(PerspectiveProjection {
-            fov: 1.05,
-            far: 3000.0,
-            ..default()
-        }),
-        // Plain colours, matching what the piece shader writes.
-        Tonemapping::None,
-        Exposure { ev100: 0.0 },
-        Msaa::Off,
-        // All lamps are in one lot, see `dont_sort_lamps`.
-        ClusterConfig::Single,
-        haze_in_air(),
-        pov.transform(),
-        pov,
-        // Moves with the camera, so it always surrounds it.
-        children![(
-            views::View(0).alone(),
-            Mesh3d(meshes.add(Cuboid::from_length(100.0))),
-            MeshMaterial3d(sky_materials.add(SkyMaterial::new(&heavens, &clouds))),
-        )],
-    ));
+/// What it takes to add a player with a camera.
+#[derive(SystemParam)]
+pub struct Newcomers<'w, 's> {
+    pub commands: Commands<'w, 's>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    sky_materials: ResMut<'w, Assets<SkyMaterial>>,
+    heavens: Res<'w, HeavensBuffer>,
+    clouds: Res<'w, CloudImage>,
+}
+
+impl Newcomers<'_, '_> {
+    /// Adds this player, who sees the game from here.
+    pub fn add(&mut self, player: Player, pov: Pov) -> Entity {
+        let n = player.0 as usize;
+        let sky = SkyMaterial::new(&self.heavens, &self.clouds);
+        let new = self.commands.spawn((
+            player,
+            Camera3d::default(),
+            views::camera(n),
+            Projection::from(PerspectiveProjection {
+                fov: 1.05,
+                far: 3000.0,
+                ..default()
+            }),
+            // Plain colours, matching what the piece shader writes.
+            Tonemapping::None,
+            Exposure { ev100: 0.0 },
+            Msaa::Off,
+            // All lamps are in one lot, see `dont_sort_lamps`.
+            ClusterConfig::Single,
+            haze_in_air(),
+            pov.transform(),
+            pov,
+            // Moves with the camera, so it always surrounds it.
+            children![(
+                views::View(n).alone(),
+                Mesh3d(self.meshes.add(Cuboid::from_length(100.0))),
+                MeshMaterial3d(self.sky_materials.add(sky)),
+            )],
+        ));
+        new.id()
+    }
+}
+
+fn spawn_first(mut newcomers: Newcomers) {
+    let first = newcomers.add(Player(0), Pov::default());
+    newcomers.commands.entity(first).insert(HasKeys);
 }
 
 /// Tells drags, which turn the camera, from taps, which are passed on as [`Tap`] messages.
@@ -198,10 +218,10 @@ fn follow_touch(
     touches: Res<Touches>,
     time: Res<Time>,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut pov: Single<&mut Pov>,
+    player: Single<(Entity, &mut Pov, &mut Held), With<HasKeys>>,
     mut taps: MessageWriter<Tap>,
-    mut held: ResMut<Held>,
 ) {
+    let (by, mut pov, mut held) = player.into_inner();
     held.finger = false;
     if followed.is_none() {
         *followed = touches.iter_just_pressed().next().map(|touch| Press {
@@ -231,7 +251,7 @@ fn follow_touch(
         pov.turn(delta * TURN_PER_SCREEN / window.height().max(1.0));
     }
     if touches.just_released(press.finger) && press.moved <= TAP_SLOP && press.seconds <= TAP_TIME {
-        taps.write(Tap(press.last));
+        taps.write(Tap { by, at: press.last });
     }
     if touch.is_none() {
         *followed = None;
@@ -245,10 +265,10 @@ fn follow_mouse(
     motion: Res<AccumulatedMouseMotion>,
     buttons: Res<ButtonInput<MouseButton>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut pov: Single<&mut Pov>,
+    player: Single<(Entity, &mut Pov, &mut Held), With<HasKeys>>,
     mut taps: MessageWriter<Tap>,
-    mut held: ResMut<Held>,
 ) {
+    let (by, mut pov, mut held) = player.into_inner();
     let captured = controls::mouse_captured();
     // The click that captures the mouse shouldn't fire as well.
     if captured && *was_captured {
@@ -262,7 +282,10 @@ fn follow_mouse(
         };
         pov.turn(-motion.delta / per_pixel * TURN_PER_MOUSE_PIXEL);
         if buttons.just_pressed(MouseButton::Left) {
-            taps.write(Tap(window.size() * 0.5));
+            taps.write(Tap {
+                by,
+                at: window.size() * 0.5,
+            });
             held.mouse = true;
         }
     }
@@ -270,20 +293,21 @@ fn follow_mouse(
     *was_captured = captured;
 }
 
-/// The right stick turns the camera, and the trigger fires at the crosshair in the middle of the screen.
+/// The right stick turns the camera, and the trigger fires at the crosshair in the middle of the view.
 fn follow_pad(
-    pad: Res<Pad>,
+    mut players: Query<(Entity, &Pad, &Camera, &mut Pov, &mut Held)>,
     time: Res<Time>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    mut pov: Single<&mut Pov>,
     mut taps: MessageWriter<Tap>,
-    mut held: ResMut<Held>,
 ) {
-    pov.turn(pad.turn * time.delta_secs());
-    if pad.fired {
-        taps.write(Tap(window.size() * 0.5));
+    for (by, pad, camera, mut pov, mut held) in &mut players {
+        pov.turn(pad.turn * time.delta_secs());
+        if pad.fired
+            && let Some(size) = camera.logical_viewport_size()
+        {
+            taps.write(Tap { by, at: size * 0.5 });
+        }
+        held.trigger = pad.fires;
     }
-    held.trigger = pad.fires;
 }
 
 /// Which way the held keys point: right, up and forward, each -1, 0 or 1.
@@ -308,31 +332,45 @@ pub fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec3 {
 /// Flies the camera while the on-screen buttons, keys or the controller's stick are held. Forward is wherever it looks, but
 /// up is always straight up.
 pub fn fly(
-    camera: Single<(&mut Pov, &mut Transform)>,
+    mut players: Query<(&mut Pov, &mut Transform, &OnFoot, &Pad, Has<HasKeys>)>,
     simulation: Res<Simulation>,
     keys: Res<ButtonInput<KeyCode>>,
-    pad: Res<Pad>,
-    lab: Res<LabState>,
     time: Res<Time>,
 ) {
-    let (mut pov, mut transform) = camera.into_inner();
-    if lab.is_walking() {
-        // It follows the walker, see `lab.rs`.
+    for (mut pov, mut transform, body, pad, has_keys) in &mut players {
+        if body.is_walking() {
+            // It follows the walker, see `on_foot.rs`.
+            *transform = pov.transform();
+            continue;
+        }
+        let mut held = Vec3::new(pad.go.x, 0.0, pad.go.y);
+        if has_keys {
+            let buttons = controls::direction();
+            held += key_direction(&keys) + Vec3::new(buttons.x, 0.0, buttons.y);
+        }
+        // Limited to 1 before `up` joins in, and again after, so that no mix of keys is faster.
+        let level = Vec2::new(held.x, held.z).clamp_length_max(1.0);
+        let ahead = pov.transform().rotation * Vec3::new(level.x, 0.0, -level.y);
+        let heading = (ahead + Vec3::Y * held.y).clamp_length_max(1.0);
+        // Capped so that a slow frame can't step through a wall.
+        let step = heading * MOVE_SPEED * time.delta_secs().min(0.05);
+        // Checked even when standing still, because towers can fall on the camera.
+        pov.pivot = simulation.0.push_out(pov.pivot + step, CAMERA_RADIUS);
+        pov.pivot.y = pov.pivot.y.min(CEILING);
         *transform = pov.transform();
-        return;
     }
-    let buttons = controls::direction() + pad.go;
-    let held = key_direction(&keys) + Vec3::new(buttons.x, 0.0, buttons.y);
-    // Limited to 1 before `up` joins in, and again after, so that no mix of keys is faster.
-    let level = Vec2::new(held.x, held.z).clamp_length_max(1.0);
-    let ahead = pov.transform().rotation * Vec3::new(level.x, 0.0, -level.y);
-    let heading = (ahead + Vec3::Y * held.y).clamp_length_max(1.0);
-    // Capped so that a slow frame can't step through a wall.
-    let step = heading * MOVE_SPEED * time.delta_secs().min(0.05);
-    // Checked even when standing still, because towers can fall on the camera.
-    pov.pivot = simulation.0.push_out(pov.pivot + step, CAMERA_RADIUS);
-    pov.pivot.y = pov.pivot.y.min(CEILING);
-    *transform = pov.transform();
+}
+
+/// From where the players see the game.
+#[derive(SystemParam)]
+pub struct Eyes<'w, 's>(Query<'w, 's, &'static Transform, With<Pov>>);
+
+impl Eyes<'_, '_> {
+    /// How far somewhere is from the closest of them.
+    pub fn distance(&self, to: Vec3) -> f32 {
+        let far = self.0.iter().map(|eye| eye.translation.distance(to));
+        far.fold(f32::INFINITY, f32::min)
+    }
 }
 
 #[cfg(test)]

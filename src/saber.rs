@@ -6,7 +6,8 @@
 use crate::{
     arms::{self, Arms},
     camera::{Pov, Tap},
-    lab::{self, LabState},
+    on_foot::{self, OnFoot},
+    players::{HasKeys, Player},
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
@@ -40,15 +41,13 @@ pub struct SaberPlugin;
 
 impl Plugin for SaberPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Saber>()
-            .init_resource::<SaberSize>()
-            .init_resource::<Arms>()
+        app.init_resource::<SaberSize>()
             .add_systems(Update, start.after(weapons::swap))
             .add_systems(
                 FixedUpdate,
                 (move_on, arms::hold, cut)
                     .chain()
-                    .after(lab::walk)
+                    .after(on_foot::walk)
                     .before(simulation::step),
             );
     }
@@ -100,7 +99,7 @@ impl Way {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Component, Default)]
 pub struct Saber {
     /// The swing that is going on, and the seconds since it started.
     swing: Option<(Way, f32)>,
@@ -180,87 +179,86 @@ impl Saber {
 fn start(
     keys: Res<ButtonInput<KeyCode>>,
     mut taps: MessageReader<Tap>,
-    weapon: Res<Weapon>,
-    lab: Res<LabState>,
-    mut saber: ResMut<Saber>,
+    mut players: Query<(Entity, &mut Saber, &Weapon, &OnFoot, Has<HasKeys>)>,
 ) {
-    let tapped = taps.read().count() > 0;
-    if *weapon != Weapon::Lightsaber || lab.stance().is_none_or(|stance| !stance.upright) {
-        saber.swing = None;
-        return;
-    }
-    if keys.just_pressed(KeyCode::KeyH) {
-        saber.is_level = !saber.is_level;
-    }
-    let ways = [
-        (KeyCode::KeyI, Way::Up),
-        (KeyCode::KeyK, Way::Down),
-        (KeyCode::KeyL, Way::Right),
-        (KeyCode::KeyJ, Way::Left),
-    ];
-    let pressed = ways.iter().find(|(key, _)| keys.just_pressed(*key));
-    let mut way = pressed.map(|&(_, way)| way);
-    if way.is_none() && tapped {
-        way = Some(Way::ALL[saber.taps % Way::ALL.len()]);
-        saber.taps += 1;
-    }
-    let busy = (saber.swing).is_some_and(|(_, time)| time < RAISE + SWING);
-    if let Some(way) = way.filter(|_| !busy) {
-        saber.swing = Some((way, 0.0));
+    let fired: Vec<Entity> = taps.read().map(|tap| tap.by).collect();
+    for (player, mut saber, weapon, body, has_keys) in &mut players {
+        if *weapon != Weapon::Lightsaber || body.stance().is_none_or(|stance| !stance.upright) {
+            saber.swing = None;
+            continue;
+        }
+        let pressed = |key: KeyCode| has_keys && keys.just_pressed(key);
+        if pressed(KeyCode::KeyH) {
+            saber.is_level = !saber.is_level;
+        }
+        let ways = [
+            (KeyCode::KeyI, Way::Up),
+            (KeyCode::KeyK, Way::Down),
+            (KeyCode::KeyL, Way::Right),
+            (KeyCode::KeyJ, Way::Left),
+        ];
+        let mut way = (ways.into_iter()).find_map(|(key, way)| pressed(key).then_some(way));
+        if way.is_none() && fired.contains(&player) {
+            way = Some(Way::ALL[saber.taps % Way::ALL.len()]);
+            saber.taps += 1;
+        }
+        let busy = (saber.swing).is_some_and(|(_, time)| time < RAISE + SWING);
+        if let Some(way) = way.filter(|_| !busy) {
+            saber.swing = Some((way, 0.0));
+        }
     }
 }
 
 /// Moves the swing on.
-fn move_on(mut saber: ResMut<Saber>, time: Res<Time>) {
+fn move_on(mut sabers: Query<&mut Saber>, time: Res<Time>) {
     let dt = time.delta_secs();
-    let towards = if saber.is_level { dt } else { -dt };
-    saber.level = (saber.level + towards / LEVEL).clamp(0.0, 1.0);
-    if let Some((_, since)) = &mut saber.swing {
-        *since += dt;
-        if *since > RAISE + SWING + LOWER {
-            saber.swing = None;
+    for mut saber in &mut sabers {
+        let towards = if saber.is_level { dt } else { -dt };
+        saber.level = (saber.level + towards / LEVEL).clamp(0.0, 1.0);
+        if let Some((_, since)) = &mut saber.swing {
+            *since += dt;
+            if *since > RAISE + SWING + LOWER {
+                saber.swing = None;
+            }
         }
     }
 }
 
 /// Cuts what the blade went through since the last time. It starts from where the hand really is.
-#[allow(clippy::too_many_arguments)]
 fn cut(
-    mut saber: ResMut<Saber>,
+    mut players: Query<(&Player, &mut Saber, &Weapon, &OnFoot, &Arms, &Pov)>,
     mut simulation: ResMut<Simulation>,
-    weapon: Res<Weapon>,
-    lab: Res<LabState>,
-    arms: Res<Arms>,
     size: Res<SaberSize>,
-    pov: Single<&Pov>,
 ) {
-    let holds = *weapon == Weapon::Lightsaber;
-    let (Some((feet, turn)), Some([_, arm]), true) = (arms::stand(&lab, &pov), arms.now, holds)
-    else {
-        saber.last = None;
-        return;
-    };
-    let blade = Blade {
-        hilt: feet + turn * arm.hand,
-        dir: turn * saber.grip(pov.ahead().y.asin()).dir,
-        length: size.length,
-        thickness: size.thickness,
-        in_limbs: size.in_limbs,
-    };
-    saber.steps += 1;
-    saber.dark += 1;
-    if saber.dark >= SPARKS_EVERY {
-        saber.dark = 0;
-        simulation.0.spark(&blade);
-    }
-    let last = saber.last.unwrap_or(blade);
-    let moved = blade.moved(&last);
-    if moved > CUTS_EVERY || saber.steps >= STILL {
-        if moved < JUMPED {
-            let (from, to) = (last, blade);
-            simulation.0.slash(&Slash { from, to });
+    for (_, mut saber, weapon, body, arms, pov) in players.iter_mut().sort::<&Player>() {
+        let holds = *weapon == Weapon::Lightsaber;
+        let (Some((feet, turn)), Some([_, arm]), true) = (arms::stand(body, pov), arms.now, holds)
+        else {
+            saber.last = None;
+            continue;
+        };
+        let blade = Blade {
+            hilt: feet + turn * arm.hand,
+            dir: turn * saber.grip(pov.ahead().y.asin()).dir,
+            length: size.length,
+            thickness: size.thickness,
+            in_limbs: size.in_limbs,
+        };
+        saber.steps += 1;
+        saber.dark += 1;
+        if saber.dark >= SPARKS_EVERY {
+            saber.dark = 0;
+            simulation.0.spark(&blade);
         }
-        (saber.last, saber.steps) = (Some(blade), 0);
+        let last = saber.last.unwrap_or(blade);
+        let moved = blade.moved(&last);
+        if moved > CUTS_EVERY || saber.steps >= STILL {
+            if moved < JUMPED {
+                let (from, to) = (last, blade);
+                simulation.0.slash(&Slash { from, to });
+            }
+            (saber.last, saber.steps) = (Some(blade), 0);
+        }
     }
 }
 

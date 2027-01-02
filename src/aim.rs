@@ -14,13 +14,13 @@ pub struct Aim {
 /// Turns places on the screen into what the player aims at there.
 #[derive(SystemParam)]
 pub struct Sights<'w, 's> {
-    view: Single<'w, 's, (&'static Camera, &'static Pov)>,
+    views: Query<'w, 's, (&'static Camera, &'static Pov)>,
 }
 
 impl Sights<'_, '_> {
-    /// The middle of the screen is straight ahead of the player.
-    pub fn at(&self, on_screen: Vec2) -> Option<Aim> {
-        let (camera, pov) = *self.view;
+    /// What `player` aims at with this place in their view. The middle of that is straight ahead of them.
+    pub fn at(&self, player: Entity, on_screen: Vec2) -> Option<Aim> {
+        let (camera, pov) = self.views.get(player).ok()?;
         // Not the camera's own `Transform`, as that is only where the picture is taken from.
         let look = pov.transform();
         let ray = camera.viewport_to_world(&GlobalTransform::from(look), on_screen);

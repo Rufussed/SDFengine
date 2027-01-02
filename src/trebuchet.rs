@@ -3,7 +3,7 @@
 //! drawn as ordinary meshes, in the air as well as after they hit something.
 
 use crate::{
-    camera::Pov,
+    camera::{Eyes, Pov},
     cast::{self, Fire},
     settings::Settings,
     weapons::Weapon,
@@ -64,15 +64,10 @@ fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<StoneLook>,
-    weapon: Res<Weapon>,
     settings: Res<Settings>,
 ) {
-    if *weapon != Weapon::Trebuchet {
-        fires.clear();
-        return;
-    }
     let ball = settings.stone;
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, .. } in fires.read().filter(|fire| fire.weapon == Weapon::Trebuchet) {
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
@@ -102,12 +97,12 @@ fn advance(
 /// Places the stones in the air, a little ahead of the simulation so that they move smoothly.
 fn draw_flying(
     mut stones: Query<(&Thrown, &mut Transform, &mut Visibility), Without<Pov>>,
-    camera: Single<&Transform, With<Pov>>,
+    eyes: Eyes,
     time: Res<Time<Fixed>>,
 ) {
     for (Thrown(stone), mut transform, mut visibility) in &mut stones {
         transform.translation = stone.position + stone.velocity * time.overstep().as_secs_f32();
-        let away = transform.translation.distance(camera.translation);
+        let away = eyes.distance(transform.translation);
         let shown = if away > stone.ball.radius + SHOWS_FROM {
             Visibility::Inherited
         } else {
