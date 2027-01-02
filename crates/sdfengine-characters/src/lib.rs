@@ -14,8 +14,10 @@ pub mod boot;
 pub mod ragdoll;
 
 // Two legs.
+pub mod crouch;
 pub mod enemies;
 pub mod figure;
+pub mod leap;
 pub mod pose;
 pub mod strides;
 
@@ -32,6 +34,8 @@ mod rising;
 // Eight legs.
 pub mod spider;
 
+#[cfg(test)]
+mod crouch_tests;
 #[cfg(test)]
 mod passing_tests;
 #[cfg(test)]

@@ -27,6 +27,7 @@ With a game controller, in the browser or the Linux app:
 
 - The **left stick** walks or flies, and the **right stick** looks around.
 - The **right trigger** fires at the crosshair. Hold it for the laserBeam.
+- The **d-pad** crouches with down, and stands up with up.
 - **A** jumps, and **Y** goes from flying to walking and back.
 - **B** swaps weapons. **X** goes back to the one you used before, and pressed again to this one. Those you only passed on the way don't count.
 - The **right bumper** goes to the next scene, and the **left bumper** to the one before.
@@ -100,7 +101,10 @@ flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=11`). `to
 Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`), and in scene 17 you are a gingerbread man made of it.
 In scene 18 you can walk into a spider web (`?scene=18`), and in scene 19 the spiderCreature walks about on a huge one (`?scene=19`).
 
-- P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
+- P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, after a short dip of the body whose time is in the panel (C), and 3 m further each time it is pressed in the air.
+- X crouches, and X again stands up. Whoever crouches is 42 cm lower and fits under things from 1.65 m up, and doesn't stand up
+  while there is no room above them. They shuffle in any direction at a third of their walking speed, with small
+  steps in which neither foot passes the other. Shift makes no difference then.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
   then the body rises to that height. The body stays between the feet. So speeds are only the most they do: of
   7 m/s, a step of 1.1 m leaves about 5.5. The feet look for edges ahead, so stairs work by themselves, up to 55 cm for
@@ -269,6 +273,7 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/boot.rs` | The shape of the boots that the player and ragdolls have, and that leaves the prints. |
 | `src/blood.rs`, `src/blood/` | What ragdolls give off where they are cut: finding the wounds, drops that fly, flow and spread, and the fine grid of distances (1 cm) that they are drawn from. |
 | `src/strides.rs`, `src/figure.rs` | How two legs walk and run, and where that puts the rest of the body. |
+| `src/crouch.rs`, `src/leap.rs` | What a crouch and a jump do to that: how low and how far bent, and the dip before a jump. They know no keys. |
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
 | `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and lie there. |

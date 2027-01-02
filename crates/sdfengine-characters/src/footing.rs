@@ -23,6 +23,8 @@ const STILL: f32 = 0.02;
 const FRICTION: f32 = 0.8;
 /// Nothing that gets closer more slowly than this is a hit, in metres a second.
 const TOUCHES: f32 = 0.3;
+/// How tall somebody is who stands upright, in metres.
+const TALL: f32 = 2.0;
 /// Where the body can be hit: how high above its soles, and how far it reaches there, in metres.
 const HIT_AT: [(f32, f32); 5] = [
     (0.25, 0.18),
@@ -215,10 +217,11 @@ pub(crate) struct Hit {
 }
 
 /// Everything that is about to hit somebody in this step, who weighs `mass`. `own` is how fast they go, and `ground` how
-/// fast what they stand on goes. Nothing hits them just because they walk into it.
+/// fast what they stand on goes. They are so much `lower` than upright, in metres. Nothing hits them just because they walk into it.
 pub(crate) fn hits(
     bodies: &[Body],
     soles: Vec3,
+    lower: f32,
     (own, ground): (Vec3, Vec3),
     mass: f32,
     dt: f32,
@@ -234,7 +237,7 @@ pub(crate) fn hits(
             return None;
         }
         let worst = HIT_AT.iter().filter_map(|&(high, radius)| {
-            let at = soles + Vec3::Y * high;
+            let at = soles + Vec3::Y * (high * (1.0 - lower / TALL));
             let velocity = body.velocity_at(at);
             let now = body.piece.distance(body.to_local(at));
             // How quickly it gets closer to somebody who moves like this.

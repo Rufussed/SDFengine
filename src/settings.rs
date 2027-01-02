@@ -463,6 +463,16 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.player.air_jump = to,
             ),
             setting(
+                "dips_for",
+                "Dip before a jump",
+                "s",
+                (0.0, 0.5, 0.01),
+                |s| s.player.dips_for,
+                |s, to| s.player.dips_for = to,
+            )
+            .wide()
+            .note("How long the body presses down before it springs up. At 0 it jumps at once"),
+            setting(
                 "weight",
                 "Weight",
                 "kg",

@@ -40,6 +40,8 @@ pub struct Pad {
     pub fires: bool,
     pub fired: bool,
     pub jumped: bool,
+    /// Whether to crouch or to stand up, if either was asked for.
+    pub crouches: Option<bool>,
     /// Whether to go from walking to flying, or back.
     pub swapped_view: bool,
     /// Whether to take the next weapon, or the one that was used before this.
@@ -64,6 +66,11 @@ impl Pad {
             let trigger = pad.get(GamepadButton::RightTrigger2).unwrap_or(0.0);
             now.fires |= trigger > pulled;
             now.jumped |= pad.just_pressed(GamepadButton::South);
+            if pad.just_pressed(GamepadButton::DPadDown) {
+                now.crouches = Some(true);
+            } else if pad.just_pressed(GamepadButton::DPadUp) {
+                now.crouches = Some(false);
+            }
             now.swapped_view |= pad.just_pressed(GamepadButton::North);
             now.next_weapon |= pad.just_pressed(GamepadButton::East);
             now.last_weapon |= pad.just_pressed(GamepadButton::West);
@@ -164,6 +171,9 @@ mod tests {
             Pad::default().next([&*pad].into_iter())
         };
         assert!(press(&mut pad, GamepadButton::South).jumped);
+        let down = press(&mut pad, GamepadButton::DPadDown).crouches;
+        let up = press(&mut pad, GamepadButton::DPadUp).crouches;
+        assert_eq!([down, up], [Some(true), Some(false)]);
         assert!(press(&mut pad, GamepadButton::North).swapped_view);
         assert!(press(&mut pad, GamepadButton::East).next_weapon);
         assert!(press(&mut pad, GamepadButton::West).last_weapon);
