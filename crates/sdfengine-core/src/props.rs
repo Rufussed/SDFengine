@@ -158,6 +158,7 @@ impl World {
         for body in self.bodies.iter_mut().filter(|body| body.tower == CRATE) {
             body.piece.substance = now.breaks_like;
             body.behave(now);
+            body.refine_for_prints();
         }
     }
 

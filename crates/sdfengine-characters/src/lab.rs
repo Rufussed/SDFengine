@@ -312,6 +312,19 @@ impl Lab {
         }
     }
 
+    /// Puts a walker between the snow and the sand, a ragdoll that gets up in each, and a few crates to throw about.
+    pub fn furnish_beach(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 9.0));
+        for x in [-3.5, 3.5] {
+            let turn = Quat::from_rotation_x(-1.2);
+            world.add_doll(Vec3::new(x, 0.6, 0.0), turn, DOLL, Vec3::ZERO);
+        }
+        for (at, size) in [((-6.7, 2.6, -10.0), 0.6), ((6.7, 2.6, -10.0), 0.6)] {
+            let turn = Quat::from_rotation_y(0.5);
+            world.add_crate(Vec3::from(at), turn, Vec3::splat(size), Vec3::ZERO);
+        }
+    }
+
     /// Puts a walker in front of the three flights of stairs, and two ragdolls that run up two of them.
     pub fn furnish_stairs(&mut self, world: &mut World) {
         self.add_walker(world, Vec3::new(0.0, 0.0, 7.0));
@@ -592,9 +605,7 @@ impl Lab {
                 &mut wake,
             );
             for (n, leg) in walker.strides.footing().iter().enumerate() {
-                world
-                    .snow
-                    .tread(Foot::Walker(2 * walker.seat as usize + n), leg.boot());
+                world.tread(Foot::Walker(2 * walker.seat as usize + n), leg.boot());
             }
             if !is_soft {
                 walker.lean_on_elastics(world, able);

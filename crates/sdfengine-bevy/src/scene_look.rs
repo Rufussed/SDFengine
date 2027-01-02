@@ -2,7 +2,10 @@
 
 use crate::{
     facades, ground,
-    pieces::{IRON_ALPHA, NOISE_ALPHA, OwnLook, PLAIN_ALPHA, STONE_ALPHA, SceneLook, WOOD_ALPHA},
+    pieces::{
+        IRON_ALPHA, NOISE_ALPHA, OwnLook, PLAIN_ALPHA, SAND_ALPHA, SNOW_ALPHA, STONE_ALPHA,
+        SceneLook, WOOD_ALPHA,
+    },
     render::{MirroredBox, MirroredGround},
     surfaces::{Pictures, Stack, SurfaceUniform},
 };
@@ -128,6 +131,8 @@ fn coded_color(color: Vec3, finish: Finish) -> Color {
         Finish::Wood => WOOD_ALPHA,
         Finish::Iron => IRON_ALPHA,
         Finish::Noise => NOISE_ALPHA,
+        Finish::Snow => SNOW_ALPHA,
+        Finish::Sand => SAND_ALPHA,
         Finish::Glass => 1.0,
     };
     Color::linear_rgba(color.x, color.y, color.z, alpha)

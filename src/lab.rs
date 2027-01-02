@@ -25,6 +25,8 @@ use sdfengine_core::{
 const SKYSCRAPER: &str = "skyscraper";
 /// The one with the snow, where the player starts on foot too.
 const GARDEN: &str = "snow-garden";
+/// The one with snow on one side and sand on the other.
+const BEACH: &str = "snow-and-sand";
 /// The one with flights of stairs to walk on.
 const STAIRS: &str = "stairs";
 /// The one with elastic things.
@@ -91,6 +93,7 @@ impl LabState {
         match name {
             SKYSCRAPER => lab.furnish_skyscraper(physics),
             GARDEN => lab.furnish_garden(physics),
+            BEACH => lab.furnish_beach(physics),
             STAIRS => lab.furnish_stairs(physics),
             WEB => lab.furnish_web(physics),
             HOOP => lab.furnish_hoop(physics),

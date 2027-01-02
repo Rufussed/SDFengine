@@ -350,7 +350,7 @@ fn draw_traits(ui: &mut Ui, nature: &Nature, substances: &mut Substances) {
             }
         });
     }
-    if !nature.can(FLEX, &change) {
+    if !nature.can(FLEX, &change) && !nature.is_layer {
         ui.label(
             RichText::new("It can't be soft, because of what it is attached to.").color(FAINT),
         );

@@ -39,7 +39,7 @@ def water_role(name):
 def is_string(name):
     """Whether the edges of an object are threads."""
     found = words(name)
-    return "string" in found and not {"sdf", "water", "fluid", "snow"} & set(found)
+    return "string" in found and not {"sdf", "water", "fluid", "snow", "sand"} & set(found)
 
 
 def is_solid(name):

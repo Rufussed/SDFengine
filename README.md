@@ -280,7 +280,9 @@ The engine, in `crates/sdfengine-core`:
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
-| `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
+| `src/snow.rs` | Soft layers of snow and sand, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
+| `src/snow/slump.rs` | How prints round out in a layer of sand. |
+| `src/imprint.rs` | Prints of feet and dents in solid things that take them, such as blocks of snow and sand. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
 | `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), what sticks to them (`glue.rs`), how they are cut and snap (`cuts.rs`), whoever climbs on them (`climbers.rs`), and their shape (`skin.rs`). |
 | `src/links.rs` | What belongs together without being one piece: links between bodies, and which part of what each one is. |
@@ -329,7 +331,7 @@ The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
 | `src/facades.rs` | Which side of a pane faces out of its building. |
 | `src/attached.rs` | Drawing what is parented to something carvable. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
-| `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |
+| `src/snow.rs`, `src/snow.wesl` | Drawing layers of snow and sand. |
 | `src/jelly.rs`, `src/jelly.wesl` | Drawing what is elastic. |
 | `src/strings.rs` | Drawing the threads of webs. |
 | `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
@@ -481,6 +483,8 @@ A thread is a single line of points, about 25 cm apart, and looks round because 
 **19, hoop web.** A black hoop stands in the ground, 30 m wide and 2 m thick, with a web stretched across it, and the spiderCreature walks about on that. It is built like the webs of garden spiders: its middle is above that of the hoop, the threads outwards are closer together below, and the thread that goes around is one long spiral. Above, its gaps grow towards the edge, from half a metre to 1.2 m, and below they are all alike. The hoop can be carved, shot and brought down. `tools/make_hoop_web.py` made it, with Blender's Python module.
 
 On a web, each of her feet holds on to a single thread. It reaches over in the same arc as for a wall, and takes the thread that the arc passes closest to, if that is less than 75 cm off. So gaps can be about one and a half metres wide. From then on the foot stays on the thread wherever that goes. Her weight of about two tonnes hangs on those threads, shared out over her feet, and as her body is above the web, the upper feet pull at it and the lower ones push. So it sags and sways under her, and she goes along with it. Cut the threads and she falls. She climbs onto a web from the ground by herself, like up a wall. While she holds on to one, her legs don't bump into its threads. Once she has come loose, they catch her like anything else. That is in `spider/web.rs` and the engine's `strings/climbers.rs`.
+
+**20, snow and sand.** A field of snow on one side and a strip of beach on the other, with solid blocks of both behind them, and a sandcastle. Footprints stay crisp in the snow and round out in the sand. How well anything takes prints is its *imprintability*, from 0 to 1, which you can change with a right click in the Linux app, or [in Blender](docs/blender-naming.md#prints). `tools/make_snow_and_sand.py` made it.
 
 **The spiderCreature.** The first enemy, a black widow with a long human neck, a face with eight eyes, red lips and white fangs. The `Enemies` menu of [DungeonBuilder](tools/dungeon_builder.py) generates it, in a level or on its own, and exports it as a GLB file. It has 61 rigid parts with balls in sockets between the sections of its legs and neck, each with a grid of its own. `assets/blender/spider creature.blend` has it, and `assets/blender/spiderCreature.glb` is an export. It comes with an armature: 47 bones that follow the sliders, one for each part that turns at a joint, while eyes, lips and teeth sit on the head's. Nothing is skinned, so the parts stay rigid and carvable. Their names end in `.L` and `.R`, so Blender can mirror a pose. The .blend file is from before there were bones: `Add Armature` in the panel gives it some. `Export as GLB` saves the pose it is in, and any animation. In the game she walks by herself, see scene 16, and animations aren't played yet.
 
