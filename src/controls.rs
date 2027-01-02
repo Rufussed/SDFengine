@@ -151,6 +151,18 @@ pub fn take_chosen_weapon() -> Option<String> {
 }
 
 static LAB: Mutex<(bool, bool, bool)> = Mutex::new((false, false, false));
+static SECOND_PLAYER: AtomicBool = AtomicBool::new(false);
+
+/// Called by the page for its button that adds or removes the second player.
+#[wasm_bindgen]
+pub fn press_second_player() {
+    SECOND_PLAYER.store(true, Ordering::Relaxed);
+}
+
+/// Whether that was pressed since this was last asked.
+pub fn take_second_player_button() -> bool {
+    SECOND_PLAYER.swap(false, Ordering::Relaxed)
+}
 
 /// Called by the page for the buttons of `lab.rs`: "walk", "jump" or "blast".
 #[wasm_bindgen]
@@ -186,6 +198,20 @@ pub fn show_stats(text: &str) {
         fn show_stats(text: &str);
     }
     show_stats(text);
+}
+
+/// Tells the page whether two players share its view now, for its crosshairs and its button.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+pub fn show_split(is_split: bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_name = showSplit)]
+            fn show_split(is_split: bool);
+        }
+        show_split(is_split);
+    }
 }
 
 /// Shows the page's crosshair for a game controller, or hides it. The mouse has it on the page's own account.

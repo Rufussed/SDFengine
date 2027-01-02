@@ -53,7 +53,7 @@ impl Plugin for CameraPlugin {
     }
 }
 
-/// A tap or click of this player, at this position in their view.
+/// A tap or click of this player, at this position in their window.
 #[derive(Message)]
 pub struct Tap {
     pub by: Entity,
@@ -181,6 +181,11 @@ impl Newcomers<'_, '_> {
         let new = self.commands.spawn((
             player,
             Camera3d::default(),
+            Camera {
+                // One after the other, for those who share a window.
+                order: n as isize,
+                ..default()
+            },
             views::camera(n),
             Projection::from(PerspectiveProjection {
                 fov: 1.05,
@@ -218,10 +223,10 @@ fn follow_touch(
     touches: Res<Touches>,
     time: Res<Time>,
     window: Single<&Window, With<PrimaryWindow>>,
-    player: Single<(Entity, &mut Pov, &mut Held), With<HasKeys>>,
+    player: Single<(Entity, &Camera, &mut Pov, &mut Held), With<HasKeys>>,
     mut taps: MessageWriter<Tap>,
 ) {
-    let (by, mut pov, mut held) = player.into_inner();
+    let (by, camera, mut pov, mut held) = player.into_inner();
     held.finger = false;
     if followed.is_none() {
         *followed = touches.iter_just_pressed().next().map(|touch| Press {
@@ -251,7 +256,11 @@ fn follow_touch(
         pov.turn(delta * TURN_PER_SCREEN / window.height().max(1.0));
     }
     if touches.just_released(press.finger) && press.moved <= TAP_SLOP && press.seconds <= TAP_TIME {
-        taps.write(Tap { by, at: press.last });
+        // Not into the view of somebody else who shares the window.
+        let own = camera.logical_viewport_rect();
+        if own.is_some_and(|own| own.contains(press.last)) {
+            taps.write(Tap { by, at: press.last });
+        }
     }
     if touch.is_none() {
         *followed = None;
@@ -265,10 +274,10 @@ fn follow_mouse(
     motion: Res<AccumulatedMouseMotion>,
     buttons: Res<ButtonInput<MouseButton>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    player: Single<(Entity, &mut Pov, &mut Held), With<HasKeys>>,
+    player: Single<(Entity, &Camera, &mut Pov, &mut Held), With<HasKeys>>,
     mut taps: MessageWriter<Tap>,
 ) {
-    let (by, mut pov, mut held) = player.into_inner();
+    let (by, camera, mut pov, mut held) = player.into_inner();
     let captured = controls::mouse_captured();
     // The click that captures the mouse shouldn't fire as well.
     if captured && *was_captured {
@@ -282,15 +291,17 @@ fn follow_mouse(
         };
         pov.turn(-motion.delta / per_pixel * TURN_PER_MOUSE_PIXEL);
         if buttons.just_pressed(MouseButton::Left) {
-            taps.write(Tap {
-                by,
-                at: window.size() * 0.5,
-            });
+            taps.write_batch(middle(camera).map(|at| Tap { by, at }));
             held.mouse = true;
         }
     }
     held.mouse &= captured && buttons.pressed(MouseButton::Left);
     *was_captured = captured;
+}
+
+/// Where the crosshair of this camera is in its window. Not always in the middle of that, as others may share it.
+fn middle(camera: &Camera) -> Option<Vec2> {
+    Some(camera.logical_viewport_rect()?.center())
 }
 
 /// The right stick turns the camera, and the trigger fires at the crosshair in the middle of the view.
@@ -301,10 +312,8 @@ fn follow_pad(
 ) {
     for (by, pad, camera, mut pov, mut held) in &mut players {
         pov.turn(pad.turn * time.delta_secs());
-        if pad.fired
-            && let Some(size) = camera.logical_viewport_size()
-        {
-            taps.write(Tap { by, at: size * 0.5 });
+        if pad.fired {
+            taps.write_batch(middle(camera).map(|at| Tap { by, at }));
         }
         held.trigger = pad.fires;
     }

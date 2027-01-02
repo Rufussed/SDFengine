@@ -55,14 +55,29 @@
   };
 
   // The way to and from walking. It goes on at once, so the panel gets out of the way.
-  const drawPlayer = () => {
+  const drawPlayers = () => {
     const player = make("button", "player", hasMouse ? "Player on / off (P)" : "Player on / off");
     player.type = "button";
     player.addEventListener("click", () => {
       window.wasmBindings?.press_lab("walk");
       close();
     });
-    return player;
+    second.type = "button";
+    second.title = "Player 2 needs a game controller. With a single one, player 1 has the keyboard.";
+    second.addEventListener("click", () => {
+      window.wasmBindings?.press_second_player();
+      close();
+    });
+    const both = make("div", "players");
+    both.append(player, second);
+    return both;
+  };
+
+  const second = make("button", "player", "Spawn Player 2");
+  // Called from Rust when the page is split for a second player, or whole again.
+  window.showSplit = (isSplit) => {
+    document.body.classList.toggle("split", isSplit);
+    second.textContent = isSplit ? "Remove Player 2" : "Spawn Player 2";
   };
 
   // The button of each weapon, by its name.
@@ -206,7 +221,7 @@
   window.showSettings = (json) => {
     const { groups, keys, weapons, weapon } = JSON.parse(json);
     if (!lines.size) {
-      panel.append(drawPlayer(), drawKeys(keys), drawWeapons(weapons), drawSettings(groups));
+      panel.append(drawPlayers(), drawKeys(keys), drawWeapons(weapons), drawSettings(groups));
     }
     for (const [name, button] of weaponButtons) button.setAttribute("aria-pressed", name === weapon);
     for (const group of groups) {

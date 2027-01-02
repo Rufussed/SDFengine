@@ -36,9 +36,10 @@ Browsers only tell the page about a controller once one of its buttons is presse
 
 The Linux app has the same controls. Start it with `cargo run --release`. Building it needs `libudev`, for the controllers: that is `libudev-dev` on Ubuntu, and already there on Arch. Its only button on the screen is the one for the panel. The others are part of the web page.
 
-The Linux app can also be played by two: "Spawn Player 2" in the panel opens a second window, which can be put on another monitor. Each
+Two can play together: in the Linux app, "Spawn Player 2" in the panel opens a second window, which can be put on another monitor. Each
 player has a controller of their own. If there is only one, player 2 has that, and player 1 the keyboard and the mouse. Player 2 is
-red. Closing their window takes them out of the game again, and so does the button.
+red. Closing their window takes them out of the game again, and so does the button. In the browser, both share the page: side by side, or one
+above the other if it is higher than wide.
 
 ### Changing things while you play
 
@@ -335,6 +336,7 @@ The game, at the top of the repository:
 | `src/players.rs` | Who plays. Each player is one entity, which is also their camera. Everything that is theirs is a component on it. |
 | `src/on_foot.rs` | How a player's controls move their body, and how the camera follows that. |
 | `src/second_player.rs` | The second player and their window: how they come and go. |
+| `src/split_screen.rs` | Which part of the window each player has if they share one, as in the browser. |
 | `src/gamepad.rs` | What each stick and button of a game controller does, and which player has which controller. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |
 | `web/gamepads.js` | Puts the buttons of controllers that the browser doesn't know in the usual order. |

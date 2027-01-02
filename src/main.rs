@@ -38,6 +38,7 @@ mod shots;
 mod sky;
 mod sky_map;
 mod sky_settings;
+mod split_screen;
 #[cfg(not(target_arch = "wasm32"))]
 mod substance_editor;
 mod substances;
@@ -98,6 +99,7 @@ fn main() {
                 lab::LabPlugin,
                 on_foot::OnFootPlugin,
                 second_player::SecondPlayerPlugin,
+                split_screen::SplitScreenPlugin,
                 enemies::EnemiesPlugin,
                 eyes::EyesPlugin,
                 gingerbread::GingerbreadPlugin,

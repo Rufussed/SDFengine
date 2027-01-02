@@ -1,9 +1,11 @@
-//! Lets a second player join and leave. They play in the same world, and see it in a window of their own, which can be put on
-//! another monitor. "Spawn Player 2" in the panel opens it, and closing it is enough to leave. Who gets which game
+//! Lets a second player join and leave. They play in the same world. In the Linux app they see it in a window of their own,
+//! which can be put on another monitor. In a browser they get half of the page, see `split_screen.rs`. "Spawn Player 2" in the
+//! panel lets them in, and closing their window is enough to leave. Who gets which game
 //! controller is up to `gamepad.rs`.
 
 use crate::{
     camera::{self, Newcomers, Pov},
+    controls,
     on_foot::OnFoot,
     players::{HasKeys, Player},
 };
@@ -13,7 +15,7 @@ use bevy::{
     prelude::*,
     window::{PresentMode, WindowRef},
 };
-use sdfengine_bevy::simulation::Simulation;
+use sdfengine_bevy::simulation::{Draws, Simulation};
 use sdfengine_characters::lab::Lab;
 use sdfengine_core::physics::World as Physics;
 use std::f32::consts::TAU;
@@ -34,7 +36,7 @@ impl Plugin for SecondPlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SecondPlayer>()
             .add_observer(leave_with_window)
-            .add_systems(Update, come_and_go.before(camera::fly));
+            .add_systems(Update, come_and_go.before(camera::fly).before(Draws));
     }
 }
 
@@ -44,7 +46,7 @@ pub struct SecondPlayer {
     pub is_wanted: bool,
 }
 
-/// On the camera of whoever has a window of their own: that window.
+/// On the camera of whoever has another window than the first one, just for themselves of their own: that window.
 #[derive(Component)]
 struct OwnWindow(Entity);
 
@@ -90,12 +92,15 @@ fn beside(physics: &Physics, feet: Vec3) -> Vec3 {
 
 /// Adds or removes the second player as soon as that is wanted.
 fn come_and_go(
-    wanted: Res<SecondPlayer>,
+    mut wanted: ResMut<SecondPlayer>,
     mut newcomers: Newcomers,
     first: Single<(&OnFoot, &Pov, Option<&EnvironmentMapLight>), With<HasKeys>>,
-    mut second: Query<(Entity, &mut OnFoot, &OwnWindow), Without<HasKeys>>,
+    mut second: Query<(Entity, &mut OnFoot, Option<&OwnWindow>), Without<HasKeys>>,
     mut simulation: ResMut<Simulation>,
 ) {
+    if controls::take_second_player_button() {
+        wanted.is_wanted = !wanted.is_wanted;
+    }
     let second = second.single_mut().ok();
     match second {
         None if wanted.is_wanted => {
@@ -105,19 +110,24 @@ fn come_and_go(
             join(&mut simulation.0, &mut new, place_of(body, pov), false);
             let camera = newcomers.add(Player(1), pov.clone());
             let commands = &mut newcomers.commands;
-            let window = commands.spawn(window()).id();
-            let target = RenderTarget::Window(WindowRef::Entity(window));
+            if !cfg!(target_arch = "wasm32") {
+                let window = commands.spawn(window()).id();
+                let target = RenderTarget::Window(WindowRef::Entity(window));
+                (commands.entity(camera)).insert((target, OwnWindow(window)));
+            }
             let mut camera = commands.entity(camera);
-            camera.insert((new, target, OwnWindow(window)));
+            camera.insert(new);
             if let Some(light) = light {
                 camera.insert(light.clone());
             }
         }
-        Some((player, mut body, OwnWindow(window))) if !wanted.is_wanted => {
+        Some((player, mut body, window)) if !wanted.is_wanted => {
             body.lab.remove_walker(&mut simulation.0);
             // The camera first, as it can't draw without its window.
             newcomers.commands.entity(player).despawn();
-            newcomers.commands.entity(*window).despawn();
+            if let Some(OwnWindow(window)) = window {
+                newcomers.commands.entity(*window).despawn();
+            }
         }
         _ => {}
     }

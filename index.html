@@ -22,8 +22,17 @@
     #pad #jump { color: #fff; font: 600 15px system-ui, sans-serif; }
     #pad button.held, #pad #jump:active { background: #fff9; }
     #pad svg { width: 30px; fill: #fff; pointer-events: none; }
-    #aim { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; fill: none; stroke: #fff; stroke-width: 2; filter: drop-shadow(0 0 1px #000); pointer-events: none; display: none; }
-    .captured #aim, .padded #aim { display: block; }
+    .aim { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; fill: none; stroke: #fff; stroke-width: 2; filter: drop-shadow(0 0 1px #000); pointer-events: none; display: none; }
+    .captured #aim, .padded #aim, .split #aim2 { display: block; }
+    /* Two players share the page, in the same parts as in split_screen.rs: side by side, or else one above the other. */
+    .split #aim { left: 25%; }
+    .split #aim2 { left: 75%; }
+    .split::after { content: ""; position: fixed; left: 50%; top: 0; width: 2px; height: 100%; margin-left: -1px; background: #000; pointer-events: none; }
+    @media (orientation: portrait) {
+      .split #aim { left: 50%; top: 25%; }
+      .split #aim2 { left: 50%; top: 75%; }
+      .split::after { left: 0; top: 50%; width: 100%; height: 2px; margin: -1px 0 0; }
+    }
     #actions { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); display: grid; gap: 10px; justify-items: end; pointer-events: none; }
     #actions[hidden] { display: none; }
     #actions button { pointer-events: auto; height: 56px; padding: 0 22px; border: 2px solid #fffc; border-radius: 18px; background: #1b2a3a66; color: #fff; font: 600 18px system-ui, sans-serif; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
@@ -49,7 +58,8 @@
     <button data-right="1" style="grid-area: 2 / 3" aria-label="Move right"><svg viewBox="0 0 10 10"><path d="M9 5 1 .5v9z"/></svg></button>
     <button data-forward="-1" style="grid-area: 3 / 2" aria-label="Move back"><svg viewBox="0 0 10 10"><path d="M5 9 9.5 1h-9z"/></svg></button>
   </div>
-  <svg id="aim" viewBox="0 0 22 22"><path d="M11 0v7M11 15v7M0 11h7M15 11h7"/></svg>
+  <svg id="aim" class="aim" viewBox="0 0 22 22"><path d="M11 0v7M11 15v7M0 11h7M15 11h7"/></svg>
+  <svg id="aim2" class="aim" viewBox="0 0 22 22"><path d="M11 0v7M11 15v7M0 11h7M15 11h7"/></svg>
   <div id="actions" hidden>
     <button id="weapon" type="button" aria-live="polite"></button>
     <button id="next" type="button">Next ›</button>
