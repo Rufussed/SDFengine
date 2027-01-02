@@ -43,6 +43,8 @@ pub struct Pad {
     pub jumped: bool,
     /// Whether to crouch or to stand up, if either was asked for.
     pub crouches: Option<bool>,
+    /// Whether the button to grasp things is held.
+    pub grasps: bool,
     /// Whether to go from walking to flying, or back.
     pub swapped_view: bool,
     /// Whether to take the next weapon, or the one that was used before this.
@@ -75,9 +77,10 @@ impl Pad {
             now.swapped_view |= pad.just_pressed(GamepadButton::North);
             now.next_weapon |= pad.just_pressed(GamepadButton::East);
             now.last_weapon |= pad.just_pressed(GamepadButton::West);
-            // Those without a 2 are the bumpers.
-            now.scene_step += isize::from(pad.just_pressed(GamepadButton::RightTrigger));
-            now.scene_step -= isize::from(pad.just_pressed(GamepadButton::LeftTrigger));
+            // The one without a 2 is the bumper.
+            now.grasps |= pad.pressed(GamepadButton::RightTrigger);
+            now.scene_step += isize::from(pad.just_pressed(GamepadButton::DPadRight));
+            now.scene_step -= isize::from(pad.just_pressed(GamepadButton::DPadLeft));
         }
         now.go = now.go.clamp_length_max(1.0);
         now.turn = now.turn.clamp(-TURN, TURN);
@@ -216,10 +219,17 @@ mod tests {
         assert!(press(&mut pad, GamepadButton::North).swapped_view);
         assert!(press(&mut pad, GamepadButton::East).next_weapon);
         assert!(press(&mut pad, GamepadButton::West).last_weapon);
-        assert_eq!(press(&mut pad, GamepadButton::LeftTrigger).scene_step, -1);
-        assert_eq!(press(&mut pad, GamepadButton::RightTrigger).scene_step, 1);
+        assert_eq!(press(&mut pad, GamepadButton::DPadLeft).scene_step, -1);
+        assert_eq!(press(&mut pad, GamepadButton::DPadRight).scene_step, 1);
+        let grasps = press(&mut pad, GamepadButton::RightTrigger);
+        assert!(grasps.grasps && grasps.scene_step == 0);
         // Held on, it does nothing more.
         pad.digital_mut().clear();
+        assert!(
+            Pad::default().next([&pad].into_iter()).grasps,
+            "but this is held"
+        );
+        pad.digital_mut().release(GamepadButton::RightTrigger);
         assert_eq!(Pad::default().next([&pad].into_iter()), Pad::default());
     }
 }

@@ -16,6 +16,7 @@
 use crate::{
     boot::{self, SOLE},
     crouch::{self, Crouch},
+    heave::Heave,
     leap::Leap,
 };
 use glam::{Quat, Vec3};
@@ -273,9 +274,10 @@ pub struct Strides {
     lean: Vec3,
     /// How much lower than upright the body is, as the legs are spread.
     crouch: f32,
-    /// What bends their legs besides that: a crouch, and a jump.
+    /// What bends their legs besides that: a crouch, a jump, and pushing or pulling something.
     pub squat: Crouch,
     pub leap: Leap,
+    pub heave: Heave,
     /// The right and the left one, as in [`crate::ragdoll::LEGS`].
     feet: [Foot; 2],
     /// The height of the last place where a foot came down.
@@ -380,6 +382,7 @@ impl Strides {
             crouch: 0.0,
             squat: Crouch::default(),
             leap: Leap::default(),
+            heave: Heave::default(),
             feet,
             ground: at.y,
             phase: 0.0,
@@ -420,9 +423,9 @@ impl Strides {
         (queries.cast_shape(&place, Vec3::Y, &ball, options)).is_none()
     }
 
-    /// How far crouching moves the hips back.
+    /// How far crouching moves the hips back, and pushing forward.
     pub(crate) fn sits_back(&self) -> Vec3 {
-        ahead(self.yaw) * (-self.squat.sits_back() * self.size)
+        ahead(self.yaw) * ((self.heave.shifts() - self.squat.sits_back()) * self.size)
     }
 
     /// Which way the knees point. On stairs, a foot of somebody who crouches can be as high as their hips, and then the
@@ -442,7 +445,7 @@ impl Strides {
         if self.squat.wants {
             crouch::step(speed)
         } else {
-            self.style.step(speed)
+            self.style.step(speed).min(self.heave.longest_step())
         }
     }
 
@@ -462,7 +465,7 @@ impl Strides {
 
     /// How the torso is turned from upright, as it leans to where they go, and forward if they crouch.
     pub fn lean(&self) -> Quat {
-        let bows = ahead(self.yaw) * (self.squat.bows() + self.leap.bows());
+        let bows = ahead(self.yaw) * (self.squat.bows() + self.leap.bows() + self.heave.bows());
         Quat::from_scaled_axis(Vec3::Y.cross(self.lean + bows))
     }
 
@@ -545,6 +548,7 @@ impl Strides {
         let held = self.is_held();
         self.landed = 0.0;
         self.squat.go(dt);
+        self.heave.go(dt);
         self.turn_hips(wish, yaw, dt);
         for foot in &mut self.feet {
             foot.landed = false;
@@ -1059,7 +1063,9 @@ impl Strides {
         let ball = Ball::new((THICK[2] - 0.5 * BACK) * self.size);
         for n in 0..2 {
             let foot = self.feet[n];
-            if foot.swing.is_none() && !foot.landed && self.is_held() {
+            // What somebody pulls comes after them, and pushes along a foot that still stands.
+            let is_followed = self.heave.wants < 0.0;
+            if foot.swing.is_none() && !foot.landed && self.is_held() && !is_followed {
                 continue;
             }
             let turn = self.footing()[n].turn;
@@ -1119,7 +1125,8 @@ impl Strides {
             HIP[1] - gap.y - ANKLE - (leg * leg - far * far).sqrt()
         });
         let needs = needs.fold(0.0, f32::max).min(0.3);
-        let low = (self.squat.lower() + self.leap.lower()).min(LOWEST);
+        let low = self.squat.lower() + self.leap.lower() + self.heave.lower();
+        let low = low.min(LOWEST);
         let needs = needs.max(low);
         let was = self.crouch;
         self.crouch += (needs - was) * (10.0 * dt).min(1.0);

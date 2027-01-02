@@ -241,7 +241,7 @@ fn with_number(number: usize) -> Option<OwnScene> {
 }
 
 /// Opens the first scene when the game starts, the next one when the page asks for it or + is
-/// pressed, the one before for -, the same for a controller's bumpers, and any other when its number key is pressed. The key of the scene
+/// pressed, the one before for -, the same for left and right on a controller's d-pad, and any other when its number key is pressed. The key of the scene
 /// that is showing starts it afresh, and so does Enter. The player can also open a file.
 fn choose_scene(
     keys: Res<ButtonInput<KeyCode>>,

@@ -52,6 +52,7 @@ impl Arms {
             elbow: before[n].elbow.lerp(now[n].elbow, share),
             hand: before[n].hand.lerp(now[n].hand, share),
             palm: before[n].palm.lerp(now[n].palm, share),
+            back: before[n].back.lerp(now[n].back, share),
         });
         let blade = blade.lerp(self.blade, share).normalize_or(self.blade);
         Some((arms, blade))

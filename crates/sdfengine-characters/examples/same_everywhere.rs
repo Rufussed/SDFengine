@@ -184,6 +184,7 @@ fn play(path: &str, seconds: u32, looks_at: Option<u32>) {
         let level_ahead = Vec2::new(ahead.x, ahead.z).normalize_or_zero();
         let go = level_ahead * [1.0, 2.0, 0.0][(step / 150 % 3) as usize];
         lab.hide_wounds(&mut world);
+        lab.grasp([step % 300 > 150; 2]);
         lab.walk(&mut world, go, step % 130 == 100, DT);
         let at = lab.stance().expect("somebody").at;
         let flat = Quat::from_rotation_y(maths::atan2(-ahead.x, -ahead.z));

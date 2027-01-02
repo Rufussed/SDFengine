@@ -235,6 +235,7 @@ fn made_up(step: usize, body: &OnFoot) -> PlayerInput {
         go: Vec2::new(maths::sin(0.5 * time), 1.0),
         runs: turn % 3 == 1,
         jumps: step % 130 == 100,
+        grasps: step % 300 > 150,
         ducks: step % 240 == 180 || step % 240 == 230,
         swaps_view: step == 1 && !body.is_walking(),
         holds_fire: within > 5,

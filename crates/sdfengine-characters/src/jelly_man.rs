@@ -9,7 +9,7 @@
 
 use crate::{
     arms::{BONE, SHOULDER},
-    boot,
+    boot, figure,
     lab::Stance,
     strides::{self, Strides},
 };
@@ -31,8 +31,6 @@ pub const KIND: &str = "humanoid";
 const ASIDE: [f32; 2] = [0.06, 0.16];
 /// Bones end this far from a joint, so that the soft part between them can bend.
 const FROM_JOINT: f32 = 0.07;
-/// How much of the lean of the chest the head has.
-const HEAD_LEANS: f32 = 0.4;
 
 /// How far somebody without bones can bend, as the `flex` of what is elastic.
 const LIMP: f32 = 0.6;
@@ -126,7 +124,10 @@ impl Joints {
         Self {
             hips: (feet + hips * (build.hips + straighter), hips),
             chest: (on_torso(build.chest), chest),
-            head: (on_torso(build.neck), front.slerp(chest, HEAD_LEANS)),
+            head: (
+                on_torso(build.neck),
+                front.slerp(chest, figure::nods(stance)),
+            ),
             arms: array::from_fn(|n| {
                 let [shoulder, elbow, hand] = arms[n];
                 let down = chest * Vec3::NEG_Y;

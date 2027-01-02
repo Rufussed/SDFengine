@@ -11,7 +11,9 @@ use crate::{
     figure,
     flesh::{Flesh, Limb},
     footing::{self, Ride},
+    grasp::{self, Grasp},
     hanging::{self, Hanging},
+    heave::{Heave, STOOPS},
     leap::Leap,
     parts::{self, Parts},
     pose::{Gait, Pose as Figure},
@@ -74,6 +76,8 @@ const BUMPS: f32 = 1.5;
 const PRESSES: f32 = 2.0;
 /// Whoever lands or jumps wakes up what is below them if that gets at least this much faster, in metres a second.
 const STIRS: f32 = 0.1;
+/// Whatever they hold and pull towards them doesn't hit them if that is no faster than this, in metres a second.
+const COMES: f32 = 3.0;
 /// Something light that hits them doesn't do so again within this time, in seconds.
 const SAME_HIT: f32 = 0.1;
 /// Whatever changes their speed by more than this hurts, in metres a second.
@@ -124,6 +128,8 @@ pub struct Abilities {
     pub style: Style,
     /// How hard they push, with their body and arms together, in newtons.
     pub push: f32,
+    /// How many times harder they push and pull what they grasp with their hands.
+    pub shoves: f32,
     /// How much they weigh, in kilograms, and how many times that each foot holds before they slide.
     pub weight: f32,
     pub grip: f32,
@@ -155,6 +161,7 @@ impl Default for Abilities {
             dips_for: DIPS_FOR,
             style: Style::default(),
             push: push::NEWTONS,
+            shoves: grasp::SHOVES,
             weight: WEIGHT,
             grip: GRIP,
             trips_at: TRIPS_AT,
@@ -179,12 +186,16 @@ pub struct Walker {
     collider: ColliderHandle,
     /// Whether they want to crouch. They stay down for as long as there is no room above them.
     pub crouches: bool,
+    /// What their hands are on.
+    grasp: Grasp,
     parts: Parts,
     strides: Strides,
     /// Where they were put first, which is where they come back to.
     home: Vec3,
     /// Where they face, as an angle about y from +z.
     faces: f32,
+    /// How long the last step was, in seconds.
+    dt: f32,
     /// What is left for the arms once the body has pushed.
     strength: Strength,
     /// The velocity that they try to have by now. See [`Abilities::hurry`].
@@ -258,6 +269,8 @@ pub struct Stance {
     /// How far the body is pressed down before a jump, and how far it is stretched right after that, both from 0 to 1.
     pub coiled: f32,
     pub released: f32,
+    /// How far they lean to push something, up to 1, or to pull it, down to -1. Like a crouch, that is in the rest already.
+    pub heaves: f32,
     /// How far each leg is through its two steps, in turns: it is right ahead and comes down at 0.
     pub turns: [f32; 2],
 }
@@ -389,10 +402,12 @@ impl Lab {
             collider,
             seat: self.seat,
             crouches: false,
+            grasp: Grasp::default(),
             parts: Parts::new(engine),
             strides,
             home: feet,
             faces: PI,
+            dt: 0.0,
             strength: Strength::default(),
             velocity: Vec3::ZERO,
             moves: Vec3::ZERO,
@@ -479,6 +494,14 @@ impl Lab {
         }
     }
 
+    /// Has the walker hold on to whatever their left and right hand reach in front of them, for as long as `grasps` is set
+    /// for each. Going towards it then pushes it, and going back pulls.
+    pub fn grasp(&mut self, grasps: [bool; 2]) {
+        if let Some(walker) = &mut self.walker {
+            walker.grasp.wants = grasps;
+        }
+    }
+
     /// Where the limbs of that ragdoll are.
     #[cfg(test)]
     pub(crate) fn fallen_places(&self, world: &World) -> Option<Vec<(Vec3, Quat)>> {
@@ -517,15 +540,24 @@ impl Lab {
         let feet = walker.strides.middle() - Vec3::Y * MIDDLE;
         let lean = walker.strides.lean();
         let is_up = walker.down.is_none() && !is_gone;
+        // Nothing else is pushed with those.
+        let mut holds = [false; 2];
+        let dt = walker.dt;
         let arms = is_up.then(|| {
             let stance = walker.stance();
             let mut own: Vec<_> = figure::torso(&stance, facing).into();
             own.extend(figure::legs(&stance));
             let mut reach = |side: f32, hand: Vec3| {
-                let shoulder = facing * (arms::SHOULDER * Vec3::new(side, 1.0, 1.0));
-                let shoulder = feet + Strides::leaned(lean, shoulder);
-                let arm = arms::reach(world, shoulder, hand, facing, side, &own);
-                own.extend(figure::arm(usize::from(side > 0.0), &arm, facing));
+                let n = usize::from(side > 0.0);
+                let shoulder = shoulder_at(feet, lean, facing, side);
+                let laid = walker.grasp.laid(n, shoulder, facing, dt);
+                let hand = (laid.as_ref()).map_or(hand, |laid| hand.lerp(laid.wrist, laid.share));
+                let mut arm = arms::reach(world, shoulder, hand, facing, side, &own);
+                if let Some(laid) = laid {
+                    holds[n] = true;
+                    arm = arms::lay_on(arm, &laid, facing, side);
+                }
+                own.extend(figure::arm(n, &arm, facing));
                 arm
             };
             // The right one holds the weapon, so the left one makes room for it.
@@ -541,8 +573,10 @@ impl Lab {
                 walker.follow(engine, &figure::arm(0, left, facing));
                 walker.follow(engine, &figure::arm(1, right, facing));
             }
-            for (arm, wanted) in arms.iter().flatten().zip(hands) {
-                arms::press(engine, &world.bodies, arm, wanted, &mut walker.strength);
+            for ((arm, wanted), holds) in arms.iter().flatten().zip(hands).zip(holds) {
+                if !holds {
+                    arms::press(engine, &world.bodies, arm, wanted, &mut walker.strength);
+                }
             }
         }
         arms
@@ -661,6 +695,12 @@ pub fn stack_crates(world: &mut World, foot: Vec3, rows: usize) {
     }
 }
 
+/// Where a shoulder is of somebody whose torso leans like this, above `feet`. `side` is -1 for the left one.
+fn shoulder_at(feet: Vec3, lean: Quat, facing: Quat, side: f32) -> Vec3 {
+    let shoulder = facing * (arms::SHOULDER * Vec3::new(side, 1.0, 1.0));
+    feet + Strides::leaned(lean, shoulder)
+}
+
 impl Walker {
     /// The ids of what they push with. No other player has the same.
     fn pushers(&self) -> [u32; 3] {
@@ -677,6 +717,15 @@ impl Walker {
         hanging::leans(self.hanging.bend, self.ahead())[0] * self.strides.lean()
     }
 
+    /// The left and the right shoulder, and the turn from the player to the world.
+    fn shoulders(&self) -> ([Vec3; 2], Quat) {
+        let facing = Quat::from_rotation_y(self.faces + PI);
+        let feet = self.strides.middle() - Vec3::Y * MIDDLE;
+        let lean = self.strides.lean();
+        let at = [-1.0, 1.0].map(|side| shoulder_at(feet, lean, facing, side));
+        (at, facing)
+    }
+
     fn stance(&self) -> Stance {
         let bend = self.hanging.bend;
         Stance {
@@ -691,6 +740,7 @@ impl Walker {
             ducked: self.strides.squat.share(),
             coiled: self.strides.leap.coiled(),
             released: self.strides.leap.released(),
+            heaves: self.strides.heave.share(),
             turns: self.strides.turns(),
         }
     }
@@ -751,6 +801,8 @@ impl Walker {
         self.tugged = Vec3::ZERO;
         self.hanging = Hanging::default();
         self.ride = Ride::default();
+        self.grasp.let_go();
+        self.strides.heave = Heave::default();
         self.strides.leap = Leap::default();
     }
 
@@ -790,6 +842,9 @@ impl Walker {
             mass,
             dt,
         ) {
+            if self.grasp.is_on(hit.id) && hit.change.length() < COMES {
+                continue;
+            }
             if hit.mass < push::LIGHT {
                 // It may take it another step to get here and bounce off, but that is still the same hit.
                 if self.struck.iter().any(|(id, _)| *id == hit.id) {
@@ -952,6 +1007,26 @@ pub(crate) fn ground_below(
     (hit.normal1.y > LEVEL).then_some(hit.time_of_impact)
 }
 
+/// Moves their hands to what they can hold, and has them lean if they want to go `ahead` or back while they do. Returns how hard
+/// they push that, see [`Grasp::effort`].
+fn take_hold(engine: &Engine, bodies: &[Body], walker: &mut Walker, ahead: Vec3, dt: f32) -> f32 {
+    walker.dt = dt;
+    let (shoulders, facing) = walker.shoulders();
+    let can =
+        walker.is_grounded() && !walker.hanging.is_held() && !walker.strides.leap.has_started();
+    let is_solid = |handle, _: &_| !engine.is_thread(handle);
+    let solid = walker.obstacles().predicate(&is_solid);
+    let queries = engine.rapier.query_pipeline_with_filter(solid);
+    let strides = &mut walker.strides;
+    let stoops = STOOPS * (1.0 - strides.heave.stoops());
+    (walker.grasp).step(&queries, bodies, shoulders, stoops, facing, can, dt);
+    let upright = strides.at.y + arms::SHOULDER.y - strides.squat.lower();
+    strides.heave.low = walker.grasp.low(upright);
+    let effort = walker.grasp.effort(ahead, walker.ahead());
+    walker.strides.heave.wants = if effort == 0.0 { 0.0 } else { effort.signum() };
+    effort
+}
+
 /// Moves somebody who is on their feet or jumps, and notes in `wake` what that does to others.
 #[allow(clippy::too_many_arguments)]
 fn step_walker(
@@ -1029,6 +1104,14 @@ fn step_walker(
         // With nothing under their feet, that is all they can do, unless they jump.
         wanted = Vec3::ZERO;
     }
+    let front = walker.ahead();
+    let effort = take_hold(engine, bodies, walker, ahead, dt);
+    let ground = walker.ride.velocity;
+    if effort != 0.0 {
+        // Their legs go on even if nothing moves, but not faster than they can.
+        let treads = walker.grasp.treads(front, effort, ground);
+        wanted = front * treads.clamp(-full_speed, full_speed);
+    }
     let missing = wanted - walker.velocity;
     walker.velocity += missing.clamp_length_max(hurry * dt);
 
@@ -1065,6 +1148,14 @@ fn step_walker(
     }
     let slips = walker.slip * dt;
     (walker.strides).carry(&queries, [slips; 2], slips, 0.0);
+
+    if effort != 0.0 {
+        // What they hold says where their body gets to. Past that, their feet slip.
+        let (shoulders, _) = walker.shoulders();
+        let leads = walker.grasp.leads(shoulders, front, effort, ground) + aside;
+        let back = (leads * dt - (walker.strides.at - was)).with_y(0.0);
+        (walker.strides).carry(&queries, [back; 2], back, 0.0);
+    }
 
     let before = std::mem::replace(
         &mut walker.moves,
@@ -1152,6 +1243,26 @@ fn step_walker(
             }
         }
     }
+    if effort != 0.0 {
+        let newtons = able.push * able.shoves;
+        // Not before they lean into it, or it would run over their feet.
+        let effort = effort * walker.strides.heave.share().abs();
+        let stands_on = hold.and_then(|hold| bodies.iter().find(|b| b.id == hold.id));
+        let but = stands_on.map(|body| body.cluster);
+        let used = (walker.grasp).heave(engine, bodies, front, effort, ground, newtons, but, dt);
+        // What they stand on gets the same the other way, but only as much as their feet hold.
+        let most = footing::holds(2, able.grip) * walker.ride.sticks() * mass * dt;
+        if let Some(hold) = hold.filter(|_| used > 0.0) {
+            let by = front * (-effort.signum() * used.min(most));
+            wake.pushes.push((hold.id, hold.at, by));
+        }
+        // What is too heavy for them may as well stay asleep.
+        let moves = push::STIRS * newtons / push::NEWTONS;
+        let held = walker.grasp.held();
+        wake.stirred
+            .extend(held.filter(|id| mass_of(*id).is_some_and(|mass| mass < moves)));
+    }
+    let rapier = &mut engine.rapier;
     if let Some((hold, other)) = hold.and_then(|hold| Some((hold, mass_of(hold.id)?))) {
         let weighs = mass.min(PRESSES * other) * FALLS;
         // Something light is down before they have passed on all of it.

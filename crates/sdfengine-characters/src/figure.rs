@@ -16,6 +16,11 @@ const KNEE: f32 = 0.52;
 /// How much of the lean of the torso the head goes along with. It stays more upright.
 const NODS: f32 = 0.4;
 
+/// How much of it the head goes along with now. Whoever leans back to pull keeps it upright.
+pub(crate) fn nods(stance: &Stance) -> f32 {
+    NODS * (1.0 - (-stance.heaves).max(0.0))
+}
+
 /// A shoulder is this much closer to the chest than where the arm turns, or it would hardly touch that, in metres.
 const SINKS: f32 = 0.02;
 
@@ -64,7 +69,7 @@ pub fn torso(stance: &Stance, facing: Quat) -> [(usize, Place); 3] {
     };
     [(HIPS, (feet + LIMBS[HIPS].at, hips)), leans(SPINE2, 1.0), {
         // Thrown forward or back, the head goes further than the chest.
-        let (limb, (at, turn)) = leans(HEAD, NODS);
+        let (limb, (at, turn)) = leans(HEAD, nods(stance));
         let ahead = facing * Vec3::NEG_Z;
         let nods = hanging::leans(stance.bend, ahead)[1] * facing;
         (limb, (at, turn.slerp(nods, stance.bend.abs())))
@@ -86,7 +91,9 @@ pub fn arm(n: usize, arm: &Arm, facing: Quat) -> [(usize, Place); 4] {
     let fingers = (arm.palm - arm.hand).normalize_or(along);
     // The back of the hand turns along when the wrist bends.
     let side = if n == 0 { -1.0 } else { 1.0 };
-    let back = Quat::from_rotation_arc(along, fingers) * arms::back_of_hand(along, facing, side);
+    let usual = Quat::from_rotation_arc(along, fingers) * arms::back_of_hand(along, facing, side);
+    let back = arm.back.reject_from(fingers).try_normalize();
+    let back = back.unwrap_or(usual);
     let turn = Quat::from_mat3(&Mat3::from_cols(back, fingers, back.cross(fingers)));
     [
         (

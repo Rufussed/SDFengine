@@ -56,4 +56,19 @@ impl Strength {
         self.0 -= impulse;
         body.apply_impulse_at_point(dir * impulse, at, true);
     }
+
+    /// The same for a firm hold, which also turns things without getting that point any faster than asked.
+    pub fn heave(&mut self, body: &mut RigidBody, at: Vector, dir: Vector, speed: f32) {
+        if !body.is_dynamic() {
+            return;
+        }
+        let missing = speed - body.velocity_at_point(at).dot(dir);
+        let turns = (at - body.center_of_mass()).cross(dir);
+        let inverse = body.mass_properties().effective_world_inv_inertia;
+        // What resists at that point.
+        let resists = 1.0 / (1.0 / body.mass() + turns.dot(inverse * turns));
+        let impulse = (missing * resists).clamp(0.0, self.0);
+        self.0 -= impulse;
+        body.apply_impulse_at_point(dir * impulse, at, true);
+    }
 }

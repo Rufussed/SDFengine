@@ -17,6 +17,7 @@ pub mod ragdoll;
 pub mod crouch;
 pub mod enemies;
 pub mod figure;
+pub mod heave;
 pub mod leap;
 pub mod pose;
 pub mod strides;
@@ -26,6 +27,7 @@ pub mod arms;
 mod fallen;
 pub mod flesh;
 mod footing;
+pub mod grasp;
 pub mod hanging;
 pub mod jelly_man;
 pub mod lab;
@@ -38,6 +40,8 @@ pub mod spider;
 
 #[cfg(test)]
 mod crouch_tests;
+#[cfg(test)]
+mod grasp_tests;
 #[cfg(test)]
 mod passing_tests;
 #[cfg(test)]

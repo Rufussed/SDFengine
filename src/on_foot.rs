@@ -8,6 +8,7 @@ use crate::{
     players::Player,
     ripples::SEA,
     settings::Settings,
+    weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
@@ -104,6 +105,7 @@ impl OnFoot {
             ducked: was.ducked + (stance.ducked - was.ducked) * share,
             coiled: was.coiled + (stance.coiled - was.coiled) * share,
             released: was.released + (stance.released - was.released) * share,
+            heaves: was.heaves + (stance.heaves - was.heaves) * share,
             ..stance
         })
     }
@@ -197,6 +199,10 @@ pub fn walk(
         };
         let crouches = body.crouches;
         body.lab.crouch(crouches);
+        let grasps = input.grasps && body.is_walking();
+        // The right hand goes on holding the lightsaber, which would cut what it touches.
+        body.lab
+            .grasp([grasps, grasps && input.weapon != Weapon::Lightsaber]);
         (body.lab).walk(&mut simulation.0, go, input.jumps, time.delta_secs());
     }
 }

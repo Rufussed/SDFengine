@@ -27,10 +27,10 @@ With a game controller, in the browser or the Linux app:
 
 - The **left stick** walks or flies, and the **right stick** looks around.
 - The **right trigger** fires at the crosshair. Hold it for the laserBeam.
-- The **d-pad** crouches with down, and stands up with up.
+- The **d-pad** crouches with down, and stands up with up. **Right** goes to the next scene, and **left** to the one before.
+- Hold the **right bumper** to grasp what is in reach. Then the left stick pushes and pulls it.
 - **A** jumps, and **Y** goes from flying to walking and back.
 - **B** swaps weapons. **X** goes back to the one you used before, and pressed again to this one. Those you only passed on the way don't count.
-- The **right bumper** goes to the next scene, and the **left bumper** to the one before.
 
 Browsers only tell the page about a controller once one of its buttons is pressed.
 
@@ -117,6 +117,11 @@ The camera rests while they stay within a metre of where they were, so that they
 - X crouches, and X again stands up. Whoever crouches is 42 cm lower and fits under things from 1.65 m up, and doesn't stand up
   while there is no room above them. They shuffle in any direction at a third of their walking speed, with small
   steps in which neither foot passes the other. Shift makes no difference then.
+- Holding the mouse wheel down, or the right bumper, grasps what is in front: each hand goes to the surface closest to its shoulder, as far
+  as the arm reaches. The palm lies flat on it, or only the finger tips touch what is further away. They bend down for something low, such as a crate. W then pushes, leaning
+  forward, and S pulls, leaning back with the head upright. The force is level, and 10 times what they push with by walking into something. Both are in the panel (C). What they
+  hold goes at up to 2.5 m/s, or 1.5 if they pull it, and if it is too heavy, only their feet do. Jelly, webs and leaves
+  can't be grasped, and the blocks of a wall don't come out of it while it stands. With the lightsaber in hand, only the left one grasps.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
   then the body rises to that height. The body stays between the feet. So speeds are only the most they do: of
   7 m/s, a step of 1.1 m leaves about 5.5. The feet look for edges ahead, so stairs work by themselves, up to 55 cm for
@@ -305,7 +310,8 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/boot.rs` | The shape of the boots that the player and ragdolls have, and that leaves the prints. |
 | `src/blood.rs`, `src/blood/` | What ragdolls give off where they are cut: finding the wounds, drops that fly, flow and spread, and the fine grid of distances (1 cm) that they are drawn from. |
 | `src/strides.rs`, `src/figure.rs` | How two legs walk and run, and where that puts the rest of the body. |
-| `src/crouch.rs`, `src/leap.rs` | What a crouch and a jump do to that: how low and how far bent, and the dip before a jump. They know no keys. |
+| `src/crouch.rs`, `src/leap.rs`, `src/heave.rs` | What a crouch, a jump, and pushing or pulling something do to that: how low and how far bent, and the dip before a jump. They know no keys. |
+| `src/grasp.rs` | What the player's hands hold on to, and how they push and pull that. |
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
 | `src/flesh.rs`, `src/lab/life.rs` | The player's limbs, which weapons can find and cut, and how much they can take: hit points, and how they die and come back. |

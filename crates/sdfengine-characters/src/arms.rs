@@ -12,6 +12,7 @@
 
 use crate::{
     figure::Place,
+    grasp::Laid,
     ragdoll::{self, HAND_HALF, LIMBS, PALM, SHOULDERS},
 };
 use glam::{Quat, Vec3};
@@ -81,6 +82,8 @@ pub struct Arm {
     pub hand: Vec3,
     /// The middle of the hand, which holds things.
     pub palm: Vec3,
+    /// Where the back of the hand faces while it lies on something. Zero if that goes by the forearm.
+    pub back: Vec3,
 }
 
 impl Arm {
@@ -91,6 +94,7 @@ impl Arm {
             elbow: to(self.elbow),
             hand: to(self.hand),
             palm: to(self.palm),
+            back: to(self.palm + self.back) - to(self.palm),
         }
     }
 
@@ -251,6 +255,7 @@ impl Obstacles<'_> {
                     elbow,
                     hand,
                     palm: hand,
+                    back: Vec3::ZERO,
                 };
                 let push = push.filter(|_| !is_enough);
                 best = Some(Bent { arm, room, push });
@@ -266,6 +271,7 @@ impl Obstacles<'_> {
                 elbow: shoulder,
                 hand,
                 palm: hand,
+                back: Vec3::ZERO,
             },
             room: 0.0,
             push: None,
@@ -360,6 +366,19 @@ pub fn reach(
     }
     let palm = obstacles.lay_hand(&best.arm, facing, side);
     Arm { palm, ..best.arm }
+}
+
+/// Lays the hand of an arm on what it holds.
+pub(crate) fn lay_on(arm: Arm, laid: &Laid, facing: Quat, side: f32) -> Arm {
+    let along = (arm.hand - arm.elbow).normalize_or(Vec3::NEG_Y);
+    let was = (arm.palm - arm.hand).normalize_or(along);
+    let fingers = was.lerp(laid.fingers, laid.share).normalize_or(was);
+    let usual = Quat::from_rotation_arc(along, was) * back_of_hand(along, facing, side);
+    Arm {
+        palm: arm.hand + fingers * PALM,
+        back: usual.lerp(laid.back, laid.share),
+        ..arm
+    }
 }
 
 /// Wakes things that an arm is about to push.

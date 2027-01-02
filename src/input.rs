@@ -41,6 +41,8 @@ pub struct PlayerInput {
     /// Crouches, or stands up again. The other one says which, whatever they did before.
     pub ducks: bool,
     pub crouches: Option<bool>,
+    /// Holds on to what their hands reach, for as long as this is set, to push and pull it.
+    pub grasps: bool,
     /// Goes from walking to flying, or back.
     pub swaps_view: bool,
     /// Shoots at the foot of the building.
@@ -83,6 +85,7 @@ fn gather(
         Has<HasKeys>,
     )>,
     keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
     mut taps: MessageReader<Tap>,
     sights: Sights,
 ) {
@@ -91,12 +94,14 @@ fn gather(
         let input = &mut gathered.0;
         (input.go, input.runs) = (pad.go, false);
         input.jumps |= pad.jumped;
+        input.grasps = pad.grasps;
         input.crouches = pad.crouches.or(input.crouches);
         let mut swaps = pad.swapped_view;
         if has_keys {
             let pointed = camera::key_direction(&keys);
             input.go += Vec2::new(pointed.x, pointed.z) + controls::direction();
             input.runs = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+            input.grasps |= buttons.pressed(MouseButton::Middle) && controls::mouse_captured();
             input.jumps |= keys.just_pressed(KeyCode::Space) | controls::take_jump_button();
             input.ducks ^= keys.just_pressed(KeyCode::KeyX);
             swaps |= controls::take_walk_button()

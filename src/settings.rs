@@ -437,7 +437,17 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.player.push = to,
             )
             .wide()
-            .note("A crate of 1 m needs about 2800 N"),
+            .note("When walking against something. A crate of 1 m needs about 2800 N"),
+            setting(
+                "shoves",
+                "Push and pull when grasping",
+                "x",
+                (0.0, 50.0, 0.5),
+                |s| s.player.shoves,
+                |s, to| s.player.shoves = to,
+            )
+            .wide()
+            .note("Times the push force, with the mouse wheel or right bumper held"),
             setting(
                 "walk_speed",
                 "Walking speed",
