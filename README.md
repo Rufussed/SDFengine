@@ -137,7 +137,7 @@ The camera rests while they stay within a metre of where they were, so that they
   with 2000 N, which the panel can change, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
   ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is,
   unless they run into it: then it gets all of their momentum.
-- The player weighs 80 kg and always balances, but isn't nailed down. What they stand on takes them along, such as a sliding slab or the
+- The player weighs 80 kg and always balances, but isn't nailed down. Landing and jumping off push what is below with all of their momentum, so jelly gives way further and a raft dips. What they stand on takes them along, such as a sliding slab or the
   back of the spiderCreature, and a jump keeps that speed. They need a moment to stop, and steer less in the air. What hits
   them pushes them. Each foot holds 0.7 times their weight, like hers, and friction does the rest. Past that they slide, and only
   if they slide faster than 5 m/s they fall over. That goes for everything: legs, crates, falling walls and a floor that jerks away.
@@ -295,6 +295,7 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
 | `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and lie there. |
 | `src/rising.rs` | How somebody gets up with the help of their arms, as poses and nothing else. |
+| `src/thud.rs` | How hard the player presses on what is below when they land or jump off. |
 | `src/hanging.rs` | How the player swings in a web that they are stuck in, to get out of it. |
 | `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). How she hangs on a web (`web.rs`). |
