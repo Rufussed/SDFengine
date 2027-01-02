@@ -58,6 +58,12 @@ fn below<'a>(queries: &QueryPipeline, bodies: &'a [Body], at: Vec3) -> Option<&'
     (data & !0xFFFF_FFFF == BODY).then(|| find(bodies, data as u32))?
 }
 
+/// Whether there is something right below this place, a body or not.
+pub(crate) fn is_on(queries: &QueryPipeline, at: Vec3) -> bool {
+    let ray = Ray::new(at + Vec3::Y * ABOVE, Vec3::NEG_Y);
+    queries.cast_ray(&ray, ABOVE + BELOW, true).is_some()
+}
+
 /// How well feet hold on to something, as a share of how well they usually do. What is slippery takes from their friction and
 /// from their grip alike, or they would cling to ice.
 pub(crate) fn sticks(body: &Body) -> f32 {

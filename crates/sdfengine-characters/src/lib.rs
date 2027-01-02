@@ -31,6 +31,7 @@ pub mod jelly_man;
 pub mod lab;
 mod parts;
 mod rising;
+mod thud;
 
 // Eight legs.
 pub mod spider;
