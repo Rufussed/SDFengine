@@ -64,7 +64,7 @@ pub struct Behaviour {
 
 impl Behaviour {
     /// What is usual for something rigid that breaks like this.
-    fn of(substance: Substance) -> Self {
+    pub fn of(substance: Substance) -> Self {
         let Elasticity {
             stiffness,
             tears_at,
@@ -86,7 +86,7 @@ impl Behaviour {
     }
 
     /// That of a ready-made substance.
-    fn of_ready(ready: &Ready) -> Self {
+    pub fn of_ready(ready: &Ready) -> Self {
         let mut now = Self::of(ready.breaks_like);
         for of in &TRAITS {
             if let Some((_, to)) = ready.values.iter().find(|(name, _)| *name == of.name) {
@@ -97,7 +97,7 @@ impl Behaviour {
     }
 
     /// How it stretches, if it isn't rigid.
-    pub(crate) fn elastic(&self) -> Option<Elasticity> {
+    pub fn elastic(&self) -> Option<Elasticity> {
         (self.flex >= LEAST_FLEX).then_some(Elasticity {
             stiffness: self.stiffness,
             tears_at: self.tears_at,
@@ -138,7 +138,7 @@ const BREAKS: usize = 0;
 const STRENGTH: usize = 1;
 const CRUMBLE: usize = 2;
 pub const DENSITY: usize = 3;
-const FLAMMABLE: usize = 4;
+pub const FLAMMABLE: usize = 4;
 pub const SURFACE_FRICTION: usize = 5;
 pub const IMPRINT: usize = 6;
 pub const FLEX: usize = 7;
@@ -391,6 +391,8 @@ pub struct Nature {
     is_usual: [bool; COUNT],
     /// Which of the [`TRAITS`] it has.
     can: [bool; COUNT],
+    /// Whether it can be swapped for something soft. Some things only are as soft as that says.
+    can_be_soft: bool,
     /// Where its middle is when the level starts.
     centre: Vec3,
     pub unbreakable: bool,
@@ -444,6 +446,7 @@ impl Nature {
             },
             is_usual,
             can,
+            can_be_soft,
             centre: carvable.shape.centre,
             unbreakable: carvable.unbreakable,
             left_out: false,
@@ -453,18 +456,26 @@ impl Nature {
 
     /// That of the crates that the player throws. What those weigh is up to the weapon, as long as they are of wood.
     pub fn of_crates() -> Self {
-        let mut can = [true; COUNT];
-        can[BREAKS] = false;
-        can[DENSITY] = false;
+        let usual = Behaviour {
+            density: props::CRATE_DENSITY,
+            keeps_density: true,
+            ..Behaviour::of(Substance::Wood)
+        };
+        let mut nature = Self::made("crate", usual, &[]);
+        nature.can = [true; COUNT];
+        (nature.can[BREAKS], nature.can[DENSITY]) = (false, false);
+        nature
+    }
+
+    /// That of something which a game makes, and which can be swapped for anything. Besides that, only some of the
+    /// [`TRAITS`] can be changed, and how soft it is once it was swapped for something soft.
+    pub fn made(kind: &str, usual: Behaviour, traits: &[usize]) -> Self {
         Self {
-            kind: "crate".into(),
-            usual: Behaviour {
-                density: props::CRATE_DENSITY,
-                keeps_density: true,
-                ..Behaviour::of(Substance::Wood)
-            },
+            kind: kind.into(),
+            usual,
             is_usual: [false; COUNT],
-            can,
+            can: std::array::from_fn(|place| traits.contains(&place)),
+            can_be_soft: true,
             centre: Vec3::ZERO,
             unbreakable: false,
             left_out: false,
@@ -484,6 +495,7 @@ impl Nature {
                 ..Behaviour::of(plan.substance)
             },
             can,
+            can_be_soft: false,
             centre: plan.shape.centre,
             is_layer: true,
             ..Self::of_crates()
@@ -492,7 +504,16 @@ impl Nature {
 
     /// Whether one of the [`TRAITS`] can be changed, once it is changed like this.
     pub fn can(&self, place: usize, change: &Change) -> bool {
-        self.can[place] || place == DENSITY && !self.is_layer && self.swap(change).is_some()
+        if self.can[place] {
+            return true;
+        }
+        let Some(ready) = self.swap(change).filter(|_| !self.is_layer) else {
+            return false;
+        };
+        let is_made = self.can_be_soft && !self.can[FLEX];
+        // Whatever a game makes moves about, and only what stays where it is takes prints.
+        let fits = place != BREAKS && place != IMPRINT && (place < FLEX || ready.is_soft());
+        place == DENSITY || is_made && fits
     }
 
     /// One of the same kind that stays rigid, whatever is soft.
@@ -503,13 +524,17 @@ impl Nature {
         }
     }
 
+    pub fn can_be_soft(&self) -> bool {
+        self.can_be_soft
+    }
+
     /// Whether it can be swapped for that. Not everything can be soft.
     pub fn can_become(&self, ready: &Ready) -> bool {
         let is_loose = [Substance::Snow, Substance::Sand].contains(&ready.breaks_like);
         if self.is_layer {
             return is_loose;
         }
-        self.can[FLEX] || !ready.is_soft()
+        self.can_be_soft || !ready.is_soft()
     }
 
     /// What it is made of instead after a change.
@@ -669,6 +694,13 @@ impl World {
 }
 
 impl Body {
+    /// Turns it into something rigid that is all of this, also where it was covered by something else until now.
+    pub fn become_all(&mut self, now: &Behaviour) {
+        self.piece.substance = now.breaks_like;
+        self.piece.skin = None;
+        self.behave(now);
+    }
+
     /// Returns whether it can bear another load than before, or is another one itself.
     pub(crate) fn behave(&mut self, now: &Behaviour) -> bool {
         let strength = self.strength();

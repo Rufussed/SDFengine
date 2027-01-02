@@ -5,7 +5,10 @@
 // Without that window, the page only shows what is saved.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
-use crate::saved::{Place, Saved};
+use crate::{
+    players::Player,
+    saved::{Place, Saved},
+};
 use bevy::prelude::*;
 use sdfengine_bevy::{
     pieces::SceneLook,
@@ -13,9 +16,12 @@ use sdfengine_bevy::{
     simulation::{Draws, Simulation},
 };
 use sdfengine_core::{
-    behaviour::{Behaviour, Change, Changes, NO_SWAP, Nature, SWAP, TRAITS},
+    behaviour::{Behaviour, Change, Changes, FLAMMABLE, NO_SWAP, Nature, SWAP, TRAITS},
     level::Level,
-    props, snow,
+    props,
+    ready::Ready,
+    snow,
+    substance::Substance,
 };
 use std::collections::BTreeMap;
 
@@ -47,6 +53,8 @@ pub struct Substances {
     /// The same for its layers of snow and sand.
     layers: Vec<Nature>,
     crates: Nature,
+    /// The same for each player.
+    players: Vec<Nature>,
     /// What is saved for the scene and for all of them together.
     saved: Changes,
     /// What is to be, and what already is.
@@ -67,6 +75,7 @@ impl Default for Substances {
             natures: Vec::new(),
             layers: Vec::new(),
             crates: Nature::of_crates(),
+            players: (0..Player::MOST).map(of_flesh).collect(),
             saved: Changes::new(),
             wanted: Changes::new(),
             used: Changes::new(),
@@ -80,6 +89,16 @@ impl Default for Substances {
 
 /// What is in a file, by its key.
 type Texts = BTreeMap<String, String>;
+
+/// What a player is like who isn't swapped for anything. They are a kind of their own each. How much they weigh is in the
+/// settings.
+fn of_flesh(player: u32) -> Nature {
+    let usual = Behaviour {
+        flammable: 0.0,
+        ..Behaviour::of(Substance::Wood)
+    };
+    Nature::made(&format!("player {}", player + 1), usual, &[FLAMMABLE])
+}
 
 /// The change to a kind, which is none if it isn't in there.
 fn of(changes: &Changes, kind: &str) -> Change {
@@ -192,6 +211,18 @@ impl Substances {
         self.crates.with(&of(&self.used, &self.crates.kind))
     }
 
+    /// What a player is like by nature.
+    pub fn nature_of(&self, player: Player) -> &Nature {
+        &self.players[player.0 as usize % self.players.len()]
+    }
+
+    /// What a player is made of instead of flesh, if anything, and what they are like now.
+    pub fn of_player(&self, player: Player) -> (Option<&'static Ready>, Behaviour) {
+        let nature = self.nature_of(player);
+        let change = of(&self.used, &nature.kind);
+        (change.swap(), nature.with(&change))
+    }
+
     /// How many objects of the scene are of this kind.
     pub fn count(&self, kind: &str) -> usize {
         let all = self.natures.iter().chain(&self.layers);
@@ -276,7 +307,7 @@ impl Substances {
 }
 
 /// Lets the world go by what was changed.
-fn use_changes(
+pub fn use_changes(
     mut substances: ResMut<Substances>,
     mut simulation: ResMut<Simulation>,
     time: Res<Time<Real>>,

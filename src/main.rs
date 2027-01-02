@@ -22,6 +22,7 @@ mod heavens;
 mod input;
 mod lab;
 mod lobber;
+mod made_of;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
 mod on_foot;
@@ -114,6 +115,7 @@ fn main() {
                 split_screen::SplitScreenPlugin,
                 eyes::EyesPlugin,
                 gingerbread::GingerbreadPlugin,
+                made_of::MadeOfPlugin,
             ),
             (
                 (figure::FigurePlugin, health_bar::HealthBarPlugin),

@@ -24,7 +24,7 @@ use bevy_egui::{
 use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::ragdoll::fallen_player;
 use sdfengine_core::{
-    behaviour::{BREAKS_LIKE, Change, FLEX, MOST_SOFT, Nature, TRAITS, Trait},
+    behaviour::{BREAKS_LIKE, Change, MOST_SOFT, Nature, TRAITS, Trait},
     ready::READY,
 };
 
@@ -64,8 +64,8 @@ pub struct Editor {
     took_mouse: bool,
     /// Whether that is to be so again now.
     pub gives_back: bool,
-    /// What came of saving last.
-    told: Option<String>,
+    /// What came of saving last, and whether that was about the settings of players.
+    told: Option<(bool, String)>,
 }
 
 impl Editor {
@@ -193,15 +193,26 @@ fn draw(
     let Some(target) = &editor.target else {
         return Ok(());
     };
+    // Everything that has a substance, and maybe a player who it is that of.
+    let nature = match target {
+        Target::Object(nature) => Some(nature.clone()),
+        Target::Player(player) => Some(substances.nature_of(*player).clone()),
+        Target::Nothing(_) => None,
+    };
     let mut closes = false;
     let mut told = None;
+    let last = |is_settings: bool| {
+        let last = editor.told.as_ref();
+        last.filter(|(of, _)| *of == is_settings)
+            .map(|(_, text)| text.as_str())
+    };
     show(context, |ui| {
         let (name, about) = match target {
             Target::Nothing(why) => ("Nothing to change".into(), (*why).into()),
             Target::Object(nature) => (title(&nature.kind), describe(nature, &substances)),
             Target::Player(player) => (
                 format!("Player {}", player.0 + 1),
-                "As in the controls panel, for all players.".into(),
+                describe_player(&substances.change_to(&substances.nature_of(*player).kind)),
             ),
         };
         ui.horizontal(|ui| {
@@ -211,17 +222,17 @@ fn draw(
             });
         });
         ui.label(RichText::new(about).color(FAINT));
-        if let Target::Object(nature) = target {
+        if let Some(nature) = &nature {
             ui.add_space(8.0);
             draw_swap(ui, nature, &mut substances);
             draw_traits(ui, nature, &mut substances);
             ui.add_space(8.0);
-            let last = editor.told.as_deref();
-            told = draw_saving(ui, &nature.kind, &mut substances, &mut saved, last);
+            let done = draw_saving(ui, &nature.kind, &mut substances, &mut saved, last(false));
+            told = done.map(|text| (false, text));
         }
         if let Target::Player(_) = target {
-            let last = editor.told.as_deref();
-            told = draw_player(ui, &mut settings, &mut saved, **weapon, last);
+            let done = draw_player(ui, &mut settings, &mut saved, **weapon, last(true));
+            told = told.take().or(done.map(|text| (true, text)));
         }
     });
     if told.is_some() {
@@ -271,6 +282,19 @@ fn show(context: &Context, contents: impl FnOnce(&mut Ui)) {
     });
 }
 
+fn describe_player(change: &Change) -> String {
+    match change.swap() {
+        Some(ready) if ready.is_soft() => {
+            format!(
+                "Of {}, so they wobble and nothing knocks them over.",
+                ready.name
+            )
+        }
+        Some(ready) => format!("Of {}, so they don't bleed.", ready.name),
+        None => "Of flesh and blood.".into(),
+    }
+}
+
 /// Says what else changes along with the object.
 fn describe(nature: &Nature, substances: &Substances) -> String {
     let count = substances.count(&nature.kind);
@@ -301,8 +325,8 @@ fn draw_swap(ui: &mut Ui, nature: &Nature, substances: &mut Substances) {
             ui.set_width(panel::LABEL_WIDTH);
             ui.label("Substance")
         });
-        let crates = substances.count(&nature.kind) == 0;
-        label.inner.on_hover_text(if crates {
+        let is_live = substances.count(&nature.kind) == 0;
+        label.inner.on_hover_text(if is_live {
             "Swaps all of it, with its look"
         } else {
             "Swaps all of it, with its look. Starts the scene again"
@@ -350,7 +374,7 @@ fn draw_traits(ui: &mut Ui, nature: &Nature, substances: &mut Substances) {
             }
         });
     }
-    if !nature.can(FLEX, &change) && !nature.is_layer {
+    if !nature.can_be_soft() && !nature.is_layer {
         ui.label(
             RichText::new("It can't be soft, because of what it is attached to.").color(FAINT),
         );

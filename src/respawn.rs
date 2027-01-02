@@ -43,18 +43,19 @@ pub fn show_wounds(mut players: Query<(&Player, &mut OnFoot)>, mut simulation: R
     }
 }
 
-/// Lets weapons find the players, if there is anything that could hit them: shots, or somebody else with a blade.
+/// Lets weapons find the players, if there is anything that could hit them: shots, or somebody else with a blade. Those who
+/// have limbs already need that in any case.
 pub fn expose(
     mut players: Query<(&Player, &mut OnFoot)>,
     shots: Query<(), With<Launched>>,
     mut simulation: ResMut<Simulation>,
 ) {
     let _time = timing::span("players: getting hurt");
-    if shots.is_empty() && players.iter().len() < 2 {
-        return;
-    }
+    let any = !shots.is_empty() || players.iter().len() > 1;
     for (_, mut body) in players.iter_mut().sort::<&Player>() {
-        body.lab.expose(&mut simulation.0);
+        if any || body.lab.has_limbs() {
+            body.lab.expose(&mut simulation.0);
+        }
     }
 }
 

@@ -123,6 +123,8 @@ pub struct Fires {
     /// The number of steps so far.
     pub ticks: u32,
     clock: f32,
+    /// Whether there was one in the last step of the world.
+    is_due: bool,
 }
 
 impl Default for Fires {
@@ -133,6 +135,7 @@ impl Default for Fires {
             heats: Vec::new(),
             ticks: 0,
             clock: 0.0,
+            is_due: false,
         }
     }
 }
@@ -480,6 +483,7 @@ impl World {
     /// Lets everything burn on for a while.
     pub(crate) fn step_fires(&mut self, dt: f32) {
         let _time = timing::span("fire: spreading");
+        self.fires.is_due = false;
         // Whatever is left over from a slow frame can wait.
         self.fires.clock = (self.fires.clock + dt).min(2.0 * TICK);
         if self.fires.clock < TICK {
@@ -490,12 +494,38 @@ impl World {
         let heats = std::mem::take(&mut self.fires.lit);
         self.catch_fire(&heats);
         self.fires.heats = heats;
+        self.fires.is_due = true;
+        let burnt_up = self.burn_on(|_| true);
+        if !burnt_up.is_empty() {
+            self.drop_leaves(&burnt_up);
+        }
+    }
 
+    /// Lets those bodies burn that weren't in the world during its last step, and catch fire from what burns. For what
+    /// somebody only puts there in between. Call it after every step.
+    pub fn burn_late(&mut self, ids: &HashSet<u32>) {
+        if !self.fires.is_due {
+            return;
+        }
+        let heats = std::mem::take(&mut self.fires.heats);
+        for body in &mut self.bodies {
+            if ids.contains(&body.id) {
+                heats.iter().for_each(|heat| {
+                    body.catch_fire(heat);
+                });
+            }
+        }
+        self.fires.heats = heats;
+        self.burn_on(|body| ids.contains(&body.id));
+    }
+
+    /// Lets some of the bodies burn on for a [`TICK`]. Returns the leaves that are gone.
+    fn burn_on(&mut self, is_meant: impl Fn(&Body) -> bool) -> HashSet<u32> {
         let (ticks, speed) = (self.fires.ticks, self.fires.speed);
         let mut wasting = Vec::new();
         // Leaves go all at once, now and then.
         let mut burnt_up = HashSet::default();
-        for body in &mut self.bodies {
+        for body in self.bodies.iter_mut().filter(|body| is_meant(body)) {
             if !body.burn_as_leaf(speed, &mut self.fires.lit) && ticks % CARVE_EVERY == 0 {
                 burnt_up.insert(body.id);
             }
@@ -534,9 +564,7 @@ impl World {
         for id in wasting {
             self.waste_away(id);
         }
-        if !burnt_up.is_empty() {
-            self.drop_leaves(&burnt_up);
-        }
+        burnt_up
     }
 
     fn catch_fire(&mut self, heats: &[Heat]) {

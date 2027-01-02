@@ -300,6 +300,8 @@ fn kindling(physics: &Physics, from: Vec3) -> Option<(Vec3, Vec3)> {
     let eyes = from + Vec3::Y * 1.6;
     let fuel = (physics.bodies.iter())
         .filter(|body| body.can_burn() && !body.is_burning() && !body.is_spawned())
+        // Nor the players themselves, or anybody else.
+        .filter(|body| !physics.members.contains_key(&body.id))
         .map(|body| body.position - eyes);
     let nearest = fuel.min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))?;
     Some((nearest.try_normalize()?, eyes))
