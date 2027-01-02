@@ -4,6 +4,7 @@
 use crate::{
     camera::{self, Eyes, Pov},
     cast::{Fire, Launched},
+    ripples::Ripples,
     settings::Settings,
     weapons::Weapon,
 };
@@ -93,13 +94,15 @@ pub fn fire(
 /// Moves the scoops. One that has stuck to something is drawn by the engine from then on.
 pub fn advance(
     mut simulation: ResMut<Simulation>,
+    mut ripples: ResMut<Ripples>,
     mut scoops: Query<(Entity, &mut Flying, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
     for (entity, mut scoop, _) in scoops.iter_mut().sort::<&Launched>() {
         simulation.0.advance_scoop(&mut scoop.0, time.delta_secs());
-        if scoop.0.finished() {
+        let scoop = &scoop.0;
+        if scoop.finished() || ripples.swallow_ball(scoop.position, scoop.ball.radius) {
             commands.entity(entity).despawn();
         }
     }

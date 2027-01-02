@@ -159,7 +159,8 @@ pub fn throw(
         match weapon {
             Weapon::CrateThrower => {
                 let velocity = **dir * settings.cube_speed;
-                physics.add_cube(*from, turn, settings.cube, velocity);
+                let id = physics.add_cube(*from, turn, settings.cube, velocity);
+                physics.note_spawned(&[id]);
             }
             Weapon::RagdollThrower => {
                 let velocity = **dir * settings.doll_speed;

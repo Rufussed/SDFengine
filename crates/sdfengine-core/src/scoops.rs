@@ -185,6 +185,7 @@ impl World {
         body.part = Some(Part::Scoop);
         body.velocity = velocity;
         let id = body.id;
+        body.spawned = Some(id);
         let founded = self.sticks_to_fixed(&self.bodies[i]);
         self.bodies[i].founded = founded;
         self.changed.push(self.bodies[i].bounds());
