@@ -24,6 +24,7 @@ mod lattice;
 mod limits;
 mod motion;
 mod skin;
+mod swap;
 #[cfg(test)]
 mod tests;
 

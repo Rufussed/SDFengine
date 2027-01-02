@@ -30,7 +30,10 @@
     .split::after { content: ""; position: fixed; left: 50%; top: 0; width: 2px; height: 100%; margin-left: -1px; background: #000; pointer-events: none; }
     /* These are for the first player. */
     @media (orientation: landscape) { .split #actions { right: calc(50% + 14px); } }
+    #weapon2 { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); padding: 0 22px; border: 2px solid #fffc; border-radius: 18px; background: #1b2a3a66; color: #fff; font: 600 18px/52px system-ui, sans-serif; pointer-events: none; display: none; }
+    .split #weapon2 { display: block; }
     @media (orientation: portrait) {
+      .split #actions { bottom: calc(50% + 14px); }
       .split #aim { left: 50%; top: 25%; }
       .split #aim2 { left: 50%; top: 75%; }
       .split::after { left: 0; top: 50%; width: 100%; height: 2px; margin: -1px 0 0; }
@@ -66,6 +69,8 @@
     <button id="weapon" type="button" aria-live="polite"></button>
     <button id="next" type="button">Next ›</button>
   </div>
+  <!-- What the second player has, who has no use for buttons. -->
+  <div id="weapon2" aria-live="polite"></div>
   <div id="lab" hidden>
     <!-- For trying out the physics, only with ?timings in the address. -->
     <button type="button" data-lab="blast" class="test" hidden>Shoot the foot away (B)</button>
@@ -149,8 +154,9 @@
       document.body.classList.toggle("padded", shown);
       if (shown && !note.dataset.error) note.textContent = "";
     };
-    // Called from Rust with the name of the weapon that taps now fire.
-    window.showWeapon = (name) => { weapon.textContent = name; };
+    // Called from Rust with the name of the weapon that a player has now, counted from 0.
+    const weapons = [weapon, document.getElementById("weapon2")];
+    window.showWeapon = (player, name) => { weapons[player].textContent = name; };
     // Called from Rust with one line for each object in the scene that couldn't be used as named.
     window.showProblems = (text) => { document.getElementById("problems").textContent = text; };
 

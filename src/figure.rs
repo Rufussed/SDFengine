@@ -17,6 +17,7 @@ use sdfengine_bevy::{
     pieces::{self, FLESH_ALPHA, OwnLook, PLAIN_ALPHA, PlacedBetween, SceneLook},
     render::net_mesh,
     simulation::{SceneObject, Simulation},
+    surfaces::SurfaceUniform,
 };
 use sdfengine_characters::{
     boot, figure,
@@ -43,6 +44,7 @@ pub fn add_looks(look: &mut SceneLook) {
         let own = OwnLook {
             tint,
             inside: Some(FLESH),
+            surfaces: [SurfaceUniform::NONE; 2],
             makeup: None,
         };
         (tower, own)

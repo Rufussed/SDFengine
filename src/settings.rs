@@ -213,6 +213,12 @@ impl Group {
         }
     }
 
+    /// Whether it is about what the players are like, and so also shows when somebody right-clicks one.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn is_about_player(&self) -> bool {
+        self.about == About::Player
+    }
+
     /// Whether it belongs to the weapon in hand.
     pub fn is_in_hand(&self, weapon: Weapon) -> bool {
         self.about == About::Weapon(weapon)

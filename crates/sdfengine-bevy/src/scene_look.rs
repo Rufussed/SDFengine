@@ -2,7 +2,7 @@
 
 use crate::{
     facades, ground,
-    pieces::{IRON_ALPHA, NOISE_ALPHA, PLAIN_ALPHA, STONE_ALPHA, SceneLook, WOOD_ALPHA},
+    pieces::{IRON_ALPHA, NOISE_ALPHA, OwnLook, PLAIN_ALPHA, STONE_ALPHA, SceneLook, WOOD_ALPHA},
     render::{MirroredBox, MirroredGround},
     surfaces::{Pictures, Stack, SurfaceUniform},
 };
@@ -11,7 +11,9 @@ use sdfengine_core::{
     chunks::Makeup,
     level::{BoxShape, Cut, Finish, Level},
     physics::World as Physics,
+    substance::Substance,
     surface::Surface,
+    surface_style::SurfaceStyle,
 };
 
 /// Builds what is in a level, except for its water, its lamps and what is drawn as it was modelled.
@@ -88,6 +90,33 @@ pub fn build_level(
         });
     }
     (physics, look)
+}
+
+/// What something looks like all over that has this on the outside, and maybe something else inside. Without images, as
+/// only those of a level are on the graphics chip.
+pub fn own_look(surface: &Surface, inside: Option<&Surface>, substance: Substance) -> OwnLook {
+    let pictures = Pictures::none();
+    let mut stack = Stack::new(&pictures);
+    let color = |surface: &Surface| {
+        let finish = if surface.is_own() {
+            Finish::Plain
+        } else {
+            surface.finish
+        };
+        coded_color(surface.color, finish)
+    };
+    OwnLook {
+        tint: color(surface),
+        inside: inside.map(color),
+        surfaces: [
+            stack.add(surface),
+            inside.map_or(SurfaceUniform::NONE, |inside| stack.add(inside)),
+        ],
+        makeup: Some(Makeup {
+            substance,
+            style: SurfaceStyle::Smooth,
+        }),
+    }
 }
 
 /// The alpha says what else there is to draw than the colour. See [`SceneLook::tints`].

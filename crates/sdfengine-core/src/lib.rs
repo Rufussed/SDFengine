@@ -82,6 +82,7 @@ pub mod chunks;
 pub mod own_substances;
 pub mod particles;
 pub mod random;
+pub mod ready;
 pub mod rig;
 
 // The two kinds of water, and the meshes to draw them with.

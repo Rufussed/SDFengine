@@ -241,19 +241,19 @@ pub fn show_aim(shown: bool) {
     }
 }
 
-/// Puts the name of the current weapon on its button.
-pub fn show_weapon(name: &str) {
+/// Tells the page the name of the weapon that this player has now, counted from 0.
+pub fn show_weapon(player: u32, name: &str) {
     #[cfg(target_arch = "wasm32")]
     {
         #[wasm_bindgen]
         extern "C" {
             #[wasm_bindgen(js_name = showWeapon)]
-            fn show_weapon(name: &str);
+            fn show_weapon(player: u32, name: &str);
         }
-        show_weapon(name);
+        show_weapon(player, name);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    eprintln!("Weapon: {name}");
+    eprintln!("Weapon of player {}: {name}", player + 1);
 }
 
 /// Lists what is wrong with a scene on the page. An empty text clears the list.

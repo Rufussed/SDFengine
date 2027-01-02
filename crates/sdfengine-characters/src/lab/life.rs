@@ -649,9 +649,8 @@ mod tests {
         let from = Vec3::new(0.0, 1.42, 1.0);
         let world = &arena.world;
         let mut bullet = world.launch_bullet(from, Vec3::NEG_Z, 100.0, Hole::default());
-        for n in 0..120 {
+        for _ in 0..120 {
             arena.step(|world, _| world.advance_bullet(&mut bullet, 2.5));
-            if n % 10 < 2 { eprintln!("{n} {:?} {:?}", arena.enemies.count(), arena.lab.stance().unwrap().at); }
         }
         assert_eq!(arena.enemies.count().kneeling, 1);
         assert!(!arena.lab.is_dead(&arena.enemies));
