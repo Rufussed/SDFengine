@@ -130,7 +130,7 @@ pub fn cast(
         return;
     };
     // The camera is where the player was a moment ago. Without this, shots would leave to the side of somebody who runs.
-    aim.eye += (stance.at - pov.pivot()).with_y(0.0);
+    aim.eye += (stance.at - pov.player()).with_y(0.0);
     let chest = stance.at + Vec3::Y * (CHEST - 1.0);
     let radius = weapon.radius(&settings);
     let (from, dir) = from_chest(&simulation.0, chest, aim, radius);

@@ -119,6 +119,8 @@ const LOWER: [f32; 4] = [0.75, 0.5, 0.25, 0.0];
 /// A foot that would go into a wall comes back towards the body, by this much at a time and in all, in metres.
 const BACK: f32 = 0.02;
 const MOST_BACK: f32 = 0.2;
+/// The same in a crouch, where one foot stands so far ahead that it could come down well inside of something.
+const MOST_BACK_CROUCHED: f32 = 0.35;
 /// The lowest that somebody gets who jumps out of a crouch, in metres.
 const LOWEST: f32 = 0.55;
 /// How quickly the legs stretch after a jump and give way in the air: most of the way in one over this, in seconds.
@@ -1066,7 +1068,12 @@ impl Strides {
                 })
             };
             let way = (self.at - foot.at).with_y(0.0).normalize_or_zero() * (BACK * self.size);
-            let steps = (MOST_BACK / BACK) as usize;
+            let most = if self.squat.share() > 0.0 {
+                MOST_BACK_CROUCHED
+            } else {
+                MOST_BACK
+            };
+            let steps = (most / BACK) as usize;
             let back = (0..=steps).map(|n| way * n as f32);
             if let Some(back) = back.into_iter().find(|&back| is_free(back)) {
                 self.feet[n].at += back;

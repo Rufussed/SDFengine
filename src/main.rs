@@ -6,6 +6,7 @@ mod beam;
 mod blood;
 mod camera;
 mod cast;
+mod chase;
 mod controls;
 mod enemies;
 mod eyes;

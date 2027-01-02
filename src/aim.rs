@@ -14,7 +14,8 @@ pub struct Aim {
 impl Aim {
     /// What a player with this point of view aims at with what [`Sights::at`] says.
     pub fn new(pov: &Pov, seen: Vec3) -> Option<Self> {
-        // Not the camera's own `Transform`, as that is only where the picture is taken from.
+        // Not the camera's own `Transform`, as that is only where the picture is taken from, and lags.
+        let pov = pov.on_player();
         let look = pov.transform();
         let dir = Dir3::new(look.rotation * seen).ok()?;
         // The camera is behind the player, so what they aim at is looked for from beside them.
