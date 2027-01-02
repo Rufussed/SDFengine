@@ -139,6 +139,11 @@ impl Limbs {
         self.places.iter().map(|&place| body * place).collect()
     }
 
+    /// Where they were before this step, as her body saw them.
+    pub fn was(&self) -> &[Place] {
+        &self.before
+    }
+
     /// Calls `visit` with each two segments that could run into each other if these ones move to other places.
     fn each_gap(&self, moved: &[(usize, Place)], mut visit: impl FnMut(Hit, f32) -> bool) {
         for (n, &(a, at)) in moved.iter().enumerate() {

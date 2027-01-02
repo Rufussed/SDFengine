@@ -1084,7 +1084,12 @@ impl World {
         let hard = self.sort_contacts(&mut contacts);
         for c in &contacts[..hard] {
             let speed = self.closing_speed(c);
-            if speed > DUST_SPEED {
+            // Creatures don't crumble, and would raise a cloud of it with every limb that kicks about.
+            let sides = [Some(c.a), c.b].into_iter().flatten();
+            let is_alive = sides
+                .map(|i| self.bodies[i].id)
+                .any(|id| self.members.contains_key(&id));
+            if speed > DUST_SPEED && !is_alive {
                 self.effects.push(Effect::Slam {
                     tower: self.bodies[c.a].tower,
                     point: c.point,

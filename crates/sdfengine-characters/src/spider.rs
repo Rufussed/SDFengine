@@ -4,17 +4,26 @@
 //! `spider/gait.rs` says where her feet go and where that puts her body, `spider/neck.rs` how she holds her neck and
 //! head, and `spider/rig.rs` how a leg bends. All of that is a pose, and her parts are pulled there. They stay
 //! ordinary bodies, which hang together by links like the limbs of a ragdoll. So whatever is shot off falls, and she
-//! walks on with the legs that are left. With too few of them, she drops.
+//! walks on with the legs that are left. With too few of them, she drops for good.
+//!
+//! `spider/grip.rs` says how much her feet hold. Whoever pulls or hits harder than that has her come loose, and then
+//! `spider/loose.rs` has her tumble like any other thing until her feet find something again.
 
 mod gait;
+mod grip;
 mod limbs;
+mod loose;
+mod motion;
 mod neck;
 mod rig;
 mod shape;
 
 use gait::{Footing, Gait, Ground, Wish};
 use glam::{Quat, Vec3};
+use grip::Grip;
 use limbs::Limbs;
+use loose::Loose;
+use motion::Motion;
 use neck::Neck;
 use rig::Rig;
 use sdfengine_core::rapier::rapier3d::prelude::*;
@@ -41,6 +50,10 @@ pub struct SpiderRules {
     /// How long she walks before she stands still for a while, and how long that is, in seconds.
     pub walks_for: f32,
     pub rests_for: f32,
+    /// How much each foot holds before it is torn off, where 1 is her own weight. What tears at them all is shared out.
+    pub grip: f32,
+    /// How long she lies on her back before she gets herself turned over, in seconds, more or less.
+    pub gets_up: f32,
 }
 
 /// Whatever cuts more than this away around a joint takes the part off, in metres.
@@ -58,6 +71,10 @@ const LEAST: f32 = 0.5;
 const TURNS_FOR: f32 = 3.0;
 /// She turns away if this many feet find nothing to stand on.
 const AT_EDGE: usize = 4;
+
+/// She was torn off, and didn't just lose her footing, if what did that would have thrown her at least this fast, in
+/// metres a second.
+const TORN: f32 = 0.5;
 
 /// Nothing of her is further than this from the middle of her body, in metres.
 const NEAR: f32 = 4.0;
@@ -95,6 +112,9 @@ struct Spider {
     /// For how long she has been stuck, and for how many more seconds she backs out of there, in seconds.
     stuck: f32,
     backs_out: f32,
+    grip: Grip,
+    /// Set as long as nothing holds her.
+    loose: Option<Loose>,
 }
 
 /// How one of them is doing.
@@ -246,8 +266,8 @@ impl Spiders {
             if spider.is_limp {
                 continue;
             }
-            let ids = held.iter().map(|&(i, _)| world.bodies[i].id);
-            world.held.extend(ids);
+            let motion = Motion::of(held.iter().map(|&(i, _)| &world.bodies[i]));
+            spider.feel(&world.bodies, &held, &motion, rules, dt);
             let feet = Feet {
                 engine: &engine,
                 bodies: &world.bodies,
@@ -256,7 +276,11 @@ impl Spiders {
             };
             // Before the first step of the physics there is nothing yet for her feet to feel.
             if engine.has_started() {
-                let wish = spider.wander(rules, dt);
+                let wish = if spider.loose.is_some() {
+                    Wish::default()
+                } else {
+                    spider.wander(rules, dt)
+                };
                 let Spider {
                     gait, rig, limbs, ..
                 } = spider;
@@ -265,12 +289,7 @@ impl Spiders {
                 let watches = player.map(|player| player - gait.body.translation);
                 limbs.move_neck(rig, gait.body.rotation, watches, dt);
             }
-            let places = spider.limbs.places(spider.gait.body);
-            for (i, bone) in held {
-                let (from, to) = (spider.places[bone.part], places[bone.part]);
-                pull(&mut world.bodies[i], bone, from, to, dt);
-            }
-            spider.places = places;
+            spider.pull(world, &held, motion, rules, dt);
         }
         world.engine = Some(engine);
     }
@@ -373,6 +392,8 @@ impl Spider {
                 (body.anchored, body.founded, body.unmoved) = (false, false, false);
                 body.part
                     .get_or_insert(sdfengine_core::structure::Part::Cladding);
+                // As long as it is whole, her shell bears any fall. What was shot or cut may break.
+                body.borne = f32::INFINITY;
                 body.wake();
                 world.disturbed.push(body.id);
             }
@@ -422,6 +443,8 @@ impl Spider {
             walks: (true, 2.0),
             stuck: 0.0,
             backs_out: 0.0,
+            grip: Grip::default(),
+            loose: None,
             rig,
         })
     }
@@ -488,6 +511,76 @@ impl Spider {
         let legs = self.gait.has.iter().filter(|has| **has).count();
         self.is_limp = !is_there(0) || legs < NEEDS;
         held
+    }
+
+    /// Notices what happened to her bodies since the last step: what tears at her feet, or where she is if they don't
+    /// hold her.
+    fn feel(
+        &mut self,
+        bodies: &[Body],
+        held: &[(usize, Member)],
+        motion: &Motion,
+        rules: &SpiderRules,
+        dt: f32,
+    ) {
+        (self.grip).feel(held.iter().map(|&(i, _)| &bodies[i]), motion, dt);
+        if let Some(loose) = &self.loose {
+            let parts: Vec<(&Body, Place)> = (held.iter())
+                .map(|&(i, bone)| {
+                    let within = Place::from_parts(bone.at, bone.turn);
+                    (&bodies[i], self.places[bone.part] * within)
+                })
+                .collect();
+            let body = loose::fit(self.gait.body, &parts, motion);
+            self.gait.carry(body, motion.at(body.translation));
+            self.gait.can_catch = loose.can_catch(motion);
+        } else {
+            let feet = self.gait.stands_on();
+            if let Some(foot) = self.grip.gives_way(&feet, motion, rules.grip) {
+                self.gait.let_go(foot);
+            }
+        }
+    }
+
+    /// Has her muscles move her bodies to where her pose has them by now.
+    fn pull(
+        &mut self,
+        world: &mut World,
+        held: &[(usize, Member)],
+        mut motion: Motion,
+        rules: &SpiderRules,
+        dt: f32,
+    ) {
+        let places = self.limbs.places(self.gait.body);
+        let bodies = &mut world.bodies;
+        if self.gait.is_falling() {
+            let loose = self.loose.get_or_insert_with(|| {
+                // What tore her off throws her.
+                let (push, turn) = self.grip.take();
+                motion.velocity += push / motion.mass;
+                motion.spin += motion.inv_inertia * turn;
+                Loose::start(push.length() > TORN * motion.mass)
+            });
+            let rocks = loose.rock(&self.grip, &motion, self.gait.body, rules.gets_up, dt);
+            motion.spin += motion.inv_inertia * rocks * dt;
+            // Her last pose, with her body where it is now.
+            let from: Vec<Place> = (self.limbs.was().iter())
+                .map(|&place| self.gait.body * place)
+                .collect();
+            loose::drive(bodies, held, (&from, &places), &motion, dt);
+        } else {
+            if self.loose.take().is_some() {
+                self.grip.take();
+            }
+            for &(i, bone) in held {
+                let (from, to) = (self.places[bone.part], places[bone.part]);
+                pull(&mut bodies[i], bone, from, to, dt);
+            }
+            // So they only touch what isn't fixed. As long as she is loose, she bumps into everything.
+            world.held.extend(held.iter().map(|&(i, _)| bodies[i].id));
+        }
+        (self.grip).expect(held.iter().map(|&(i, _)| &bodies[i]), dt);
+        self.places = places;
     }
 
     /// Where she goes: here and there, not too far from where she started, and with a rest now and then.
@@ -567,18 +660,21 @@ fn tie(above: &Body, part: &Body) -> Weld {
     Weld::new([above.id, part.id], points)
 }
 
+/// How something turns from one to the other, as an axis times an angle.
+fn turn_between(from: Quat, to: Quat) -> Vec3 {
+    let way = to * from.inverse();
+    let way = if way.w < 0.0 { -way } else { way };
+    way.to_scaled_axis()
+}
+
 /// Pulls a part along with the place where its segment should be, as hard as her muscles can.
 fn pull(body: &mut Body, bone: Member, from: Place, to: Place, dt: f32) {
     let place = |segment: Place| segment * Place::from_parts(bone.at, bone.turn);
     let (from, to) = (place(from), place(to));
-    let turn = |from: Quat, to: Quat| {
-        let way = to * from.inverse();
-        let way = if way.w < 0.0 { -way } else { way };
-        way.to_scaled_axis()
-    };
     let velocity =
         (to.translation - from.translation) / dt + (from.translation - body.position) * EAGER;
-    let spin = turn(from.rotation, to.rotation) / dt + turn(body.rotation, from.rotation) * EAGER;
+    let spin = turn_between(from.rotation, to.rotation) / dt
+        + turn_between(body.rotation, from.rotation) * EAGER;
     let (hard, twist) = STRENGTH;
     body.wake();
     body.velocity += (velocity - body.velocity).clamp_length_max(hard * dt);
@@ -603,6 +699,8 @@ mod tests {
         strays: 100.0,
         walks_for: 1000.0,
         rests_for: 0.1,
+        grip: 0.7,
+        gets_up: 3.0,
     };
 
     /// Where she stands at first.
@@ -999,6 +1097,174 @@ mod tests {
         assert!(raised.0 / (raised.1 as f32) > -0.9, "{raised:?}");
         // Where she goes differs from computer to computer, so she may not get to the ceiling here.
         assert!(falls < 120 && furthest < 25.0 && walls > 30);
+    }
+
+    /// Her on a wall, or on the ceiling next to it, where she walked by herself.
+    fn up_there(is_there: impl Fn(Vec3) -> bool) -> Scene {
+        let mut scene = Scene::new(&[
+            (Vec3::new(0.0, 6.0, 9.0), Vec3::new(40.0, 12.0, 2.0)),
+            (Vec3::new(0.0, 13.0, -5.0), Vec3::new(40.0, 2.0, 30.0)),
+        ]);
+        for _ in 0..60 * 40 {
+            scene.step();
+            if is_there(scene.at().up) {
+                (0..90).for_each(|_| scene.step());
+                return scene;
+            }
+        }
+        panic!("she never got there: {:?}", scene.at());
+    }
+
+    /// Hits her body, so hard that she would fly this fast if nothing held her.
+    fn hit(scene: &mut Scene, velocity: Vec3) {
+        let held = &scene.world.held;
+        let hers = || (scene.world.bodies.iter()).filter(|b| held.contains(&b.id));
+        let mass: f32 = hers().map(|b| b.piece.mass).sum();
+        let members = &scene.world.members;
+        let body = hers().filter(|b| members[&b.id].part == 0);
+        let body = body.max_by(|a, b| a.piece.mass.total_cmp(&b.piece.mass));
+        let (id, at) = body.map(|b| (b.id, b.position)).unwrap();
+        let push = velocity * mass;
+        scene
+            .world
+            .push([(id, push, at.cross(push))].into_iter(), DT);
+    }
+
+    /// Hits her like that, and lets her go on for 15 s. Returns whether that made her come loose, and how long it took
+    /// her to get a hold of something again, in seconds.
+    fn after_hit(scene: &mut Scene, velocity: Vec3) -> (bool, f32) {
+        let count = |scene: &Scene| (scene.world.bodies.len(), scene.world.welds.len());
+        let before = count(scene);
+        hit(scene, velocity);
+        let (mut loose, mut lowest) = (0, 1.0f32);
+        for step in 0..60 * 15 {
+            scene.step();
+            let stance = scene.at();
+            lowest = lowest.min(stance.up.y);
+            loose = if stance.is_falling { step + 1 } else { loose };
+            assert!(!stance.is_limp && stance.at.is_finite(), "{stance:?}");
+            assert!(stance.at.y > 0.2, "{stance:?}");
+            let (gap, a, b) = deepest(scene);
+            assert!(gap > -0.25, "{a} is {gap} in {b} at {step}");
+        }
+        println!(
+            "{velocity:.1?}: loose for {loose}, lowest {lowest:.2}, {:.2?}",
+            scene.at()
+        );
+        // Nothing came off her, and she raised no dust.
+        assert_eq!(count(scene), before);
+        assert_eq!(scene.world.effects.len(), 0);
+        (loose > 0, loose as f32 * DT)
+    }
+
+    #[test]
+    fn a_hard_hit_tears_her_off_and_she_gets_up_again() {
+        for (is_there, holds, tears) in [
+            // On a wall, on the ceiling, and on the ground.
+            ((|up| up.z < -0.9) as fn(Vec3) -> bool, 1.0, 4.0),
+            (|up| up.y < -0.95, 0.6, 3.0),
+            (|up| up.y > 0.95, 1.0, 6.0),
+        ] {
+            let up = |scene: &Scene| {
+                let up = scene.at().up;
+                if up.y > 0.5 {
+                    up * 0.5 + Vec3::X * 0.9
+                } else {
+                    up
+                }
+            };
+            let mut scene = up_there(is_there);
+            let push = up(&scene) * holds;
+            assert!(!after_hit(&mut scene, push).0, "{push}");
+            let mut scene = up_there(is_there);
+            let push = up(&scene) * tears;
+            let (is_loose, time) = after_hit(&mut scene, push);
+            assert!(is_loose && time < 14.0, "{push}: {time}");
+        }
+    }
+
+    #[test]
+    fn on_her_back_she_waves_her_legs_until_she_has_turned_over() {
+        let mut scene = up_there(|up| up.y < -0.95);
+        // Without a hold she drops onto her back.
+        (0..8).for_each(|n| scene.spiders.all[0].gait.let_go(n));
+        let (mut on_back, mut waved, mut was) = (0, 0.0, Vec::new());
+        for _ in 0..60 * 15 {
+            scene.step();
+            let (stance, gait) = (scene.at(), &scene.spiders.all[0].gait);
+            let tips: Vec<Vec3> = (gait.tips.iter())
+                .map(|&tip| gait.body.inverse_transform_point(tip))
+                .collect();
+            if stance.is_falling && stance.up.y < -0.5 && stance.at.y < 1.5 {
+                on_back += 1;
+                let far = was
+                    .iter()
+                    .zip(&tips)
+                    .map(|(a, b): (&Vec3, &Vec3)| a.distance(*b));
+                waved += far.sum::<f32>() / 8.0;
+            }
+            was = tips;
+        }
+        println!(
+            "on her back for {on_back} steps, waved {waved}, {:?}",
+            scene.at()
+        );
+        assert!(on_back > 60, "{on_back}");
+        // In metres a second, for every leg.
+        assert!(waved / (on_back as f32 * DT) > 0.8, "{waved}");
+        assert!(!scene.at().is_falling);
+    }
+
+    #[test]
+    fn the_fewer_feet_she_has_on_something_the_easier_she_comes_off() {
+        let motion = Motion {
+            mass: 1.0,
+            centre: Vec3::Y,
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            inv_inertia: glam::Mat3::IDENTITY,
+        };
+        let feet: Vec<(usize, Footing)> = (0..8)
+            .map(|n| {
+                let way = Quat::from_rotation_y(n as f32 * std::f32::consts::FRAC_PI_4);
+                let (at, normal) = (way * Vec3::X * 2.0, Vec3::Y);
+                (
+                    n,
+                    Footing {
+                        at,
+                        normal,
+                        on: None,
+                    },
+                )
+            })
+            .collect();
+        // The least pull straight up, as a share of her weight, that tears a foot off.
+        let holds = |feet: &[(usize, Footing)]| {
+            (1..200).map(|n| n as f32 * 0.1).find(|&pull| {
+                let mut grip = Grip::pulled_by(-GRAVITY * pull);
+                grip.gives_way(feet, &motion, 0.7).is_some()
+            })
+        };
+        let opposite: Vec<_> = feet.iter().step_by(2).copied().collect();
+        let (all, half) = (holds(&feet).unwrap(), holds(&opposite).unwrap());
+        // That many times 0.7, and her own weight.
+        assert!(
+            (all - 6.6).abs() < 0.15 && (half - 3.8).abs() < 0.15,
+            "{all} {half}"
+        );
+        // Her weight alone never does, not even on one foot on the ceiling.
+        let hangs = (
+            0,
+            Footing {
+                at: Vec3::Y * 3.0,
+                normal: Vec3::NEG_Y,
+                on: None,
+            },
+        );
+        assert_eq!(
+            Grip::pulled_by(Vec3::ZERO).gives_way(&[hangs], &motion, 0.7),
+            None
+        );
     }
 
     #[test]

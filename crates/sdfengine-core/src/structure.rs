@@ -1029,7 +1029,9 @@ impl World {
                 let Some(body) = index.map(|i| &self.bodies[i]) else {
                     continue;
                 };
-                if body.part.is_none() || body.anchored {
+                // Parts of creatures are no buildings, and hold together in a fall.
+                let is_member = self.members.contains_key(&body.id);
+                if body.part.is_none() || body.anchored || is_member {
                     continue;
                 }
                 let hit = hits.entry(body.cluster).or_insert((speed, inwards));

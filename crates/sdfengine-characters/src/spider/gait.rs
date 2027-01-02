@@ -116,7 +116,8 @@ const TO_THE_MIDDLE: f32 = 0.15;
 const BESIDE: f32 = 1.0;
 /// How many feet can be in the air at the same time.
 const MOST_IN_AIR: usize = 4;
-/// She needs this many on something to hold on.
+/// She needs this many on something to get hold of it, and to hold on once something tore at her. Left alone, she clings
+/// to what she has with a single one, and waits for the others to find something.
 const HOLDS_ON: usize = 3;
 /// With fewer feet on something than this she slows down.
 const CAREFUL: usize = 6;
@@ -133,9 +134,18 @@ const CLEARS: f32 = 0.9;
 const ROOM: f32 = 1.0;
 /// How far off its surface a foot may be before it isn't on it any more.
 const SLIPS: f32 = 0.2;
-const FALLS: f32 = 9.81;
-/// How quickly she turns her feet to the ground while she falls.
-const RIGHTS_ITSELF: f32 = 2.5;
+/// A foot that was torn off something doesn't look for another hold for this long, in seconds.
+const TORN_FOR: f32 = 0.4;
+/// While she is loose she only steps on what faces her this much, as the cosine of an angle. So on her back, the floor
+/// behind her is nothing to stand on.
+const FACES: f32 = -0.1;
+/// While she is loose her legs wave about this place for the tip, as how far out from the hip and above it, and by so
+/// much out, up and to the side. At most this fast, in metres a second.
+const WAVES_AT: (f32, f32) = (1.3, 0.35);
+const WAVES_BY: [f32; 3] = [0.45, 0.8, 0.5];
+const WAVES: f32 = 5.0;
+/// How quickly they do that, in radians a second, for two waves that hardly ever meet. That looks like panic.
+const PANIC: [f32; 2] = [7.3, 11.9];
 
 /// Something to stand on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -207,10 +217,15 @@ pub(super) struct Gait {
     has_settled: Vec<bool>,
     /// Which legs she still has.
     pub has: Vec<bool>,
+    /// For how much longer each foot is no use after it was torn off, in seconds.
+    torn: Vec<f32>,
     velocity: Vec3,
     /// How much bigger than usual she is.
     size: f32,
+    /// Whether nothing holds her, and whether her feet look for something then. For how long her legs waved, in seconds.
     is_falling: bool,
+    pub can_catch: bool,
+    waved: f32,
 }
 
 /// How straight the last joint of a leg is to be at this share of a step, from 0 to 1.
@@ -291,11 +306,40 @@ impl Gait {
             waited: 0.0,
             held_up: vec![0.0; tips.len()],
             reached: vec![0.0; tips.len()],
+            torn: vec![0.0; tips.len()],
             tips,
             velocity: Vec3::ZERO,
             size: rig.height / USUAL_HEIGHT,
             is_falling: false,
+            can_catch: true,
+            waved: 0.0,
         }
+    }
+
+    /// The feet that are on something right now.
+    pub fn stands_on(&self) -> Vec<(usize, Footing)> {
+        let feet = self.feet.iter().enumerate();
+        feet.filter_map(|(n, foot)| match foot {
+            Foot::On(footing) => Some((n, *footing)),
+            _ => None,
+        })
+        .collect()
+    }
+
+    /// Has a foot torn off what it is on.
+    pub fn let_go(&mut self, leg: usize) {
+        self.feet[leg] = Foot::Dangles;
+        self.torn[leg] = TORN_FOR;
+    }
+
+    /// While she is loose, something else says where her body is and how fast that goes. Her legs come along.
+    pub fn carry(&mut self, body: Place, velocity: Vec3) {
+        for (tip, foot) in self.tips.iter_mut().zip(&self.feet) {
+            if !matches!(foot, Foot::On(_)) {
+                *tip = body * self.body.inverse_transform_point(*tip);
+            }
+        }
+        (self.body, self.velocity) = (body, velocity);
     }
 
     /// How fast her body moves, in metres a second for the usual size.
@@ -484,7 +528,7 @@ impl Gait {
         let held = (0..count).filter(|&n| self.footing(n).is_some()).count();
         let is_slipping = held <= FEW;
         let mut late: Vec<(f32, usize)> = (0..count)
-            .filter(|&n| self.has[n])
+            .filter(|&n| self.has[n] && self.torn[n] <= 0.0)
             .filter_map(|n| match self.feet[n] {
                 Foot::On(_) => {
                     let far = self.off(rig, n);
@@ -545,6 +589,7 @@ impl Gait {
                     .or_else(|| self.feel(rig, limbs, n, self.body, usual, ground))
             };
             let found = feel(Some(limbs)).or_else(|| is_slipping.then(|| feel(None))?);
+            let found = found.filter(|to| !self.is_falling || to.normal.dot(up) > FACES);
             self.due[n] = false;
             self.blocked[n] = 0.0;
             self.sunk[n] = 0.0;
@@ -590,6 +635,7 @@ impl Gait {
                     self.move_leg(rig, limbs, n, footing.at, ground, dt);
                     self.tips[n] = footing.at;
                 }
+                Foot::Dangles if self.is_falling => self.wave(rig, limbs, n, ground, dt),
                 Foot::Dangles => self.go_home(rig, limbs, n, ground, dt),
                 Foot::Steps {
                     from,
@@ -791,6 +837,27 @@ impl Gait {
         }
     }
 
+    /// Waves a leg about, in search of anything to hold on to.
+    fn wave(&mut self, rig: &Rig, limbs: &mut Limbs, n: usize, ground: &impl Ground, dt: f32) {
+        let leg = &rig.legs[n];
+        let [slow, quick] = PANIC.map(|pace| pace * self.waved + 2.4 * n as f32 * pace);
+        // In bursts, and never all of them alike.
+        let burst = 0.6 + 0.4 * (0.23 * slow + n as f32).sin();
+        let sways = [
+            (0.7 * slow).sin(),
+            0.6 * slow.cos() + 0.4 * quick.sin(),
+            (0.5 * quick).cos(),
+        ];
+        let [out, high, aside] = std::array::from_fn(|i| sways[i] * WAVES_BY[i] * burst);
+        let way = leg.out * (WAVES_AT.0 + out)
+            + Vec3::Y * (WAVES_AT.1 + high)
+            + leg.out.cross(Vec3::Y) * aside;
+        let to = in_its_place(rig, n, leg.joints[0] + way * self.size);
+        let tip = self.body.inverse_transform_point(self.tips[n]);
+        let to = tip + (to - tip).clamp_length_max(WAVES * self.size * dt);
+        self.move_leg(rig, limbs, n, self.body * to, ground, dt);
+    }
+
     /// Whether a leg is about as far home as it gets.
     fn is_home(&self, rig: &Rig, n: usize) -> bool {
         let leg = &rig.legs[n];
@@ -830,7 +897,12 @@ impl Gait {
     ) {
         self.check_feet(rig, ground);
         let pace = self.take_turns(rig, wish, dt);
-        self.start_steps(rig, limbs, wish, pace, ground);
+        self.torn.iter_mut().for_each(|torn| *torn -= dt);
+        if !self.is_falling || self.can_catch {
+            self.start_steps(rig, limbs, wish, pace, ground);
+        } else {
+            self.feet.fill(Foot::Dangles);
+        }
         for (n, leg) in rig.legs.iter().enumerate() {
             limbs.holds[leg.which] = !matches!(self.feet[n], Foot::Dangles);
         }
@@ -845,13 +917,14 @@ impl Gait {
         let held: Vec<(usize, Footing)> = (0..rig.legs.len())
             .filter_map(|n| Some((n, self.footing(n)?)))
             .collect();
-        self.is_falling = held.len() < HOLDS_ON || on == 0;
+        let is_torn = self.torn.iter().any(|&torn| torn > 0.0);
+        self.is_falling = if self.is_falling {
+            on < HOLDS_ON
+        } else {
+            on == 0 || is_torn && held.len() < HOLDS_ON
+        };
         if self.is_falling {
-            let was = self.body;
-            self.fall(ground, dt);
-            for tip in &mut self.tips {
-                *tip = self.body * was.inverse_transform_point(*tip);
-            }
+            self.waved += dt;
             self.get_all_clear(rig, limbs, ground, dt);
             return;
         }
@@ -876,8 +949,9 @@ impl Gait {
         let speed = speed * (1.0 - ahead).clamp(0.0, 1.0);
         // With few feet on something she takes care, and gives the others time to find a hold. She can always back out.
         let holds = (held.len() as f32 - HOLDS_ON as f32) / (CAREFUL - HOLDS_ON) as f32;
+        let least = if held.len() < HOLDS_ON { 0.0 } else { 0.2 };
         let speed = if speed > 0.0 {
-            speed * free * holds.clamp(0.2, 1.0)
+            speed * free * holds.clamp(least, 1.0)
         } else {
             speed
         };
@@ -1036,22 +1110,6 @@ impl Gait {
             }
         }
         at + push * (8.0 * dt).min(1.0)
-    }
-
-    fn fall(&mut self, ground: &impl Ground, dt: f32) {
-        self.velocity += Vec3::NEG_Y * FALLS * dt;
-        let from = self.body.translation;
-        let mut next = from + self.velocity * dt;
-        let below = Vec3::NEG_Y * (0.5 * self.size);
-        if let Some(found) = ground.between(from, next + below)
-            && self.velocity.dot(found.normal) < 0.0
-        {
-            // On her belly, until her feet find something.
-            self.velocity = Vec3::ZERO;
-            next = from;
-        }
-        let turn = turn_towards(self.body.rotation, Vec3::Y, RIGHTS_ITSELF * dt);
-        self.body = Place::from_parts(next, turn);
     }
 }
 

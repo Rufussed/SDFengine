@@ -63,6 +63,10 @@ pub const SPIDER: SpiderRules = SpiderRules {
     // About how long she walks and then stands still, in seconds.
     walks_for: 14.0,
     rests_for: 3.0,
+    // Each foot is torn off by more than this, where 1 is her own weight. Less makes it easier to knock her off a wall.
+    grip: 0.7,
+    // Once she lies on her back, it takes her about this long to roll over, in seconds. That is when she is helpless.
+    gets_up: 3.0,
 };
 
 pub struct EnemiesPlugin;
