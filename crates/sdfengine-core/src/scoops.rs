@@ -769,9 +769,7 @@ mod tests {
         let drop = |name: &str, height: f32| {
             let now = Nature::of_scoops().with(&Change::swapped(Ready::named(name)));
             let mut world = World::default();
-            let mut scoop = Scoop::launch(usual(), Vec3::new(0.0, height, 0.0), Vec3::ZERO);
-            scoop.velocity = Vec3::ZERO;
-            world.add_scoop(scoop.ball, scoop.position, scoop.velocity);
+            world.add_scoop(usual(), Vec3::Y * height, Vec3::ZERO);
             world.treat_thrown(TOWER, &now);
             let (whole, mass) = (scoops(&world).len(), scoops(&world)[0].piece.mass);
             assert_eq!(whole, 1);

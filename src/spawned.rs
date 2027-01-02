@@ -1,14 +1,16 @@
 //! How many things that the players threw stay: crates, ragdolls, trebuchet stones and scoops. The engine's `spawned.rs`
 //! keeps count of them.
 
+use crate::settings::Settings;
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
 
-/// How many there can be, of all kinds and from all players together. Beyond that the oldest fades, as debris does.
-const MOST: usize = 20;
+/// How many there can be, of all kinds and from all players together, unless the panel says otherwise. Beyond that the
+/// oldest fades, as debris does.
+pub const MOST: usize = 20;
 
-pub fn limit(mut simulation: ResMut<Simulation>) {
-    simulation.0.limit_spawned(MOST);
+pub fn limit(settings: Res<Settings>, mut simulation: ResMut<Simulation>) {
+    simulation.0.limit_spawned(settings.most_thrown);
 }
 
 #[cfg(test)]
