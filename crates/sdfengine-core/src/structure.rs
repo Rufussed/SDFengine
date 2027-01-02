@@ -15,6 +15,7 @@ use crate::{
     glazing,
     hinges::Hanging,
     level::{BoxShape, Carvable, Cut, Level},
+    maths,
     overlaps::Overlap,
     physics::{Body, CRACK_PAUSE, Contact, Effect, World},
     piece::{Burden, Piece},
@@ -433,7 +434,7 @@ impl World {
                 });
                 if let Some((other, q, _)) = points.min_by(|a, b| a.2.total_cmp(&b.2)) {
                     let p = one.to_local(other.to_world(q));
-                    let area = one.piece.cell.powi(2);
+                    let area = maths::powi(one.piece.cell, 2);
                     welds.push(Weld {
                         share: area,
                         ..Weld::new([one.id, other.id], vec![[p, q]])
@@ -1486,7 +1487,7 @@ pub(crate) fn weld_inset(inset: &Body, around: &Body) -> Option<Weld> {
     let step = points.len().div_ceil(MAX_INSET_POINTS).max(1);
     let points: Vec<_> = points.into_iter().step_by(step).collect();
     (!points.is_empty()).then(|| Weld {
-        share: 0.5 * piece.shell_spacing().powi(2) * step as f32,
+        share: 0.5 * maths::powi(piece.shell_spacing(), 2) * step as f32,
         ..Weld::new([inset.id, around.id], points)
     })
 }

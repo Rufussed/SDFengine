@@ -7,6 +7,7 @@
 
 use crate::{
     collections::HashMap,
+    maths,
     physics::{Body, Contact, World},
     piece::Piece,
 };
@@ -224,8 +225,8 @@ impl Piece {
         for (lo, hi) in Arc::make_mut(&mut self.shell_groups) {
             (*lo, *hi) = (*lo * factor, *hi * factor);
         }
-        self.mass *= factor.powi(3);
-        self.inv_inertia *= factor.powi(-5);
+        self.mass *= maths::powi(factor, 3);
+        self.inv_inertia *= maths::powi(factor, -5);
     }
 }
 

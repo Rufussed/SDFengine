@@ -61,6 +61,19 @@ pub fn take_scene() -> Option<usize> {
     Some(SCENE.swap(0, Ordering::Relaxed)).filter(|&number| number > 0)
 }
 
+static CHECK: AtomicBool = AtomicBool::new(false);
+
+/// Called by the page if its address has `?check`, and by the desktop app for `--check`. See `replay.rs`.
+#[wasm_bindgen]
+pub fn check() {
+    CHECK.store(true, Ordering::Relaxed);
+}
+
+/// Whether that was asked for since this was last asked.
+pub fn take_check() -> bool {
+    CHECK.swap(false, Ordering::Relaxed)
+}
+
 /// Called by the page if its address has numbers for the fade rule, as in `?fade=1,2,6`: the thickness and
 /// the length below which debris fades, in metres, and the seconds that it takes.
 #[wasm_bindgen]

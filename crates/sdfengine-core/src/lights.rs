@@ -139,7 +139,11 @@ mod tests {
         assert!((sun.strength - 2.7).abs() < 1e-3, "{}", sun.strength);
         assert!(sun.color.abs_diff_eq(Vec3::new(1.0, 0.3, 0.4), 1e-3));
         // It was turned by 80 degrees around Blender's x axis, so it is low and shines along Blender's +y.
-        let ahead = Vec3::new(0.0, -10f32.to_radians().sin(), -10f32.to_radians().cos());
+        let ahead = Vec3::new(
+            0.0,
+            -crate::maths::sin(10f32.to_radians()),
+            -crate::maths::cos(10f32.to_radians()),
+        );
         assert!(sun.ahead.abs_diff_eq(ahead, 1e-3), "{}", sun.ahead);
         assert!(sun.shadows);
 

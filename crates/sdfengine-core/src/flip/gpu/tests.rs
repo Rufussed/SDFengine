@@ -3,6 +3,7 @@
 
 use crate::{
     flip::{Chip, DT, Flip, PER_CELL, RATE},
+    maths,
     physics::World,
     structure::tests::{from_glb, run, shoot},
 };
@@ -72,7 +73,7 @@ fn depth(flip: &Flip, left: f32, right: f32) -> f32 {
             sum += density * flip.walls.room(i).max(0.2);
         }
     }
-    sum * flip.cell.powi(3) / ((right - left) * 16.0)
+    sum * maths::powi(flip.cell, 3) / ((right - left) * 16.0)
 }
 
 fn scene(chip: &Chip) -> (World, Flip) {

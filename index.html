@@ -28,6 +28,8 @@
     .split #aim { left: 25%; }
     .split #aim2 { left: 75%; }
     .split::after { content: ""; position: fixed; left: 50%; top: 0; width: 2px; height: 100%; margin-left: -1px; background: #000; pointer-events: none; }
+    /* These are for the first player. */
+    @media (orientation: landscape) { .split #actions { right: calc(50% + 14px); } }
     @media (orientation: portrait) {
       .split #aim { left: 50%; top: 25%; }
       .split #aim2 { left: 50%; top: 75%; }
@@ -104,6 +106,8 @@
       // An address that ends in ?scene=7 opens scene 7.
       const address = new URLSearchParams(location.search);
       rust.go_to_scene(Number(address.get("scene")) || 0);
+      // One with ?check plays all scenes by itself and shows a code that is the same on every computer. See replay.rs.
+      if (address.has("check")) rust.check();
       // One with ?fade=8,6 makes debris under 8 cubic metres fade, in 6 seconds, and one with ?fade=2,4,6
       // debris under 2 x 2 x 4 m. See fade.rs.
       const fade = (address.get("fade") ?? "").split(",").map(Number);

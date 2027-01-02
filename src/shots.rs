@@ -1,7 +1,8 @@
 //! The singularityLauncher and its balls. What they do to towers, and what stops them, is in `physics.rs`.
 
 use crate::{
-    cast::{self, Fire},
+    camera,
+    cast::{Fire, Launched},
     lab::LabState,
     settings::{Settings, Singularity},
     weapons::Weapon,
@@ -11,7 +12,7 @@ use bevy::{
 };
 use sdfengine_bevy::{
     rehearsal,
-    simulation::{self, SceneObject, Simulation},
+    simulation::{SceneObject, Simulation},
 };
 use sdfengine_core::physics::Shot;
 
@@ -24,19 +25,17 @@ impl Plugin for ShotsPlugin {
         embedded_asset!(app, "singularity.wesl");
         app.add_plugins(MaterialPlugin::<SingularityMaterial>::default())
             .add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, advance.before(simulation::step))
-            .add_systems(Update, (fire, draw_balls).chain().after(cast::cast));
+            .add_systems(Update, draw_balls.after(camera::fly));
     }
 }
 
 #[derive(Component)]
-struct Ball {
+pub struct Ball {
     shot: Shot,
     /// In metres per second.
     speed: f32,
-    /// How long after the last step of the physics it was fired, in seconds. It is drawn that much later, or it
-    /// would be metres away the first time it shows.
-    late: f32,
+    /// Whether it was launched in the last step, and hasn't moved yet.
+    is_new: bool,
 }
 
 /// Black with white arms that swirl. The shader does it all, so there is nothing to set.
@@ -56,7 +55,7 @@ impl Material for SingularityMaterial {
 
 /// The mesh and material that all balls share. The mesh has a radius of 1.
 #[derive(Resource)]
-struct BallLook(Handle<Mesh>, Handle<SingularityMaterial>);
+pub struct BallLook(Handle<Mesh>, Handle<SingularityMaterial>);
 
 fn prepare_look(
     mut commands: Commands,
@@ -72,37 +71,45 @@ fn prepare_look(
 }
 
 /// Launches the balls.
-fn fire(
+pub fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<BallLook>,
     simulation: Res<Simulation>,
     settings: Res<Settings>,
     mut lab: ResMut<LabState>,
-    time: Res<Time<Fixed>>,
+    time: Res<Time>,
 ) {
-    let late = time.overstep().as_secs_f32();
     let ball = settings.singularity;
-    for (from, dir) in lab.blasts() {
-        launch(&mut commands, &simulation, &look, ball, from, dir, late);
+    for (from, dir) in lab.blasts(time.delta_secs()) {
+        let number = Launched(lab.launch());
+        launch(&mut commands, &simulation, &look, ball, (from, dir), number);
     }
-    for Fire { from, dir, .. } in fires
+    for Fire {
+        from, dir, number, ..
+    } in fires
         .read()
         .filter(|fire| fire.weapon == Weapon::SingularityLauncher)
     {
-        launch(&mut commands, &simulation, &look, ball, *from, **dir, late);
+        let way = (*from, **dir);
+        launch(
+            &mut commands,
+            &simulation,
+            &look,
+            ball,
+            way,
+            Launched(*number),
+        );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn launch(
     commands: &mut Commands,
     simulation: &Simulation,
     look: &BallLook,
     ball: Singularity,
-    from: Vec3,
-    to: Vec3,
-    late: f32,
+    (from, to): (Vec3, Vec3),
+    number: Launched,
 ) {
     let shot = simulation.0.launch(from, to, ball.radius, ball.range);
     commands.spawn((
@@ -115,20 +122,22 @@ fn launch(
         Ball {
             shot,
             speed: ball.speed,
-            late,
+            is_new: true,
         },
         SceneObject,
+        number,
     ));
 }
 
 /// Moves the balls, cutting whatever they reach.
-fn advance(
+pub fn advance(
     mut simulation: ResMut<Simulation>,
-    mut balls: Query<(Entity, &mut Ball)>,
+    mut balls: Query<(Entity, &mut Ball, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut ball) in &mut balls {
+    for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
+        ball.is_new = false;
         let speed = ball.speed;
         simulation
             .0
@@ -139,10 +148,11 @@ fn advance(
     }
 }
 
-/// Places the balls, a little ahead of the simulation so that they move smoothly at any frame rate.
+/// Places the balls between their last two steps, as the player is. So they first show where they start.
 fn draw_balls(mut balls: Query<(&Ball, &mut Transform)>, time: Res<Time<Fixed>>) {
-    for (Ball { shot, speed, late }, mut transform) in &mut balls {
-        let ahead = speed * (time.overstep().as_secs_f32() - late);
-        transform.translation = shot.position() + shot.dir * ahead;
+    let late = (time.timestep() - time.overstep()).as_secs_f32();
+    for (ball, mut transform) in &mut balls {
+        let behind = if ball.is_new { 0.0 } else { ball.speed * late };
+        transform.translation = ball.shot.position() - ball.shot.dir * behind;
     }
 }

@@ -2,6 +2,13 @@
 [workspace]
 members = ["crates/sdfengine-bevy", "crates/sdfengine-characters", "crates/sdfengine-core"]
 default-members = [".", "crates/sdfengine-bevy", "crates/sdfengine-characters", "crates/sdfengine-core"]
+exclude = ["vendor"]
+
+# Rapier's maths. This is version 0.3.1 with three lines of `src/eigen3.rs` changed: it took the cosine of the system, which
+# isn't the same everywhere, so that bodies turned a little differently in the browser. When Rapier moves to a newer glamx,
+# see whether that is still so, and otherwise remove this and the folder.
+[patch.crates-io]
+glamx = { path = "vendor/glamx" }
 
 [package]
 name = "sdfengine"

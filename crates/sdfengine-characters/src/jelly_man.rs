@@ -17,6 +17,7 @@ use build::{Build, Standing};
 use glam::{Quat, Vec3};
 use sdfengine_core::{
     elastic::{Bone, Shift},
+    maths,
     physics::World,
 };
 use std::{array, f32::consts::PI};
@@ -317,7 +318,7 @@ pub fn facing(front: Vec3) -> f32 {
     if front.with_y(0.0).length_squared() < 1e-9 {
         return PI;
     }
-    front.x.atan2(front.z)
+    maths::atan2(front.x, front.z)
 }
 
 #[cfg(test)]

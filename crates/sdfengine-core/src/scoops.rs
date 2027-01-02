@@ -12,6 +12,7 @@ use crate::{
     chunks,
     impact::{LEAST_ANGLE, random},
     masonry::Strike,
+    maths,
     physics::{BOUNCE, Body, CRACK_PAUSE, CRACK_SPEED, Contact, Effect, SEA, World},
     piece::{EVERYWHERE, Piece},
     structure::{Part, Weld},
@@ -352,13 +353,13 @@ impl World {
         let roll = random(id, old.version) * PI;
         let between = LEAST_ANGLE + random(id, old.version + 1000) * (PI - 2.0 * LEAST_ANGLE);
         let (u, v) = dir.any_orthonormal_pair();
-        let normals = [roll, roll + between].map(|a| u * a.cos() + v * a.sin());
+        let normals = [roll, roll + between].map(|a| u * maths::cos(a) + v * maths::sin(a));
         self.effects.push(Effect::Crack {
             tower: old.tower,
             point,
             normal: normals[0],
             reach: old.radius * 0.5,
-            chunks: chunks::count_for(4.0 * old.radius.powi(2)),
+            chunks: chunks::count_for(4.0 * maths::powi(old.radius, 2)),
         });
         // A grazing hit would only chip off dust, so the line runs closer to the middle.
         let back = old.rotation.inverse();
@@ -460,7 +461,7 @@ impl World {
                     point,
                     normal,
                     reach: self.bodies[i].radius * 0.5,
-                    chunks: chunks::count_for(4.0 * self.bodies[i].radius.powi(2)),
+                    chunks: chunks::count_for(4.0 * maths::powi(self.bodies[i].radius, 2)),
                 });
                 self.remove(id);
             } else {
@@ -510,7 +511,7 @@ mod tests {
     #[test]
     fn a_scoop_is_a_round_ball_that_weighs_as_much_as_stone() {
         let piece = usual().piece();
-        let volume = PI * 4.0 / 3.0 * RADIUS.powi(3);
+        let volume = PI * 4.0 / 3.0 * maths::powi(RADIUS, 3);
         assert!((piece.mass / volume - 1.0).abs() < 0.05);
         let dir = Vec3::new(0.3, -0.7, 0.5).normalize();
         assert!((piece.distance(dir * 1.0)).abs() < 0.03);

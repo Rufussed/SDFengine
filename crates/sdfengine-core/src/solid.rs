@@ -1,6 +1,7 @@
 //! Indestructible colliders that never move: any convex mesh, or a flat one such as a ground plane.
 
 use crate::collections::{HashMap, HashSet};
+use crate::maths;
 use crate::piece::{Bounds, group_bounds};
 use glam::{IVec3, Vec3};
 
@@ -40,7 +41,7 @@ pub(crate) fn disc(normal: Vec3, far: f32, centre: Vec3, radius: f32) -> Option<
     // Anticlockwise, seen from the side that the normal points to.
     let b = if a.cross(b).dot(normal) > 0.0 { b } else { -b };
     let corner = |n| {
-        let (sin, cos) = (n as f32 / CORNERS as f32 * std::f32::consts::TAU).sin_cos();
+        let (sin, cos) = maths::sin_cos(n as f32 / CORNERS as f32 * std::f32::consts::TAU);
         middle + (a * cos + b * sin) * wide
     };
     Some((0..CORNERS).map(corner).collect())
@@ -323,7 +324,7 @@ fn outline(triangles: &[[Vec3; 3]], tolerance: f32) -> Vec<(Vec3, Vec3)> {
         for (from, to) in [(a, b), (b, c), (c, a)] {
             // The neighbouring triangle has the same edge, running the other way.
             let (start, end) = (key(*from, tolerance), key(*to, tolerance));
-            if edges.remove(&(end, start)).is_none() {
+            if edges.swap_remove(&(end, start)).is_none() {
                 edges.insert((start, end), (*from, *to));
             }
         }
@@ -432,7 +433,7 @@ pub mod tests {
     pub fn hexagon(radius: f32, thickness: f32) -> Vec<[Vec3; 3]> {
         let corner = |n: usize, y: f32| {
             let angle = n as f32 * std::f32::consts::FRAC_PI_3;
-            Vec3::new(angle.sin() * radius, y, angle.cos() * radius)
+            Vec3::new(maths::sin(angle) * radius, y, maths::cos(angle) * radius)
         };
         let mut triangles = Vec::new();
         for n in 0..6 {

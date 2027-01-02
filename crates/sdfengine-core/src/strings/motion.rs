@@ -7,6 +7,7 @@ use crate::{
     elastic::contact::{
         FRICTION, Fixed, Holding, MARGIN, Moving, WAKES, Way, answer, hand_on, move_along, overlap,
     },
+    maths,
     movers::{self, Mover},
     physics::{Body, GRAVITY, SEA, World},
 };
@@ -405,7 +406,7 @@ impl Strings {
 
     /// Lets the threads get used to how long they are.
     fn settle(&mut self, dt: f32) {
-        let share = 1.0 - (-dt / SETTLES).exp();
+        let share = 1.0 - maths::exp(-dt / SETTLES);
         for section in &mut self.sections {
             let [a, b] = section.ends.map(|n| self.nodes[n as usize].at);
             let length = a.distance(b).max(section.rest);
@@ -415,7 +416,7 @@ impl Strings {
 
     /// Slows down the swinging.
     fn calm(&mut self, dt: f32) {
-        let air = (-AIR * dt).exp();
+        let air = maths::exp(-AIR * dt);
         for node in &mut self.nodes {
             node.velocity *= air;
         }

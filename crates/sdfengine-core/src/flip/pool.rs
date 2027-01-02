@@ -5,7 +5,7 @@
 //! things at full speed, so it also hands them the momentum that it loses there.
 
 use super::{Flip, GAP, MAX_SPEED, PER_CELL, sources::Sources, walls::Walls};
-use crate::{collections::HashMap, physics::World, random::Random};
+use crate::{collections::HashMap, maths, physics::World, random::Random};
 use glam::{UVec3, Vec3};
 
 /// Size of the grid in cells.
@@ -182,7 +182,7 @@ impl Pool {
 
     /// The volume of a particle in cubic metres.
     pub fn particle(&self) -> f32 {
-        self.flip.cell.powi(3) / PER_CELL
+        maths::powi(self.flip.cell, 3) / PER_CELL
     }
 
     /// The water that left the grid in the last step: where it is in the world, and how fast in metres per
@@ -217,7 +217,7 @@ impl Flip {
             .pool
             .as_mut()
             .map(|pool| std::mem::take(&mut pool.hits));
-        let particle = super::DENSITY * self.cell.powi(3) / PER_CELL;
+        let particle = super::DENSITY * maths::powi(self.cell, 3) / PER_CELL;
         let mut pushes = std::mem::take(&mut self.pushes);
         for (id, (lost, moment, count)) in hits.unwrap_or_default() {
             let Some(body) = world.bodies.iter().find(|body| body.id == id) else {

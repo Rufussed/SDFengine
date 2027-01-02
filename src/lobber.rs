@@ -2,8 +2,8 @@
 //! `scoops.rs`.
 
 use crate::{
-    camera::{Eyes, Pov},
-    cast::{self, Fire},
+    camera::{self, Eyes, Pov},
+    cast::{Fire, Launched},
     settings::Settings,
     weapons::Weapon,
 };
@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use sdfengine_bevy::{
     pieces::ICE_CREAM,
     render::{DrawnAs, Look, Mirrors, PieceMaterial, grid_image},
-    simulation::{self, SceneObject, Simulation},
+    simulation::{SceneObject, Simulation},
     sky_image::SkyImage,
     surfaces::{Pictures, Stack},
 };
@@ -24,20 +24,19 @@ pub struct LobberPlugin;
 
 impl Plugin for LobberPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, advance.before(simulation::step))
-            .add_systems(Update, (fire, draw_scoops).chain().after(cast::cast));
+        app.add_systems(Update, draw_scoops.after(camera::fly));
     }
 }
 
 #[derive(Component)]
-struct Flying(Scoop);
+pub struct Flying(Scoop);
 
 /// The mesh and material of flying scoops with this radius. They are drawn in the same way as the bodies that
 /// they turn into, so nothing seems to change when they do.
-struct ScoopLook(f32, Handle<Mesh>, Handle<PieceMaterial>);
+pub struct ScoopLook(f32, Handle<Mesh>, Handle<PieceMaterial>);
 
 /// Lobs a scoop from the camera towards the tapped point. It falls short of anything far away.
-fn fire(
+pub fn fire(
     mut look: Local<Option<ScoopLook>>,
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
@@ -75,7 +74,10 @@ fn fire(
             )),
         )
     });
-    for Fire { from, dir, .. } in fired {
+    for Fire {
+        from, dir, number, ..
+    } in fired
+    {
         commands.spawn((
             Mesh3d(look.1.clone()),
             MeshMaterial3d(look.2.clone()),
@@ -83,18 +85,19 @@ fn fire(
             Visibility::Hidden,
             Flying(Scoop::launch(ball, *from, **dir)),
             SceneObject,
+            Launched(*number),
         ));
     }
 }
 
 /// Moves the scoops. One that has stuck to something is drawn by the engine from then on.
-fn advance(
+pub fn advance(
     mut simulation: ResMut<Simulation>,
-    mut scoops: Query<(Entity, &mut Flying)>,
+    mut scoops: Query<(Entity, &mut Flying, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut scoop) in &mut scoops {
+    for (entity, mut scoop, _) in scoops.iter_mut().sort::<&Launched>() {
         simulation.0.advance_scoop(&mut scoop.0, time.delta_secs());
         if scoop.0.finished() {
             commands.entity(entity).despawn();

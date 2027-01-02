@@ -35,6 +35,7 @@ use sdfengine_core::rapier::rapier3d::prelude::*;
 use sdfengine_core::{
     collections::{HashMap, HashSet},
     links::{Link, Member},
+    maths,
     physics::{Body, GRAVITY, World},
     random::Random,
     rapier::{BODY, Engine, SOLID, push, rapier3d::prelude::Pose as Place},
@@ -745,7 +746,7 @@ impl Spider {
         let mut turn = self.turns.0;
         if to_home.length() > rules.strays {
             let way = body.rotation.inverse() * to_home;
-            turn = (2.0 * way.x.atan2(way.z)).clamp(-1.0, 1.0);
+            turn = (2.0 * maths::atan2(way.x, way.z)).clamp(-1.0, 1.0);
         }
         let mut speed = rules.speed;
         let (side, time) = &mut self.edge;
@@ -1686,7 +1687,7 @@ mod tests {
         for step in 0..60 * 120 {
             // Somebody who walks past in front of the room, and looks in.
             let time = step as f32 * DT;
-            let player = Vec3::new(10.0 * (0.1 * time).sin(), 1.65, 9.0);
+            let player = Vec3::new(10.0 * maths::sin(0.1 * time), 1.65, 9.0);
             (scene.spiders).step(&mut scene.world, &[player], &rules, DT);
             scene.world.step(DT);
             let (gap, a, b) = deepest(&scene);

@@ -19,6 +19,7 @@ use crate::{
     leap::Leap,
 };
 use glam::{Quat, Vec3};
+use sdfengine_core::maths;
 use sdfengine_core::rapier::rapier3d::prelude::Pose;
 use sdfengine_core::rapier::rapier3d::{control::*, parry::query::ShapeCastOptions, prelude::*};
 use sdfengine_core::snow::Boot;
@@ -298,16 +299,16 @@ pub(crate) fn ease(share: f32) -> f32 {
 /// The shorter way around from one angle to another.
 fn turn_between(from: f32, to: f32) -> f32 {
     let turn = to - from;
-    turn.sin().atan2(turn.cos())
+    maths::atan2(maths::sin(turn), maths::cos(turn))
 }
 
 fn ahead(yaw: f32) -> Vec3 {
-    Vec3::new(yaw.sin(), 0.0, yaw.cos())
+    Vec3::new(maths::sin(yaw), 0.0, maths::cos(yaw))
 }
 
 /// The way to the right or the left side, as they see it.
 fn side(yaw: f32, foot: usize) -> Vec3 {
-    let left = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+    let left = Vec3::new(maths::cos(yaw), 0.0, -maths::sin(yaw));
     if foot == 0 { -left } else { left }
 }
 
@@ -608,7 +609,7 @@ impl Strides {
         }
         let gap = self.at.y - height;
         let pull = self.rise + RISES * gap;
-        let left = (-RISES * dt).exp();
+        let left = maths::exp(-RISES * dt);
         self.rise = (self.rise - RISES * pull * dt) * left;
         let up = (gap + pull * dt) * left - gap;
 
@@ -617,7 +618,7 @@ impl Strides {
         let feet = (between - was).with_y(0.0) / dt;
         let follows = 1.0 / (FOLLOWS * self.step_lasts);
         let pull = self.speed - feet + follows * gap;
-        let left = (-follows * dt).exp();
+        let left = maths::exp(-follows * dt);
         let step = feet * dt + (gap + pull * dt) * left - gap;
         let moved = self.slide(
             queries,
@@ -665,7 +666,7 @@ impl Strides {
         const TURNS: f32 = 12.0;
         let mut to = yaw;
         if wish.length() > 0.1 && !self.squat.wants {
-            let mut aside = turn_between(yaw, wish.x.atan2(wish.z));
+            let mut aside = turn_between(yaw, maths::atan2(wish.x, wish.z));
             if aside.abs() > FRAC_PI_2 + 0.2 {
                 aside -= PI * aside.signum();
             }
@@ -1153,7 +1154,7 @@ impl Strides {
         let top = (plan.top.max(from.y).max(plan.to.y) + lift)
             .min(self.at.y + HIGHEST_LIFT * size)
             .max(plan.to.y + 0.05 * size);
-        let raised = from.y + (top - from.y) * (share * PI * 1.25).min(FRAC_PI_2).sin();
+        let raised = from.y + (top - from.y) * maths::sin((share * PI * 1.25).min(FRAC_PI_2));
         let mut y = raised + (plan.to.y - raised) * ease((share - 0.5) / 0.5);
         if share >= 1.0 {
             // Further down than it thought, if there is nothing yet.
@@ -1295,7 +1296,7 @@ impl Strides {
         // Only as far as there is room for the toes.
         let above = (foot.at.y - swing.from.y).max(0.0) / self.size;
         let down = 0.55 * (above / 0.2).min(1.0) * (1.0 - ease(swing.share / 0.6));
-        down - 0.2 * (swing.share * TAU * 0.5).sin() * ease((swing.share - 0.4) / 0.3)
+        down - 0.2 * maths::sin(swing.share * TAU * 0.5) * ease((swing.share - 0.4) / 0.3)
     }
 }
 

@@ -10,6 +10,7 @@ use crate::{
     chase::Chase,
     figure::OnScreen,
     gamepad::Pad,
+    input::{Gathered, PlayerInput},
     on_foot::OnFoot,
     saber::Saber,
     weapons::{Memory, Weapon},
@@ -25,7 +26,19 @@ const COLORS: [Color; 2] = [
 /// One of those who play, counted from 0.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[require(
-    OnFoot, Chase, Weapon, Memory, Held, Cast, Saber, Beam, Arms, Pad, OnScreen
+    PlayerInput,
+    Gathered,
+    OnFoot,
+    Chase,
+    Weapon,
+    Memory,
+    Held,
+    Cast,
+    Saber,
+    Beam,
+    Arms,
+    Pad,
+    OnScreen
 )]
 pub struct Player(pub u32);
 

@@ -5,6 +5,7 @@ use crate::{
 };
 use sdfengine_core::{
     level::BoxShape,
+    maths,
     physics::World,
     piece::Piece,
     snow::{Foot, Snow},
@@ -91,7 +92,7 @@ fn walk(
     let engine = world.engine.as_ref().unwrap();
     let mut walk = Walk::default();
     let mut lifted = [0.0_f32; 2];
-    let yaw = wish.x.atan2(wish.z);
+    let yaw = maths::atan2(wish.x, wish.z);
     for step in 0.. {
         assert!(step < 900, "never gets there: {}, {walk:?}", strides.at);
         let before = strides.footing();
@@ -309,7 +310,7 @@ fn the_body_stays_between_the_feet_and_the_hips_turn_to_the_side() {
     for speed in [1.5, 7.0, 10.5, 14.0] {
         for angle in [0.0_f32, 0.8, 1.57, -1.57, 2.4, 3.14] {
             let mut strides = stand(&world, 1.0);
-            let wish = Vec3::new(angle.sin(), 0.0, angle.cos()) * speed;
+            let wish = Vec3::new(maths::sin(angle), 0.0, maths::cos(angle)) * speed;
             let (mut furthest, mut slowest, mut fastest) = (0.0_f32, f32::MAX, 0.0_f32);
             let mut closest = f32::MAX;
             let (mut lowest, mut low, mut high) = (0.0_f32, 0.0_f32, 1.0_f32);

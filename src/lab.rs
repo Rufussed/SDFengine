@@ -2,17 +2,14 @@
 //! enemies and the gingerbread men. What the players do is in `on_foot.rs`.
 
 use crate::{
-    cast::{self, Fire},
-    controls, enemies,
-    gingerbread::Gingerbread,
-    on_foot::OnFoot,
-    settings::Settings,
-    weapons::Weapon,
+    cast::Fire, enemies, gingerbread::Gingerbread, input::PlayerInput, on_foot::OnFoot,
+    settings::Settings, weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::{Simulation, StepTimes};
 use sdfengine_characters::{enemies::Enemies, spider::Spiders};
 use sdfengine_core::{
+    maths,
     physics::World as Physics,
     random::Random,
     rig::{Creature, RigPart},
@@ -41,14 +38,8 @@ pub struct LabPlugin;
 
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LabState>().add_systems(
-            Update,
-            (
-                start_blasts.before(cast::cast),
-                throw.after(cast::cast),
-                show_speed,
-            ),
-        );
+        app.init_resource::<LabState>()
+            .add_systems(Update, show_speed);
     }
 }
 
@@ -61,6 +52,10 @@ pub struct LabState {
     pub gingerbread: Gingerbread,
     /// How many shots at the foot of the building are still to come, and in how many seconds the next.
     blasts: (usize, f32),
+    /// Counts what was launched, so that it moves in that order.
+    launched: u32,
+    /// For whatever has a say in what happens. It starts afresh with each scene.
+    pub random: Random,
     /// Counts the scenes that were opened, so that the old things go.
     scene: u32,
 }
@@ -108,8 +103,9 @@ impl LabState {
 
     /// The shots that are due now: where they start, and which way they fly. They are the same each time,
     /// so that a collapse can be compared before and after a change.
-    pub fn blasts(&mut self) -> Vec<(Vec3, Vec3)> {
+    pub fn blasts(&mut self, dt: f32) -> Vec<(Vec3, Vec3)> {
         let (left, wait) = &mut self.blasts;
+        *wait -= dt;
         let mut due = Vec::new();
         while *left > 0 && *wait <= 0.0 {
             let across = (BLASTS - *left) as f32 - (BLASTS - 1) as f32 / 2.0;
@@ -118,6 +114,12 @@ impl LabState {
             *wait += BLAST_PAUSE;
         }
         due
+    }
+
+    /// The number of something that is launched now.
+    pub fn launch(&mut self) -> u32 {
+        self.launched += 1;
+        self.launched
     }
 
     /// Changes with every scene that is opened.
@@ -134,24 +136,26 @@ impl LabState {
     }
 }
 
-/// B shoots at the foot of the building.
-fn start_blasts(keys: Res<ButtonInput<KeyCode>>, mut state: ResMut<LabState>, time: Res<Time>) {
-    if keys.just_pressed(KeyCode::KeyB) | controls::take_blast_button() {
+/// Somebody shoots at the foot of the building.
+pub fn start_blasts(players: Query<&PlayerInput>, mut state: ResMut<LabState>) {
+    if players.iter().any(|input| input.blasts) {
         state.blasts = (BLASTS, 0.0);
     }
-    state.blasts.1 -= time.delta_secs();
 }
 
 /// Throws a crate or a ragdoll towards what was aimed at.
-fn throw(
+pub fn throw(
+    mut state: ResMut<LabState>,
     mut fires: MessageReader<Fire>,
     settings: Res<Settings>,
     mut simulation: ResMut<Simulation>,
-    mut random: Local<Random>,
 ) {
     let physics = &mut simulation.0;
-    for Fire { weapon, from, dir } in fires.read() {
-        let turn = Quat::from_rotation_y((-dir.x).atan2(-dir.z));
+    for Fire {
+        weapon, from, dir, ..
+    } in fires.read()
+    {
+        let turn = Quat::from_rotation_y(maths::atan2(-dir.x, -dir.z));
         match weapon {
             Weapon::CrateThrower => {
                 let velocity = **dir * settings.cube_speed;
@@ -160,7 +164,7 @@ fn throw(
             Weapon::RagdollThrower => {
                 let velocity = **dir * settings.doll_speed;
                 let density = settings.doll_density;
-                enemies::fire(physics, &mut random, density, *from, velocity);
+                enemies::fire(physics, &mut state.random, density, *from, velocity);
             }
             _ => {}
         }
@@ -195,7 +199,7 @@ fn show_speed(
     (*last, *frames) = (time.elapsed_secs(), 0);
     times.0.clear();
     #[cfg(target_arch = "wasm32")]
-    controls::show_stats(&text);
+    crate::controls::show_stats(&text);
     #[cfg(not(target_arch = "wasm32"))]
     {
         window.title = format!("SDFengine, {text}");

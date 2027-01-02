@@ -28,6 +28,7 @@ mod skin;
 mod tests;
 
 use crate::{
+    maths,
     physics::{SEA, World, splash},
     piece::{Bounds, Piece},
     solid::Solid,
@@ -140,6 +141,11 @@ pub struct Elastic {
 }
 
 impl Elastic {
+    /// Where its nodes are, from some place nearby.
+    pub(crate) fn node_places(&self) -> impl Iterator<Item = Vec3> {
+        self.nodes.iter().map(|node| node.at)
+    }
+
     /// Turns a piece into something elastic, at rest where it is.
     pub fn new(
         piece: &Piece,
@@ -150,8 +156,8 @@ impl Elastic {
     ) -> Self {
         let size = piece.size();
         let volume = size.element_product();
-        let cell = piece.cell.max((volume / MAX_SAMPLES).cbrt());
-        let per = ((volume / CELLS).cbrt() / cell).round() as u32;
+        let cell = piece.cell.max(maths::cbrt(volume / MAX_SAMPLES));
+        let per = (maths::cbrt(volume / CELLS) / cell).round() as u32;
         // Thin things need several cells across to bend well.
         let thin = (size.min_element() / cell / 3.0).round() as u32;
         let per = per.min(thin.max(1)).max(LEAST_PER);

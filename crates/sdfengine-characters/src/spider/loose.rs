@@ -8,6 +8,7 @@ use super::{Place, grip::Grip, motion::Motion};
 use glam::{Quat, Vec3};
 use sdfengine_core::{
     links::Member,
+    maths,
     physics::{Body, GRAVITY},
 };
 use std::f32::consts::TAU;
@@ -82,7 +83,7 @@ impl Loose {
         let side = if over < 0.0 { -1.0 } else { 1.0 };
         let share = self.lies_for / gets_up.max(0.1);
         let by = if share < 1.0 {
-            ROCKS_BY * share * (TAU * ROCKS * self.lies_for).sin()
+            ROCKS_BY * share * maths::sin(TAU * ROCKS * self.lies_for)
         } else {
             side * (ROCKS_BY + PUSHES_BY * (share - 1.0))
         };

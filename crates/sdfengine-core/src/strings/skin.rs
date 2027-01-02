@@ -1,6 +1,7 @@
 //! What a net looks like: smooth, round threads, with a small knot wherever they are bound together or end.
 
 use super::Strings;
+use crate::maths;
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
@@ -39,7 +40,7 @@ impl StringMesh {
 
     fn add_ring(&mut self, middle: Vec3, axes: (Vec3, Vec3), radius: f32) {
         for side in 0..SIDES {
-            let (sin, cos) = (side as f32 / SIDES as f32 * TAU).sin_cos();
+            let (sin, cos) = maths::sin_cos(side as f32 / SIDES as f32 * TAU);
             let out = axes.0 * cos + axes.1 * sin;
             self.positions.push((middle + out * radius).to_array());
             self.normals.push(out.to_array());
@@ -48,9 +49,9 @@ impl StringMesh {
 
     fn add_knot(&mut self, middle: Vec3, radius: f32) {
         for ring in 0..=RINGS {
-            let (sin, cos) = (ring as f32 / RINGS as f32 * PI).sin_cos();
+            let (sin, cos) = maths::sin_cos(ring as f32 / RINGS as f32 * PI);
             for side in 0..SIDES {
-                let (z, x) = (side as f32 / SIDES as f32 * TAU).sin_cos();
+                let (z, x) = maths::sin_cos(side as f32 / SIDES as f32 * TAU);
                 let out = Vec3::new(x * sin, -cos, -z * sin);
                 self.positions.push((middle + out * radius).to_array());
                 self.normals.push(out.to_array());

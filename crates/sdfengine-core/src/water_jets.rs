@@ -1,7 +1,7 @@
 //! The mesh of the water that flies through the air. Each drop is a round streak along its path, so
 //! close to the hole they merge into one jet, and further on that breaks up.
 
-use crate::{flip::RATE, water_surface::Surface};
+use crate::{flip::RATE, maths, water_surface::Surface};
 use glam::Vec3;
 
 /// Corners around a streak.
@@ -28,7 +28,7 @@ pub struct Drop {
 pub fn build(drops: &[Drop], ahead: f32) -> Surface {
     let circle = std::array::from_fn(|k| {
         let angle = k as f32 / AROUND as f32 * std::f32::consts::TAU;
-        (angle.cos(), angle.sin())
+        (maths::cos(angle), maths::sin(angle))
     });
     let count = drops.len() * CORNERS;
     let mut surface = Surface {
@@ -48,7 +48,7 @@ fn add_streak(surface: &mut Surface, drop: &Drop, ahead: f32, circle: &[(f32, f3
     let (across, up) = dir.any_orthonormal_pair();
     let middle = drop.position + drop.velocity * ahead;
     // The same amount of water as a ball, stretched.
-    let ball = (drop.volume * 0.24).cbrt();
+    let ball = maths::cbrt(drop.volume * 0.24);
     let half = (speed * TRAIL / RATE * 0.5).max(ball);
     let width = (ball * (ball / half).sqrt()).max(0.06);
     let foam = (0.5 + drop.age * 0.3).min(0.95);

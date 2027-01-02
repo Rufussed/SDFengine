@@ -243,9 +243,10 @@ mod tests {
     /// How far a door is open, in radians, if it is turned like this as its holder sees it.
     fn opened(hinge: &Hinge, turn: Quat) -> f32 {
         let turned = hinge.closed.inverse() * turn;
-        let half = Vec3::new(turned.x, turned.y, turned.z)
-            .dot(hinge.axis)
-            .atan2(turned.w);
+        let half = crate::maths::atan2(
+            Vec3::new(turned.x, turned.y, turned.z).dot(hinge.axis),
+            turned.w,
+        );
         // The same turn can be written in two ways.
         (2.0 * half + PI).rem_euclid(2.0 * PI) - PI
     }

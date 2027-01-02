@@ -2,17 +2,18 @@
 //! `water_view.rs` shows the water that it turns into. This fires the balls, and draws them in the air.
 
 use crate::{
-    camera::{Eyes, Pov},
-    cast::{self, Fire},
+    camera::{self, Eyes, Pov},
+    cast::{Fire, Launched},
+    lab::LabState,
     settings::Settings,
     weapons::Weapon,
 };
 use bevy::{light::NotShadowCaster, prelude::*};
 use sdfengine_bevy::{
-    simulation::{self, SceneObject, Simulation},
+    simulation::{SceneObject, Simulation},
     water_view::{Flood, WaterLook, to_mesh},
 };
-use sdfengine_core::{random::Random, splashes::Flight, water_jets::Drop, water_surface::Surface};
+use sdfengine_core::{maths, splashes::Flight, water_jets::Drop, water_surface::Surface};
 
 /// A ball starts out around the camera, and only shows once its outside is this far away, in metres.
 const SHOWS_FROM: f32 = 0.5;
@@ -32,13 +33,12 @@ pub struct WaterStrikePlugin;
 impl Plugin for WaterStrikePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, prepare_shape)
-            .add_systems(FixedUpdate, advance.before(simulation::step))
-            .add_systems(Update, (fire, draw_balls).chain().after(cast::cast));
+            .add_systems(Update, draw_balls.after(camera::fly));
     }
 }
 
 #[derive(Component)]
-struct Ball {
+pub struct Ball {
     flight: Flight,
     /// Seconds since it was thrown.
     age: f32,
@@ -63,13 +63,15 @@ fn prepare_shape(mut commands: Commands) {
 }
 
 /// Throws a ball from the camera or the player towards what was aimed at.
-fn fire(
+pub fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<WaterLook>,
     settings: Res<Settings>,
 ) {
-    for Fire { from, dir, .. } in fires
+    for Fire {
+        from, dir, number, ..
+    } in fires
         .read()
         .filter(|fire| fire.weapon == Weapon::WaterStrike)
     {
@@ -84,21 +86,23 @@ fn fire(
             },
             NotShadowCaster,
             SceneObject,
+            Launched(*number),
         ));
     }
 }
 
 /// Moves the balls. One that has hit something is water like any other from then on.
-fn advance(
+pub fn advance(
     simulation: Res<Simulation>,
     mut flood: ResMut<Flood>,
-    mut balls: Query<(Entity, &mut Ball)>,
+    mut balls: Query<(Entity, &mut Ball, &Launched)>,
     mut commands: Commands,
-    mut random: Local<Random>,
+    mut lab: ResMut<LabState>,
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
-    for (entity, mut ball) in &mut balls {
+    let random = &mut lab.random;
+    for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
         let ball = &mut *ball;
         ball.age += dt;
         flood.advance(&simulation.0, &mut ball.flight, dt);
@@ -118,7 +122,7 @@ fn advance(
             flood.splashes.drops.push(Drop {
                 position: position - behind + out * 0.6 * radius,
                 velocity: velocity * 0.8 + out * TRAIL_SPEED,
-                volume: (radius * TRAIL_SIZE * random.range(0.5, 1.5)).powi(3),
+                volume: maths::powi(radius * TRAIL_SIZE * random.range(0.5, 1.5), 3),
                 age: 0.3,
             });
         }
@@ -159,9 +163,9 @@ fn wobbling(corners: &[Vec3], radius: f32, velocity: Vec3, age: f32) -> Surface 
     let ahead = velocity.normalize_or(Vec3::NEG_Z);
     // Waves that run across it in several directions.
     let height = |p: Vec3| {
-        let slow = (p.dot(Vec3::new(2.1, 3.0, -1.4)) + age * 11.0).sin();
-        let other = (p.dot(Vec3::new(-3.3, 1.2, 2.6)) - age * 14.0).sin();
-        let fine = (p.dot(Vec3::new(5.2, -4.4, 4.8)) + age * 21.0).sin();
+        let slow = maths::sin(p.dot(Vec3::new(2.1, 3.0, -1.4)) + age * 11.0);
+        let other = maths::sin(p.dot(Vec3::new(-3.3, 1.2, 2.6)) - age * 14.0);
+        let fine = maths::sin(p.dot(Vec3::new(5.2, -4.4, 4.8)) + age * 21.0);
         1.0 + WOBBLE * (0.45 * slow + 0.4 * other + 0.25 * fine)
     };
     let place = |p: Vec3| {

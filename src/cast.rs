@@ -5,12 +5,8 @@
 //! Every weapon but the lightsaber and the laserBeam waits for a [`Fire`] and not for a tap.
 
 use crate::{
-    aim::{Aim, Sights},
-    camera::{self, Tap},
-    on_foot::OnFoot,
-    players::Player,
-    settings::Settings,
-    weapons::{self, Weapon},
+    aim::Aim, input::PlayerInput, lab::LabState, on_foot::OnFoot, players::Player,
+    settings::Settings, weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
@@ -34,19 +30,27 @@ const BESIDE: f32 = 2.0;
 /// Shots go to what is under the crosshair, as far as this.
 const SIGHT: f32 = 400.0;
 
-/// A shot leaves this weapon now, from here and in this direction.
+/// A shot leaves this weapon now, from here and in this direction. The weapon that is chosen takes it.
 #[derive(Message)]
 pub struct Fire {
     pub weapon: Weapon,
     pub from: Vec3,
     pub dir: Dir3,
+    /// See [`Launched`].
+    pub number: u32,
 }
+
+/// The number of something in the air. What was launched first moves first, whatever order Bevy keeps them in.
+#[derive(Component, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Launched(pub u32);
 
 /// The shots that wait for the arms, and how far those are.
 #[derive(Component, Default)]
 pub struct Cast {
-    /// Where on the screen each was aimed at.
-    waiting: VecDeque<Vec2>,
+    /// Where each was aimed at, as seen from the camera.
+    waiting: VecDeque<Vec3>,
+    /// What they are to be fired with.
+    weapon: Weapon,
     /// From 0, where they hang down, to 1.
     reach: f32,
     /// Seconds since the last shot.
@@ -60,7 +64,7 @@ impl Cast {
     }
 
     /// Moves the arms. Returns where a shot is aimed at that leaves now.
-    fn step(&mut self, dt: f32) -> Option<Vec2> {
+    fn step(&mut self, dt: f32) -> Option<Vec3> {
         self.since += dt;
         if self.waiting.is_empty() {
             if self.since > LINGER {
@@ -81,67 +85,69 @@ pub struct CastPlugin;
 
 impl Plugin for CastPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<Fire>()
-            .add_systems(Update, cast.after(camera::fly).after(weapons::swap));
+        app.add_message::<Fire>();
     }
 }
 
 /// Turns taps into shots.
 pub fn cast(
-    mut taps: MessageReader<Tap>,
+    mut players: Query<(&Player, &PlayerInput, &mut Cast, &OnFoot)>,
     mut fires: MessageWriter<Fire>,
-    mut players: Query<(Entity, &Player, &mut Cast, Ref<Weapon>, &OnFoot)>,
+    mut lab: ResMut<LabState>,
     simulation: Res<Simulation>,
-    sights: Sights,
     settings: Res<Settings>,
-    (time, steps): (Res<Time>, Res<Time<Fixed>>),
+    time: Res<Time>,
 ) {
-    let taps: Vec<(Entity, Vec2)> = taps.read().map(|tap| (tap.by, tap.at)).collect();
-    for (player, _, mut cast, weapon, body) in players.iter_mut().sort::<&Player>() {
-        if weapon.is_changed() || weapon.is_blade() {
+    for (_, input, mut cast, body) in players.iter_mut().sort::<&Player>() {
+        let (weapon, pov) = (input.weapon, &input.pov);
+        let aim = |seen| Aim::new(pov, seen);
+        if weapon != cast.weapon || weapon.is_blade() {
             cast.waiting.clear();
+            cast.weapon = weapon;
         }
         if weapon.is_blade() {
             // The lightsaber has its own use for taps.
             cast.reach = 0.0;
             continue;
         }
-        let tapped = (taps.iter()).filter_map(|&(by, at)| (by == player).then_some(at));
-        // Where they are drawn, so that shots come straight out of them.
-        let walker = body
-            .seen(steps.overstep_fraction())
-            .filter(|_| body.is_walking());
-        let Some(stance) = walker else {
-            *cast = Cast::default();
-            let aims = tapped.filter_map(|at| sights.at(player, at));
-            fires.write_batch(aims.map(|Aim { eye, dir }| Fire {
-                weapon: *weapon,
-                from: eye + *dir * weapon.starts_ahead(),
-                dir,
-            }));
+        let Some(stance) = body.stance().filter(|_| body.is_walking()) else {
+            *cast = Cast {
+                weapon,
+                ..default()
+            };
+            for Aim { eye, dir } in input.taps.iter().copied().filter_map(aim) {
+                fires.write(Fire {
+                    weapon,
+                    from: eye + *dir * weapon.starts_ahead(),
+                    dir,
+                    number: lab.launch(),
+                });
+            }
             continue;
         };
-        cast.waiting.extend(tapped);
+        cast.waiting.extend(&input.taps);
         cast.waiting.truncate(MOST_WAITING);
         if !stance.upright {
             cast.waiting.clear();
         }
-        let shot = cast.step(time.delta_secs());
-        let Some(aim) = shot.and_then(|at| sights.at(player, at)) else {
+        let Some(mut aim) = cast.step(time.delta_secs()).and_then(aim) else {
             continue;
         };
+        // The camera is where the player was a moment ago. Without this, shots would leave to the side of somebody who runs.
+        aim.eye += (stance.at - pov.player()).with_y(0.0);
         let chest = stance.at + Vec3::Y * (CHEST - 1.0);
         let radius = weapon.radius(&settings);
         let (from, dir) = from_chest(&simulation.0, chest, aim, radius);
         fires.write(Fire {
-            weapon: *weapon,
+            weapon,
             from,
             dir,
+            number: lab.launch(),
         });
     }
 }
 
-/// Where a shot from in front of the chest starts, and which way it goes to what is aimed at. What is shot has this radius.
+/// A shot from in front of the chest to what is aimed at, of something with this radius.
 fn from_chest(
     world: &sdfengine_core::physics::World,
     chest: Vec3,
@@ -193,18 +199,18 @@ mod tests {
     #[test]
     fn arms_reach_out_before_a_shot_and_stay_there_for_the_next() {
         let mut cast = Cast::default();
-        cast.waiting.push_back(Vec2::ZERO);
+        cast.waiting.push_back(Vec3::NEG_Z);
         let first = wait(&mut cast);
         assert!((8..=10).contains(&first), "{first}");
         assert_eq!(cast.share(), 1.0);
         // Another one soon after leaves at once.
         (0..6).for_each(|_| assert!(cast.step(DT).is_none()));
-        cast.waiting.push_back(Vec2::ZERO);
+        cast.waiting.push_back(Vec3::NEG_Z);
         assert_eq!(wait(&mut cast), 1);
         // While they sink, it takes a part of the time.
         (0..30).for_each(|_| assert!(cast.step(DT).is_none()));
         assert!((0.1..0.9).contains(&cast.share()));
-        cast.waiting.push_back(Vec2::ZERO);
+        cast.waiting.push_back(Vec3::NEG_Z);
         assert!((2..first).contains(&wait(&mut cast)));
         (0..60).for_each(|_| assert!(cast.step(DT).is_none()));
         assert_eq!(cast.share(), 0.0);

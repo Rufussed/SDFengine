@@ -123,8 +123,9 @@ impl Attachments {
         }
     }
 
-    /// See [`Attached::burn`].
+    /// See [`Attached::burn`]. First looks where everything is now, as `follow` only does that once a frame.
     pub fn burn(&mut self, world: &mut Physics, is_wet: impl FnMut(Vec3, Vec3, f32) -> bool) {
+        self.attached.update(world);
         self.attached.burn(world, is_wet);
     }
 

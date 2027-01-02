@@ -2,6 +2,7 @@
 //! balls and capsules. It uses the same points and distances as `World::find_contacts`.
 
 use super::shape::{Field, turn_box};
+use crate::maths;
 use glam::Vec3;
 use rapier3d::parry::{
     math::Pose,
@@ -238,7 +239,7 @@ fn thin_out(found: &mut Vec<Touch>) {
     let mut picks: Vec<usize> = (0..8)
         .filter_map(|k| {
             let angle = k as f32 * FRAC_PI_4 + 0.3;
-            furthest(t1 * angle.cos() + t2 * angle.sin())
+            furthest(t1 * maths::cos(angle) + t2 * maths::sin(angle))
         })
         .chain((0..found.len()).min_by(|&i, &j| found[i].distance.total_cmp(&found[j].distance)))
         .collect();

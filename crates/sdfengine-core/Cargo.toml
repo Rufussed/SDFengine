@@ -18,10 +18,14 @@ gltf = { version = "1.4", default-features = false, features = [
     "utils",
 ] }
 half = "2"
-hashbrown = "0.16"
+# For `src/maths.rs`. Rapier and glam use the same.
+libm = "0.2"
+# Goes through its contents in the order in which they came in. See `src/collections.rs`.
+indexmap = "2"
 foldhash = "0.2"
-# Moves the bodies. See `src/rapier.rs`.
-rapier3d = "0.36.1"
+# Moves the bodies. See `src/rapier.rs`. Gets the same results everywhere, as `src/maths.rs` explains, which also takes
+# the corrected copy of glamx in `vendor/`.
+rapier3d = { version = "0.36.1", features = ["enhanced-determinism"] }
 serde_json = { version = "1", features = ["raw_value"] }
 
 # For the `gpu` feature. The version that Bevy uses, so that the water can share its graphics device.

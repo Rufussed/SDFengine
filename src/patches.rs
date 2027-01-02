@@ -3,15 +3,15 @@
 //! also lets it grow.
 
 use crate::{
-    camera::{Eyes, Pov},
-    cast::{self, Fire},
+    camera::{self, Eyes, Pov},
+    cast::{Fire, Launched},
     weapons::Weapon,
 };
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 use sdfengine_bevy::{
     growing::Growing,
     pieces::{self, ICE_CREAM},
-    simulation::{self, SceneObject, Simulation},
+    simulation::{SceneObject, Simulation},
 };
 use sdfengine_core::patch_gun::Cube;
 
@@ -26,24 +26,19 @@ pub struct PatchesPlugin;
 
 impl Plugin for PatchesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, make_look)
-            .add_systems(FixedUpdate, advance.before(simulation::step))
-            .add_systems(
-                Update,
-                (fire, draw_cubes)
-                    .chain()
-                    .after(cast::cast)
-                    .before(pieces::draw_pieces),
-            );
+        app.add_systems(Startup, make_look).add_systems(
+            Update,
+            draw_cubes.after(camera::fly).before(pieces::draw_pieces),
+        );
     }
 }
 
 #[derive(Component)]
-struct Fired(Cube);
+pub struct Fired(Cube);
 
 /// The mesh and material of all cubes.
 #[derive(Resource)]
-struct CubeLook(Handle<Mesh>, Handle<StandardMaterial>);
+pub struct CubeLook(Handle<Mesh>, Handle<StandardMaterial>);
 
 fn make_look(
     mut commands: Commands,
@@ -64,8 +59,11 @@ fn make_look(
 }
 
 /// Fires a cube from the camera straight at whatever is under the tapped point.
-fn fire(mut fires: MessageReader<Fire>, mut commands: Commands, look: Res<CubeLook>) {
-    for Fire { from, dir, .. } in fires.read().filter(|fire| fire.weapon == Weapon::PatchGun) {
+pub fn fire(mut fires: MessageReader<Fire>, mut commands: Commands, look: Res<CubeLook>) {
+    for Fire {
+        from, dir, number, ..
+    } in fires.read().filter(|fire| fire.weapon == Weapon::PatchGun)
+    {
         // It never turns, so it is always lined up with the axes of the world.
         commands.spawn((
             Mesh3d(look.0.clone()),
@@ -74,20 +72,21 @@ fn fire(mut fires: MessageReader<Fire>, mut commands: Commands, look: Res<CubeLo
             Visibility::Hidden,
             Fired(Cube::new(*from, **dir)),
             SceneObject,
+            Launched(*number),
         ));
     }
 }
 
 /// Moves the cubes. One that has become a patch is drawn by the engine from then on, and starts out as small
 /// as it was.
-fn advance(
+pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut growing: ResMut<Growing>,
-    mut cubes: Query<(Entity, &mut Fired)>,
+    mut cubes: Query<(Entity, &mut Fired, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut cube) in &mut cubes {
+    for (entity, mut cube, _) in cubes.iter_mut().sort::<&Launched>() {
         let cube = &mut cube.0;
         simulation.0.advance_cube(cube, time.delta_secs());
         if !cube.finished() {

@@ -4,13 +4,12 @@
 use crate::{
     camera::{self, Pov},
     chase::{Chase, Followed, View},
-    controls,
-    gamepad::Pad,
-    players::{HasKeys, Player},
+    input::PlayerInput,
+    players::Player,
     settings::Settings,
 };
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, Simulation};
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
     arms::Arm,
     lab::{Lab, Stance},
@@ -27,11 +26,7 @@ pub struct OnFootPlugin;
 
 impl Plugin for OnFootPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, walk.before(simulation::step))
-            .add_systems(
-                Update,
-                (choose_view, follow_walker).chain().before(camera::fly),
-            );
+        app.add_systems(Update, follow_walker.before(camera::fly));
     }
 }
 
@@ -42,7 +37,6 @@ pub struct OnFoot {
     /// How the walker stood one step ago.
     was: Option<Stance>,
     walks: bool,
-    jumps: bool,
     /// Whether the walker crouches.
     crouches: bool,
     /// Where the camera flew before it went behind the walker.
@@ -135,60 +129,46 @@ pub struct Before {
     old: OnFoot,
 }
 
-/// P or V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is, or from
+/// Goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is, or from
 /// the edge of the level if it is past that.
-/// On a controller, Y does that. X crouches and stands up again, as the d-pad does down and up. Space or A jumps.
-fn choose_view(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut players: Query<(&Player, &mut OnFoot, &mut Pov, &Pad, Has<HasKeys>)>,
+pub fn swap_view(
+    mut players: Query<(&Player, &PlayerInput, &mut OnFoot, &mut Pov)>,
     mut simulation: ResMut<Simulation>,
 ) {
-    for (_, mut body, mut pov, pad, has_keys) in players.iter_mut().sort::<&Player>() {
-        let pressed = |key: KeyCode| has_keys && keys.just_pressed(key);
-        let asked = pad.swapped_view || (has_keys && controls::take_walk_button());
-        if asked || pressed(KeyCode::KeyP) || pressed(KeyCode::KeyV) {
-            body.walks = !body.walks;
-            if body.walks && body.lab.walker.is_none() {
-                let at = pov.transform().translation;
-                let feet = Lab::above_floor(&simulation.0, at - Vec3::Y);
-                body.lab.add_walker(&mut simulation.0, feet);
-            }
-            if let Some(before) = body.flew_at.take() {
-                *pov = before;
-            }
-        }
+    for (_, input, mut body, mut pov) in players.iter_mut().sort::<&Player>() {
         if body.is_walking() {
-            if pressed(KeyCode::KeyX) {
-                body.crouches = !body.crouches;
-            }
-            body.crouches = pad.crouches.unwrap_or(body.crouches);
+            body.crouches = input.crouches.unwrap_or(body.crouches ^ input.ducks);
         }
-        let on_page = has_keys && controls::take_jump_button();
-        body.jumps |= pressed(KeyCode::Space) || on_page || pad.jumped;
+        if !input.swaps_view {
+            continue;
+        }
+        body.walks = !body.walks;
+        if body.walks && body.lab.walker.is_none() {
+            let at = input.pov.transform().translation;
+            let feet = Lab::above_floor(&simulation.0, at - Vec3::Y);
+            body.lab.add_walker(&mut simulation.0, feet);
+        }
+        if let Some(before) = body.flew_at.take() {
+            *pov = before;
+        }
     }
 }
 
-/// Moves the walker where the keys, the buttons or the controller's stick point, as seen by the camera. They run while Shift is held.
+/// Moves the walkers where the players want to go, as seen by their cameras.
 pub fn walk(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut players: Query<(&Player, &mut OnFoot, &Pov, &Pad, Has<HasKeys>)>,
+    mut players: Query<(&Player, &PlayerInput, &mut OnFoot)>,
     mut simulation: ResMut<Simulation>,
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
-    for (_, mut body, pov, pad, has_keys) in players.iter_mut().sort::<&Player>() {
-        let jumps = std::mem::take(&mut body.jumps);
+    for (_, input, mut body) in players.iter_mut().sort::<&Player>() {
         let mut go = Vec2::ZERO;
         if body.is_walking() {
-            let mut held = pad.go;
-            if has_keys {
-                let keys = camera::key_direction(&keys);
-                held += Vec2::new(keys.x, keys.z) + controls::direction();
-            }
-            let ahead = pov.ahead();
+            let held = input.go;
+            let ahead = input.pov.ahead();
             let ahead = Vec2::new(ahead.x, ahead.z).normalize_or(Vec2::NEG_Y);
             go = (ahead * held.y - ahead.perp() * -held.x).clamp_length_max(1.0);
-            if has_keys && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+            if input.runs {
                 go *= settings.player.running;
             }
         }
@@ -196,7 +176,7 @@ pub fn walk(
         body.lab.abilities = settings.player;
         let crouches = body.crouches;
         body.lab.crouch(crouches);
-        (body.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
+        (body.lab).walk(&mut simulation.0, go, input.jumps, time.delta_secs());
     }
 }
 

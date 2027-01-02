@@ -4,14 +4,15 @@
 
 use crate::{
     arms::{self, Arms},
-    camera::{self, Held, Pov},
+    camera::{self, Pov},
     glow::{self, Layer},
-    on_foot::{self, OnFoot},
+    input::PlayerInput,
+    on_foot::OnFoot,
     players::Player,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, Simulation};
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_core::saber::{Blade, Slash};
 
 /// How long the arm takes to reach out, and to sink again, in seconds. The beam is there once it is stretched out.
@@ -32,21 +33,13 @@ pub struct BeamPlugin;
 
 impl Plugin for BeamPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BeamSize>()
-            .add_systems(
-                FixedUpdate,
-                (
-                    reach.after(on_foot::walk).before(arms::hold),
-                    cut.after(arms::hold).before(simulation::step),
-                ),
-            )
-            .add_systems(
-                Update,
-                (spawn, draw)
-                    .chain()
-                    .after(camera::fly)
-                    .after(weapons::swap),
-            );
+        app.init_resource::<BeamSize>().add_systems(
+            Update,
+            (spawn, draw)
+                .chain()
+                .after(camera::fly)
+                .after(weapons::swap),
+        );
     }
 }
 
@@ -126,21 +119,22 @@ fn beside_camera(pov: &Pov) -> Vec3 {
 }
 
 /// Stretches the arm out while the button is held, before the arms move.
-fn reach(mut players: Query<(&mut Beam, &Held, &Weapon, &OnFoot)>, time: Res<Time>) {
-    for (mut beam, held, weapon, body) in &mut players {
+pub fn reach(mut players: Query<(&mut Beam, &PlayerInput, &OnFoot)>, time: Res<Time>) {
+    for (mut beam, input, body) in &mut players {
         let on_feet = body.stance().is_some_and(|stance| stance.upright);
-        let can = *weapon == Weapon::LaserBeam && (on_feet || !body.is_walking());
-        beam.step(can && held.is_down(), time.delta_secs());
+        let can = input.weapon == Weapon::LaserBeam && (on_feet || !body.is_walking());
+        beam.step(can && input.holds_fire, time.delta_secs());
     }
 }
 
 /// Cuts what it went through since the last time.
-fn cut(
-    mut players: Query<(&Player, &mut Beam, &OnFoot, &Arms, &Pov)>,
+pub fn cut(
+    mut players: Query<(&Player, &mut Beam, &OnFoot, &Arms, &PlayerInput)>,
     mut simulation: ResMut<Simulation>,
     size: Res<BeamSize>,
 ) {
-    for (_, mut beam, body, arms, pov) in players.iter_mut().sort::<&Player>() {
+    for (_, mut beam, body, arms, input) in players.iter_mut().sort::<&Player>() {
+        let pov = &input.pov;
         let hilt = if body.is_walking() {
             let stand = arms::stand(body, pov);
             (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.palm)

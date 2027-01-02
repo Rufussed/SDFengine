@@ -12,6 +12,7 @@ use crate::{
     strides::Strides,
 };
 use glam::{Quat, Vec3};
+use sdfengine_core::maths;
 
 /// How long each part of it takes, compared to the others: folding the arms in, pushing up the chest, getting on all
 /// fours, putting a foot in front, and standing up. Rolling over from the back takes this much on top.
@@ -142,7 +143,7 @@ pub(crate) struct Rising {
 pub(crate) fn faces(chest: Quat) -> f32 {
     let (front, up) = (chest * Vec3::Z, chest * Vec3::Y);
     let faces = if front.y > 0.5 { up } else { front + up };
-    faces.x.atan2(faces.z)
+    maths::atan2(faces.x, faces.z)
 }
 
 impl Rising {

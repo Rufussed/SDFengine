@@ -5,14 +5,17 @@
 
 use crate::{
     arms::{self, Arms},
-    camera::{Pov, Tap},
-    on_foot::{self, OnFoot},
-    players::{HasKeys, Player},
-    weapons::{self, Weapon},
+    input::PlayerInput,
+    on_foot::OnFoot,
+    players::Player,
+    weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, Simulation};
-use sdfengine_core::saber::{Blade, Slash};
+use sdfengine_bevy::simulation::Simulation;
+use sdfengine_core::{
+    maths,
+    saber::{Blade, Slash},
+};
 use std::f32::consts::{FRAC_PI_4, PI};
 
 /// How long it takes to get to where a swing starts, to swing, and to come back, in seconds.
@@ -41,15 +44,7 @@ pub struct SaberPlugin;
 
 impl Plugin for SaberPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SaberSize>()
-            .add_systems(Update, start.after(weapons::swap))
-            .add_systems(
-                FixedUpdate,
-                (move_on, arms::hold, cut)
-                    .chain()
-                    .after(on_foot::walk)
-                    .before(simulation::step),
-            );
+        app.init_resource::<SaberSize>();
     }
 }
 
@@ -74,7 +69,7 @@ impl Default for SaberSize {
 
 /// The four ways to swing it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Way {
+pub enum Way {
     Up,
     Down,
     Right,
@@ -83,17 +78,24 @@ enum Way {
 
 impl Way {
     const ALL: [Self; 4] = [Self::Right, Self::Left, Self::Up, Self::Down];
+    pub const KEYS: [(KeyCode, Self); 4] = [
+        (KeyCode::KeyI, Self::Up),
+        (KeyCode::KeyK, Self::Down),
+        (KeyCode::KeyL, Self::Right),
+        (KeyCode::KeyJ, Self::Left),
+    ];
 
     /// Where the blade points, from 0 at the start to 1 at the end. `pitch` is how far up the player
     /// looks, and tilts the swings to the side.
     fn dir(self, share: f32, pitch: f32) -> Vec3 {
         let angle = (share - 0.5) * PI;
         match self {
-            Self::Up => Vec3::new(0.0, angle.sin(), -angle.cos()),
-            Self::Down => Vec3::new(0.0, -angle.sin(), -angle.cos()),
+            Self::Up => Vec3::new(0.0, maths::sin(angle), -maths::cos(angle)),
+            Self::Down => Vec3::new(0.0, -maths::sin(angle), -maths::cos(angle)),
             Self::Right | Self::Left => {
                 let side = if self == Self::Right { 1.0 } else { -1.0 };
-                Quat::from_rotation_x(pitch) * Vec3::new(side * angle.sin(), 0.0, -angle.cos())
+                Quat::from_rotation_x(pitch)
+                    * Vec3::new(side * maths::sin(angle), 0.0, -maths::cos(angle))
             }
         }
     }
@@ -176,29 +178,18 @@ impl Saber {
 }
 
 /// Starts a swing, unless one is still going on, or holds it straight ahead.
-fn start(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut taps: MessageReader<Tap>,
-    mut players: Query<(Entity, &mut Saber, &Weapon, &OnFoot, Has<HasKeys>)>,
-) {
-    let fired: Vec<Entity> = taps.read().map(|tap| tap.by).collect();
-    for (player, mut saber, weapon, body, has_keys) in &mut players {
-        if *weapon != Weapon::Lightsaber || body.stance().is_none_or(|stance| !stance.upright) {
+pub fn start(mut players: Query<(&mut Saber, &PlayerInput, &OnFoot)>) {
+    for (mut saber, input, body) in &mut players {
+        if input.weapon != Weapon::Lightsaber || body.stance().is_none_or(|stance| !stance.upright)
+        {
             saber.swing = None;
             continue;
         }
-        let pressed = |key: KeyCode| has_keys && keys.just_pressed(key);
-        if pressed(KeyCode::KeyH) {
+        if input.levels {
             saber.is_level = !saber.is_level;
         }
-        let ways = [
-            (KeyCode::KeyI, Way::Up),
-            (KeyCode::KeyK, Way::Down),
-            (KeyCode::KeyL, Way::Right),
-            (KeyCode::KeyJ, Way::Left),
-        ];
-        let mut way = (ways.into_iter()).find_map(|(key, way)| pressed(key).then_some(way));
-        if way.is_none() && fired.contains(&player) {
+        let mut way = input.swings;
+        if way.is_none() && !input.taps.is_empty() {
             way = Some(Way::ALL[saber.taps % Way::ALL.len()]);
             saber.taps += 1;
         }
@@ -210,7 +201,7 @@ fn start(
 }
 
 /// Moves the swing on.
-fn move_on(mut sabers: Query<&mut Saber>, time: Res<Time>) {
+pub fn move_on(mut sabers: Query<&mut Saber>, time: Res<Time>) {
     let dt = time.delta_secs();
     for mut saber in &mut sabers {
         let towards = if saber.is_level { dt } else { -dt };
@@ -225,13 +216,14 @@ fn move_on(mut sabers: Query<&mut Saber>, time: Res<Time>) {
 }
 
 /// Cuts what the blade went through since the last time. It starts from where the hand really is.
-fn cut(
-    mut players: Query<(&Player, &mut Saber, &Weapon, &OnFoot, &Arms, &Pov)>,
+pub fn cut(
+    mut players: Query<(&Player, &mut Saber, &OnFoot, &Arms, &PlayerInput)>,
     mut simulation: ResMut<Simulation>,
     size: Res<SaberSize>,
 ) {
-    for (_, mut saber, weapon, body, arms, pov) in players.iter_mut().sort::<&Player>() {
-        let holds = *weapon == Weapon::Lightsaber;
+    for (_, mut saber, body, arms, input) in players.iter_mut().sort::<&Player>() {
+        let pov = &input.pov;
+        let holds = input.weapon == Weapon::Lightsaber;
         let (Some((feet, turn)), Some([_, arm]), true) = (arms::stand(body, pov), arms.now, holds)
         else {
             saber.last = None;
@@ -239,7 +231,7 @@ fn cut(
         };
         let blade = Blade {
             hilt: feet + turn * arm.palm,
-            dir: turn * saber.grip(pov.ahead().y.asin()).dir,
+            dir: turn * saber.grip(maths::asin(pov.ahead().y)).dir,
             length: size.length,
             thickness: size.thickness,
             in_limbs: size.in_limbs,
@@ -280,7 +272,7 @@ mod tests {
         for way in Way::ALL {
             assert!(way.dir(0.5, 0.0).distance(Vec3::NEG_Z) < 1e-5);
         }
-        let half_up = Vec3::new(0.0, FRAC_PI_4.sin(), -FRAC_PI_4.cos());
+        let half_up = Vec3::new(0.0, maths::sin(FRAC_PI_4), -maths::cos(FRAC_PI_4));
         assert!(Saber::default().grip(0.0).dir.distance(half_up) < 1e-5);
         let level = Saber {
             level: 1.0,

@@ -188,7 +188,7 @@ impl Engine {
                 group.members.len() == mover.members.len()
                     && group.members.iter().zip(&mover.members).all(same)
             };
-            let group = match old.remove(&cluster) {
+            let group = match old.swap_remove(&cluster) {
                 Some(group) if is_same(&group) => Some(group),
                 Some(group) => self.renew(group, mover, bodies),
                 None => None,
@@ -210,7 +210,7 @@ impl Engine {
             .filter(|id| !elastics.iter().any(|e| e.id == *id && !e.has_bones()))
             .collect();
         for id in gone {
-            if let Some(handle) = self.hulls.remove(&id) {
+            if let Some(handle) = self.hulls.swap_remove(&id) {
                 self.rapier.remove_collider(handle);
             }
         }
@@ -243,7 +243,7 @@ impl Engine {
             .filter(|id| !nets.iter().any(|net| net.id == *id && net.is_reached()))
             .collect();
         for id in gone {
-            if let Some(handle) = self.threads.remove(&id) {
+            if let Some(handle) = self.threads.swap_remove(&id) {
                 self.rapier.remove_collider(handle);
             }
         }
@@ -313,7 +313,7 @@ impl Engine {
         let pose = pose_of(&bodies[anchor]) * known[&bodies[anchor].id].place.inverse();
         let members = mover.members.iter().map(|&i| {
             let body = &bodies[i];
-            match known.remove(&body.id) {
+            match known.swap_remove(&body.id) {
                 Some(member) if member.version == body.version => member,
                 old => {
                     if let Some(old) = old {

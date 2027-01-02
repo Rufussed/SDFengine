@@ -59,7 +59,19 @@ If a file seems to be in the wrong part, say so. **Don't move it as part of anot
   why, in plain words. Numbers somebody may want to tune are named constants at the top, with their unit.
 - **Substance** means how a thing behaves, **material** only how it looks. Don't mix up the words.
 - Metres, seconds, y up. A mass of 1 is a cubic metre of concrete.
-- Use `crate::collections` for hash maps in the engine, never `std`'s: their fixed order makes collapses repeatable.
+- **The same input gives the same result**, to the last bit, on every computer and in the browser. The core, the characters and
+  whatever in `src/` decides what happens have to keep to this, so that only the players' input needs to be sent some day:
+  - `maths::sin(x)` and not `x.sin()`, and the same for `powf`, `exp`, `atan2` and the like. Systems round those in their own way.
+    Square roots are fine. `tests/repeatable.rs` of the core looks for this.
+  - `crate::collections` for hash maps in the engine, never `std`'s or Bevy's. Theirs have another order on other computers.
+  - Time is the number of steps. No clocks, no frame times, and nothing that depends on how long something took.
+  - Random numbers come from a `Random` that starts afresh with the scene, and not from one that is also used for looks.
+  - In the game, a system that decides what happens gets its turn in `src/turns.rs`, and reads what a player does from their `PlayerInput`
+    (`src/input.rs`), never from keys, the mouse or the camera. Key O and `?check` show whether it can be played again.
+  - `vendor/glamx` is a copy with one mistake put right, as the README says. Check when updating Rapier whether it is still needed.
+- There can be two players. Each is one entity, which is also their camera (`src/players.rs`), and everything that is theirs is a
+  component on it, never a resource. Systems go through all of them, sorted by `Player` if the order matters. Only the one with
+  `HasKeys` has the keyboard, the mouse, the touches and the panel.
 - WebGPU only. Don't add WebGL fallbacks.
 - A new setting is one entry in `src/settings.rs`. A new key also goes into `src/shortcuts.rs`.
 - When you add, move or remove a file, update the tables in the README.
@@ -86,6 +98,9 @@ cargo fmt --all
 cargo test -p sdfengine-core -p sdfengine-characters    # without compiling Bevy
 cargo test --locked                               # everything, as GitHub does. Needs `apt-get install libudev-dev`
 ```
+
+After changes to how things move, see whether native and WebAssembly still agree: `examples/same_everywhere.rs` of the characters
+says how.
 
 The addons have tests too: `pip install bpy`, then `python tools/test_sdfify.py` or `python tools/test_dungeon_builder.py`.
 

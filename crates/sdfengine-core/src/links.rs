@@ -62,7 +62,7 @@ impl World {
 
     /// Tells what broke off a part which part that is. Each chunk comes with its position relative to the old centre of mass.
     pub(crate) fn pass_on_members(&mut self, old: u32, chunks: &[(u32, Vec3)]) {
-        if let Some(member) = self.members.remove(&old) {
+        if let Some(member) = self.members.swap_remove(&old) {
             for &(id, shift) in chunks {
                 let at = member.at + member.turn * shift;
                 self.members.insert(id, Member { at, ..member });

@@ -2,8 +2,8 @@
 //! fire. This is where the hands want to be. `arms.rs` of the characters says how far they get.
 
 use crate::{
-    beam::Beam, camera::Pov, cast::Cast, on_foot::OnFoot, players::Player, saber::Saber,
-    weapons::Weapon,
+    beam::Beam, camera::Pov, cast::Cast, input::PlayerInput, on_foot::OnFoot, players::Player,
+    saber::Saber, weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
@@ -13,6 +13,7 @@ use sdfengine_characters::{
     lab::Stance,
     strides::Strides,
 };
+use sdfengine_core::maths;
 use std::f32::consts::TAU;
 
 /// How far the arms swing at a normal walk, in radians, and how much they are bent while they hang.
@@ -61,7 +62,7 @@ impl Arms {
 pub fn stand(body: &OnFoot, pov: &Pov) -> Option<(Vec3, Quat)> {
     let stance = body.stance().filter(|stance| stance.upright)?;
     let ahead = pov.ahead();
-    let turn = Quat::from_rotation_y((-ahead.x).atan2(-ahead.z));
+    let turn = Quat::from_rotation_y(maths::atan2(-ahead.x, -ahead.z));
     Some((stance.at - Vec3::Y, turn))
 }
 
@@ -83,8 +84,8 @@ pub fn hanging(side: f32, shoulder: Vec3, (phase, share): (f32, f32), stance: &S
     let [reaches, bends] = GUARDS.map(|angle| angle * stance.ducked);
     let [back, forward] = THROWN;
     let thrown = forward * stance.released - back * stance.coiled;
-    let angle = reaches + thrown - (phase * TAU).sin() * SWING * share;
-    let down = |angle: f32| Vec3::new(side * 0.06, -angle.cos(), -angle.sin()) * BONE;
+    let angle = reaches + thrown - maths::sin(phase * TAU) * SWING * share;
+    let down = |angle: f32| Vec3::new(side * 0.06, -maths::cos(angle), -maths::sin(angle)) * BONE;
     shoulder + down(angle) + down(angle + BEND + 0.5 * share + bends)
 }
 
@@ -101,19 +102,16 @@ pub fn hold(
         &Player,
         &mut Arms,
         &mut OnFoot,
-        &Weapon,
         &Saber,
         &Beam,
         &Cast,
-        &Pov,
+        &PlayerInput,
     )>,
     mut simulation: ResMut<Simulation>,
 ) {
-    for (_, mut arms, mut body, weapon, saber, beam, cast, pov) in
-        players.iter_mut().sort::<&Player>()
-    {
+    for (_, mut arms, mut body, saber, beam, cast, input) in players.iter_mut().sort::<&Player>() {
         arms.before = arms.now.map(|now| (now, arms.blade));
-        let Some((feet, turn)) = stand(&body, pov) else {
+        let Some((feet, turn)) = stand(&body, &input.pov) else {
             arms.now = None;
             // Takes the colliders away.
             body.hold(&mut simulation.0, Quat::IDENTITY, [Vec3::ZERO; 2]);
@@ -125,7 +123,7 @@ pub fn hold(
         let Stance { lean, bend, .. } = stance;
         // As the player sees it.
         let lean = turn.inverse() * lean * turn;
-        let pitch = pov.ahead().y.asin();
+        let pitch = maths::asin(input.pov.ahead().y);
         arms.blade = saber.grip(pitch).dir;
         let hands = [-1.0, 1.0].map(|side| {
             let shoulder = SHOULDER * Vec3::new(side, 1.0, 1.0);
@@ -134,7 +132,7 @@ pub fn hold(
             let (way, share) = hanging::arms(bend);
             let thrown = shoulder + (way * 2.0 + Vec3::X * side * 0.3) * BONE;
             let hangs = hanging(side, shoulder, arms.gait, &stance).lerp(thrown, share);
-            let hand = match *weapon {
+            let hand = match input.weapon {
                 Weapon::Lightsaber if side > 0.0 => saber.grip(pitch).hand,
                 Weapon::Lightsaber => hangs,
                 // Not while the beam comes from the camera.
