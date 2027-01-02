@@ -7,12 +7,17 @@
 
 use crate::saved::{Place, Saved};
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::Simulation;
+use sdfengine_bevy::{
+    pieces::SceneLook,
+    scene_look::own_look,
+    simulation::{Draws, Simulation},
+};
 use sdfengine_core::{
-    behaviour::{Behaviour, Change, Changes, Nature, TRAITS},
+    behaviour::{Behaviour, Change, Changes, NO_SWAP, Nature, SWAP, TRAITS},
     level::Level,
     props,
 };
+use std::collections::BTreeMap;
 
 /// How the keys start in the file. After that come the kind of object and the name of the property.
 const START: &str = "substance.";
@@ -25,8 +30,14 @@ pub struct SubstancesPlugin;
 impl Plugin for SubstancesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Substances>()
-            .add_systems(Update, use_changes);
+            .add_systems(Update, (use_changes, paint_crates).chain().before(Draws));
     }
+}
+
+/// Crates are to turn into something else.
+struct Turn {
+    /// Whether they were swapped for something before.
+    was_swapped: bool,
 }
 
 #[derive(Resource)]
@@ -42,6 +53,8 @@ pub struct Substances {
     rested: f32,
     /// Whether the scene has to be built again for that.
     rebuild: bool,
+    /// What became of the crates, if they have to turn into something else in the next step.
+    turns_crates: Option<Turn>,
     /// Where something was changed last. Not everything can be soft, but what is there should be.
     pub near: Option<Vec3>,
 }
@@ -56,29 +69,43 @@ impl Default for Substances {
             used: Changes::new(),
             rested: 0.0,
             rebuild: false,
+            turns_crates: None,
             near: None,
         }
     }
 }
+
+/// What is in a file, by its key.
+type Texts = BTreeMap<String, String>;
 
 /// The change to a kind, which is none if it isn't in there.
 fn of(changes: &Changes, kind: &str) -> Change {
     changes.get(kind).copied().unwrap_or_default()
 }
 
-/// Puts together what the file says. Also returns the keys that make no sense.
-fn read<'a>(
-    texts: impl IntoIterator<Item = (&'a String, &'a String)>,
-) -> (Changes, Vec<&'a String>) {
+/// Puts together what the files say, those for all scenes first and then those for this one, which count more. Also returns
+/// the keys that make no sense.
+fn read(global: &Texts, scene: &Texts) -> (Changes, Vec<String>) {
     let (mut changes, mut problems) = (Changes::new(), Vec::new());
-    for (key, text) in texts {
-        let parts = key.strip_prefix(START).and_then(|key| key.rsplit_once('.'));
-        let is_read = parts.is_some_and(|(kind, name)| {
-            let change = changes.entry(kind.to_owned()).or_default();
-            change.read(name, text)
-        });
-        if !is_read {
-            problems.push(key);
+    for texts in [global, scene] {
+        let parts = |key: &str| {
+            let (kind, name) = key.strip_prefix(START)?.rsplit_once('.')?;
+            Some((kind.to_owned(), name.to_owned()))
+        };
+        // What is known about one substance means nothing for another.
+        for (kind, name) in texts.keys().filter_map(|key| parts(key)) {
+            if name == SWAP {
+                changes.remove(&kind);
+            }
+        }
+        for (key, text) in texts {
+            let is_read = parts(key).is_some_and(|(kind, name)| {
+                let change = changes.entry(kind).or_default();
+                change.read(&name, text)
+            });
+            if !is_read {
+                problems.push(key.clone());
+            }
         }
     }
     (changes, problems)
@@ -91,20 +118,24 @@ fn to_save(
     now: &Change,
     global: &Change,
 ) -> Vec<(String, Option<String>)> {
-    let now: Vec<_> = now.write().collect();
+    let name_of = |change: &Change| change.swap().map(|ready| ready.name);
+    // It starts afresh then, whatever is saved for all scenes.
+    let is_other = place == Place::Scene && name_of(now) != name_of(global);
+    let now_all: Vec<_> = now.write().collect();
     let global: Vec<_> = global.write().collect();
     let in_list = |list: &[(&str, String)], name: &str| {
         let found = list.iter().find(|(own, _)| *own == name);
         found.map(|(_, text)| text.clone())
     };
-    let texts = TRAITS.iter().map(|of| {
-        let text = in_list(&now, of.name);
+    let names = [SWAP].into_iter().chain(TRAITS.iter().map(|of| of.name));
+    let texts = names.map(|name| {
+        let mut text = in_list(&now_all, name);
+        if is_other && name == SWAP {
+            text = text.or(Some(NO_SWAP.to_owned()));
+        }
         // What is the same everywhere needs no line for the scene.
-        let is_known = place == Place::Scene && text == in_list(&global, of.name);
-        (
-            format!("{START}{kind}.{}", of.name),
-            text.filter(|_| !is_known),
-        )
+        let is_known = place == Place::Scene && !is_other && text == in_list(&global, name);
+        (format!("{START}{kind}.{name}"), text.filter(|_| !is_known))
     });
     texts.collect()
 }
@@ -122,11 +153,14 @@ impl Substances {
         self.natures = level.change_behaviour(&self.wanted, near);
         self.used = self.wanted.clone();
         self.rebuild = false;
+        // Some are in the scene from the start.
+        let is_changed = !of(&self.used, &self.crates.kind).is_empty();
+        self.turns_crates = is_changed.then_some(Turn { was_swapped: false });
     }
 
     fn look_up(&self, saved: &Saved, scene: &str) -> Changes {
-        let texts = saved.texts(scene, START);
-        let (changes, problems) = read(&texts);
+        let (global, own) = (saved.texts("", START), saved.own_texts(scene, START));
+        let (changes, problems) = read(&global, &own);
         for key in problems {
             warn!("This line of the saved settings makes no sense: {key}");
         }
@@ -140,10 +174,15 @@ impl Substances {
 
     /// What something in the world is like by nature, by the number of its tower. Not everything has something to change.
     pub fn nature(&self, tower: u32) -> Option<&Nature> {
-        if tower == props::CRATE {
+        if [props::CRATE, props::SOFT_CRATE].contains(&tower) {
             return Some(&self.crates);
         }
         self.natures.get(tower as usize)
+    }
+
+    /// What a crate is like that is thrown now.
+    pub fn of_crate(&self) -> Behaviour {
+        self.crates.with(&of(&self.used, &self.crates.kind))
     }
 
     /// How many objects of the scene are of this kind.
@@ -170,7 +209,9 @@ impl Substances {
 
     /// What the things of a tower are like now, if `has` says that their kind changed.
     fn behaviour(&self, tower: u32, has: impl Fn(&str) -> bool) -> Option<Behaviour> {
-        let nature = self.nature(tower).filter(|n| has(&n.kind))?;
+        let nature = self.natures.get(tower as usize);
+        // Crates have `treat_crates`.
+        let nature = nature.filter(|n| has(&n.kind))?;
         Some(nature.with(&self.change_to(&nature.kind)))
     }
 
@@ -181,6 +222,11 @@ impl Substances {
 
     fn needs_rebuild(&self) -> bool {
         self.natures.iter().any(|nature| {
+            let swap = |changes| of(changes, &nature.kind).swap().map(|ready| ready.name);
+            if swap(&self.wanted) != swap(&self.used) {
+                // Its look goes along.
+                return true;
+            }
             let [now, before] =
                 [&self.wanted, &self.used].map(|c| nature.with(&of(c, &nature.kind)));
             now.needs_rebuild(&before)
@@ -241,27 +287,51 @@ fn use_changes(
         let change = |tower| all.behaviour(tower, |kind| all.is_changed(kind));
         simulation.0.change_behaviour(change);
     }
+    if all.is_changed(&all.crates.kind) {
+        let was_swapped = of(&all.used, &all.crates.kind).swap().is_some();
+        all.turns_crates = Some(Turn { was_swapped });
+    }
     all.used = all.wanted.clone();
 }
 
-/// Crates come flying at any time, and are made without knowing of any change.
-pub fn treat_crates(substances: Res<Substances>, mut simulation: ResMut<Simulation>) {
-    if of(&substances.used, &substances.crates.kind).is_empty() {
+/// Crates look like what they are made of. Too many of them can't be soft, so the others still look as usual then.
+fn paint_crates(substances: Res<Substances>, mut look: ResMut<SceneLook>) {
+    let swap = of(&substances.used, &substances.crates.kind).swap();
+    for (tower, is_soft) in [(props::CRATE, false), (props::SOFT_CRATE, true)] {
+        let now = swap
+            .filter(|ready| ready.is_soft() == is_soft)
+            .map(|ready| own_look(&ready.surface(), ready.inside().as_ref(), ready.breaks_like));
+        if look.own.get(&tower) == now.as_ref() {
+            continue;
+        }
+        match now {
+            Some(now) => look.own.insert(tower, now),
+            None => look.own.remove(&tower),
+        };
+    }
+}
+
+/// Makes crates what they are to be. New ones come flying at any time, and are made without knowing of any change.
+pub fn treat_crates(mut substances: ResMut<Substances>, mut simulation: ResMut<Simulation>) {
+    let all = substances.bypass_change_detection();
+    let change = of(&all.used, &all.crates.kind);
+    let (world, turns) = (&mut simulation.0, std::mem::take(&mut all.turns_crates));
+    if change.is_empty() && turns.is_none() {
         return;
     }
-    let is_crate = |tower: &u32| *tower == props::CRATE;
-    let world = &mut simulation.0;
-    world.change_behaviour(|t| {
-        Some(t)
-            .filter(is_crate)
-            .and_then(|t| substances.behaviour(t, |_| true))
-    });
+    let mut rigid = all.crates.rigid().with(&change);
+    if let Some(Turn { was_swapped }) = turns {
+        let near = all.near.unwrap_or_default();
+        world.turn_crates(&all.crates.with(&change), near);
+        // Crates of iron that turn back into wood lose that weight.
+        rigid.keeps_density &= !was_swapped;
+    }
+    world.treat_crates(&rigid);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     fn change(all: &[(&str, &str)]) -> Change {
         let mut change = Change::default();
@@ -287,7 +357,7 @@ mod tests {
             &Change::default(),
         ));
         assert_eq!(texts["substance.castle stone.breaks_like"], "iron");
-        let (read, problems) = read(&texts);
+        let (read, problems) = read(&texts, &Texts::new());
         assert!(problems.is_empty());
         assert_eq!(of(&read, "castle stone"), now);
     }
@@ -304,13 +374,30 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_can_have_another_substance_than_all_others() {
+        let global = change(&[("substance", "jelly"), ("flex", "0.6")]);
+        let all = file(to_save(Place::Global, "stone", &global, &Change::default()));
+        for now in [
+            change(&[("substance", "ice"), ("crumble", "0.2")]),
+            change(&[("strength", "70")]),
+            change(&[("substance", "jelly"), ("flex", "0.6"), ("tears_at", "3")]),
+            Change::default(),
+        ] {
+            let own = file(to_save(Place::Scene, "stone", &now, &global));
+            let (read, problems) = read(&all, &own);
+            assert!(problems.is_empty());
+            assert_eq!(of(&read, "stone"), now);
+        }
+    }
+
+    #[test]
     fn lines_without_sense_are_told() {
         let texts = [
             ("substance.wood.taste", "3"),
             ("substance.wood.strength", "high"),
         ];
         let texts = BTreeMap::from(texts.map(|(a, b)| (a.to_owned(), b.to_owned())));
-        assert_eq!(read(&texts).1.len(), 2);
+        assert_eq!(read(&texts, &Texts::new()).1.len(), 2);
     }
 
     #[test]
@@ -319,8 +406,8 @@ mod tests {
         for scene in crate::files::own_scenes() {
             let scene = crate::saved::key(&crate::files::listed(&scene.file));
             saved.look_up(&scene);
-            let texts = saved.texts(&scene, START);
-            assert!(read(&texts).1.is_empty());
+            let (global, own) = (saved.texts("", START), saved.own_texts(&scene, START));
+            assert!(read(&global, &own).1.is_empty());
         }
     }
 }

@@ -1,5 +1,6 @@
 //! What is thrown into the world during play, such as crates, ragdolls, stones and scoops, and a limit to how many of
-//! those there are. Beyond that the oldest fade, with everything that broke off them. See `fade.rs`.
+//! those there are. Beyond that the oldest fade, with everything that broke off them. See `fade.rs`. Soft ones can't
+//! shrink, so those just go.
 //!
 //! What a level came with is never counted, and neither is a patch, as that is a part of what it mends.
 
@@ -20,6 +21,7 @@ impl World {
         let staying = |b: &&crate::physics::Body| !b.discarded && !b.is_fading();
         let mut numbers: Vec<u32> = (self.bodies.iter().filter(staying))
             .filter_map(|b| b.spawned)
+            .chain(self.elastics.iter().filter_map(|e| e.spawned))
             .collect();
         numbers.sort_unstable();
         numbers.dedup();
@@ -30,6 +32,7 @@ impl World {
     }
 
     fn discard(&mut self, number: u32) {
+        self.elastics.retain(|e| e.spawned != Some(number));
         let mut ids = Vec::new();
         for body in &mut self.bodies {
             if body.spawned == Some(number) {
@@ -51,7 +54,13 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{props::Cube, scoops::Scoop, trebuchet::Stone};
+    use crate::{
+        behaviour::{Change, Nature},
+        props::Cube,
+        ready::Ready,
+        scoops::Scoop,
+        trebuchet::Stone,
+    };
     use glam::{Quat, Vec3};
 
     const DT: f32 = 1.0 / 60.0;
@@ -132,6 +141,27 @@ mod tests {
         run(&mut world, 1, 6.5);
         let left: Vec<u32> = world.bodies.iter().map(|b| b.id).collect();
         assert_eq!(left, [second]);
+    }
+
+    #[test]
+    fn soft_crates_count_too() {
+        let crates_of = |name| Nature::of_crates().with(&Change::swapped(Ready::named(name)));
+        let jelly = crates_of("jelly");
+        let mut world = World::default();
+        let ids = [0.0, 9.0, 18.0].map(|x| throw_crate(&mut world, x));
+        world.soften_crate(ids[0], &jelly);
+        world.soften_crate(ids[1], &jelly);
+        world.limit_spawned(3);
+        assert_eq!((world.elastics.len(), world.bodies.len()), (2, 1));
+        world.limit_spawned(2);
+        assert_eq!((world.elastics.len(), world.bodies.len()), (1, 1));
+        // One that is rigid again is still as old as before.
+        let wood = crates_of("wood");
+        world.turn_crates(&wood, Vec3::ZERO);
+        assert_eq!((world.elastics.len(), world.bodies.len()), (0, 2));
+        run(&mut world, 1, 6.5);
+        let left: Vec<u32> = world.bodies.iter().map(|b| b.id).collect();
+        assert_eq!(left, [ids[2]]);
     }
 
     #[test]

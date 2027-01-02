@@ -24,6 +24,7 @@ mod lattice;
 mod limits;
 mod motion;
 mod skin;
+mod swap;
 #[cfg(test)]
 mod tests;
 
@@ -105,6 +106,8 @@ pub struct Elastic {
     pub id: u32,
     /// The number of the shape in the level that it came from.
     pub tower: u32,
+    /// As that of a body. See `spawned.rs`.
+    pub(crate) spawned: Option<u32>,
     /// Goes up whenever its shape at rest changes, and with that the triangles of its mesh.
     pub version: u32,
     pub elasticity: Elasticity,
@@ -169,6 +172,7 @@ impl Elastic {
         let mut elastic = Self {
             id: 0,
             tower: 0,
+            spawned: None,
             version: 0,
             elasticity,
             asleep: false,

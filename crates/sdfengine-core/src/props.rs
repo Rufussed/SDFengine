@@ -5,6 +5,8 @@
 //! them and push them, and they don't fade just because something was shot off them. [`Prop`] holds the numbers for that.
 
 use crate::{
+    behaviour::{Behaviour, MOST_SOFT},
+    elastic::Elastic,
     patch_gun,
     physics::{Body, World},
     piece::Piece,
@@ -15,6 +17,9 @@ use std::sync::{Mutex, OnceLock};
 
 /// The tower number of a crate, which decides its colour. Those below are free for other props.
 pub const CRATE: u32 = patch_gun::LAST_TOWER - 1;
+
+/// That of a crate that is soft, as it can look different from the others. Far from that, where no other prop is.
+pub const SOFT_CRATE: u32 = CRATE - 1000;
 
 /// Somewhat lighter than pine.
 pub(crate) const CRATE_DENSITY: f32 = 0.2;
@@ -146,6 +151,69 @@ impl World {
             body.flammable = flammable;
         }
         id
+    }
+
+    /// Makes all rigid crates what they are to be now. Everything else there is to change is in `behaviour.rs`.
+    pub fn treat_crates(&mut self, now: &Behaviour) {
+        for body in self.bodies.iter_mut().filter(|body| body.tower == CRATE) {
+            body.piece.substance = now.breaks_like;
+            body.behave(now);
+        }
+    }
+
+    /// Makes the crates nearest to a place soft, up to [`MOST_SOFT`], and those rigid that were soft. If `now` isn't soft,
+    /// all of them are rigid. What those are like is up to [`Self::treat_crates`].
+    pub fn turn_crates(&mut self, now: &Behaviour, near: Vec3) {
+        while let Some(n) = self.elastics.iter().position(|e| e.tower == SOFT_CRATE) {
+            let elastic = self.elastics.remove(n);
+            if let Some(mut piece) = elastic.stiffened() {
+                piece.set_density(CRATE_DENSITY);
+                let (at, velocity) = (elastic.centre(), elastic.velocity());
+                self.add_prop(piece, at, elastic.turn(), CRATE, CRATE_PROP, velocity);
+                if let Some(body) = self.bodies.last_mut() {
+                    body.spawned = elastic.spawned;
+                }
+            }
+        }
+        if now.elastic().is_none() {
+            return;
+        }
+        let crates = self.bodies.iter();
+        let crates = crates.filter(|body| body.tower == CRATE && !body.is_fading());
+        let mut crates: Vec<(f32, u32)> = crates
+            .map(|body| (body.position.distance_squared(near), body.id))
+            .collect();
+        crates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (_, id) in crates.into_iter().take(MOST_SOFT) {
+            self.soften_crate(id, now);
+        }
+    }
+
+    /// Makes a crate soft, if it is to be. If there are more than [`MOST_SOFT`] of those then, the oldest one goes.
+    pub fn soften_crate(&mut self, id: u32, now: &Behaviour) {
+        let Some(elasticity) = now.elastic() else {
+            return;
+        };
+        let Some(body) = self.bodies.iter().find(|body| body.id == id) else {
+            return;
+        };
+        let density = if now.keeps_density {
+            body.piece.density
+        } else {
+            now.density
+        };
+        let (at, turn) = (body.position, body.rotation);
+        let mut elastic = Elastic::new(&body.piece, at, turn, elasticity, Some(density));
+        elastic.throw(body.velocity, body.spin);
+        elastic.spawned = body.spawned;
+        self.remove(id);
+        self.add_elastic(elastic, SOFT_CRATE);
+        let soft = self.elastics.iter().filter(|e| e.tower == SOFT_CRATE);
+        if soft.count() > MOST_SOFT
+            && let Some(n) = self.elastics.iter().position(|e| e.tower == SOFT_CRATE)
+        {
+            self.elastics.remove(n);
+        }
     }
 
     /// Adds any prop, and returns its id. `tower` decides its colour.
