@@ -251,33 +251,39 @@ const MURK: Color = Color::srgba(0.24, 0.55, 0.60, 0.65);
 /// In how many metres it gets there, by about two thirds.
 const CLEAR_FOR: f32 = 14.0;
 
-/// Fills the view with haze while the camera is under water. `haze.wesl` tells it from the haze in the air
+/// The fog that a camera had above the water, while it is under it.
+#[derive(Component)]
+struct Above(DistanceFog);
+
+/// Fills the view with haze while a camera is under water. `haze.wesl` tells it from the haze in the air
 /// by its kind.
 fn show_haze(
     flood: Res<Flood>,
-    camera: Single<(&Transform, &mut DistanceFog)>,
-    // The fog that the camera had above the water, while it is under it.
-    mut above: Local<Option<DistanceFog>>,
+    mut cameras: Query<(Entity, &Transform, &mut DistanceFog, Option<&Above>)>,
+    mut commands: Commands,
 ) {
-    let (transform, mut fog) = camera.into_inner();
-    let at = transform.translation;
-    let is_under = flood.simple.as_ref().is_some_and(|water| water.covers(at))
-        || flood.complex.as_ref().is_some_and(|water| water.covers(at));
-    if is_under == above.is_some() {
-        return;
+    for (camera, transform, mut fog, above) in &mut cameras {
+        let at = transform.translation;
+        let is_under = flood.simple.as_ref().is_some_and(|water| water.covers(at))
+            || flood.complex.as_ref().is_some_and(|water| water.covers(at));
+        if is_under == above.is_some() {
+            continue;
+        }
+        if let Some(Above(above)) = above {
+            *fog = above.clone();
+            commands.entity(camera).remove::<Above>();
+            continue;
+        }
+        let murk = DistanceFog {
+            color: MURK,
+            falloff: FogFalloff::Exponential {
+                density: 1.0 / CLEAR_FOR,
+            },
+            ..default()
+        };
+        let above = std::mem::replace(&mut *fog, murk);
+        commands.entity(camera).insert(Above(above));
     }
-    if let Some(above) = above.take() {
-        *fog = above;
-        return;
-    }
-    let murk = DistanceFog {
-        color: MURK,
-        falloff: FogFalloff::Exponential {
-            density: 1.0 / CLEAR_FOR,
-        },
-        ..default()
-    };
-    *above = Some(std::mem::replace(&mut *fog, murk));
 }
 
 /// What the chip is called, for when it doesn't say so itself. Browsers tell the page, but not us. Goes in before `Startup`.
