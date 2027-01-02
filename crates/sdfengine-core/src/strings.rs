@@ -31,6 +31,7 @@ use glam::{IVec3, Vec3};
 
 pub use climbers::{Grasp, Load, Threads};
 use glue::Bond;
+pub use glue::Pull;
 pub use skin::StringMesh;
 
 /// A net has no more sections than this at first. Those of bigger ones are longer.
@@ -223,7 +224,7 @@ pub struct Strings {
     climbers: Vec<u32>,
     /// How hard it pulled at those who walk in the last step, by the ids of their pushers. See
     /// [`World::pull_of_strings`].
-    pulls: Vec<(u32, Vec3)>,
+    pulls: Vec<(u32, Pull)>,
 }
 
 impl Strings {

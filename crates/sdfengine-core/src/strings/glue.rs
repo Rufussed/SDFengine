@@ -32,6 +32,23 @@ pub(super) struct Bond {
     pub place: Vec3,
 }
 
+/// How sticky threads pull and push at somebody who walks.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pull {
+    pub force: Vec3,
+    /// Points to the side of them that the threads stick to, longer for those that hold on harder.
+    pub side: Vec3,
+}
+
+impl Pull {
+    pub fn plus(&self, other: &Self) -> Self {
+        Self {
+            force: self.force + other.force,
+            side: self.side + other.side,
+        }
+    }
+}
+
 impl Section {
     /// Where one of its samples sticks to this, if it does.
     pub(super) fn place_on(&self, sample: usize, holder: Holder) -> Option<Vec3> {
@@ -94,14 +111,17 @@ impl Strings {
         dt: f32,
     ) {
         let push = self.pull_back(section, share, (to, pusher.sticks), &mut Fixed, dt);
-        self.note_pull(pusher.id, push, dt);
+        // Seen from the middle of them, as they stand upright more or less.
+        let side = (to - pusher.ends[0]).with_y(0.0) * push.length() / (dt * dt * SUBSTEPS as f32);
+        self.note_pull(pusher.id, push, side, dt);
     }
 
-    /// Somebody who walks pushed a thread in this small step, which pushes them the other way.
-    pub(super) fn note_pull(&mut self, pusher: u32, push: Vec3, dt: f32) {
-        let pull = -push / (dt * dt * SUBSTEPS as f32);
+    /// Somebody who walks pushed a thread in this small step, which pushes them the other way. For `side` see [`Pull`].
+    pub(super) fn note_pull(&mut self, pusher: u32, push: Vec3, side: Vec3, dt: f32) {
+        let force = -push / (dt * dt * SUBSTEPS as f32);
+        let pull = Pull { force, side };
         match self.pulls.iter_mut().find(|(id, _)| *id == pusher) {
-            Some((_, sum)) => *sum += pull,
+            Some((_, sum)) => *sum = sum.plus(&pull),
             None => self.pulls.push((pusher, pull)),
         }
     }
@@ -209,9 +229,9 @@ impl Strings {
 
 impl World {
     /// How hard sticky threads pulled and pushed at a [`Pusher`] with this id in the last step, in the unit of its force.
-    pub fn pull_of_strings(&self, pusher: u32) -> Vec3 {
+    pub fn pull_of_strings(&self, pusher: u32) -> Pull {
         let pulls = self.strings.iter().flat_map(|net| &net.pulls);
         let own = pulls.filter(|(id, _)| *id == pusher);
-        own.map(|(_, pull)| *pull).sum()
+        own.fold(Pull::default(), |sum, (_, pull)| sum.plus(pull))
     }
 }
