@@ -28,6 +28,7 @@ use crate::{
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
     touch::Touch,
+    trebuchet::Make,
 };
 use glam::{Mat3, Quat, Vec3};
 use std::{f32::consts::TAU, sync::OnceLock};
@@ -132,6 +133,8 @@ pub struct Body {
     pub flammable: f32,
     /// Set for crates and limbs. See `props.rs`.
     pub prop: Option<Prop>,
+    /// Set for trebuchet stones.
+    pub stone: Option<Make>,
     /// The fire on it, or what one left behind.
     pub burn: Option<Box<Burn>>,
     /// The same for a leaf, which has this instead.
@@ -307,6 +310,12 @@ impl Body {
     pub fn strength(&self) -> f32 {
         self.strength
             .unwrap_or_else(|| self.piece.substance.strength())
+    }
+
+    /// How many times as fast a hit has to be to crack it than for what has the usual strength of this substance.
+    pub(crate) fn hardness_as(&self, usual: Substance) -> f32 {
+        let hardness = (self.strength() / usual.strength()).sqrt();
+        hardness.clamp(*HARDNESSES.start(), *HARDNESSES.end())
     }
 
     pub fn friction(&self) -> f32 {
@@ -646,6 +655,7 @@ impl World {
             flammable: 0.0,
             foliage: None,
             prop: None,
+            stone: None,
             burn: None,
             borne: 0.0,
             blocks: OnceLock::new(),
@@ -940,6 +950,7 @@ impl World {
                 flammable: old.flammable,
                 foliage: old.foliage,
                 prop: old.prop,
+                stone: old.stone,
                 burn,
                 borne: 0.0,
                 blocks: OnceLock::new(),
@@ -1048,8 +1059,7 @@ impl World {
                 }
                 let known = cracks.iter().any(|c| c.body == body.id && c.speed >= speed);
                 // The energy of a hit goes up with the square of its speed.
-                let hardness = (body.strength() / body.piece.substance.strength()).sqrt();
-                let hardness = hardness.clamp(*HARDNESSES.start(), *HARDNESSES.end());
+                let hardness = body.hardness_as(body.piece.substance);
                 if body.unbreakable
                     || body.crack_pause > 0.0
                     || known

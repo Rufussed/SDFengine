@@ -61,7 +61,7 @@ impl Plugin for TurnsPlugin {
             gingerbread::go_round,
             enemies::flee,
             enemies::walk_spiders,
-            substances::treat_crates,
+            substances::treat_thrown,
         );
         app.add_systems(
             FixedUpdate,

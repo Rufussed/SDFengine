@@ -7,11 +7,14 @@ use crate::{
     chase::Leash,
     controls, enemies,
     fireball::FireballSize,
+    launch::{self, CONCRETE, Lob},
     players::HasKeys,
     saber::SaberSize,
     saved::Saved,
     shortcuts::{self, json_text},
     sky_settings::{self, SkySettings},
+    substances::Substances,
+    weapon_substance,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
@@ -20,12 +23,16 @@ use sdfengine_characters::{
     blood::BloodRule, enemies::EnemyRules, lab::Abilities, ragdoll, spider::SpiderRules,
 };
 use sdfengine_core::{
-    balls::Ball, bullets::Hole, level::Level, physics::World as Physics, props::Cube, scoops,
-    splashes::WaterBall, trebuchet,
+    behaviour::Change,
+    bullets::Hole,
+    level::Level,
+    patch_gun,
+    physics::World as Physics,
+    props::Cube,
+    scoops,
+    splashes::WaterBall,
+    trebuchet::{self, Make},
 };
-
-/// The mass of a cubic metre of concrete, which is what the engine measures masses in, in kilograms.
-const CONCRETE: f32 = 2400.0;
 
 pub struct SettingsPlugin;
 
@@ -103,12 +110,17 @@ pub struct Settings {
     pub singularity: Singularity,
     pub hole: Hole,
     pub bullet_speed: f32,
-    pub scoop: Ball,
-    pub stone: Ball,
+    pub bullet_range: f32,
+    pub scoop: Lob,
+    pub stone: Lob,
+    /// How stones crack things, bounce and roll.
+    pub stone_make: Make,
+    pub patch_speed: f32,
     pub cube: Cube,
-    pub cube_speed: f32,
+    /// In newtons, as for everything that flies in an arc. See `launch.rs`.
+    pub cube_force: f32,
     pub doll_density: f32,
-    pub doll_speed: f32,
+    pub doll_force: f32,
     /// What ragdolls lose where they are cut.
     pub blood: BloodRule,
     pub saber: SaberSize,
@@ -138,12 +150,15 @@ impl Default for Settings {
             hole: Hole::default(),
             // Slower than the singularityLauncher's balls, so that rounds can be seen flying.
             bullet_speed: 150.0,
-            scoop: scoops::usual(),
-            stone: trebuchet::usual(),
+            bullet_range: 1000.0,
+            scoop: Lob::like(scoops::usual()),
+            stone: Lob::like(trebuchet::usual()),
+            stone_make: Make::default(),
+            patch_speed: patch_gun::SPEED,
             cube: Cube::default(),
-            cube_speed: 30.0,
+            cube_force: launch::force(THROWN, cube_mass(Cube::default())),
             doll_density: ragdoll::USUAL_DOLL_DENSITY,
-            doll_speed: 30.0,
+            doll_force: launch::force(THROWN, doll_mass(ragdoll::USUAL_DOLL_DENSITY)),
             blood: BloodRule::default(),
             saber: SaberSize::default(),
             beam: BeamSize::default(),
@@ -155,6 +170,16 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// How fast a crate leaves, in metres per second.
+    pub fn cube_speed(&self) -> f32 {
+        launch::speed(self.cube_force, cube_mass(self.cube))
+    }
+
+    /// How fast a ragdoll leaves, in metres per second.
+    pub fn doll_speed(&self) -> f32 {
+        launch::speed(self.doll_force, doll_mass(self.doll_density))
+    }
+
     /// How many times as big as its own cells the player wants those of the scene.
     pub fn cell_factor(&self) -> f32 {
         self.scene.cell / self.scene_default.cell
@@ -209,6 +234,11 @@ impl Group {
         self.about == About::Player
     }
 
+    /// Whether it belongs to a weapon. Such a group only shows while that is in hand, right below the grid of them.
+    pub fn is_about_weapon(&self) -> bool {
+        matches!(self.about, About::Weapon(_))
+    }
+
     /// Whether it belongs to the weapon in hand.
     pub fn is_in_hand(&self, weapon: Weapon) -> bool {
         self.about == About::Weapon(weapon)
@@ -230,6 +260,8 @@ pub struct Setting {
     pub choices: &'static [&'static str],
     /// What else there is to know about it.
     pub note: &'static str,
+    /// What follows from it at the moment, if that isn't plain to see.
+    pub tells: Option<fn(&Settings) -> String>,
     pub get: fn(&Settings) -> f32,
     set: fn(&mut Settings, f32),
 }
@@ -252,6 +284,7 @@ pub const fn setting(
         is_wide: false,
         choices: &[],
         note: "",
+        tells: None,
         get,
         set,
     }
@@ -269,6 +302,13 @@ impl Setting {
         Self { note, ..self }
     }
 
+    pub const fn tells(self, tells: fn(&Settings) -> String) -> Self {
+        Self {
+            tells: Some(tells),
+            ..self
+        }
+    }
+
     pub const fn choice(self, choices: &'static [&'static str]) -> Self {
         Self { choices, ..self }
     }
@@ -282,10 +322,7 @@ impl Setting {
 
     /// How many digits it takes after the point.
     pub fn digits(&self) -> usize {
-        [1.0, 0.1]
-            .iter()
-            .filter(|&&s| self.step < s * 0.999)
-            .count()
+        digits(self.step)
     }
 
     /// The number as the panel shows it: on one of the steps of the slider, within its limits.
@@ -325,6 +362,23 @@ impl Setting {
     }
 }
 
+/// How fast crates and ragdolls leave, unless somebody changes their weight or the force, in metres per second.
+const THROWN: f32 = 30.0;
+
+/// In kilograms.
+fn cube_mass(cube: Cube) -> f32 {
+    cube.density * cube.side * cube.side * cube.side * CONCRETE
+}
+
+fn doll_mass(density: f32) -> f32 {
+    density * ragdoll::doll_volume() * CONCRETE
+}
+
+/// How many digits a number with such steps takes after the point.
+pub fn digits(step: f32) -> usize {
+    [1.0, 0.1].iter().filter(|&&s| step < s * 0.999).count()
+}
+
 /// How heavy something is in the engine, if it weighs this many kilograms and has this volume.
 fn density(kilograms: f32, volume: f32) -> f32 {
     kilograms / CONCRETE / volume
@@ -333,8 +387,17 @@ fn density(kilograms: f32, volume: f32) -> f32 {
 pub const METRES: &str = "m";
 const SPEED: &str = "m/s";
 const ACCELERATION: &str = "m/s²";
+/// How many times as big as usual cracks can be.
+const CRACKS: (f32, f32, f32) = (0.2, 4.0, 0.1);
 const CUT: &str = "A cut is at least as wide as a grid cell";
 const HEAVIER: &str = "Follows the diameter, unless you change it after that";
+const OWN_WEIGHT: &str = "Follows the diameter, unless you change it after that. Another substance below brings its own density";
+const FORCE: &str =
+    "Pushes it over 10 m before it leaves. With the same force, heavier things leave slower";
+
+fn leaves_at(speed: f32) -> String {
+    format!("Leaves at {speed:.0} m/s")
+}
 
 /// All of them, in the order of the panel. Weapons are in the order in which they are swapped.
 pub const GROUPS: &[Group] = &[
@@ -748,6 +811,14 @@ pub const GROUPS: &[Group] = &[
                 |s| s.bullet_speed,
                 |s, to| s.bullet_speed = to,
             ),
+            setting(
+                "bullet_range",
+                "Range",
+                METRES,
+                (10.0, 2000.0, 10.0),
+                |s| s.bullet_range,
+                |s, to| s.bullet_range = to,
+            ),
         ],
     },
     Group {
@@ -767,19 +838,22 @@ pub const GROUPS: &[Group] = &[
                 "Weight",
                 "t",
                 (0.1, 500.0, 0.1),
-                |s| s.scoop.density * s.scoop.volume() * CONCRETE / 1000.0,
+                |s| s.scoop.mass() / 1000.0,
                 |s, to| s.scoop.density = density(to * 1000.0, s.scoop.volume()),
             )
             .wide()
-            .note(HEAVIER),
+            .note(OWN_WEIGHT),
             setting(
-                "scoop_speed",
-                "Launch speed",
-                SPEED,
-                (5.0, 150.0, 1.0),
-                |s| s.scoop.speed,
-                |s, to| s.scoop.speed = to,
-            ),
+                "scoop_force",
+                "Launch force",
+                "kN",
+                (1.0, 100_000.0, 1.0),
+                |s| s.scoop.force / 1000.0,
+                |s, to| s.scoop.force = to * 1000.0,
+            )
+            .wide()
+            .note(FORCE)
+            .tells(|s| leaves_at(s.scoop.ball().speed)),
         ],
     },
     Group {
@@ -798,19 +872,69 @@ pub const GROUPS: &[Group] = &[
                 "Weight",
                 "t",
                 (0.1, 1000.0, 0.1),
-                |s| s.stone.density * s.stone.volume() * CONCRETE / 1000.0,
+                |s| s.stone.mass() / 1000.0,
                 |s, to| s.stone.density = density(to * 1000.0, s.stone.volume()),
             )
             .wide()
             .note(HEAVIER),
             setting(
-                "stone_speed",
-                "Launch speed",
-                SPEED,
-                (5.0, 150.0, 1.0),
-                |s| s.stone.speed,
-                |s, to| s.stone.speed = to,
-            ),
+                "stone_force",
+                "Launch force",
+                "kN",
+                (1.0, 200_000.0, 1.0),
+                |s| s.stone.force / 1000.0,
+                |s, to| s.stone.force = to * 1000.0,
+            )
+            .wide()
+            .note(FORCE)
+            .tells(|s| leaves_at(s.stone.ball().speed)),
+            setting(
+                "stone_cracks_x",
+                "Crack pattern, sideways",
+                "x",
+                CRACKS,
+                |s| s.stone_make.cracks.x,
+                |s, to| s.stone_make.cracks.x = to,
+            )
+            .wide()
+            .note("1 is a ring of 8 m across in glass and thick walls. Blocks of a wall always crack right through, and above 1 those around the hit do as well"),
+            setting(
+                "stone_cracks_y",
+                "Crack pattern, up and down",
+                "x",
+                CRACKS,
+                |s| s.stone_make.cracks.y,
+                |s, to| s.stone_make.cracks.y = to,
+            )
+            .wide(),
+            setting(
+                "stone_cracks_z",
+                "Crack pattern, depth",
+                "x",
+                CRACKS,
+                |s| s.stone_make.cracks.z,
+                |s, to| s.stone_make.cracks.z = to,
+            )
+            .wide()
+            .note("1 goes 5 m deep. What is thinner than that is knocked right out"),
+            setting(
+                "stone_bounce",
+                "Bounce",
+                "",
+                (0.0, 1.0, 0.05),
+                |s| s.stone_make.bounce,
+                |s, to| s.stone_make.bounce = to,
+            )
+            .note("The share of its speed that it bounces back with"),
+            setting(
+                "stone_friction",
+                "Surface friction",
+                "",
+                (0.0, 1.0, 0.01),
+                |s| s.stone_make.friction,
+                |s, to| s.stone_make.friction = to,
+            )
+            .note("How well it grips what it rolls on. Ice has 0.05, and most things 0.6"),
         ],
     },
     Group {
@@ -832,6 +956,14 @@ pub const GROUPS: &[Group] = &[
                 |s| s.scene.patch_depth,
                 |s, to| s.scene.patch_depth = to,
             ),
+            setting(
+                "patch_speed",
+                "Launch speed",
+                SPEED,
+                (10.0, 500.0, 5.0),
+                |s| s.patch_speed,
+                |s, to| s.patch_speed = to,
+            ),
         ],
     },
     Group {
@@ -850,19 +982,22 @@ pub const GROUPS: &[Group] = &[
                 "Weight",
                 "kg",
                 (1.0, 100_000.0, 1.0),
-                |s| s.cube.density * s.cube.side.powi(3) * CONCRETE,
+                |s| cube_mass(s.cube),
                 |s, to| s.cube.density = density(to, s.cube.side.powi(3)),
             )
             .wide()
-            .note("Follows the size, unless you change it after that"),
+            .note("Follows the size, unless you change it after that. Another substance below brings its own density"),
             setting(
-                "crate_speed",
-                "Launch speed",
-                SPEED,
-                (0.0, 100.0, 1.0),
-                |s| s.cube_speed,
-                |s, to| s.cube_speed = to,
-            ),
+                "crate_force",
+                "Launch force",
+                "kN",
+                (0.0, 10_000.0, 0.1),
+                |s| s.cube_force / 1000.0,
+                |s, to| s.cube_force = to * 1000.0,
+            )
+            .wide()
+            .note(FORCE)
+            .tells(|s| leaves_at(s.cube_speed())),
         ],
     },
     Group {
@@ -873,18 +1008,21 @@ pub const GROUPS: &[Group] = &[
                 "Weight",
                 "kg",
                 (10.0, 1000.0, 1.0),
-                |s| s.doll_density * ragdoll::doll_volume() * CONCRETE,
+                |s| doll_mass(s.doll_density),
                 |s, to| s.doll_density = density(to, ragdoll::doll_volume()),
             )
             .wide(),
             setting(
-                "doll_speed",
-                "Launch speed",
-                SPEED,
-                (0.0, 100.0, 1.0),
-                |s| s.doll_speed,
-                |s, to| s.doll_speed = to,
-            ),
+                "doll_force",
+                "Launch force",
+                "kN",
+                (0.0, 1000.0, 0.1),
+                |s| s.doll_force / 1000.0,
+                |s, to| s.doll_force = to * 1000.0,
+            )
+            .wide()
+            .note(FORCE)
+            .tells(|s| leaves_at(s.doll_speed())),
             setting(
                 "blood_litres",
                 "Blood per cut surface",
@@ -982,6 +1120,14 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.fireball.speed = to,
             ),
             setting(
+                "fireball_range",
+                "Range",
+                METRES,
+                (10.0, 1000.0, 10.0),
+                |s| s.fireball.range,
+                |s, to| s.fireball.range = to,
+            ),
+            setting(
                 "burning",
                 "Fires burn, times faster",
                 "x",
@@ -1035,11 +1181,18 @@ pub const GROUPS: &[Group] = &[
 ];
 
 /// Takes over what was changed on the page.
-fn take_changes(mut settings: ResMut<Settings>, saved: Res<Saved>) {
+fn take_changes(
+    mut settings: ResMut<Settings>,
+    saved: Res<Saved>,
+    mut substances: ResMut<Substances>,
+    player: Single<&Transform, With<HasKeys>>,
+) {
     for (id, to) in controls::take_settings() {
         if id == "reset" {
             settings.clone_from(saved.usual());
+            substances.reset_thrown();
         }
+        weapon_substance::take(&mut substances, &id, to, player.translation);
         let all = GROUPS.iter().flat_map(|group| group.settings);
         for setting in all.filter(|setting| setting.id == id) {
             setting.change(&mut settings, to);
@@ -1071,24 +1224,46 @@ fn use_in_hand(settings: Res<Settings>, mut saber: ResMut<SaberSize>, mut beam: 
 fn tell_page(
     settings: Res<Settings>,
     saved: Res<Saved>,
+    substances: Res<Substances>,
     weapon: Single<Ref<Weapon>, With<HasKeys>>,
+    mut told: Local<Vec<Change>>,
 ) {
-    if cfg!(target_arch = "wasm32") && (settings.is_changed() || weapon.is_changed()) {
-        controls::show_settings(&to_json(&settings, saved.usual(), **weapon));
+    if !cfg!(target_arch = "wasm32") {
+        return;
+    }
+    // Something is done with the substances in every step, so they always count as changed.
+    let thrown = (Weapon::ALL.into_iter()).filter_map(|weapon| substances.thrown_by(weapon));
+    let now: Vec<Change> = thrown
+        .flat_map(|of| {
+            [
+                substances.change_to(&of.kind),
+                substances.saved_change_to(&of.kind),
+            ]
+        })
+        .collect();
+    if settings.is_changed() || weapon.is_changed() || *told != now {
+        controls::show_settings(&to_json(&settings, saved.usual(), &substances, **weapon));
+        *told = now;
     }
 }
 
 /// Everything that the panel of the page shows, as JSON.
-fn to_json(settings: &Settings, usual: &Settings, weapon: Weapon) -> String {
+fn to_json(
+    settings: &Settings,
+    usual: &Settings,
+    substances: &Substances,
+    weapon: Weapon,
+) -> String {
     let one = |setting: &Setting| {
         let digits = setting.digits();
         let choices: Vec<_> = setting.choices.iter().map(|name| json_text(name)).collect();
         format!(
-            r#"{{"id":{},"label":{},"unit":{},"note":{},"least":{},"most":{},"step":{},"wide":{},"choices":[{}],"value":{:.digits$},"usual":{:.digits$},"changed":{}}}"#,
+            r#"{{"id":{},"label":{},"unit":{},"note":{},"tells":{},"least":{},"most":{},"step":{},"wide":{},"choices":[{}],"value":{:.digits$},"usual":{:.digits$},"changed":{},"hidden":false}}"#,
             json_text(setting.id),
             json_text(setting.label),
             json_text(setting.unit),
             json_text(setting.note),
+            json_text(&setting.tells.map_or(String::new(), |tells| tells(settings))),
             setting.least,
             setting.most,
             setting.step,
@@ -1100,10 +1275,14 @@ fn to_json(settings: &Settings, usual: &Settings, weapon: Weapon) -> String {
         )
     };
     let groups = GROUPS.iter().map(|group| {
-        let all: Vec<_> = group.settings.iter().map(one).collect();
+        let mut all: Vec<_> = group.settings.iter().map(one).collect();
+        if let About::Weapon(weapon) = group.about {
+            all.extend(weapon_substance::to_json(substances, weapon));
+        }
         format!(
-            r#"{{"title":{},"inHand":{},"settings":[{}]}}"#,
+            r#"{{"title":{},"ofWeapon":{},"inHand":{},"settings":[{}]}}"#,
             json_text(group.title()),
+            group.is_about_weapon(),
             group.is_in_hand(weapon),
             all.join(",")
         )
@@ -1163,7 +1342,7 @@ mod tests {
     #[test]
     fn the_page_gets_all_of_it() {
         let usual = Settings::default();
-        let json = to_json(&usual, &usual, Weapon::Trebuchet);
+        let json = to_json(&usual, &usual, &Substances::default(), Weapon::Trebuchet);
         for setting in all() {
             assert!(json.contains(&format!(r#""id":"{}""#, setting.id)));
         }

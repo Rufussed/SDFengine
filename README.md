@@ -43,8 +43,8 @@ above the other if it is higher than wide.
 
 ### Changing things while you play
 
-The **Controls** button at the top left, or **C**, opens a panel with all keys, a grid of weapons to pick from, and sliders for the scene, the
-player and each weapon, those of the weapon in hand first. Numbers can be typed too. Whatever you change counts at
+The **Controls** button at the top left, or **C**, opens a panel with all keys, a grid of weapons to pick from, everything about the weapon in hand
+right below that, and then sliders for the scene, the sky, the player and the enemies. Numbers can be typed too. Whatever you change counts at
 once, for what is fired from then on, and stays until the page or the app is closed. Those of the scene go back to
 the scene's own when another one opens.
 
@@ -68,7 +68,8 @@ crumbliness, density, flammability and surface friction (0.05 is ice), and its f
   material. Numbers at the end of names don't count, so all stones of a castle change together.
 - **Substance** swaps all of it for concrete, stone, glass, wood, iron, straw, ice, jelly or rubber, and its look goes along.
   **as it was** takes that back. They are in `crates/sdfengine-core/src/ready.rs`, with the numbers of SDFify's ready-made ones.
-- Crates that you throw are a kind too, and turn into something else on the spot.
+- Crates and scoops that you throw are kinds too, and turn into something else on the spot. The panel (C) has the same about them
+  below the weapon that throws them, on the web page as well. Scoops can't be soft, as they stick to things.
 - Most changes work at once, and a building that gets too weak for its own weight comes down. Another **Substance** or **Breaks like**, and
   going from rigid to soft or back, starts the scene again.
 - **per scene**, **global**, **Reset** and **Forget** do the same as in the panel. What isn't saved is gone when another scene
@@ -83,7 +84,12 @@ Some things to know:
   stay where you are, but the damage is gone. Objects with cells of their own size keep their proportion to the
   others. Half the size means eight times as many cells, so cuts take longer. An object that would need too much memory gets
   the smallest cells it can have.
-- **Weight** follows the size of a ball or crate, as if it were made of the same stuff, unless you change it after that.
+- **Weight** follows the size of a ball or crate, as if it were made of the same stuff, unless you change it after that. One
+  that is made of another substance has the density of that instead.
+- What flies in an arc (scoops, stones, crates and ragdolls) has a **launch force**, which pushes it over 10 m. So a stone that weighs four times as
+  much leaves half as fast. The panel says how fast that is, and it is never more than 200 m/s. What flies straight has a **launch speed**.
+- The **crack pattern** of the trebuchet can be wider, higher or deeper than usual: see `Pattern` in `crates/sdfengine-core/src/impact.rs`. Loose blocks, such
+  as those of the castle, always crack right through. Above 1, those around the hit crack too.
 
 The button at the bottom right with a weapon's name on it swaps weapons:
 
@@ -352,6 +358,7 @@ The game, at the top of the repository:
 | `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |
 | `src/lobber.rs` | The icecreamLobber: firing and drawing its scoops. |
 | `src/trebuchet.rs` | The trebuchet: firing and drawing its stones. |
+| `src/launch.rs` | How fast things leave that are thrown with a force. |
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
@@ -383,6 +390,7 @@ The game, at the top of the repository:
 | `src/saved.rs`, `assets/scenes/*-overrides.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
 | `src/saved/old.rs`, `assets/settings.txt` | Moves what was saved in the old file into the new ones. |
 | `src/substances.rs`, `src/substance_editor.rs` | What was changed about substances, and the window for that. The engine's part is `behaviour.rs`. |
+| `src/weapon_substance.rs` | The same about what the weapon in hand throws, for the panel of the web page. |
 | `src/shortcuts.rs` | The list of keys that the panel shows. |
 | `src/panel.rs`, `web/panel.js`, `web/panel.css` | That panel, in the Linux app and on the web page. |
 | `src/controls.rs`, `index.html` | The on-screen buttons and capturing the mouse, which are up to the web page. |
@@ -393,7 +401,7 @@ Every tower has its own grid, with a node every 0.5 m. An object from Blender ca
 
 Holes from the autoRifle are 0.7 m wide, not much more than the gap between nodes, so they come out uneven.
 
-A scoop of ice cream is white stone, as strong and as heavy as the blocks of the castle. While it flies, about 250 points spread through it are tested against everything near, and once 30% of them are inside something it stops there and becomes a carvable sphere, welded to what it hit. It then moves along with that, and drops when its hold is shot away. Scoops never hold anything up. A trebuchet stone, a hard landing (from 10 m/s) or something heavy that falls on it breaks a scoop into up to four pieces, which are ordinary rubble and don't stick any more. The engine allows 300 of them, and the game lets the oldest fade long before that (see below).
+A scoop of ice cream is white stone, as strong and as heavy as the blocks of the castle. While it flies, about 250 points spread through it are tested against everything near, and once 30% of them are inside something it stops there and becomes a carvable sphere, welded to what it hit. It then moves along with that, and drops when its hold is shot away. Scoops never hold anything up. A trebuchet stone, a hard landing (from 10 m/s) or something heavy that falls on it breaks a scoop into up to four pieces (up to eight if it crumbles easily, two if it hardly does), which are ordinary rubble and don't stick any more. The engine allows 300 of them, and the game lets the oldest fade long before that (see below).
 
 After each cut to a standing tower, every horizontal cross-section is checked. If the weight above hangs out past the edge of what is left, or there is too little left to carry it, the tower breaks there. A piece that has been cut off completely falls on its own.
 

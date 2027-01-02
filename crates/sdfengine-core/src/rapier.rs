@@ -374,13 +374,13 @@ impl Engine {
     ) -> Member {
         let place = pose.inv_mul(&pose_of(body));
         let collider = if collides(body, is_firm) {
-            let (friction, bounce) = (body.friction(), body.is_stone());
+            let (friction, bounce) = (body.friction(), body.stone.map_or(0.0, |make| make.bounce));
             let collider = ColliderBuilder::new(shape_of(body))
                 .position(place)
                 .density(0.0)
                 .friction(friction)
                 .friction_combine_rule(CoefficientCombineRule::Min)
-                .restitution(if bounce { crate::physics::BOUNCE } else { 0.0 })
+                .restitution(bounce)
                 .restitution_combine_rule(CoefficientCombineRule::Max)
                 .solver_groups(push::groups_of(is_heavy))
                 .user_data(BODY | u128::from(body.id));

@@ -80,6 +80,8 @@
     second.textContent = isSplit ? "Remove Player 2" : "Spawn Player 2";
   };
 
+  // What there is to change about the weapon in hand, right below the grid of them.
+  const inHand = make("div", "in-hand");
   // The button of each weapon, by its name.
   const weaponButtons = new Map();
   const drawWeapons = (names) => {
@@ -95,7 +97,7 @@
       weaponButtons.set(name, button);
       grid.append(button);
     }
-    part.append(make("h2", "", "Weapons"), grid);
+    part.append(make("h2", "", "Weapons"), grid, inHand);
     return part;
   };
 
@@ -188,8 +190,19 @@
   };
 
   const drawSetting = (s) => {
-    const line = s.choices.length ? drawChoice(s) : drawSlider(s);
-    return s.note ? [line, make("p", "note", s.note)] : [line];
+    const box = make("div");
+    const tells = make("p", "note");
+    box.append(s.choices.length ? drawChoice(s) : drawSlider(s), tells);
+    if (s.note) box.append(make("p", "note", s.note));
+    const showValue = lines.get(s.id);
+    lines.set(s.id, (now) => {
+      box.hidden = now.hidden;
+      // What follows from the number, such as how fast something flies.
+      tells.hidden = !now.tells;
+      tells.textContent = now.tells;
+      showValue(now);
+    });
+    return box;
   };
 
   const drawSettings = (groups) => {
@@ -208,11 +221,10 @@
     for (const group of groups) {
       const box = make("div", "group");
       const title = make("h3", "", group.title);
-      const inHand = make("small", "", "in hand");
-      title.append(inHand);
-      lines.set("title " + group.title, (now) => box.classList.toggle("in-hand", now.inHand));
-      all.append(box);
-      box.append(title, ...group.settings.flatMap(drawSetting));
+      // Those of a weapon only show while it is in hand.
+      lines.set("title " + group.title, (now) => (box.hidden = now.ofWeapon && !now.inHand));
+      (group.ofWeapon ? inHand : all).append(box);
+      box.append(title, ...group.settings.map(drawSetting));
     }
     return part;
   };

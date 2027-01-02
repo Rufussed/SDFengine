@@ -5,7 +5,10 @@
 // Without that window, the page only shows what is saved.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
-use crate::saved::{Place, Saved};
+use crate::{
+    saved::{Place, Saved},
+    weapons::Weapon,
+};
 use bevy::prelude::*;
 use sdfengine_bevy::{
     pieces::SceneLook,
@@ -15,7 +18,8 @@ use sdfengine_bevy::{
 use sdfengine_core::{
     behaviour::{Behaviour, Change, Changes, NO_SWAP, Nature, SWAP, TRAITS},
     level::Level,
-    props,
+    physics::World as Physics,
+    props, scoops,
 };
 use std::collections::BTreeMap;
 
@@ -30,7 +34,7 @@ pub struct SubstancesPlugin;
 impl Plugin for SubstancesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Substances>()
-            .add_systems(Update, (use_changes, paint_crates).chain().before(Draws));
+            .add_systems(Update, (use_changes, paint_thrown).chain().before(Draws));
     }
 }
 
@@ -44,7 +48,9 @@ struct Turn {
 pub struct Substances {
     /// What each carvable object of the scene is like without any change, by its number.
     natures: Vec<Nature>,
+    /// The same for what the players throw.
     crates: Nature,
+    scoops: Nature,
     /// What is saved for the scene and for all of them together.
     saved: Changes,
     /// What is to be, and what already is.
@@ -55,6 +61,8 @@ pub struct Substances {
     rebuild: bool,
     /// What became of the crates, if they have to turn into something else in the next step.
     turns_crates: Option<Turn>,
+    /// Whether scoops that were something else have just become ice cream again.
+    restores_scoops: bool,
     /// Where something was changed last. Not everything can be soft, but what is there should be.
     pub near: Option<Vec3>,
 }
@@ -64,12 +72,14 @@ impl Default for Substances {
         Self {
             natures: Vec::new(),
             crates: Nature::of_crates(),
+            scoops: Nature::of_scoops(),
             saved: Changes::new(),
             wanted: Changes::new(),
             used: Changes::new(),
             rested: 0.0,
             rebuild: false,
             turns_crates: None,
+            restores_scoops: false,
             near: None,
         }
     }
@@ -156,6 +166,7 @@ impl Substances {
         // Some are in the scene from the start.
         let is_changed = !of(&self.used, &self.crates.kind).is_empty();
         self.turns_crates = is_changed.then_some(Turn { was_swapped: false });
+        self.restores_scoops = false;
     }
 
     fn look_up(&self, saved: &Saved, scene: &str) -> Changes {
@@ -177,7 +188,26 @@ impl Substances {
         if [props::CRATE, props::SOFT_CRATE].contains(&tower) {
             return Some(&self.crates);
         }
+        if tower == scoops::TOWER {
+            return Some(&self.scoops);
+        }
         self.natures.get(tower as usize)
+    }
+
+    /// What this weapon throws is like by nature, if it throws something whose substance can be changed.
+    pub fn thrown_by(&self, weapon: Weapon) -> Option<&Nature> {
+        match weapon {
+            Weapon::CrateThrower => Some(&self.crates),
+            Weapon::IcecreamLobber => Some(&self.scoops),
+            _ => None,
+        }
+    }
+
+    /// Goes back to what is saved about everything that the players throw.
+    pub fn reset_thrown(&mut self) {
+        for kind in [&self.crates, &self.scoops].map(|nature| nature.kind.clone()) {
+            self.set_change(&kind, self.saved_change_to(&kind));
+        }
     }
 
     /// What a crate is like that is thrown now.
@@ -210,7 +240,7 @@ impl Substances {
     /// What the things of a tower are like now, if `has` says that their kind changed.
     fn behaviour(&self, tower: u32, has: impl Fn(&str) -> bool) -> Option<Behaviour> {
         let nature = self.natures.get(tower as usize);
-        // Crates have `treat_crates`.
+        // What is thrown has `treat_thrown`.
         let nature = nature.filter(|n| has(&n.kind))?;
         Some(nature.with(&self.change_to(&nature.kind)))
     }
@@ -291,13 +321,20 @@ fn use_changes(
         let was_swapped = of(&all.used, &all.crates.kind).swap().is_some();
         all.turns_crates = Some(Turn { was_swapped });
     }
+    all.restores_scoops |= of(&all.used, &all.scoops.kind).swap().is_some()
+        && of(&all.wanted, &all.scoops.kind).swap().is_none();
     all.used = all.wanted.clone();
 }
 
-/// Crates look like what they are made of. Too many of them can't be soft, so the others still look as usual then.
-fn paint_crates(substances: Res<Substances>, mut look: ResMut<SceneLook>) {
-    let swap = of(&substances.used, &substances.crates.kind).swap();
-    for (tower, is_soft) in [(props::CRATE, false), (props::SOFT_CRATE, true)] {
+/// Crates and scoops look like what they are made of. Too many of them can't be soft, so the others still look as usual then.
+fn paint_thrown(substances: Res<Substances>, mut look: ResMut<SceneLook>) {
+    let (crates, scoops) = (&substances.crates, &substances.scoops);
+    for (nature, tower, is_soft) in [
+        (crates, props::CRATE, false),
+        (crates, props::SOFT_CRATE, true),
+        (scoops, scoops::TOWER, false),
+    ] {
+        let swap = of(&substances.used, &nature.kind).swap();
         let now = swap
             .filter(|ready| ready.is_soft() == is_soft)
             .map(|ready| own_look(&ready.surface(), ready.inside().as_ref(), ready.breaks_like));
@@ -311,11 +348,29 @@ fn paint_crates(substances: Res<Substances>, mut look: ResMut<SceneLook>) {
     }
 }
 
-/// Makes crates what they are to be. New ones come flying at any time, and are made without knowing of any change.
-pub fn treat_crates(mut substances: ResMut<Substances>, mut simulation: ResMut<Simulation>) {
+/// Makes crates and scoops what they are to be. New ones come flying at any time, and are made without knowing of any
+/// change.
+pub fn treat_thrown(mut substances: ResMut<Substances>, mut simulation: ResMut<Simulation>) {
     let all = substances.bypass_change_detection();
+    treat_crates(all, &mut simulation.0);
+    treat_scoops(all, &mut simulation.0);
+}
+
+fn treat_scoops(all: &mut Substances, world: &mut Physics) {
+    let change = of(&all.used, &all.scoops.kind);
+    let is_restored = std::mem::take(&mut all.restores_scoops);
+    if change.is_empty() && !is_restored {
+        return;
+    }
+    let mut now = all.scoops.with(&change);
+    // Scoops of iron that turn back into ice cream lose that weight.
+    now.keeps_density &= !is_restored;
+    world.treat_thrown(scoops::TOWER, &now);
+}
+
+fn treat_crates(all: &mut Substances, world: &mut Physics) {
     let change = of(&all.used, &all.crates.kind);
-    let (world, turns) = (&mut simulation.0, std::mem::take(&mut all.turns_crates));
+    let turns = std::mem::take(&mut all.turns_crates);
     if change.is_empty() && turns.is_none() {
         return;
     }

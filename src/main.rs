@@ -19,6 +19,7 @@ mod glow;
 mod heavens;
 mod input;
 mod lab;
+mod launch;
 mod lobber;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
@@ -51,6 +52,7 @@ mod trebuchet;
 mod turns;
 mod water_strike;
 #[cfg(not(target_arch = "wasm32"))]
+mod weapon_substance;
 mod weapon_tag;
 mod weapons;
 

@@ -9,7 +9,8 @@ use crate::{
     second_player::SecondPlayer,
     settings::{About, GROUPS, Group, Setting, Settings},
     shortcuts::{TOPICS, Topic},
-    substance_editor::Editor,
+    substance_editor::{self, Editor},
+    substances::Substances,
     weapons::Weapon,
 };
 use bevy::prelude::*;
@@ -70,12 +71,15 @@ pub struct Panel {
     pub gives_back: bool,
     /// What came of saving last, and for which group.
     told: Option<(About, String)>,
+    /// The same for what the weapon in hand throws.
+    told_of_substance: Option<(Weapon, String)>,
 }
 
 impl Panel {
     pub fn toggle(&mut self, is_captured: bool) {
         self.is_open = !self.is_open;
         self.told = None;
+        self.told_of_substance = None;
         if self.is_open {
             self.took_mouse = is_captured;
         } else {
@@ -94,10 +98,12 @@ fn draw(
     mut panel: ResMut<Panel>,
     mut settings: ResMut<Settings>,
     mut saved: ResMut<Saved>,
-    mut weapon: Single<&mut Weapon, With<HasKeys>>,
+    mut substances: ResMut<Substances>,
+    player: Single<(&mut Weapon, &Transform), With<HasKeys>>,
     editor: Res<Editor>,
     mut second: ResMut<SecondPlayer>,
 ) -> Result {
+    let (mut weapon, place) = player.into_inner();
     let context = contexts.ctx_mut()?;
     if draw_button(context) {
         panel.toggle(false);
@@ -110,7 +116,7 @@ fn draw(
     }
     // Only what really changes counts as a change, because a new cell size loads the scene again.
     let mut changed = settings.clone();
-    let mut chosen = **weapon;
+    let mut chosen = *weapon;
     let mut goes_on = false;
     let window = context.content_rect();
     let height = window.height() - BELOW_BUTTON - EDGE - 36.0;
@@ -155,7 +161,28 @@ fn draw(
                     draw_keys(ui, width);
                     draw_weapons(ui, width, &mut chosen);
                     let told = panel.told.as_ref();
-                    asks = draw_settings(ui, &mut changed, &saved, chosen, told);
+                    asks = draw_in_hand(ui, &mut changed, &saved, chosen, told);
+                    let last = panel.told_of_substance.as_ref();
+                    let last = last.filter(|(weapon, _)| *weapon == chosen);
+                    let last = last.map(|(_, text)| text.as_str());
+                    let done = draw_thrown(
+                        ui,
+                        chosen,
+                        &mut substances,
+                        &mut saved,
+                        place.translation,
+                        last,
+                    );
+                    if let Some(done) = done {
+                        panel.told_of_substance = Some((chosen, done));
+                    }
+                    ui.add_space(18.0);
+                    let told = panel.told.as_ref();
+                    let (ask, resets) = draw_settings(ui, &mut changed, &saved, chosen, told);
+                    asks = asks.take().or(ask);
+                    if resets {
+                        substances.reset_thrown();
+                    }
                 });
             });
         });
@@ -289,7 +316,7 @@ fn draw_weapons(ui: &mut Ui, width: f32, chosen: &mut Weapon) {
             ui.end_row();
         }
     });
-    ui.add_space(14.0);
+    ui.add_space(4.0);
 }
 
 fn draw_topic(ui: &mut Ui, topic: &Topic) {
@@ -340,28 +367,78 @@ impl Ask {
     }
 }
 
-/// Returns what is to be saved, if a button for that was clicked.
-fn draw_settings(
+/// What there is to change about the weapon in hand, right below the grid of them. Returns what is to be saved, if a button
+/// for that was clicked.
+fn draw_in_hand(
     ui: &mut Ui,
     settings: &mut Settings,
     saved: &Saved,
     weapon: Weapon,
     told: Option<&(About, String)>,
 ) -> Option<(&'static Group, Ask)> {
+    let in_hand = GROUPS.iter().filter(|group| group.is_in_hand(weapon));
+    draw_groups(ui, in_hand, settings, saved, weapon, told)
+}
+
+/// What the weapon in hand throws is made of, if there is anything to change about that. Returns what came of saving it.
+fn draw_thrown(
+    ui: &mut Ui,
+    weapon: Weapon,
+    substances: &mut Substances,
+    saved: &mut Saved,
+    near: Vec3,
+    told: Option<&str>,
+) -> Option<String> {
+    let nature = substances.thrown_by(weapon)?.clone();
+    let before = substances.change_to(&nature.kind);
+    ui.add_space(10.0);
+    let title = format!("What a {} is made of", nature.kind);
+    ui.label(RichText::new(title).color(ACCENT).strong());
+    let done = ui.push_id("thrown", |ui| {
+        substance_editor::draw_substance(ui, &nature, substances, saved, told)
+    });
+    if substances.change_to(&nature.kind) != before {
+        // If not all of them can be soft, then those around the player.
+        substances.near = Some(near);
+    }
+    done.inner
+}
+
+/// Everything but the weapons. Returns what is to be saved, if a button for that was clicked, and whether all of it goes
+/// back to what is saved.
+fn draw_settings(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    saved: &Saved,
+    weapon: Weapon,
+    told: Option<&(About, String)>,
+) -> (Option<(&'static Group, Ask)>, bool) {
+    let mut resets = false;
     ui.horizontal(|ui| {
         heading(ui, "Settings");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let reset = ui.button("Reset all");
             if reset.on_hover_text("Back to what is saved").clicked() {
                 settings.clone_from(saved.usual());
+                resets = true;
             }
         });
     });
-    // What is in hand is what somebody most likely wants to change.
-    let (in_hand, others): (Vec<_>, Vec<_>) =
-        GROUPS.iter().partition(|group| group.is_in_hand(weapon));
+    let others = GROUPS.iter().filter(|group| !group.is_about_weapon());
+    let asks = draw_groups(ui, others, settings, saved, weapon, told);
+    (asks, resets)
+}
+
+fn draw_groups(
+    ui: &mut Ui,
+    groups: impl Iterator<Item = &'static Group>,
+    settings: &mut Settings,
+    saved: &Saved,
+    weapon: Weapon,
+    told: Option<&(About, String)>,
+) -> Option<(&'static Group, Ask)> {
     let mut asks = None;
-    for group in in_hand.into_iter().chain(others) {
+    for group in groups {
         let told = told.filter(|(about, _)| *about == group.about);
         let told = told.map(|(_, text)| text.as_str());
         let ask = draw_group(ui, group, settings, saved, weapon, told);
@@ -495,4 +572,10 @@ fn draw_setting(ui: &mut Ui, setting: &Setting, settings: &mut Settings, usual: 
             }
         });
     });
+    if let Some(tells) = setting.tells {
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_WIDTH + GAP);
+            ui.label(RichText::new(tells(settings)).color(FAINT).small());
+        });
+    }
 }

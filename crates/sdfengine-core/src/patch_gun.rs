@@ -45,8 +45,8 @@ const SIDES: usize = 3;
 /// window would go on into the room behind it, which has the wall as its third side.
 const SIDES_IN_ROOM: usize = 4;
 
-/// In metres per second.
-const SPEED: f32 = 100.0;
+/// How fast a cube flies, unless something else is asked for, in metres per second.
+pub const SPEED: f32 = 100.0;
 /// The search for the edges of a hole takes about this long, in seconds, while the cube waits.
 const SEARCH_TIME: f32 = 0.25;
 /// How far a cube flies if it hits nothing, in metres.
@@ -102,6 +102,7 @@ pub fn is_patch(tower: u32) -> bool {
 pub struct Cube {
     pub position: Vec3,
     dir: Vec3,
+    speed: f32,
     stage: Stage,
 }
 
@@ -196,10 +197,16 @@ impl Search {
 }
 
 impl Cube {
+    /// One with the usual speed.
     pub fn new(position: Vec3, dir: Vec3) -> Self {
+        Self::launch(position, dir, SPEED)
+    }
+
+    pub fn launch(position: Vec3, dir: Vec3, speed: f32) -> Self {
         Self {
             position,
             dir,
+            speed,
             stage: Stage::Flying {
                 travelled: 0.0,
                 stops_at: None,
@@ -210,7 +217,7 @@ impl Cube {
 
     pub fn velocity(&self) -> Vec3 {
         match self.stage {
-            Stage::Flying { .. } => self.dir * SPEED,
+            Stage::Flying { .. } => self.dir * self.speed,
             _ => Vec3::ZERO,
         }
     }
@@ -382,7 +389,7 @@ impl World {
     /// Moves a cube on, or looks further for the edges of the hole once it has stopped.
     pub fn advance_cube(&mut self, cube: &mut Cube, dt: f32) {
         match cube.stage {
-            Stage::Flying { .. } => self.fly(cube, SPEED * dt),
+            Stage::Flying { .. } => self.fly(cube, cube.speed * dt),
             Stage::Searching(mut search) => {
                 // A few layers at a time, as looking at them all at once would make phones stutter.
                 let layers = (self.patch_limits.radius / LAYER * dt / SEARCH_TIME).ceil() as u32;

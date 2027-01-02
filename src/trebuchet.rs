@@ -66,7 +66,7 @@ pub fn fire(
     look: Res<StoneLook>,
     settings: Res<Settings>,
 ) {
-    let ball = settings.stone;
+    let ball = settings.stone.ball();
     for Fire {
         from, dir, number, ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::Trebuchet)
@@ -76,7 +76,7 @@ pub fn fire(
             MeshMaterial3d(look.1.clone()),
             Transform::from_translation(*from).with_scale(Vec3::splat(ball.radius)),
             Visibility::Hidden,
-            Thrown(Stone::launch(ball, *from, **dir)),
+            Thrown(Stone::launch(ball, settings.stone_make, *from, **dir)),
             SceneObject,
             Launched(*number),
         ));

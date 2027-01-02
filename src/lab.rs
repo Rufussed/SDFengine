@@ -159,13 +159,13 @@ pub fn throw(
         let turn = Quat::from_rotation_y(maths::atan2(-dir.x, -dir.z));
         match weapon {
             Weapon::CrateThrower => {
-                let velocity = **dir * settings.cube_speed;
+                let velocity = **dir * settings.cube_speed();
                 let id = physics.add_cube(*from, turn, settings.cube, velocity);
                 physics.note_spawned(&[id]);
                 physics.soften_crate(id, &substances.of_crate());
             }
             Weapon::RagdollThrower => {
-                let velocity = **dir * settings.doll_speed;
+                let velocity = **dir * settings.doll_speed();
                 let density = settings.doll_density;
                 enemies::fire(physics, &mut state.random, density, *from, velocity);
             }

@@ -14,7 +14,9 @@
 //! are checked together, because those nearby may have leaned on some further away.
 
 use crate::{
-    chunks, maths,
+    chunks,
+    impact::sides,
+    maths,
     physics::{Body, Contact, Effect, World, friction_between},
     piece::{Bounds, Piece},
 };
@@ -39,6 +41,12 @@ const FACING: f32 = 0.5;
 const CRACK_SPEED: f32 = 10.0;
 /// ...nor do they crack bits smaller than this, in cubic metres.
 const LEAST_CRACKED: f32 = 1.5;
+/// Cracks that are twice as big as usual get this far into the blocks around the one that is hit, in metres, three times
+/// as big ones twice as far, and so on. But no more blocks than this crack at once, to keep phones fast.
+const SPREADS: f32 = 2.0;
+const MOST_IN_REACH: usize = 12;
+/// How far from its nearest point to its middle such a block cracks. At the very edge, only a sliver would come off.
+const CRACKS_INSIDE: f32 = 0.4;
 /// How fast smaller bits jump out of the wall when they are hit, in metres per second.
 const JUMP: f32 = 3.0;
 /// The angle between the two cracks is at least this, in radians.
@@ -168,8 +176,9 @@ pub struct Strike {
     pub mass: f32,
     pub speed: f32,
     pub radius: f32,
-    /// Whether it cracks what it hits, and doesn't just shove it.
-    pub cracks: bool,
+    /// How many times as big as usual its cracks are, to the side, up and along its way. Without that, it only shoves
+    /// what it hits.
+    pub cracks: Option<Vec3>,
 }
 
 /// Whether the blocks around a change still hold each other up. This solves for the forces at all their
@@ -352,7 +361,8 @@ impl World {
         let Some(struck) = struck else {
             return 0.0;
         };
-        if strike.cracks && strike.speed > CRACK_SPEED {
+        if let Some(scale) = strike.cracks.filter(|_| strike.speed > CRACK_SPEED) {
+            let around = self.in_reach(strike, scale, self.bodies[struck].id);
             let body = &self.bodies[struck];
             if body.piece.mass >= LEAST_CRACKED {
                 self.crack_across(struck, strike.point, strike.dir);
@@ -363,6 +373,11 @@ impl World {
                     self.crack_across(next, point, strike.dir);
                 }
                 self.release(bit, strike.dir.with_y(0.0) * -JUMP);
+            }
+            for (id, point) in around {
+                if let Some(index) = self.bodies.iter().position(|b| b.id == id && b.is_laid()) {
+                    self.crack_across(index, point, strike.dir);
+                }
             }
         }
         self.renew_joints();
@@ -387,6 +402,34 @@ impl World {
         }
         self.masonry.shake(strike.point);
         passed
+    }
+
+    /// The blocks around the one that is hit which crack as well if the cracks are bigger than usual, the nearest first,
+    /// and where each does.
+    fn in_reach(&self, strike: &Strike, scale: Vec3, struck: u32) -> Vec<(u32, Vec3)> {
+        let reach = (scale - 1.0).max(Vec3::ZERO) * SPREADS;
+        if reach == Vec3::ZERO {
+            return Vec::new();
+        }
+        let [side, up] = sides(strike.dir);
+        let laid = self.bodies.iter();
+        let laid = laid
+            .filter(|b| b.is_laid() && b.id != struck)
+            .filter(|b| !b.unbreakable && b.piece.mass >= LEAST_CRACKED);
+        let mut found: Vec<(f32, u32, Vec3)> = laid
+            .filter_map(|b| {
+                let (middle, half) = (b.piece.box_centre(), b.piece.size() * 0.5);
+                let nearest = (b.to_local(strike.point)).clamp(middle - half, middle + half);
+                let away = b.to_world(nearest) - strike.point;
+                let away = Vec3::new(away.dot(side), away.dot(up), away.dot(strike.dir));
+                let share = (away / (reach + FLAT)).length();
+                let inside = nearest.lerp(middle, CRACKS_INSIDE);
+                (share < 1.0).then(|| (share, b.id, b.to_world(inside)))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found.truncate(MOST_IN_REACH);
+        found.into_iter().map(|(_, id, at)| (id, at)).collect()
     }
 
     fn laid(&self, id: u32) -> Option<&Body> {
@@ -620,7 +663,7 @@ impl World {
                 mass: loose.piece.mass,
                 speed,
                 radius: if is_stone { loose.radius } else { 0.5 },
-                cracks: is_stone,
+                cracks: is_stone.then(|| loose.stone.unwrap_or_default().cracks),
             };
             let pair = |s: &&mut (u32, u32, Strike)| (s.0, s.1) == (loose.id, wall.id);
             match strikes.iter_mut().find(pair) {
@@ -632,7 +675,7 @@ impl World {
         for (_, _, strike) in &strikes {
             self.strike(strike);
         }
-        strikes.iter().any(|(_, _, strike)| strike.cracks)
+        strikes.iter().any(|(_, _, strike)| strike.cracks.is_some())
     }
 
     /// Goes on with the running trial for one step, or starts one if anything changed.
@@ -1083,6 +1126,30 @@ mod tests {
         window.friction = None;
         window.inset = true;
         window
+    }
+
+    #[test]
+    fn bigger_cracks_go_on_into_the_blocks_around() {
+        let cracked = |cracks: Vec3| {
+            let mut world = wall(0.6);
+            let strike = Strike {
+                point: Vec3::new(0.0, 9.0, 1.0),
+                dir: Vec3::NEG_Z,
+                mass: 8.0,
+                speed: 40.0,
+                radius: 1.0,
+                cracks: Some(cracks),
+            };
+            let before = world.bodies.len();
+            world.strike(&strike);
+            world.bodies.len() - before
+        };
+        let usual = cracked(Vec3::ONE);
+        assert!((2..=3).contains(&usual), "{usual}");
+        let wide = cracked(Vec3::new(2.5, 1.0, 1.0));
+        assert!(wide >= usual + 4, "{wide}");
+        assert!(cracked(Vec3::splat(2.5)) > wide);
+        assert_eq!(cracked(Vec3::splat(0.5)), usual);
     }
 
     #[test]

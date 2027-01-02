@@ -213,11 +213,8 @@ fn draw(
         ui.label(RichText::new(about).color(FAINT));
         if let Target::Object(nature) = target {
             ui.add_space(8.0);
-            draw_swap(ui, nature, &mut substances);
-            draw_traits(ui, nature, &mut substances);
-            ui.add_space(8.0);
             let last = editor.told.as_deref();
-            told = draw_saving(ui, &nature.kind, &mut substances, &mut saved, last);
+            told = draw_substance(ui, nature, &mut substances, &mut saved, last);
         }
         if let Target::Player(_) = target {
             let last = editor.told.as_deref();
@@ -232,6 +229,20 @@ fn draw(
         editor.gives_back = editor.took_mouse;
     }
     Ok(())
+}
+
+/// All there is to change about the substance of something, and the buttons to save it. Returns what came of saving it.
+pub fn draw_substance(
+    ui: &mut Ui,
+    nature: &Nature,
+    substances: &mut Substances,
+    saved: &mut Saved,
+    told: Option<&str>,
+) -> Option<String> {
+    draw_swap(ui, nature, substances);
+    draw_traits(ui, nature, substances);
+    ui.add_space(8.0);
+    draw_saving(ui, &nature.kind, substances, saved, told)
 }
 
 /// The settings of the panel that are about players. Returns what came of saving them.
@@ -275,7 +286,7 @@ fn show(context: &Context, contents: impl FnOnce(&mut Ui)) {
 fn describe(nature: &Nature, substances: &Substances) -> String {
     let count = substances.count(&nature.kind);
     let mut text = match count {
-        0 => "For all crates that you throw.".to_owned(),
+        0 => format!("For every {} that you throw.", nature.kind),
         1 => "The only object of this substance in the scene.".to_owned(),
         _ => format!("For all {count} objects of this substance in the scene."),
     };
@@ -301,8 +312,8 @@ fn draw_swap(ui: &mut Ui, nature: &Nature, substances: &mut Substances) {
             ui.set_width(panel::LABEL_WIDTH);
             ui.label("Substance")
         });
-        let crates = substances.count(&nature.kind) == 0;
-        label.inner.on_hover_text(if crates {
+        let is_thrown = substances.count(&nature.kind) == 0;
+        label.inner.on_hover_text(if is_thrown {
             "Swaps all of it, with its look"
         } else {
             "Swaps all of it, with its look. Starts the scene again"
@@ -352,7 +363,8 @@ fn draw_traits(ui: &mut Ui, nature: &Nature, substances: &mut Substances) {
     }
     if !nature.can(FLEX, &change) {
         ui.label(
-            RichText::new("It can't be soft, because of what it is attached to.").color(FAINT),
+            RichText::new("It can't be soft, because of what it is or will be attached to.")
+                .color(FAINT),
         );
     }
     substances.set_change(&nature.kind, change);

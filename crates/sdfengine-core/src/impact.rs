@@ -39,6 +39,7 @@ const CRACKED: f32 = 0.1;
 const OUT_OF_CRATER: f32 = 4.0;
 
 /// Where the cracks go, in the space of the piece that is hit.
+#[derive(Clone, Copy)]
 pub struct Pattern {
     /// Where the surface was hit, and the way straight in.
     pub point: Vec3,
@@ -47,6 +48,57 @@ pub struct Pattern {
     pub axis: Vec3,
     /// The directions across the two planes.
     pub normals: [Vec3; 2],
+    /// The ways to the side and up, across the line. See [`sides`].
+    pub sides: [Vec3; 2],
+    /// How many times as big as usual all of it is: to the side, up, and into the surface.
+    pub scale: Vec3,
+}
+
+impl Pattern {
+    /// How deep the cracks go, in metres.
+    pub fn depth(&self) -> f32 {
+        DEPTH * self.scale.z
+    }
+
+    /// How many times as big as usual it is across the line of the shot. Exactly that if it is round.
+    pub fn width(&self) -> f32 {
+        let Vec3 { x, y, .. } = self.scale;
+        if x == y { x } else { (x * y).sqrt() }
+    }
+
+    /// Where a point would be if the pattern were round, with the same area. Also how much faster than in reality the
+    /// distance to its rim changes there.
+    pub fn rounded(&self, p: Vec3) -> (Vec3, f32) {
+        if self.scale.x == self.scale.y {
+            return (p, 1.0);
+        }
+        let from = p - self.point;
+        let [side, up] = self.sides;
+        let by = [self.scale.x, self.scale.y].map(|scale| self.width() / scale);
+        let (x, y) = (from.dot(side) * by[0], from.dot(up) * by[1]);
+        let far = maths::hypot(x, y);
+        let steepness = if far > 1e-4 {
+            maths::hypot(x * by[0], y * by[1]) / far
+        } else {
+            1.0
+        };
+        let along = self.axis * from.dot(self.axis);
+        (self.point + along + side * x + up * y, steepness)
+    }
+
+    /// How far a point is outside something round of this radius around the line of the shot, which is as much bigger and
+    /// flatter as the pattern is. Negative inside.
+    pub fn outside(&self, p: Vec3, radius: f32) -> f32 {
+        let (p, steepness) = self.rounded(p);
+        let radial = (p - self.point).reject_from_normalized(self.axis).length();
+        (radial - radius * self.width()) / steepness
+    }
+}
+
+/// The ways to the side and up for something that flies in this direction. Straight up or down, any will do.
+pub(crate) fn sides(dir: Vec3) -> [Vec3; 2] {
+    let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+    [side, side.cross(dir)]
 }
 
 impl World {
@@ -81,12 +133,16 @@ impl World {
         let between = LEAST_ANGLE + random(body.id, body.version + 1000) * (PI - 2.0 * LEAST_ANGLE);
         let (u, v) = axis.any_orthonormal_pair();
         let back = body.rotation.inverse();
+        let scale = strike.cracks.unwrap_or(Vec3::ONE);
         let pattern = Pattern {
             point: body.to_local(strike.point),
             inwards: back * inwards,
             axis: back * axis,
             normals: [roll, roll + between].map(|a| back * (u * maths::cos(a) + v * maths::sin(a))),
+            sides: sides(axis).map(|side| back * side),
+            scale,
         };
+        let ring = RING * pattern.width();
         let old = body.clone();
         let is_deep = old.piece.goes_on_behind(&pattern);
         let wedges = if is_deep && old.piece.share_gone(&pattern) < CRACKED {
@@ -103,23 +159,23 @@ impl World {
                 tower: old.tower,
                 point: strike.point,
                 normal: axis,
-                reach: RING * 0.5,
-                chunks: chunks::count_for(PI * RING * RING),
+                reach: ring * 0.5,
+                chunks: chunks::count_for(PI * ring * ring),
             }
         } else {
             Effect::Glass {
                 tower: old.tower,
                 point: strike.point,
                 out: -inwards,
-                radius: RING * 0.5,
+                radius: ring * 0.5,
                 speed: 8.0,
-                chunks: chunks::count_for(PI * RING * RING),
+                chunks: chunks::count_for(PI * ring * ring),
             }
         });
 
         self.crack_cost += old.piece.grid.len() as f32;
         self.bodies[i].crack_pause = CRACK_PAUSE;
-        let wide = REACH.max(DEPTH);
+        let wide = (REACH * scale.x.max(scale.y)).max(pattern.depth());
         let area = (strike.point - wide, strike.point + wide);
         self.carve(i, area, &mut Vec::new(), |body| {
             // Both have to be cut.
@@ -198,7 +254,7 @@ impl World {
                 mass: stone.piece.mass,
                 speed,
                 radius: stone.radius,
-                cracks: true,
+                cracks: Some(stone.stone.unwrap_or_default().cracks),
             };
             hits.push((stone.id, other.id, strike, inwards));
         }
@@ -228,7 +284,7 @@ mod tests {
     use crate::{
         physics::Body,
         structure::{Part, tests::skyscraper},
-        trebuchet::{RADIUS, Stone},
+        trebuchet::{self, Make, RADIUS, Stone},
     };
 
     const DT: f32 = 1.0 / 60.0;
@@ -254,6 +310,60 @@ mod tests {
 
     fn body(world: &World, id: u32) -> &Body {
         world.bodies.iter().find(|b| b.id == id).unwrap()
+    }
+
+    #[test]
+    fn the_pattern_can_be_wider_than_high() {
+        // Throws one at the glass, and measures what came out of it.
+        let hole = |cracks: Vec3| {
+            let mut world = skyscraper();
+            let at = Vec3::new(8.0, 93.0, 50.0);
+            let from = at + Vec3::Z * 25.0;
+            let make = Make {
+                cracks,
+                ..Make::default()
+            };
+            let dir = (at - from).normalize();
+            let mut stone = Stone::launch(trebuchet::usual(), make, from, dir);
+            while !stone.finished() {
+                world.advance_stone(&mut stone, DT);
+            }
+            let loose = world.bodies.iter();
+            let loose = loose.filter(|b| !b.anchored && !b.is_stone());
+            let (mut lo, mut hi, mut mass) = (Vec3::INFINITY, Vec3::NEG_INFINITY, 0.0);
+            for body in loose {
+                let (a, b) = body.bounds();
+                (lo, hi, mass) = (lo.min(a), hi.max(b), mass + body.piece.mass);
+            }
+            (hi - lo, mass)
+        };
+        let (size, usual) = hole(Vec3::ONE);
+        assert!((size.x - size.y).abs() < 1.5, "{size}");
+        let (size, mass) = hole(Vec3::new(1.4, 0.5, 1.0));
+        assert!((9.5..13.5).contains(&size.x), "{size}");
+        assert!((3.0..6.0).contains(&size.y), "{size}");
+        assert!((mass / usual - 0.7).abs() < 0.15, "{mass} of {usual}");
+    }
+
+    #[test]
+    fn a_rounded_pattern_has_its_rim_where_it_should() {
+        let axis = Vec3::NEG_Z;
+        let pattern = Pattern {
+            point: Vec3::ONE,
+            inwards: axis,
+            axis,
+            normals: [Vec3::X, Vec3::Y],
+            sides: sides(axis),
+            scale: Vec3::new(2.0, 0.5, 1.0),
+        };
+        for (p, expected) in [
+            (Vec3::X * 8.0, 0.0),
+            (Vec3::Y * 2.0, 0.0),
+            (Vec3::X * 9.0, 1.0),
+        ] {
+            let outside = pattern.outside(p + Vec3::ONE, RING);
+            assert!((outside - expected).abs() < 1e-3, "{p}: {outside}");
+        }
     }
 
     /// How deep the middle of a stone gets into anything else, at most. Negative if it stays outside.

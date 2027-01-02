@@ -5,6 +5,7 @@
 use crate::{
     camera::{self, Eyes, Pov},
     cast::{Fire, Launched},
+    settings::Settings,
     weapons::Weapon,
 };
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
@@ -59,7 +60,12 @@ fn make_look(
 }
 
 /// Fires a cube from the camera straight at whatever is under the tapped point.
-pub fn fire(mut fires: MessageReader<Fire>, mut commands: Commands, look: Res<CubeLook>) {
+pub fn fire(
+    mut fires: MessageReader<Fire>,
+    mut commands: Commands,
+    look: Res<CubeLook>,
+    settings: Res<Settings>,
+) {
     for Fire {
         from, dir, number, ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::PatchGun)
@@ -70,7 +76,7 @@ pub fn fire(mut fires: MessageReader<Fire>, mut commands: Commands, look: Res<Cu
             MeshMaterial3d(look.1.clone()),
             Transform::from_translation(*from),
             Visibility::Hidden,
-            Fired(Cube::new(*from, **dir)),
+            Fired(Cube::launch(*from, **dir, settings.patch_speed)),
             SceneObject,
             Launched(*number),
         ));

@@ -10,8 +10,6 @@ use bevy::prelude::*;
 use sdfengine_bevy::simulation::{SceneObject, Simulation};
 use sdfengine_core::bullets::{Bullet, Hole};
 
-/// How far a round flies if it hits nothing, in metres.
-const BULLET_RANGE: f32 = 1000.0;
 /// The visible part of a round is narrower than the hole it leaves: by this share.
 const BULLET_SHARE: f32 = 0.7;
 const BULLET_LENGTH: f32 = 1.0;
@@ -72,7 +70,8 @@ pub fn fire(
         from, dir, number, ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::AutoRifle)
     {
-        let bullet = (simulation.0).launch_bullet(*from, **dir, BULLET_RANGE, settings.hole);
+        let bullet =
+            (simulation.0).launch_bullet(*from, **dir, settings.bullet_range, settings.hole);
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),

@@ -19,8 +19,6 @@ use sdfengine_bevy::{
 use sdfengine_core::{fire::Fireball, physics::Effect};
 
 const SHADER: &str = "embedded://sdfengine/fireball.wesl";
-/// How far a ball gets before it goes out, in metres.
-const RANGE: f32 = 400.0;
 /// Flames lick out of the ball by this much, as a share of its radius. As in the shader.
 const FLAMES: f32 = 1.5;
 /// How far apart the bits of the tail are, as a share of the ball's radius, and the most of them in a frame.
@@ -43,6 +41,8 @@ impl Plugin for FireballPlugin {
 pub struct FireballSize {
     pub radius: f32,
     pub speed: f32,
+    /// How far a ball gets before it goes out, in metres.
+    pub range: f32,
 }
 
 impl Default for FireballSize {
@@ -50,6 +50,7 @@ impl Default for FireballSize {
         Self {
             radius: 0.4,
             speed: 35.0,
+            range: 400.0,
         }
     }
 }
@@ -102,7 +103,11 @@ pub fn fire(
     look: Res<BallLook>,
     settings: Res<Settings>,
 ) {
-    let FireballSize { radius, speed } = settings.fireball;
+    let FireballSize {
+        radius,
+        speed,
+        range,
+    } = settings.fireball;
     for Fire {
         from, dir, number, ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::Fireball)
@@ -119,7 +124,7 @@ pub fn fire(
                 dir: **dir,
                 radius,
                 speed,
-                range: RANGE,
+                range,
             }),
             NotShadowCaster,
             SceneObject,

@@ -9,11 +9,8 @@
 #panel .topic h3 { margin-top: 0; }
 #panel h2 { margin: 0; font-size: 19px; }
 #panel h3 { margin: 16px 0 6px; font-size: 14px; color: var(--accent); }
-#panel h3 small { margin-left: 6px; font-weight: 400; color: var(--faint); }
 /* What is in hand is what somebody most likely wants to change, so it comes first. */
 #panel .groups { display: flex; flex-direction: column; }
-#panel .group.in-hand { order: -1; }
-#panel .group:not(.in-hand) h3 small { display: none; }
 #panel header { display: flex; justify-content: space-between; align-items: center; min-height: 30px; }
 #panel dl { display: grid; grid-template-columns: 104px 1fr; gap: 6px 10px; align-items: center; margin: 0; }
 #panel dt { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -39,7 +36,7 @@
 /* A setting with a few choices has a button for each. */
 #panel .setting.choice { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr) 124px 30px; }
 #panel .setting.choice .back { grid-column: 4; }
-#panel .choices { display: flex; gap: 6px; }
+#panel .choices { display: flex; flex-wrap: wrap; gap: 6px; }
 #panel .choices button { padding: 5px 10px; border: 2px solid transparent; }
 #panel .choices button[aria-pressed=true] { border-color: #4be36b; }
 #panel .note { margin: 0 0 4px; font-size: 12px; color: var(--faint); }
