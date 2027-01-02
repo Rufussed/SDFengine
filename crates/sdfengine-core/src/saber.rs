@@ -289,7 +289,7 @@ impl World {
 
     /// Cuts what is elastic out of the way of the blade.
     fn slash_elastics(&mut self, slash: &Slash) -> bool {
-        if self.elastics.is_empty() {
+        if self.elastics.is_empty() && self.strings.is_empty() {
             return false;
         }
         let area = slash.bounds((0.0, slash.to.length), slash.to.thickness);
@@ -297,7 +297,8 @@ impl World {
             let width = slash.to.thickness.max(cell * SPARE);
             slash.distance(p) - width * 0.5
         };
-        self.carve_elastics(area, slot, |_| {})
+        // Both, whatever the first one finds.
+        self.cut_strings(area, slot) | self.carve_elastics(area, slot, |_| {})
     }
 
     /// Gives off sparks where the blade touches something, whether that can be cut or not. The sides of the slot

@@ -122,7 +122,9 @@ impl World {
             let before = scoop.position;
             fall(&mut scoop.position, &mut scoop.velocity, dt);
             let buried = self.share_inside(scoop.position, scoop.ball.radius);
-            if self.touches_elastic(scoop.position, scoop.ball.radius) {
+            if self.touches_elastic(scoop.position, scoop.ball.radius)
+                || self.touches_string(scoop.position, scoop.ball.radius)
+            {
                 // It bounces about like anything else there.
                 self.add_scoop(scoop.ball, before, scoop.velocity);
                 scoop.finished = true;

@@ -21,6 +21,7 @@ use crate::{
     snow,
     solid::{Slab, Solid},
     springs::{Source, USUAL_FLOW},
+    strings::{Plan, Silk},
     substance::Substance,
     surface::{self, Surface},
     surface_style::SurfaceStyles,
@@ -65,6 +66,8 @@ pub struct Level {
     pub fluid: Option<Fluid>,
     /// Layers of snow: their boxes, the size of their cells in metres, and their linear colours.
     pub snow: Vec<(BoxShape, f32, Vec3)>,
+    /// Nets of stretchy threads, and what they look like.
+    pub strings: Vec<(Plan, Surface)>,
     /// The parts of creatures among the carvable objects.
     pub rig_parts: Vec<RigPart>,
     pub solids: Vec<Solid>,
@@ -122,6 +125,7 @@ impl Default for Level {
             removers: Vec::new(),
             fluid: None,
             snow: Vec::new(),
+            strings: Vec::new(),
             rig_parts: Vec::new(),
             solids: Vec::new(),
             visuals: Vec::new(),
@@ -423,6 +427,9 @@ impl Level {
                 self.report(name, &problem);
                 Properties::default()
             });
+            if role(name) == Ok(Role::Strings) {
+                self.add_strings(name, matrix, &mesh, blob, &properties);
+            }
             let parts = read_parts(&mesh, blob);
             let source = read_source(name, matrix, &parts, &properties);
             let before = self.carvables.len();
@@ -556,6 +563,55 @@ impl Level {
             .push((shape, asked.clamp(finest.max(0.01), 0.5), color));
     }
 
+    /// Adds a net, with a thread for each edge of a mesh that has no faces.
+    fn add_strings(
+        &mut self,
+        name: &str,
+        matrix: Mat4,
+        mesh: &gltf::Mesh,
+        blob: &[u8],
+        properties: &Properties,
+    ) {
+        let mut ends = Vec::new();
+        for primitive in mesh.primitives() {
+            ends.extend(read_edges(&primitive, blob));
+        }
+        if ends.is_empty() {
+            return self.report(
+                name,
+                "needs edges without faces to be strings. Tick Loose Edges when exporting",
+            );
+        }
+        for p in ends.iter_mut().flatten() {
+            *p = matrix.transform_point3(*p);
+        }
+        let usual = Silk::default();
+        let elastic = properties.elastic;
+        let silk = Silk {
+            stiffness: elastic.map_or(usual.stiffness, |e| e.stiffness),
+            tears_at: elastic.map_or(usual.tears_at, |e| e.tears_at),
+            density: properties.density.unwrap_or(usual.density),
+            thickness: properties.string_diameter.unwrap_or(usual.thickness),
+            slack: properties.string_slack.unwrap_or(usual.slack),
+            section: properties.cell_size.unwrap_or(usual.section).max(0.02),
+        };
+        let first = mesh.primitives().next();
+        let surface = first.map_or_else(Surface::default, |p| Surface::read(&p.material()));
+        let mut plan = Plan::new(&ends, silk);
+        // Whatever meets is bound together, so it is one net, which looks like the first object of those.
+        let mut surface = surface;
+        for (other, look) in std::mem::take(&mut self.strings) {
+            if other.meets(&plan) {
+                let newer = std::mem::replace(&mut plan, other);
+                plan.bind(&newer);
+                surface = look;
+            } else {
+                self.strings.push((other, look));
+            }
+        }
+        self.strings.push((plan, surface));
+    }
+
     /// Finds the material that an object asks for on its inside, or makes a plain one.
     fn inside(&self, inside: &Inside) -> Surface {
         let mut known = self.materials.iter();
@@ -597,6 +653,9 @@ impl Level {
         copies: &mut Copies,
     ) {
         // Something carvable has one material on the outside, so take the one that covers most of it.
+        if role(name) == Ok(Role::Strings) {
+            return;
+        }
         let widest = parts.iter().max_by(|a, b| a.area().total_cmp(&b.area()));
         let Some(widest) = widest else {
             return self.report(name, "has no faces");
@@ -801,6 +860,7 @@ impl Level {
                 }
                 return;
             }
+            Ok(Role::Strings) => return,
             Ok(Role::Remover) => return self.removers.push(triangles(&local, matrix)),
             Ok(role) => role,
             Err(problem) => {
@@ -851,6 +911,32 @@ fn read_source(
         speed: properties.water_speed,
         carvable: false,
     })
+}
+
+/// The ends of the edges of a mesh that aren't part of any face.
+fn read_edges(primitive: &gltf::Primitive, blob: &[u8]) -> Vec<[Vec3; 2]> {
+    use gltf::mesh::Mode;
+    let reader = primitive.reader(|buffer| (buffer.index() == 0).then_some(blob));
+    let Some(corners) = reader.read_positions() else {
+        return Vec::new();
+    };
+    let corners: Vec<Vec3> = corners.map(Vec3::from).collect();
+    let order: Vec<usize> = match reader.read_indices() {
+        Some(indices) => indices.into_u32().map(|i| i as usize).collect(),
+        None => (0..corners.len()).collect(),
+    };
+    let mut pairs: Vec<[usize; 2]> = match primitive.mode() {
+        Mode::Lines => order.chunks_exact(2).map(|p| [p[0], p[1]]).collect(),
+        Mode::LineStrip | Mode::LineLoop => order.windows(2).map(|p| [p[0], p[1]]).collect(),
+        _ => Vec::new(),
+    };
+    if primitive.mode() == Mode::LineLoop
+        && let (Some(&first), Some(&last)) = (order.first(), order.last())
+    {
+        pairs.push([last, first]);
+    }
+    let ends = |[a, b]: [usize; 2]| Some([*corners.get(a)?, *corners.get(b)?]);
+    pairs.into_iter().filter_map(ends).collect()
 }
 
 /// Unpacks the triangles of a mesh.

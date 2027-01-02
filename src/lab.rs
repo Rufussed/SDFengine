@@ -33,6 +33,8 @@ const GARDEN: &str = "snow-garden";
 const STAIRS: &str = "stairs";
 /// The one with elastic things.
 const JELLY: &str = "jelly";
+/// The one with the spider webs.
+const WEB: &str = "web";
 /// The one with the soft characters.
 const GINGERBREAD: &str = "gingerbread";
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
@@ -104,6 +106,7 @@ impl LabState {
             SKYSCRAPER => self.lab.furnish_skyscraper(physics),
             GARDEN => self.lab.furnish_garden(physics),
             STAIRS => self.lab.furnish_stairs(physics),
+            WEB => self.lab.furnish_web(physics),
             JELLY => self.lab.furnish_jelly(physics),
             GINGERBREAD => self.gingerbread = Gingerbread::wake(physics, &mut self.lab),
             _ => {}
@@ -270,8 +273,9 @@ fn follow_walker(
     state.bump *= (-FOLLOWS * time.delta_secs()).exp();
     let pivot = stance.at + Vec3::Y * (ABOVE - state.bump);
     let back = Ray::new(pivot, -pov.ahead());
-    // Only walls that stand get in its way.
-    let fixed = QueryFilter::only_fixed();
+    // Only walls that stand get in its way, and it sees past threads.
+    let is_wall = |handle, _: &_| !engine.is_thread(handle);
+    let fixed = QueryFilter::only_fixed().predicate(&is_wall);
     let queries = engine.rapier.query_pipeline_with_filter(fixed);
     let wanted = settings.camera_distance;
     let free = queries.cast_ray(&back, wanted, true);

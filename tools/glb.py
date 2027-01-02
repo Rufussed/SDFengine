@@ -22,6 +22,8 @@ class Scene:
         self.others = {}
         # Shapes that only one scene has: the corners of their triangles, and where each corner's side faces.
         self.own = []
+        # Meshes of edges: their corners, and the numbers of the two at the ends of each.
+        self.edges = []
 
     def material(self, name, color, roughness):
         """A plain colour, in linear numbers as in Blender's own colour fields. Returns a number
@@ -93,6 +95,27 @@ class Scene:
         })
         return len(self.meshes) - 1
 
+    def strings(self, name, edges, material, **properties):
+        """Strings, as edges without faces: each is a pair of places, (x, y, z) with y up. Returns the object."""
+        points = []
+        for edge in edges:
+            points += [point for point in edge if point not in points]
+        numbers = {point: n for n, point in enumerate(points)}
+        self.edges.append((points, [numbers[point] for edge in edges for point in edge]))
+        self.meshes.append({
+            "name": name,
+            "primitives": [{
+                # The numbers are known in the end, see `save`.
+                "attributes": {"POSITION": ("edges", len(self.edges) - 1)}, "mode": 1,
+                "material": self.meshes[material]["primitives"][0]["material"],
+            }],
+        })
+        node = {"name": name, "mesh": len(self.meshes) - 1}
+        if properties:
+            node["extras"] = properties
+        self.nodes.append(node)
+        return node
+
     def hang(self, node, on):
         """Parents an object to another one, which must not be turned. It stays where it is."""
         node["translation"] = [
@@ -127,7 +150,7 @@ class Scene:
         for mesh in self.meshes:
             attributes = mesh["primitives"][0]["attributes"]
             for key, number in attributes.items():
-                if isinstance(number, tuple):
+                if isinstance(number, tuple) and number[0] == "own":
                     attributes[key] = first_own + 2 * number[1] + number[2]
         data, accessors, views = b"", [], []
         for shape in shapes:
@@ -138,6 +161,23 @@ class Scene:
                     "bufferView": len(views), **bounds,
                     "componentType": 5126, "type": "VEC3", "count": len(vectors),
                 })
+                views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(packed)})
+                data += packed
+        for mesh in self.meshes:
+            primitive = mesh["primitives"][0]
+            place = primitive["attributes"]["POSITION"]
+            if not isinstance(place, tuple):
+                continue
+            points, order = self.edges[place[1]]
+            low, high = ([edge(axis) for axis in zip(*points)] for edge in (min, max))
+            primitive["attributes"]["POSITION"] = len(accessors)
+            primitive["indices"] = len(accessors) + 1
+            for packed, about in (
+                (b"".join(struct.pack("<3f", *p) for p in points),
+                 {"componentType": 5126, "type": "VEC3", "count": len(points), "min": low, "max": high}),
+                (struct.pack(f"<{len(order)}I", *order), {"componentType": 5125, "type": "SCALAR", "count": len(order)}),
+            ):
+                accessors.append({"bufferView": len(views), **about})
                 views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(packed)})
                 data += packed
         held = {child for node in self.nodes for child in node.get("children", [])}

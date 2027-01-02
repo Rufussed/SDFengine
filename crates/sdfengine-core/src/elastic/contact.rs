@@ -14,15 +14,15 @@ use crate::{
 use glam::{IVec3, Mat3, Quat, Vec3};
 
 /// How well things grip each other: which share of the push along a contact holds against sliding.
-const FRICTION: f32 = 0.7;
+pub(crate) const FRICTION: f32 = 0.7;
 /// The same for the ground. Jelly is sticky.
 const GRIP: f32 = 1.0;
 /// How far ahead contacts are looked for, in metres, besides how far things move in a step.
-const MARGIN: f32 = 0.05;
+pub(crate) const MARGIN: f32 = 0.05;
 /// What is pushed out of something gets no faster than this by it, in metres a second.
 const PUSH_OUT: f32 = 2.0;
 /// Something elastic that moves faster than this wakes what it touches, in metres a second.
-const WAKES: f32 = 0.25;
+pub(crate) const WAKES: f32 = 0.25;
 
 /// A point at a cut is only tested against this many cells across it. Where more are in the same place, something is so
 /// crumpled that testing all of them would take forever.
@@ -47,13 +47,26 @@ struct Ghost {
 }
 
 /// How far a mover has come since the start of the step, and what pushed it.
-struct Way {
-    start: Vec3,
-    turn: Quat,
-    impulse: Vec3,
-    moment: Vec3,
-    wakes: bool,
-    touched: bool,
+pub(crate) struct Way {
+    pub start: Vec3,
+    pub turn: Quat,
+    pub impulse: Vec3,
+    pub moment: Vec3,
+    pub wakes: bool,
+    pub touched: bool,
+}
+
+impl Way {
+    pub fn new(mover: &Mover) -> Self {
+        Self {
+            start: mover.position,
+            turn: Quat::IDENTITY,
+            impulse: Vec3::ZERO,
+            moment: Vec3::ZERO,
+            wakes: false,
+            touched: false,
+        }
+    }
 }
 
 /// A point of one elastic thing that may touch another one, or the other side of a cut in the same one.
@@ -79,7 +92,7 @@ pub(super) struct Touching {
     speeds: Vec<f32>,
 }
 
-fn overlap(a: Bounds, b: Bounds, margin: f32) -> bool {
+pub(crate) fn overlap(a: Bounds, b: Bounds, margin: f32) -> bool {
     (a.0 - margin).cmple(b.1).all() && (b.0 - margin).cmple(a.1).all()
 }
 
@@ -259,7 +272,7 @@ impl Elastic {
 
 /// How hard two things that are `depth` into each other have to be pushed apart along `out`. `slid` is how far one moved
 /// against the other, and `gives` how easily both give way. As a mass times a distance.
-fn answer(depth: f32, out: Vec3, slid: Vec3, gives: f32, dt: f32) -> Vec3 {
+pub(crate) fn answer(depth: f32, out: Vec3, slid: Vec3, gives: f32, dt: f32) -> Vec3 {
     let closing = (-slid.dot(out)).max(0.0);
     out * (depth.min(closing + PUSH_OUT * dt) / gives)
 }
@@ -268,16 +281,7 @@ impl Touching {
     /// Finds everything that may touch within the next step.
     pub fn find(world: &World, elastics: &[Elastic], dt: f32) -> Self {
         let (movers, mover_of) = movers::gather(&world.bodies);
-        let ways = (movers.iter())
-            .map(|m| Way {
-                start: m.position,
-                turn: Quat::IDENTITY,
-                impulse: Vec3::ZERO,
-                moment: Vec3::ZERO,
-                wakes: false,
-                touched: false,
-            })
-            .collect();
+        let ways = movers.iter().map(Way::new).collect();
         let bounds: Vec<Bounds> = elastics.iter().map(Elastic::bounds).collect();
         let speeds: Vec<f32> = elastics.iter().map(Elastic::top_speed).collect();
         // Where the points are that are tested.
@@ -427,13 +431,7 @@ impl Touching {
     }
 
     pub fn move_bodies(&mut self, dt: f32) {
-        for (mover, way) in self.movers.iter_mut().zip(&mut self.ways) {
-            if mover.inv_mass > 0.0 {
-                mover.velocity += GRAVITY * dt;
-                mover.position += mover.velocity * dt;
-                way.turn = (Quat::from_scaled_axis(mover.spin * dt) * way.turn).normalize();
-            }
-        }
+        move_along(&mut self.movers, &mut self.ways, dt);
     }
 
     pub fn push_apart(&mut self, world: &World, elastics: &mut [Elastic], dt: f32) {
@@ -548,33 +546,45 @@ impl Touching {
 
     /// Hands the pushes on to the real bodies.
     pub fn pass_on(self, world: &mut World) {
-        let touched = self
-            .ways
-            .iter()
-            .zip(&self.movers)
-            .filter(|(way, _)| way.touched);
-        let mut pushes: Vec<(u32, Vec3, Vec3)> = Vec::new();
-        let mut woken = Vec::new();
-        for (way, mover) in touched {
-            let body = &world.bodies[mover.members[0]];
-            if mover.inv_mass > 0.0 {
-                // The moment was taken where it was at each time, which is close enough to where it is now.
-                let drifted = mover.position - way.start;
-                pushes.push((
-                    body.id,
-                    way.impulse,
-                    way.moment - drifted.cross(way.impulse) * 0.5,
-                ));
-            } else if way.wakes && !body.anchored {
-                woken.push(body.cluster);
-            }
+        hand_on(&self.movers, &self.ways, world);
+    }
+}
+
+/// Lets everything that can move go on by itself for a small step.
+pub(crate) fn move_along(movers: &mut [Mover], ways: &mut [Way], dt: f32) {
+    for (mover, way) in movers.iter_mut().zip(ways) {
+        if mover.inv_mass > 0.0 {
+            mover.velocity += GRAVITY * dt;
+            mover.position += mover.velocity * dt;
+            way.turn = (Quat::from_scaled_axis(mover.spin * dt) * way.turn).normalize();
         }
-        if !pushes.is_empty() {
-            world.push(pushes.into_iter(), 1.0 / 60.0);
+    }
+}
+
+/// Gives what pushed the movers to the real bodies, and wakes those that were hit.
+pub(crate) fn hand_on(movers: &[Mover], ways: &[Way], world: &mut World) {
+    let touched = (ways.iter().zip(movers)).filter(|(way, _)| way.touched);
+    let mut pushes: Vec<(u32, Vec3, Vec3)> = Vec::new();
+    let mut woken = Vec::new();
+    for (way, mover) in touched {
+        let body = &world.bodies[mover.members[0]];
+        if mover.inv_mass > 0.0 {
+            // The moment was taken where it was at each time, which is close enough to where it is now.
+            let drifted = mover.position - way.start;
+            pushes.push((
+                body.id,
+                way.impulse,
+                way.moment - drifted.cross(way.impulse) * 0.5,
+            ));
+        } else if way.wakes && !body.anchored {
+            woken.push(body.cluster);
         }
-        for cluster in woken {
-            world.wake_cluster(cluster);
-        }
+    }
+    if !pushes.is_empty() {
+        world.push(pushes.into_iter(), 1.0 / 60.0);
+    }
+    for cluster in woken {
+        world.wake_cluster(cluster);
     }
 }
 
@@ -630,7 +640,7 @@ impl Holds {
 }
 
 /// What something elastic slides along.
-trait Holding {
+pub(crate) trait Holding {
     /// How far it moves at a place in this small step.
     fn moved(&self, place: Vec3) -> Vec3;
     /// How easily it gives way there, in a direction.
@@ -640,7 +650,7 @@ trait Holding {
 }
 
 /// The ground, and what is as fixed.
-struct Fixed;
+pub(crate) struct Fixed;
 
 impl Holding for Fixed {
     fn moved(&self, _: Vec3) -> Vec3 {
@@ -655,10 +665,10 @@ impl Holding for Fixed {
 }
 
 /// A body on its way through a step.
-struct Moving<'a> {
-    mover: &'a mut Mover,
-    way: &'a mut Way,
-    dt: f32,
+pub(crate) struct Moving<'a> {
+    pub mover: &'a mut Mover,
+    pub way: &'a mut Way,
+    pub dt: f32,
 }
 
 impl Holding for Moving<'_> {

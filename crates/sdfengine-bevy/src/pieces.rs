@@ -26,6 +26,7 @@ use sdfengine_core::{
     props, scoops,
     structure::Part,
     substance::Substance,
+    surface::Surface,
     surface_style::{SurfaceStyle, SurfaceStyles},
 };
 use std::sync::Arc;
@@ -95,6 +96,8 @@ pub struct SceneLook {
     pub mirrored: Vec<MirroredBox>,
     /// The ground, which they show too.
     pub ground: MirroredGround,
+    /// The materials of the strings in the scene, by the number that each net of them has in the level.
+    pub strings: Vec<Surface>,
     /// What the game adds to any scene, by the number that its bodies have as their tower.
     pub own: HashMap<u32, OwnLook>,
 }

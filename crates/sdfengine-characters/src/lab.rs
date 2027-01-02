@@ -187,6 +187,16 @@ impl Lab {
         stack_crates(world, Vec3::new(0.0, 0.0, -4.5), 2);
     }
 
+    /// Puts a walker in front of the spider webs, drops crates into the one that lies flat, and stacks a few to push.
+    pub fn furnish_web(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 9.0));
+        for (at, size) in [((6.3, 5.0, 0.2), 0.8), ((7.0, 7.5, -0.5), 0.6)] {
+            let turn = Quat::from_rotation_y(0.4 + size);
+            world.add_crate(at.into(), turn, Vec3::splat(size), Vec3::ZERO);
+        }
+        stack_crates(world, Vec3::new(-7.0, 0.0, 3.0), 2);
+    }
+
     /// Puts somebody at `feet` who can be told where to go. If there is somebody already, they go there. Only
     /// with Rapier.
     pub fn add_walker(&mut self, world: &mut World, feet: Vec3) {
@@ -414,9 +424,9 @@ impl Walker {
         self.strides.at + Vec3::Y * strides::torso(1.0).1
     }
 
-    /// Dents what is elastic with their feet, and pushes it with their body, by this many newtons at most.
+    /// Dents what is elastic with their feet, and pushes that and strings with their body, by this many newtons at most.
     fn lean_on_elastics(&self, world: &mut World, newtons: f32) {
-        if world.elastics.is_empty() {
+        if world.elastics.is_empty() && world.strings.is_empty() {
             return;
         }
         let (shape, _) = strides::torso(1.0);
@@ -822,6 +832,68 @@ mod tests {
             jelly < -1.6 && at > jelly,
             "walker at {at}, jelly at {jelly}"
         );
+    }
+
+    /// A net of strings every 40 cm, 4 m wide, between places that are `u` and `v` along it.
+    fn net(world: &mut World, place: impl Fn(f32, f32) -> Vec3) {
+        use sdfengine_core::strings::{Plan, Silk};
+        let mut ends = Vec::new();
+        for n in 0..=10 {
+            for m in 0..10 {
+                let (row, a, b) = (n as f32 * 0.4, m as f32 * 0.4, m as f32 * 0.4 + 0.4);
+                ends.push([place(row, a), place(row, b)]);
+                ends.push([place(a, row), place(b, row)]);
+            }
+        }
+        world.add_strings(&Plan::new(&ends, Silk::default()), 0);
+        // The blocks at the corners hold the points there, and one more each.
+        assert_eq!(world.strings[0].count_held(), 8);
+    }
+
+    fn block(world: &mut World, middle: Vec3) {
+        world.place(
+            sdfengine_core::piece::Piece::cuboid(Vec3::splat(0.5)),
+            middle,
+            Quat::IDENTITY,
+            true,
+        );
+        world.bodies.last_mut().unwrap().anchored = true;
+    }
+
+    #[test]
+    fn a_web_holds_back_who_walks_into_it_and_springs_back() {
+        let mut world = World::default();
+        for (x, y) in [(-2.25, 0.25), (2.25, 0.25), (-2.25, 4.25), (2.25, 4.25)] {
+            block(&mut world, Vec3::new(x, y, -2.0));
+        }
+        net(&mut world, |u, v| Vec3::new(u - 2.0, v + 0.1, -2.0));
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::ZERO);
+        run(&mut world, &mut lab, Vec2::NEG_Y, 3.0);
+        let (at, web) = (lab.stance().unwrap().at.z, world.strings[0].bounds().0.z);
+        println!("walker {at}, web {web}");
+        assert!(web < -2.2 && at > -4.5, "walker at {at}, web at {web}");
+        run(&mut world, &mut lab, Vec2::Y, 2.0);
+        run(&mut world, &mut lab, Vec2::ZERO, 3.0);
+        let web = world.strings[0].bounds().0.z;
+        assert!(web > -2.1, "web at {web}");
+    }
+
+    #[test]
+    fn a_web_that_lies_flat_carries_who_lands_on_it() {
+        let mut world = World::default();
+        for (x, z) in [(-2.25, -2.0), (2.25, -2.0), (-2.25, 2.0), (2.25, 2.0)] {
+            block(&mut world, Vec3::new(x, 3.0, z));
+        }
+        net(&mut world, |u, v| Vec3::new(u - 2.0, 3.0, v - 2.0));
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::new(0.1, 3.3, 0.1));
+        for _ in 0..8 {
+            run(&mut world, &mut lab, Vec2::ZERO, 0.5);
+            println!("{:?}", lab.stance().unwrap().at);
+        }
+        let stance = lab.stance().unwrap();
+        assert!(stance.upright && stance.at.y > 2.0, "{}", stance.at);
     }
 
     /// How far somebody who walks against a box of this size gets it in three seconds.

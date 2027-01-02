@@ -65,6 +65,8 @@ const ELASTIC_HOLE: f32 = 0.3;
 /// How far around the hit a round pushes that along, in metres, and how fast, in metres a second.
 const ELASTIC_REACH: f32 = 0.6;
 const ELASTIC_PUSH: f32 = 5.0;
+/// It cuts the threads of nets that it passes closer than this, in metres, and flies on.
+const CUTS_THREADS: f32 = 0.04;
 
 impl World {
     /// Prepares a round. As for the balls, solids that stop it are known from the start.
@@ -102,6 +104,12 @@ impl World {
             }
         }
         bullet.travelled = (bullet.travelled + distance).min(bullet.range);
+        let (from, to) = (start, bullet.nose());
+        let area = (from.min(to) - CUTS_THREADS, from.max(to) + CUTS_THREADS);
+        self.cut_strings(area, |p, thickness| {
+            let along = (p - from).dot(bullet.dir).clamp(0.0, from.distance(to));
+            p.distance(from + bullet.dir * along) - CUTS_THREADS - thickness * 0.5
+        });
         if !bullet.finished() {
             return;
         }
@@ -168,6 +176,7 @@ impl World {
             let along = (p - start).dot(dir).clamp(0.0, length);
             p.distance(start + dir * along) - thin.max(cell)
         };
+        self.cut_strings(area, bore);
         self.carve_elastics(area, bore, |elastic| {
             elastic.shake(end - dir * hole.depth, ELASTIC_REACH, dir * ELASTIC_PUSH);
         });
