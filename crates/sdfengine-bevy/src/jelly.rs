@@ -14,7 +14,7 @@ use bevy::{
     render::render_resource::AsBindGroup,
     shader::ShaderRef,
 };
-use sdfengine_core::elastic::ElasticMesh;
+use sdfengine_core::{elastic::ElasticMesh, timing};
 
 const SHADER: &str = "embedded://sdfengine_bevy/jelly.wesl";
 
@@ -69,6 +69,7 @@ fn draw(
     mut materials: ResMut<Assets<JellyMaterial>>,
     mut shown: Query<(Entity, &mut Jelly)>,
 ) {
+    let _time = timing::span("picture: jelly");
     let elastics = &simulation.0.elastics;
     let mut known: HashMap<u32, (Entity, Mut<Jelly>)> = HashMap::default();
     // A new scene uses the same ids again, and with a new look all of them need another material.

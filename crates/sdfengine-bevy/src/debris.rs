@@ -12,7 +12,10 @@ use bevy::{
     asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, light::NotShadowCaster,
     mesh::PrimitiveTopology, prelude::*,
 };
-use sdfengine_core::chunks::{Chunks, Vertices};
+use sdfengine_core::{
+    chunks::{Chunks, Vertices},
+    timing,
+};
 
 pub struct DebrisPlugin;
 
@@ -48,6 +51,7 @@ fn draw_chunks(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<PieceMaterial>>,
 ) {
+    let _time = timing::span("picture: loose chunks");
     let chunks = &mut debris.0;
     if look.is_changed() {
         // Another scene. The entities went with the old one, and the numbers of its towers mean nothing here.

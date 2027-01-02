@@ -14,7 +14,7 @@ use sdfengine_bevy::{
     rehearsal,
     simulation::{SceneObject, Simulation},
 };
-use sdfengine_core::physics::Shot;
+use sdfengine_core::{physics::Shot, timing};
 
 const SHADER: &str = "embedded://sdfengine/singularity.wesl";
 
@@ -80,6 +80,7 @@ pub fn fire(
     mut lab: ResMut<LabState>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     let ball = settings.singularity;
     for (from, dir) in lab.blasts(time.delta_secs()) {
         let launched = lab.launch(None);
@@ -140,6 +141,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut ball, launched) in balls.iter_mut().sort::<&Launched>() {
         ball.is_new = false;
         let far = ball.speed * time.delta_secs();

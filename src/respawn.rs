@@ -15,6 +15,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
+use sdfengine_core::timing;
 
 /// Nobody comes back sooner than this, in seconds, or the jump that they died in would already count.
 const SOONEST: f32 = 0.5;
@@ -29,12 +30,14 @@ pub struct Dead(f32);
 
 /// Limbs that were cut are only in the world to be seen, and to bleed.
 pub fn hide_wounds(mut players: Query<(&Player, &mut OnFoot)>, mut simulation: ResMut<Simulation>) {
+    let _time = timing::span("players: getting hurt");
     for (_, mut body) in players.iter_mut().sort::<&Player>() {
         body.lab.hide_wounds(&mut simulation.0);
     }
 }
 
 pub fn show_wounds(mut players: Query<(&Player, &mut OnFoot)>, mut simulation: ResMut<Simulation>) {
+    let _time = timing::span("players: getting hurt");
     for (_, mut body) in players.iter_mut().sort::<&Player>() {
         body.lab.show_wounds(&mut simulation.0);
     }
@@ -47,6 +50,7 @@ pub fn expose(
     shots: Query<(), With<Launched>>,
     mut simulation: ResMut<Simulation>,
 ) {
+    let _time = timing::span("players: getting hurt");
     let any = !shots.is_empty() || players.iter().len() > 1;
     for (_, mut body) in players.iter_mut().sort::<&Player>() {
         if any || body.lab.has_limbs() {
@@ -61,6 +65,7 @@ pub fn conceal(
     mut simulation: ResMut<Simulation>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("players: getting hurt");
     for (_, mut body) in players.iter_mut().sort::<&Player>() {
         body.lab.conceal(&mut simulation.0, time.delta_secs());
     }
@@ -83,6 +88,7 @@ pub fn end_and_begin(
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("players: getting hurt");
     let enemies = state.enemies();
     for (_, input, mut body, mut dead, mut pov, mut chase) in players.iter_mut().sort::<&Player>() {
         if let Some(dying) = body.lab.take_dying() {

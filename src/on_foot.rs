@@ -16,7 +16,7 @@ use sdfengine_characters::{
     arms::Arm,
     lab::{Lab, Stance, life::LifeRules},
 };
-use sdfengine_core::physics::World as Physics;
+use sdfengine_core::{physics::World as Physics, timing};
 use std::f32::consts::{PI, TAU};
 
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
@@ -179,6 +179,7 @@ pub fn walk(
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("walking");
     for (_, input, mut body) in players.iter_mut().sort::<&Player>() {
         let mut go = Vec2::ZERO;
         if body.is_walking() {

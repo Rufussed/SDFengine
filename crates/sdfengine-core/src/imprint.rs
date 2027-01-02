@@ -11,6 +11,7 @@ use crate::{
     physics::{Body, Contact, World},
     piece::{BAND, Piece},
     snow::{Boot, Foot},
+    timing,
 };
 use glam::Vec3;
 use std::sync::Arc;
@@ -206,6 +207,7 @@ impl World {
 
     /// What hits something that takes prints hard enough to leave a dent.
     pub(crate) fn find_dents(&self, contacts: &[Contact], dt: f32) -> Vec<Dent> {
+        let _time = timing::span("prints in snow and sand");
         let mut dents: Vec<Dent> = Vec::new();
         for c in contacts {
             let Some(b) = c.b else { continue };
@@ -243,6 +245,7 @@ impl World {
 
     /// Makes those of them for which both are still there.
     pub(crate) fn make_dents(&mut self, dents: Vec<Dent>) {
+        let _time = timing::span("prints in snow and sand");
         for dent in dents {
             let place = |id: u32| self.bodies.iter().position(|b| b.id == id);
             let (Some(soft), Some(by)) = (place(dent.soft), place(dent.by)) else {

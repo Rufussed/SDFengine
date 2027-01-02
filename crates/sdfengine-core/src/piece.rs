@@ -5,7 +5,7 @@
 
 use crate::{
     chisel::CutShape,
-    impact::{DEPTH, Pattern, REACH, RING},
+    impact::{Pattern, REACH, RING},
     maths,
     substance::Substance,
     surface_style::SurfaceStyles,
@@ -737,12 +737,15 @@ impl Piece {
     fn to_side(&self, pattern: &Pattern) -> impl Fn(Vec3) -> f32 + use<> {
         let (shape, to_pattern) = (self.cut_shape(), self.tower_corner - self.min);
         let (scale, from, axis) = ((self.cell / CELL).min(1.0), pattern.point, pattern.axis);
+        let pattern = *pattern;
         move |p| {
-            let radial = (p - from).reject_from_normalized(axis).length() - RING;
+            let radial = pattern.outside(p, RING);
             if Substance::is_far_from_crack(radial, scale, BAND) {
                 return radial;
             }
-            shape.roughen_ring(radial, p + to_pattern, from + to_pattern, axis, RING, scale)
+            let ((p, steepness), ring) = (pattern.rounded(p), RING * pattern.width());
+            let (p, centre) = (p + to_pattern, from + to_pattern);
+            shape.roughen_ring(radial * steepness, p, centre, axis, ring, scale) / steepness
         }
     }
 
@@ -762,20 +765,20 @@ impl Piece {
     /// How far a point is outside the depth of an impact. That starts well before the surface, in case
     /// it is uneven.
     fn to_ends(pattern: &Pattern) -> impl Fn(Vec3) -> f32 + use<> {
-        let (from, inwards) = (pattern.point, pattern.inwards);
+        let (from, inwards, deepest) = (pattern.point, pattern.inwards, pattern.depth());
         move |p| {
             let depth = (p - from).dot(inwards);
-            (depth - DEPTH).max(-DEPTH - depth)
+            (depth - deepest).max(-deepest - depth)
         }
     }
 
     /// Whether the piece goes on behind an impact, which holds whatever is in the ring in place.
     pub fn goes_on_behind(&self, pattern: &Pattern) -> bool {
         self.nodes().any(|n| {
-            let from = self.position(n) - pattern.point;
-            let past = from.dot(pattern.inwards) - DEPTH;
+            let p = self.position(n);
+            let past = (p - pattern.point).dot(pattern.inwards) - pattern.depth();
             (0.0..self.cell * 2.0).contains(&past)
-                && from.reject_from_normalized(pattern.axis).length() < RING
+                && pattern.outside(p, RING) < 0.0
                 && self.grid[self.index(n)] <= -self.visible_depth()
         })
     }
@@ -793,8 +796,7 @@ impl Piece {
         let (mut all, mut gone) = (0, 0);
         for n in self.nodes() {
             let p = self.position(n);
-            let radial = (p - pattern.point).reject_from_normalized(pattern.axis);
-            if to_ends(p) < 0.0 && radial.length() < RING && was_solid(p) {
+            if to_ends(p) < 0.0 && pattern.outside(p, RING) < 0.0 && was_solid(p) {
                 all += 1;
                 gone += u32::from(self.grid[self.index(n)] >= 0.0);
             }
@@ -834,8 +836,8 @@ impl Piece {
         let (from, axis, normals) = (pattern.point, pattern.axis, pattern.normals);
         self.carve_shape(Self::around(pattern), |p| {
             let ends = to_ends(p);
-            let radial = (p - from).reject_from_normalized(axis).length();
-            if ends.max(radial - REACH) >= BAND {
+            let past = pattern.outside(p, REACH);
+            if ends.max(past) >= BAND {
                 return BAND;
             }
             let at = p + to_pattern;
@@ -848,7 +850,7 @@ impl Piece {
                     .abs()
             };
             let planes = to_plane(normals[0]).min(to_plane(normals[1]));
-            let planes = (planes - half_width).max(radial - REACH);
+            let planes = (planes - half_width).max(past);
             planes.min(to_side(p).abs() - half_width).max(ends)
         })
     }
@@ -856,7 +858,8 @@ impl Piece {
     /// A box around an impact, with a margin for what it changes.
     fn around(pattern: &Pattern) -> Bounds {
         // The line of the shot can be at an angle to the way in.
-        let reach = REACH * 2.0 + DEPTH + BAND;
+        let across = pattern.scale.x.max(pattern.scale.y);
+        let reach = REACH * across * 2.0 + pattern.depth() + BAND;
         (pattern.point - reach, pattern.point + reach)
     }
 

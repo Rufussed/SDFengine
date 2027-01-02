@@ -87,6 +87,8 @@ impl Plugin for ScenesPlugin {
             // A file can be named when the game is started.
             match std::env::args_os().nth(1) {
                 Some(check) if check == "--check" => controls::check(),
+                // See `busy.rs`.
+                Some(busy) if busy == "--busy" => {}
                 Some(path) => files::open(path.as_ref()),
                 None => {}
             }

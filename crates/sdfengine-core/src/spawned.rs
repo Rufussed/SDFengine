@@ -4,7 +4,14 @@
 //!
 //! What a level came with is never counted, and neither is a patch, as that is a part of what it mends.
 
-use crate::physics::World;
+use crate::physics::{Body, World};
+
+impl Body {
+    /// Whether it, or what it broke off, was thrown in during play.
+    pub fn is_spawned(&self) -> bool {
+        self.spawned.is_some()
+    }
+}
 
 impl World {
     /// Notes that these bodies were thrown in just now, as one thing. Stones and scoops are noted by themselves.
@@ -18,7 +25,7 @@ impl World {
     /// Lets the oldest things that were thrown in fade, until no more than `most` are left. One that fell to pieces
     /// counts once, for as long as any of them stays. What fades already doesn't count.
     pub fn limit_spawned(&mut self, most: usize) {
-        let staying = |b: &&crate::physics::Body| !b.discarded && !b.is_fading();
+        let staying = |b: &&Body| !b.discarded && !b.is_fading();
         let mut numbers: Vec<u32> = (self.bodies.iter().filter(staying))
             .filter_map(|b| b.spawned)
             .chain(self.elastics.iter().filter_map(|e| e.spawned))

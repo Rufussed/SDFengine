@@ -18,6 +18,7 @@ use bevy::{
     app::{RunFixedMainLoop, RunFixedMainLoopSystems},
     prelude::*,
 };
+use sdfengine_bevy::simulation::Simulation;
 
 pub struct InputPlugin;
 
@@ -132,6 +133,7 @@ pub fn take(
     )>,
     mut tape: ResMut<Tape>,
     lab: Res<LabState>,
+    simulation: Res<Simulation>,
 ) {
     let mut players: Vec<_> = players.iter_mut().sort::<&Player>().collect();
     for (_, input, gathered, ..) in &mut players {
@@ -141,7 +143,7 @@ pub fn take(
     let inputs = players.iter().map(|(_, input, ..)| (**input).clone());
     let inputs: Vec<PlayerInput> = inputs.collect();
     let bodies: Vec<&OnFoot> = players.iter().map(|(_, _, _, body, ..)| *body).collect();
-    let Some(played) = tape.next(lab.scene(), &bodies, &inputs) else {
+    let Some(played) = tape.next(lab.scene(), &simulation.0, &bodies, &inputs) else {
         return;
     };
     for ((_, input, _, _, weapon, pov), played) in players.iter_mut().zip(played) {

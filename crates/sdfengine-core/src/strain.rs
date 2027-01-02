@@ -21,6 +21,7 @@ use crate::{
     physics::{Body, CRACK_PAUSE, Contact, Effect, GRAVITY, World},
     piece::{Bounds, Piece},
     solid::PLANTED,
+    timing,
 };
 use glam::{Mat3, Vec3};
 
@@ -155,6 +156,7 @@ impl World {
     /// Checks the standing buildings that were carved since the last time, but not too often. Each
     /// breaks where it can't carry itself, one step later: doing both at once would take too long.
     pub fn check_joints(&mut self, dt: f32) {
+        let _time = timing::span("breaking: what is too thin");
         self.check_pause = (self.check_pause - dt).max(0.0);
         if !self.planned.is_empty() {
             for failure in std::mem::take(&mut self.planned) {
@@ -625,6 +627,7 @@ impl World {
 
     /// Breaks something where [`Self::find_breaks`] said it would.
     pub fn break_apart(&mut self, failure: Break) {
+        let _time = timing::span("breaking: splitting pieces");
         self.effects.push(Effect::Crack {
             tower: failure.tower,
             point: failure.point,

@@ -8,7 +8,7 @@
 use crate::{
     balls::{Ball, lob_speed},
     masonry::Strike,
-    physics::{Body, World},
+    physics::{BOUNCE, Body, FRICTION, World},
     scoops,
     touch::Touch,
 };
@@ -36,9 +36,31 @@ pub fn usual() -> Ball {
     }
 }
 
+/// What is special about a stone besides its size, weight and speed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Make {
+    /// How many times as big as usual the cracks are that it makes: to the side, up, and into what it hits.
+    pub cracks: Vec3,
+    /// The share of its speed with which it bounces back.
+    pub bounce: f32,
+    /// How well it grips what it rolls on. Most things have 0.6.
+    pub friction: f32,
+}
+
+impl Default for Make {
+    fn default() -> Self {
+        Self {
+            cracks: Vec3::ONE,
+            bounce: BOUNCE,
+            friction: FRICTION,
+        }
+    }
+}
+
 /// A stone in flight.
 pub struct Stone {
     pub ball: Ball,
+    pub make: Make,
     pub position: Vec3,
     pub velocity: Vec3,
     finished: bool,
@@ -47,12 +69,13 @@ pub struct Stone {
 impl Stone {
     /// The usual one.
     pub fn lob(position: Vec3, dir: Vec3) -> Self {
-        Self::launch(usual(), position, dir)
+        Self::launch(usual(), Make::default(), position, dir)
     }
 
-    pub fn launch(ball: Ball, position: Vec3, dir: Vec3) -> Self {
+    pub fn launch(ball: Ball, make: Make, position: Vec3, dir: Vec3) -> Self {
         Self {
             ball,
+            make,
             position,
             velocity: dir * ball.speed,
             finished: false,
@@ -94,7 +117,7 @@ impl World {
                 let away = body.rotation * normal;
                 stone.finished = true;
                 self.land(
-                    stone.ball,
+                    (stone.ball, stone.make),
                     before,
                     stone.velocity,
                     Some((body.id, at - away * distance, -away)),
@@ -104,7 +127,7 @@ impl World {
                 || self.touches_string(at, radius)
             {
                 stone.finished = true;
-                self.land(stone.ball, before, stone.velocity, None);
+                self.land((stone.ball, stone.make), before, stone.velocity, None);
             }
             stone.finished |= stone.position.y < ABYSS;
         }
@@ -114,7 +137,7 @@ impl World {
     /// hit, and the way straight into it.
     fn land(
         &mut self,
-        ball: Ball,
+        (ball, make): (Ball, Make),
         position: Vec3,
         mut velocity: Vec3,
         hit: Option<(u32, Vec3, Vec3)>,
@@ -130,7 +153,7 @@ impl World {
                 mass,
                 speed,
                 radius: ball.radius,
-                cracks: true,
+                cracks: Some(make.cracks),
             };
             let is_laid = self.bodies.iter().any(|b| b.id == id && b.is_laid());
             let passed = if is_laid {
@@ -149,6 +172,8 @@ impl World {
         let i = self.place(piece, position, Quat::IDENTITY, false);
         self.bodies[i].tower = TOWER;
         self.bodies[i].radius = ball.radius;
+        self.bodies[i].stone = Some(make);
+        self.bodies[i].surface_friction = Some(make.friction);
         self.bodies[i].velocity = velocity;
         self.bodies[i].spawned = Some(self.bodies[i].id);
         self.changed.push(self.bodies[i].bounds());

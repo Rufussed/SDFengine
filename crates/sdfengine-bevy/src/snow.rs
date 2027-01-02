@@ -13,7 +13,7 @@ use bevy::{
     render::render_resource::{AsBindGroup, ShaderType},
     shader::ShaderRef,
 };
-use sdfengine_core::{snow::PatchId, substance::Substance};
+use sdfengine_core::{snow::PatchId, substance::Substance, timing};
 
 const SHADER: &str = "embedded://sdfengine_bevy/snow.wesl";
 
@@ -64,6 +64,7 @@ fn draw(
     mut materials: ResMut<Assets<SnowMaterial>>,
     known: Query<(Entity, &Patch, &MeshMaterial3d<SnowMaterial>)>,
 ) {
+    let _time = timing::span("picture: snow");
     if simulation.0.snow.is_empty() {
         return;
     }

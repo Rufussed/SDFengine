@@ -14,7 +14,7 @@ use sdfengine_characters::{
     ragdoll::{Build, DOLL, Ragdolls},
     spider::SpiderRules,
 };
-use sdfengine_core::{maths, physics::World as Physics, random::Random};
+use sdfengine_core::{maths, physics::World as Physics, random::Random, timing};
 
 /// How tall the ones are that the ragdollThrower fires, from the smallest to the biggest, in metres. All sizes
 /// in between are as likely, in steps of 25 cm. Everything about them grows along: a giant of 5 m
@@ -95,6 +95,7 @@ pub fn flee(
     players: Query<(&Player, &OnFoot, &PlayerInput)>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("enemies");
     let threats = places(&players, 0.0);
     let rules = EnemyRules {
         walk_speed: settings.player.walk_speed,
@@ -116,6 +117,7 @@ pub fn walk_spiders(
     players: Query<(&Player, &OnFoot, &PlayerInput)>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("enemies");
     let faces = places(&players, FACE);
     let rules = SpiderRules {
         trips_at: settings.player.trips_at,

@@ -4,6 +4,7 @@ mod aim;
 mod arms;
 mod beam;
 mod blood;
+mod busy;
 mod camera;
 mod cast;
 mod chase;
@@ -20,6 +21,7 @@ mod health_bar;
 mod heavens;
 mod input;
 mod lab;
+mod launch;
 mod lobber;
 mod made_of;
 #[cfg(not(target_arch = "wasm32"))]
@@ -53,6 +55,7 @@ mod substances;
 mod trebuchet;
 mod turns;
 mod water_strike;
+mod weapon_substance;
 #[cfg(not(target_arch = "wasm32"))]
 mod weapon_tag;
 mod weapons;
@@ -98,7 +101,7 @@ fn main() {
             }),
         (sky::SkyPlugin, sdfengine_bevy::DrawingPlugin),
         (camera::CameraPlugin, gamepad::GamepadPlugin),
-        (scenes::ScenesPlugin, replay::ReplayPlugin),
+        (scenes::ScenesPlugin, replay::ReplayPlugin, busy::BusyPlugin),
         (input::InputPlugin, turns::TurnsPlugin),
         weapons::WeaponsPlugin,
         shots::ShotsPlugin,

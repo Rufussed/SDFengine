@@ -16,6 +16,7 @@ use crate::{
     physics::{BOUNCE, Body, CRACK_PAUSE, CRACK_SPEED, Contact, Effect, World},
     piece::{EVERYWHERE, Piece},
     structure::{Part, Weld},
+    substance::Substance,
 };
 use glam::{Quat, Vec3};
 use std::{f32::consts::PI, sync::OnceLock};
@@ -37,6 +38,9 @@ const MAX_SCOOPS: usize = 300;
 /// Whatever is at least this heavy breaks a scoop that it falls on, faster than this.
 const SQUASHING_MASS: f32 = 2.0;
 const SQUASHING_SPEED: f32 = 1.0;
+/// From this crumbliness on, a scoop breaks along two planes, and from that on along a third one across them.
+const BREAKS_TWICE: f32 = 0.2;
+const BREAKS_ACROSS: f32 = 0.7;
 /// How fast the bits of a broken scoop fly apart, in metres per second.
 const BURST: f32 = 4.0;
 /// Scoops that fell into nothing are gone below this height.
@@ -345,7 +349,8 @@ impl World {
         passed
     }
 
-    /// Breaks a scoop as stone breaks: along two planes that cross on a line through it. The bits are
+    /// Breaks a scoop as stone breaks: along two planes that cross on a line through it. Something that crumbles hardly at
+    /// all only breaks along one, and what crumbles easily also across that line. The bits are
     /// ordinary rubble, which doesn't stick to anything any more. They fly apart on top of `velocity`.
     fn shatter(&mut self, index: usize, point: Vec3, dir: Vec3, velocity: Vec3) {
         let mut old = self.bodies.swap_remove(index);
@@ -357,6 +362,14 @@ impl World {
         let between = LEAST_ANGLE + random(id, old.version + 1000) * (PI - 2.0 * LEAST_ANGLE);
         let (u, v) = dir.any_orthonormal_pair();
         let normals = [roll, roll + between].map(|a| u * maths::cos(a) + v * maths::sin(a));
+        let crumble = old.crumble();
+        let mut planes = vec![(normals[0], dir)];
+        if crumble >= BREAKS_TWICE {
+            planes.push((normals[1], dir));
+        }
+        if crumble >= BREAKS_ACROSS {
+            planes.push((dir, u));
+        }
         self.effects.push(Effect::Crack {
             tower: old.tower,
             point,
@@ -366,13 +379,13 @@ impl World {
         });
         // A grazing hit would only chip off dust, so the line runs closer to the middle.
         let back = old.rotation.inverse();
-        let (at, grain) = (old.to_local(point) * 0.3, back * dir);
+        let at = old.to_local(point) * 0.3;
         let mut whole = old.piece.clone();
         whole.carve_shape(EVERYWHERE, self.surroundings(&old));
         let mut chunks = vec![(whole, Vec3::ZERO)];
-        for normal in normals {
+        for (normal, grain) in planes {
             let halve = |(piece, com): (Piece, Vec3)| {
-                let halves = piece.crack_along(at - com, back * normal, grain);
+                let halves = piece.crack_along(at - com, back * normal, back * grain);
                 let halves = halves.into_iter();
                 halves.map(move |(half, shift)| (half, com + shift))
             };
@@ -442,10 +455,11 @@ impl World {
             let speed = self.closing_speed(contact);
             let pressed = presses(a, -contact.normal, contact.point)
                 || b.is_some_and(|b| presses(b, contact.normal, contact.point));
-            if speed < CRACK_SPEED && !(pressed && speed > SQUASHING_SPEED) {
-                continue;
-            }
             for scoop in [Some(a), b].into_iter().flatten().filter(|b| b.is_scoop()) {
+                let holds = speed < CRACK_SPEED * scoop.hardness_as(Substance::Concrete);
+                if holds && !(pressed && speed > SQUASHING_SPEED) {
+                    continue;
+                }
                 match broken.iter_mut().find(|(id, ..)| *id == scoop.id) {
                     Some(known) if known.3 >= speed => {}
                     Some(known) => *known = (scoop.id, contact.point, contact.normal, speed),
@@ -744,6 +758,32 @@ mod tests {
         run(&mut world, 5.0);
         assert_eq!(scoops(&world).len(), 1);
         assert!(bits(&world).is_empty());
+    }
+
+    #[test]
+    fn what_a_scoop_is_made_of_decides_whether_and_how_it_breaks() {
+        use crate::{
+            behaviour::{Change, Nature},
+            ready::Ready,
+        };
+        let drop = |name: &str, height: f32| {
+            let now = Nature::of_scoops().with(&Change::swapped(Ready::named(name)));
+            let mut world = World::default();
+            world.add_scoop(usual(), Vec3::Y * height, Vec3::ZERO);
+            world.treat_thrown(TOWER, &now);
+            let (whole, mass) = (scoops(&world).len(), scoops(&world)[0].piece.mass);
+            assert_eq!(whole, 1);
+            run(&mut world, 4.0);
+            (scoops(&world).len(), bits(&world).len(), mass)
+        };
+        let (stone, glass) = (drop("concrete", 12.0), drop("glass", 12.0));
+        assert_eq!(stone.0, 0, "stone breaks");
+        assert_eq!(glass.0, 0, "glass breaks");
+        let iron = drop("iron", 12.0);
+        assert_eq!((iron.0, iron.1), (1, 0), "iron doesn't");
+        assert!(iron.2 > 2.5 * stone.2, "it is heavy");
+        assert_eq!(drop("concrete", 3.0).0, 1);
+        assert_eq!(drop("glass", 3.0).0, 0);
     }
 
     #[test]

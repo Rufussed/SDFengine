@@ -155,7 +155,12 @@ impl World {
 
     /// Makes all rigid crates what they are to be now. Everything else there is to change is in `behaviour.rs`.
     pub fn treat_crates(&mut self, now: &Behaviour) {
-        for body in self.bodies.iter_mut().filter(|body| body.tower == CRATE) {
+        self.treat_thrown(CRATE, now);
+    }
+
+    /// The same for anything else that is thrown, such as scoops. `tower` is the number that all of them have.
+    pub fn treat_thrown(&mut self, tower: u32, now: &Behaviour) {
+        for body in self.bodies.iter_mut().filter(|body| body.tower == tower) {
             body.piece.substance = now.breaks_like;
             body.behave(now);
             body.refine_for_prints();

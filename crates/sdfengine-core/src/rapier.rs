@@ -20,6 +20,7 @@ use crate::{
     physics::{Body, Contact, GRAVITY, World},
     solid::Solid,
     strings::Strings,
+    timing,
 };
 use dispatch::FieldDispatcher;
 use glam::{Mat3, Quat, Vec3};
@@ -374,13 +375,13 @@ impl Engine {
     ) -> Member {
         let place = pose.inv_mul(&pose_of(body));
         let collider = if collides(body, is_firm) {
-            let (friction, bounce) = (body.friction(), body.is_stone());
+            let (friction, bounce) = (body.friction(), body.stone.map_or(0.0, |make| make.bounce));
             let collider = ColliderBuilder::new(shape_of(body))
                 .position(place)
                 .density(0.0)
                 .friction(friction)
                 .friction_combine_rule(CoefficientCombineRule::Min)
-                .restitution(if bounce { crate::physics::BOUNCE } else { 0.0 })
+                .restitution(bounce)
                 .restitution_combine_rule(CoefficientCombineRule::Max)
                 .solver_groups(push::groups_of(is_heavy))
                 .user_data(BODY | u128::from(body.id));
@@ -744,6 +745,7 @@ impl World {
 
     /// Finds where the bodies touch anything, without moving them.
     pub(crate) fn contacts_now(&mut self, dt: f32) -> Vec<Contact> {
+        let _time = timing::span("physics: finding contacts");
         let Some(mut engine) = self.engine.take() else {
             return Vec::new();
         };
@@ -768,6 +770,7 @@ impl World {
 
     /// Works out how everything moves this step, and moves it.
     pub(crate) fn move_bodies(&mut self, dt: f32) {
+        let _time = timing::span("physics: moving bodies");
         let Some(mut engine) = self.engine.take() else {
             return;
         };

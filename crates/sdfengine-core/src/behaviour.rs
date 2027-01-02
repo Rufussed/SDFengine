@@ -502,6 +502,25 @@ impl Nature {
         }
     }
 
+    /// That of the scoops of the icecreamLobber, which are white stone. They stick to things, so they can't be soft. What
+    /// those weigh is up to the weapon too, as long as they are of that stone.
+    pub fn of_scoops() -> Self {
+        let mut can = [true; COUNT];
+        can[BREAKS] = false;
+        can[DENSITY] = false;
+        can[FLEX..].fill(false);
+        Self {
+            can_be_soft: false,
+            kind: "scoop".into(),
+            usual: Behaviour {
+                keeps_density: true,
+                ..Behaviour::of(Substance::Concrete)
+            },
+            can,
+            ..Self::of_crates()
+        }
+    }
+
     /// Whether one of the [`TRAITS`] can be changed, once it is changed like this.
     pub fn can(&self, place: usize, change: &Change) -> bool {
         if self.can[place] {

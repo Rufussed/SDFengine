@@ -6,17 +6,21 @@ use crate::{
     cast::{Fire, Launched, Shooters},
     ripples::Ripples,
     settings::Settings,
+    substances::Substances,
     weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::{
-    pieces::ICE_CREAM,
+    pieces::{ICE_CREAM, OwnLook, SceneLook},
     render::{DrawnAs, Look, Mirrors, PieceMaterial, grid_image},
     simulation::{SceneObject, Simulation},
     sky_image::SkyImage,
     surfaces::{Pictures, Stack},
 };
-use sdfengine_core::scoops::Scoop;
+use sdfengine_core::{
+    scoops::{self, Scoop},
+    timing,
+};
 
 /// A scoop starts out around the camera, and only shows once its outside is this far away, in metres.
 const SHOWS_FROM: f32 = 1.0;
@@ -32,9 +36,9 @@ impl Plugin for LobberPlugin {
 #[derive(Component)]
 pub struct Flying(Scoop);
 
-/// The mesh and material of flying scoops with this radius. They are drawn in the same way as the bodies that
+/// The mesh and material of flying scoops with this radius, that are made of something else than usual if it has a look. They are drawn in the same way as the bodies that
 /// they turn into, so nothing seems to change when they do.
-pub struct ScoopLook(f32, Handle<Mesh>, Handle<PieceMaterial>);
+pub struct ScoopLook(f32, Option<OwnLook>, Handle<Mesh>, Handle<PieceMaterial>);
 
 /// Lobs a scoop from the camera towards the tapped point. It falls short of anything far away.
 pub fn fire(
@@ -44,10 +48,12 @@ pub fn fire(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<PieceMaterial>>,
+    scene: Res<SceneLook>,
     sky: Res<SkyImage>,
     mirrors: Res<Mirrors>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     let fired = fires
         .read()
         .filter(|fire| fire.weapon == Weapon::IcecreamLobber);
@@ -55,21 +61,31 @@ pub fn fire(
     if fired.is_empty() {
         return;
     }
-    let ball = settings.scoop;
-    if look.as_ref().is_some_and(|look| look.0 != ball.radius) {
+    let ball = settings.scoop.ball();
+    let now = scene.own.get(&scoops::TOWER);
+    if look
+        .as_ref()
+        .is_some_and(|look| look.0 != ball.radius || look.1.as_ref() != now)
+    {
         *look = None;
     }
     let look = look.get_or_insert_with(|| {
         let piece = &ball.piece();
+        let color = now.map_or(ICE_CREAM, |now| now.tint);
+        let mut colors = Look::of(color, images.add(Stack::new(&Pictures::none()).image()));
+        if let Some(now) = now {
+            (colors.inside, [colors.outside, colors.within]) = (now.inside, now.surfaces);
+        }
         ScoopLook(
             ball.radius,
+            now.copied(),
             meshes.add(Cuboid::from_size(piece.size())),
             materials.add(PieceMaterial::new(
                 piece,
                 images.add(grid_image(piece)),
                 sky.0.clone(),
                 None,
-                Look::of(ICE_CREAM, images.add(Stack::new(&Pictures::none()).image())),
+                colors,
                 DrawnAs::Grid,
                 &mirrors,
             )),
@@ -83,8 +99,8 @@ pub fn fire(
     } in fired
     {
         commands.spawn((
-            Mesh3d(look.1.clone()),
-            MeshMaterial3d(look.2.clone()),
+            Mesh3d(look.2.clone()),
+            MeshMaterial3d(look.3.clone()),
             Transform::from_translation(*from),
             Visibility::Hidden,
             Flying(Scoop::launch(ball, *from, **dir)),
@@ -101,10 +117,13 @@ pub fn advance(
     mut scoops: Query<(Entity, &mut Flying, &Launched)>,
     mut shooters: Shooters,
     settings: Res<Settings>,
+    substances: Res<Substances>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    let mass = settings.scoop.piece().mass;
+    let _time = timing::span("weapons");
+    // One of iron hits harder. In what the engine measures masses in.
+    let mass = settings.scoop.volume() * substances.scoop_density(settings.scoop.density);
     for (entity, mut scoop, launched) in scoops.iter_mut().sort::<&Launched>() {
         let (now, velocity) = ((scoop.0.position, scoop.0.ball.radius), scoop.0.velocity);
         shooters.spare(launched, now, &mut simulation.0, |world| {

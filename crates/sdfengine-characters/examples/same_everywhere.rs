@@ -25,7 +25,7 @@ use sdfengine_core::{
     physics::{Shot, World},
     saber::{Blade, Slash},
     scoops::{self, Scoop},
-    trebuchet::{self, Stone},
+    trebuchet::Stone,
     water_simple::Water,
 };
 
@@ -80,7 +80,7 @@ impl Flying {
                 self.bullets.push(bullet);
             }
             2 => self.scoops.push(Scoop::launch(scoops::usual(), from, dir)),
-            3 => (self.stones).push(Stone::launch(trebuchet::usual(), from, dir)),
+            3 => (self.stones).push(Stone::lob(from, dir)),
             5 => self.fireballs.push(Fireball {
                 position: from,
                 dir,

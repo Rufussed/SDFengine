@@ -12,7 +12,7 @@ use bevy::{
     platform::collections::HashMap,
     prelude::*,
 };
-use sdfengine_core::{strings::StringMesh, surface::Surface};
+use sdfengine_core::{strings::StringMesh, surface::Surface, timing};
 
 pub struct StringsPlugin;
 
@@ -40,6 +40,7 @@ fn draw(
     mut materials: ResMut<Assets<MatteMaterial>>,
     mut shown: Query<(Entity, &mut Drawn)>,
 ) {
+    let _time = timing::span("picture: webs");
     let nets = &simulation.0.strings;
     let mut known: HashMap<u32, (Entity, Mut<Drawn>)> = HashMap::default();
     // Those of the last scene go by themselves, and a new scene uses the same ids again.

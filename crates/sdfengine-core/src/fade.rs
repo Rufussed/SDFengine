@@ -10,6 +10,7 @@ use crate::{
     maths,
     physics::{Body, Contact, World},
     piece::Piece,
+    timing,
 };
 use glam::Vec3;
 use std::{borrow::Cow, sync::Arc};
@@ -132,6 +133,7 @@ impl Body {
 impl World {
     /// Shrinks all debris that the fade rule covers by one step, and removes what has become too small.
     pub(crate) fn fade_debris(&mut self, dt: f32) {
+        let _time = timing::span("fading debris");
         let rule = self.fade_rule;
         // Those that are part of something bigger stay, which is quicker to find out than how big they are.
         let mut sizes: HashMap<u32, u32> = HashMap::default();

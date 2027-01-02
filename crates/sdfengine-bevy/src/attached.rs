@@ -11,6 +11,7 @@ use sdfengine_core::{
     attached::{Attached, Attachment, Pose},
     fire::{self, Ember},
     physics::World as Physics,
+    timing,
 };
 
 pub struct AttachedPlugin;
@@ -149,6 +150,7 @@ fn follow(
     mut commands: Commands,
     mut transforms: Query<&mut Transform>,
 ) {
+    let _time = timing::span("picture: attached things");
     let Attachments {
         attached, entities, ..
     } = &mut *attachments;
@@ -174,6 +176,7 @@ fn scorch(
     mut mattes: ResMut<Assets<MatteMaterial>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let _time = timing::span("picture: attached things");
     let changed = |own: &Attachments| {
         let all = own.attached.all.iter().zip(&own.burnt);
         all.enumerate()

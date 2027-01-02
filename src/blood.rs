@@ -12,6 +12,7 @@ use sdfengine_bevy::{
     water_view::to_mesh,
 };
 use sdfengine_characters::blood::{BlockId, Blood};
+use sdfengine_core::timing;
 
 const SHADER: &str = "embedded://sdfengine/blood.wesl";
 
@@ -82,6 +83,7 @@ pub fn flow(
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("blood");
     spilt.blood.rule = settings.blood;
     spilt.blood.step(&mut simulation.0, time.delta_secs());
 }
@@ -93,6 +95,7 @@ fn draw(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    let _time = timing::span("picture: blood");
     let Spilt { blood, drawn } = &mut *spilt;
     for (block, surface) in blood.take_changes() {
         if surface.positions.is_empty() {
