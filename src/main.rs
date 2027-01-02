@@ -49,6 +49,8 @@ mod substances;
 mod trebuchet;
 mod turns;
 mod water_strike;
+#[cfg(not(target_arch = "wasm32"))]
+mod weapon_tag;
 mod weapons;
 
 use bevy::{
@@ -129,6 +131,7 @@ fn main() {
     app.add_plugins((
         mouse::MousePlugin,
         panel::PanelPlugin,
+        weapon_tag::WeaponTagPlugin,
         substance_editor::SubstanceEditorPlugin,
     ));
     app.run();

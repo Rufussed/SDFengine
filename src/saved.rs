@@ -304,6 +304,14 @@ impl Saved {
         self.values.texts(scene, start)
     }
 
+    /// Only those that are saved for the scene itself.
+    pub fn own_texts(&self, scene: &str, start: &str) -> BTreeMap<String, String> {
+        let part = self.values.scenes.get(scene).into_iter().flatten();
+        part.filter(|(key, _)| key.starts_with(start))
+            .map(|(key, text)| (key.clone(), text.clone()))
+            .collect()
+    }
+
     /// The cell size of a scene that was just looked up, if its GLB file says `own`.
     pub fn cell_of(&self, scene: &str, own: SceneSettings) -> f32 {
         self.values.usual(Some(scene), own).scene.cell

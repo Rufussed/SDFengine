@@ -160,17 +160,7 @@ fn draw(
             });
         });
     if let Some((group, ask)) = asks {
-        let (done, text) = match ask {
-            Ask::Save(place) => (saved.save(group, place, &changed), "Saved"),
-            Ask::Forget(place) => (saved.forget(group, place, &mut changed), "Forgotten"),
-        };
-        let text = match (done, ask) {
-            (Err(problem), _) => format!("Not saved. {problem}"),
-            (Ok(()), Ask::Save(place)) if !saved.has(group, place) => {
-                "Nothing to save, all of it is as usual".into()
-            }
-            _ => text.to_owned(),
-        };
+        let text = ask.carry_out(group, &mut changed, &mut saved);
         panel.told = Some((group.about, text));
     }
     settings.set_if_neq(changed);
@@ -328,9 +318,26 @@ fn draw_key(ui: &mut Ui, key: &str) {
 
 /// What somebody wants to have done with a group.
 #[derive(Clone, Copy)]
-enum Ask {
+pub enum Ask {
     Save(Place),
     Forget(Place),
+}
+
+impl Ask {
+    /// Does it, and returns what came of that.
+    pub fn carry_out(self, group: &Group, settings: &mut Settings, saved: &mut Saved) -> String {
+        let (done, text) = match self {
+            Self::Save(place) => (saved.save(group, place, settings), "Saved"),
+            Self::Forget(place) => (saved.forget(group, place, settings), "Forgotten"),
+        };
+        match (done, self) {
+            (Err(problem), _) => format!("Not saved. {problem}"),
+            (Ok(()), Self::Save(place)) if !saved.has(group, place) => {
+                "Nothing to save, all of it is as usual".into()
+            }
+            _ => text.to_owned(),
+        }
+    }
 }
 
 /// Returns what is to be saved, if a button for that was clicked.
@@ -355,27 +362,23 @@ fn draw_settings(
         GROUPS.iter().partition(|group| group.is_in_hand(weapon));
     let mut asks = None;
     for group in in_hand.into_iter().chain(others) {
-        draw_group(ui, group, settings, saved.usual(), weapon);
         let told = told.filter(|(about, _)| *about == group.about);
-        let ask = draw_saving(
-            ui,
-            group,
-            settings,
-            saved,
-            told.map(|(_, text)| text.as_str()),
-        );
+        let told = told.map(|(_, text)| text.as_str());
+        let ask = draw_group(ui, group, settings, saved, weapon, told);
         asks = asks.or(ask.map(|ask| (group, ask)));
     }
     asks
 }
 
-fn draw_group(
+/// A group of settings with the buttons to save it. Returns whether one of those was clicked.
+pub fn draw_group(
     ui: &mut Ui,
     group: &Group,
     settings: &mut Settings,
-    usual: &Settings,
+    saved: &Saved,
     weapon: Weapon,
-) {
+    told: Option<&str>,
+) -> Option<Ask> {
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new(group.title()).color(ACCENT).strong());
@@ -384,8 +387,11 @@ fn draw_group(
         }
     });
     for setting in group.settings {
-        ui.push_id(setting.id, |ui| draw_setting(ui, setting, settings, usual));
+        ui.push_id(setting.id, |ui| {
+            draw_setting(ui, setting, settings, saved.usual())
+        });
     }
+    draw_saving(ui, group, settings, saved, told)
 }
 
 /// The buttons that save a group. One has a green border while what is saved there is what the group is now.

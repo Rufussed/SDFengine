@@ -15,6 +15,7 @@ use crate::{
     ragdoll::{DOLL, HEAD, Ragdolls, fallen_player},
     spider::Spiders,
     strides::{self, Footing, Strides, Style},
+    thud::Thud,
 };
 use glam::{Quat, Vec2, Vec3};
 use sdfengine_core::rapier::rapier3d::{parry::query::ShapeCastOptions, prelude::*};
@@ -67,6 +68,8 @@ const TRIPS_AT: f32 = 5.0;
 const BUMPS: f32 = 1.5;
 /// What they stand on feels their weight, but something light no more than this many times its own.
 const PRESSES: f32 = 2.0;
+/// Whoever lands or jumps wakes up what is below them if that gets at least this much faster, in metres a second.
+const STIRS: f32 = 0.1;
 /// Something light that hits them doesn't do so again within this time, in seconds.
 const SAME_HIT: f32 = 0.1;
 /// Nothing knocks somebody over who got up less than this long ago, in seconds. Else whatever lay on them would do so again.
@@ -194,6 +197,8 @@ pub struct Walker {
     web_side: Vec3,
     /// What they do about it while their feet are on nothing.
     hanging: Hanging,
+    /// How hard they press on what they stand on, besides their weight.
+    thud: Thud,
     /// What they stand on, and how well.
     ride: Ride,
     /// The ids of light things that hit them just now, and for how much longer those don't count again, in seconds.
@@ -212,6 +217,8 @@ type Push = (u32, Vec3, Vec3);
 struct Wake {
     /// The ids of the bodies that they bump into.
     bumped: Vec<u32>,
+    /// And of those that they land on or push off from, if that is enough to move them.
+    stirred: Vec<u32>,
     pushes: Vec<Push>,
 }
 
@@ -365,6 +372,7 @@ impl Lab {
             tugged: Vec3::ZERO,
             web_side: Vec3::ZERO,
             hanging: Hanging::default(),
+            thud: Thud::default(),
             ride: Ride::default(),
             struck: Vec::new(),
             finds_feet: 0.0,
@@ -562,6 +570,12 @@ impl Lab {
             // It can be pushed from the next step on.
             let light = |b: &&Body| b.id == id && b.asleep && is_light(b);
             if let Some(cluster) = world.bodies.iter().find(light).map(|b| b.cluster) {
+                world.wake_cluster(cluster);
+            }
+        }
+        for id in wake.stirred {
+            let asleep = |b: &&Body| b.id == id && b.asleep && !b.anchored;
+            if let Some(cluster) = world.bodies.iter().find(asleep).map(|b| b.cluster) {
                 world.wake_cluster(cluster);
             }
         }
@@ -816,7 +830,7 @@ impl Walker {
                 radius: SOLE,
                 // Each presses with all of their weight. In the air they don't, but can still be stuck to something.
                 force: if is_held {
-                    able.weight * FALLS / push::CONCRETE
+                    able.weight * (FALLS + self.thud.presses()) / push::CONCRETE
                 } else {
                     0.0
                 },
@@ -878,6 +892,13 @@ fn step_walker(
     } else {
         jump
     };
+    // How much faster upwards they get in this step, and so what is under them downwards.
+    let mut off = 0.0;
+    let leaps_at = (2.0 * FALLS * able.jump).sqrt();
+    if has_started && is_grounded {
+        // As long as they press themselves down, they push. Without that, all at once.
+        off = leaps_at * (dt / able.dips_for.max(dt));
+    }
     if jump {
         walker.strides.leap.release();
         let height = if has_started || is_grounded {
@@ -980,6 +1001,22 @@ fn step_walker(
         }
     }
 
+    let lands = walker.strides.landed;
+    if lands > 0.0 || off > 0.0 {
+        // Threads swing down by themselves, and only hold on for longer if they are pushed as well.
+        let is_solid = |handle, _: &_| !engine_now.is_thread(handle);
+        let solid = walker.obstacles().predicate(&is_solid);
+        let solid = engine_now.rapier.query_pipeline_with_filter(solid);
+        let [right, left] = walker.strides.soles();
+        let under = [walker.strides.at, right, left];
+        if !(under.into_iter()).any(|at| footing::is_on(&solid, at)) {
+            off = 0.0;
+        } else if lands > 0.0 {
+            walker.thud.land(lands + walker.ride.velocity.y);
+        }
+    }
+    walker.thud.step(is_held, off, dt);
+
     walker.parts.follow(engine, &figure::legs(&walker.stance()));
     let rapier = &mut engine.rapier;
     if walker.strides.squat.share() != was_ducked
@@ -1031,7 +1068,14 @@ fn step_walker(
         }
     }
     if let Some((hold, other)) = hold.and_then(|hold| Some((hold, mass_of(hold.id)?))) {
-        let presses = mass.min(PRESSES * other) * FALLS * dt;
+        let weighs = mass.min(PRESSES * other) * FALLS;
+        // Something light is down before they have passed on all of it.
+        let thud = mass * other / (mass + other) * walker.thud.presses();
+        let kicks = (walker.strides.landed).max(if off > 0.0 { leaps_at } else { 0.0 });
+        if mass * kicks > STIRS * other {
+            wake.stirred.push(hold.id);
+        }
+        let presses = (weighs + thud) * dt;
         wake.pushes.push((hold.id, hold.at, Vec3::NEG_Y * presses));
     }
     rapier.bodies[walker.body].set_next_kinematic_translation(walker.torso());
@@ -1355,6 +1399,39 @@ mod tests {
             jelly < -1.6 && at > jelly,
             "walker at {at}, jelly at {jelly}"
         );
+    }
+
+    /// Somebody who jumps once on something soft. Returns how far below `top` their feet are while they just stand
+    /// there, as they push off, and as they land.
+    fn jumps_on(world: &mut World, top: Vec3) -> [f32; 3] {
+        let mut lab = Lab::default();
+        lab.add_walker(world, top);
+        run(world, &mut lab, Vec2::ZERO, 3.0);
+        let feet = |lab: &Lab| lab.walker.as_ref().unwrap().strides.at.y;
+        let stands = top.y - feet(&lab);
+        let (mut deepest, mut flew) = ([stands; 2], 0.0_f32);
+        for n in 0..240 {
+            lab.walk(world, Vec2::ZERO, n == 0, DT);
+            world.step(DT);
+            let deep = top.y - feet(&lab);
+            flew = flew.max(-deep);
+            let deepest = &mut deepest[usize::from(flew > 1.0)];
+            *deepest = deepest.max(deep);
+        }
+        assert!(flew > 1.0 && lab.stance().unwrap().upright, "{flew}");
+        [stands, deepest[0], deepest[1]]
+    }
+
+    #[test]
+    fn a_landing_presses_harder_than_standing_there() {
+        let mut world = World::default();
+        jelly(&mut world);
+        (0..60).for_each(|_| world.step(DT));
+        let top = world.elastics[0].bounds().1.y;
+        let jelly = jumps_on(&mut world, Vec3::new(0.0, top, -1.6));
+        let [stands, off, lands] = jelly;
+        println!("below the top, in metres: {jelly:.3?}");
+        assert!(off > stands + 0.03 && lands > stands + 0.05, "{jelly:?}");
     }
 
     /// A net of strings every 40 cm, 4 m wide, between places that are `u` and `v` along it.

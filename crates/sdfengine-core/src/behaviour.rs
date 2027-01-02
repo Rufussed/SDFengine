@@ -5,6 +5,8 @@
 //! `substance`, or else the same material. Numbers at the end of those names don't count, so all the shades of stone
 //! that a castle has are one kind. See [`kind_of`].
 //!
+//! A change can also swap the whole substance for one of those in [`READY`], and then its look goes along.
+//!
 //! [`TRAITS`] lists everything that can be changed. An editor only has to go through that.
 
 use crate::{
@@ -13,7 +15,9 @@ use crate::{
     level::{Carvable, Level},
     physics::{Body, FRICTION, World},
     props,
+    ready::{READY, Ready},
     substance::Substance,
+    surface::Surface,
 };
 use glam::Vec3;
 use std::{collections::BTreeMap, sync::OnceLock};
@@ -49,11 +53,45 @@ pub struct Behaviour {
     pub flex: f32,
     pub stiffness: f32,
     pub tears_at: f32,
+    /// Whether what is there already keeps the density that it has, because that was up to whoever made it.
+    pub keeps_density: bool,
 }
 
 impl Behaviour {
+    /// What is usual for something rigid that breaks like this.
+    fn of(substance: Substance) -> Self {
+        let Elasticity {
+            stiffness,
+            tears_at,
+            ..
+        } = Elasticity::default();
+        Self {
+            breaks_like: substance,
+            strength: substance.strength(),
+            crumble: substance.crumble(),
+            density: substance.density(),
+            flammable: substance.flammable(),
+            surface_friction: FRICTION,
+            flex: 0.0,
+            stiffness,
+            tears_at,
+            keeps_density: false,
+        }
+    }
+
+    /// That of a ready-made substance.
+    fn of_ready(ready: &Ready) -> Self {
+        let mut now = Self::of(ready.breaks_like);
+        for of in &TRAITS {
+            if let Some((_, to)) = ready.values.iter().find(|(name, _)| *name == of.name) {
+                (of.set)(&mut now, *to);
+            }
+        }
+        now
+    }
+
     /// How it stretches, if it isn't rigid.
-    fn elastic(&self) -> Option<Elasticity> {
+    pub(crate) fn elastic(&self) -> Option<Elasticity> {
         (self.flex >= LEAST_FLEX).then_some(Elasticity {
             stiffness: self.stiffness,
             tears_at: self.tears_at,
@@ -219,34 +257,57 @@ pub const TRAITS: [Trait; COUNT] = [
     },
 ];
 
-/// What was changed about a kind of object: the new value of each of the [`TRAITS`], as far as it has one.
+/// What was changed about a kind of object.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Change([Option<f32>; COUNT]);
+pub struct Change {
+    /// The one of [`READY`] that it is made of instead, by its place.
+    swap: Option<usize>,
+    /// The new value of each of the [`TRAITS`], as far as it has one.
+    values: [Option<f32>; COUNT],
+}
+
+/// What the swap is called among the names of the [`TRAITS`].
+pub const SWAP: &str = "substance";
+/// What is written for that if something is what it is by itself, although elsewhere it is swapped.
+pub const NO_SWAP: &str = "own";
 
 impl Change {
+    /// What it is made of instead of its own substance.
+    pub fn swap(&self) -> Option<&'static Ready> {
+        self.swap.map(|place| &READY[place])
+    }
+
+    /// Makes it one of [`READY`] as that is, or its own substance again. What was changed about the one from before means
+    /// nothing any more.
+    pub fn swapped(to: Option<usize>) -> Self {
+        Self {
+            swap: to.filter(|place| *place < READY.len()),
+            values: [None; COUNT],
+        }
+    }
+
     /// Sets one of the [`TRAITS`], within its limits, or sets it back.
     pub fn set(&mut self, place: usize, to: Option<f32>) {
         let of = &TRAITS[place];
-        self.0[place] = to
+        self.values[place] = to
             .filter(|to| to.is_finite())
             .map(|to| to.clamp(of.least, of.most));
     }
 
     pub fn get(&self, place: usize) -> Option<f32> {
-        self.0[place]
+        self.values[place]
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.iter().all(Option::is_none)
-    }
-
-    /// This one, completed with another where it says nothing.
-    pub fn or(self, other: Self) -> Self {
-        Self(std::array::from_fn(|n| self.0[n].or(other.0[n])))
+        self.swap.is_none() && self.values.iter().all(Option::is_none)
     }
 
     /// Sets one by the name of its property. Returns whether that made sense.
     pub fn read(&mut self, name: &str, value: &str) -> bool {
+        if name == SWAP {
+            self.swap = Ready::named(value);
+            return self.swap.is_some() || value == NO_SWAP;
+        }
         // What was saved before `softness` got its new name.
         let name = if name == "softness" { "flex" } else { name };
         let Some(place) = TRAITS.iter().position(|of| of.name == name) else {
@@ -266,8 +327,9 @@ impl Change {
 
     /// The names of the properties that it changes and their values, for [`Self::read`].
     pub fn write(&self) -> impl Iterator<Item = (&'static str, String)> {
-        let set = self.0.iter().enumerate();
-        set.filter_map(|(n, value)| {
+        let swap = self.swap().map(|ready| (SWAP, ready.name.to_owned()));
+        let set = self.values.iter().enumerate();
+        let set = set.filter_map(|(n, value)| {
             let value = (*value)?;
             let text = if n == BREAKS {
                 BREAKS_LIKE[value as usize].0.into()
@@ -275,7 +337,8 @@ impl Change {
                 value.to_string()
             };
             Some((TRAITS[n].name, text))
-        })
+        });
+        swap.into_iter().chain(set)
     }
 }
 
@@ -307,6 +370,8 @@ pub struct Nature {
     /// Where its middle is when the level starts.
     centre: Vec3,
     pub unbreakable: bool,
+    /// Whether it stays rigid because too many others are soft already, and so isn't swapped for something soft either.
+    left_out: bool,
 }
 
 impl Nature {
@@ -346,68 +411,82 @@ impl Nature {
                 flex: elastic.map_or(0.0, |e| e.flex.max(LEAST_FLEX)),
                 stiffness: usual_elastic.stiffness,
                 tears_at: usual_elastic.tears_at,
+                keeps_density: false,
             },
             is_usual,
             can,
             centre: carvable.shape.centre,
             unbreakable: carvable.unbreakable,
+            left_out: false,
         }
     }
 
-    /// That of the crates that the player throws. What those weigh is up to the weapon.
+    /// That of the crates that the player throws. What those weigh is up to the weapon, as long as they are of wood.
     pub fn of_crates() -> Self {
-        let wood = Substance::Wood;
-        let Elasticity {
-            stiffness,
-            tears_at,
-            ..
-        } = Elasticity::default();
         let mut can = [true; COUNT];
         can[BREAKS] = false;
         can[DENSITY] = false;
-        can[FLEX..].fill(false);
         Self {
             kind: "crate".into(),
             usual: Behaviour {
-                breaks_like: wood,
-                strength: wood.strength(),
-                crumble: wood.crumble(),
                 density: props::CRATE_DENSITY,
-                flammable: wood.flammable(),
-                surface_friction: FRICTION,
-                flex: 0.0,
-                stiffness,
-                tears_at,
+                keeps_density: true,
+                ..Behaviour::of(Substance::Wood)
             },
             is_usual: [false; COUNT],
             can,
             centre: Vec3::ZERO,
             unbreakable: false,
+            left_out: false,
         }
     }
 
-    /// Whether one of the [`TRAITS`] can be changed.
-    pub fn can(&self, place: usize) -> bool {
-        self.can[place]
+    /// Whether one of the [`TRAITS`] can be changed, once it is changed like this.
+    pub fn can(&self, place: usize, change: &Change) -> bool {
+        self.can[place] || place == DENSITY && self.swap(change).is_some()
+    }
+
+    /// One of the same kind that stays rigid, whatever is soft.
+    pub fn rigid(&self) -> Self {
+        Self {
+            left_out: true,
+            ..self.clone()
+        }
+    }
+
+    /// Whether it can be swapped for that. Not everything can be soft.
+    pub fn can_become(&self, ready: &Ready) -> bool {
+        self.can[FLEX] || !ready.is_soft()
+    }
+
+    /// What it is made of instead after a change.
+    fn swap(&self, change: &Change) -> Option<&'static Ready> {
+        let fits = |ready: &&Ready| self.can_become(ready) && !(self.left_out && ready.is_soft());
+        change.swap().filter(fits)
     }
 
     /// What it is like after a change.
     pub fn with(&self, change: &Change) -> Behaviour {
-        let mut now = self.usual;
-        let value = |place: usize| change.0[place].filter(|_| self.can[place]);
+        let swap = self.swap(change);
+        let mut now = swap.map_or(self.usual, Behaviour::of_ready);
+        let is_usual = |place: usize| match swap {
+            Some(ready) => !ready.says(TRAITS[place].name),
+            None => self.is_usual[place],
+        };
+        let value = |place: usize| change.values[place].filter(|_| self.can(place, change));
         if let Some(like) = value(BREAKS) {
             (TRAITS[BREAKS].set)(&mut now, like);
             let like = now.breaks_like;
-            if self.is_usual[STRENGTH] {
+            if is_usual(STRENGTH) {
                 now.strength = like.strength();
             }
-            if self.is_usual[CRUMBLE] {
+            if is_usual(CRUMBLE) {
                 now.crumble = like.crumble();
             }
-            if self.is_usual[DENSITY] && now.flex == 0.0 {
+            if is_usual(DENSITY) && now.flex == 0.0 {
                 now.density = like.density();
             }
-            if self.is_usual[FLAMMABLE] {
+            if is_usual(FLAMMABLE) {
                 now.flammable = like.flammable();
             }
         }
@@ -426,15 +505,40 @@ impl Level {
     pub fn change_behaviour(&mut self, changes: &Changes, near: Option<Vec3>) -> Vec<Nature> {
         let limbs: Vec<usize> = self.rig_parts.iter().map(|part| part.carvable).collect();
         let carvables = self.carvables.iter().enumerate();
-        let natures: Vec<Nature> = carvables
+        let mut natures: Vec<Nature> = carvables
             .map(|(n, carvable)| Nature::of(carvable, limbs.contains(&n)))
             .collect();
-        let mut new_soft = Vec::new();
-        for (n, (carvable, nature)) in self.carvables.iter_mut().zip(&natures).enumerate() {
-            let Some(change) = changes.get(&nature.kind).filter(|c| !c.is_empty()) else {
+        let wanted = |nature: &Nature| {
+            let change = changes.get(&nature.kind).filter(|c| !c.is_empty())?;
+            Some((change, nature.with(change)))
+        };
+        let gets_soft = |n: &usize| {
+            let was_soft = self.carvables[*n].elastic.is_some();
+            !was_soft && wanted(&natures[*n]).is_some_and(|(_, now)| now.elastic().is_some())
+        };
+        let mut new_soft: Vec<usize> = (0..natures.len()).filter(gets_soft).collect();
+        if let Some(near) = near {
+            let far = |n: &usize| natures[*n].centre.distance_squared(near);
+            new_soft.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        }
+        for &n in new_soft.iter().skip(MOST_SOFT) {
+            natures[n].left_out = true;
+        }
+        for (carvable, nature) in self.carvables.iter_mut().zip(&natures) {
+            let Some((change, now)) = wanted(nature) else {
                 continue;
             };
-            let now = nature.with(change);
+            if let Some(ready) = nature.swap(change) {
+                // Leaves stay leaves, or a tree would turn into thousands of blocks.
+                let is_leafy = carvable.surface.is_leafy;
+                carvable.surface = Surface {
+                    is_leafy,
+                    ..ready.surface()
+                };
+                carvable.inside = ready.inside();
+                (carvable.color, carvable.finish) =
+                    (carvable.surface.color, carvable.surface.finish);
+            }
             carvable.breaks_like = Some(now.breaks_like);
             carvable.strength = Some(now.strength);
             carvable.crumble = Some(now.crumble);
@@ -443,18 +547,7 @@ impl Level {
             carvable.surface_friction = Some(now.surface_friction);
             // That of a loose block is what makes it one, so it stays there.
             carvable.friction = carvable.friction.map(|_| now.surface_friction);
-            let was_soft = carvable.elastic.is_some();
-            carvable.elastic = now.elastic();
-            if !was_soft && carvable.elastic.is_some() {
-                new_soft.push(n);
-            }
-        }
-        if let Some(near) = near {
-            let far = |n: &usize| natures[*n].centre.distance_squared(near);
-            new_soft.sort_by(|a, b| far(a).total_cmp(&far(b)));
-        }
-        for &n in new_soft.iter().skip(MOST_SOFT) {
-            self.carvables[n].elastic = None;
+            carvable.elastic = now.elastic().filter(|_| !nature.left_out);
         }
         natures
     }
@@ -500,7 +593,7 @@ impl World {
 
 impl Body {
     /// Returns whether it can bear another load than before, or is another one itself.
-    fn behave(&mut self, now: &Behaviour) -> bool {
+    pub(crate) fn behave(&mut self, now: &Behaviour) -> bool {
         let strength = self.strength();
         self.strength = Some(now.strength);
         self.crumble = Some(now.crumble);
@@ -514,8 +607,7 @@ impl Body {
             self.put_out();
         }
         let density = self.piece.density;
-        // That of a crate is up to whoever threw it.
-        if self.tower != props::CRATE && density != now.density {
+        if !now.keeps_density && density != now.density {
             self.piece.set_density(now.density);
             self.blocks = OnceLock::new();
             self.wake();
@@ -531,6 +623,8 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::Finish;
+    use glam::Quat;
 
     fn scene(name: &str) -> Level {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/scenes/");
@@ -675,6 +769,106 @@ mod tests {
         assert!(level.carvables[40].elastic.is_some());
         let world = World::from_level(&mut level);
         assert_eq!(world.elastics.len(), MOST_SOFT);
+    }
+
+    #[test]
+    fn a_swap_changes_all_that_something_is() {
+        let mut level = scene("scene03-castle-wall");
+        let swapped = change(&[("substance", "ice"), ("crumble", "0.1")]);
+        let natures = level.change_behaviour(&Changes::from([("stone".into(), swapped)]), None);
+        let stone = natures.iter().position(|n| n.kind == "stone").unwrap();
+        let carvable = &level.carvables[stone];
+        assert_eq!(carvable.surface.finish, Finish::Plain);
+        assert_eq!(carvable.substance(), Substance::Glass);
+        assert_eq!(carvable.surface_friction, Some(0.05));
+        assert_eq!(
+            (carvable.strength, carvable.crumble),
+            (Some(1000.0), Some(0.1))
+        );
+        // And everything that isn't said is as usual for what it breaks like.
+        let iron = natures[stone].with(&change(&[("substance", "iron")]));
+        assert_eq!(iron, Behaviour::of(Substance::Iron));
+        let mut again = Change::default();
+        for (name, value) in swapped.write() {
+            assert!(again.read(name, &value));
+        }
+        assert_eq!(again, swapped);
+        assert!(!again.read("substance", "cheese"));
+    }
+
+    #[test]
+    fn whatever_is_too_much_to_be_jelly_stays_what_it_was() {
+        let mut level = scene("scene03-castle-wall");
+        let jelly = Changes::from([("stone".into(), change(&[("substance", "jelly")]))]);
+        let natures = level.change_behaviour(&jelly, None);
+        let mut soft = 0;
+        for (carvable, nature) in level.carvables.iter().zip(&natures) {
+            if nature.kind == "stone" {
+                let is_soft = carvable.elastic.is_some();
+                assert_eq!(carvable.surface.finish == Finish::Stone, !is_soft);
+                assert_eq!(nature.with(&jelly["stone"]).flex > 0.0, is_soft);
+                soft += usize::from(is_soft);
+            }
+        }
+        assert_eq!(soft, MOST_SOFT);
+    }
+
+    #[test]
+    fn crates_turn_into_anything_and_back_while_they_fly() {
+        let mut world = World::default();
+        let velocity = Vec3::new(3.0, 0.0, 0.0);
+        world.add_crate(Vec3::Y * 50.0, Quat::IDENTITY, Vec3::ONE, velocity);
+        let crates = Nature::of_crates();
+        let turn = |world: &mut World, name: &str| {
+            let now = crates.with(&change(&[("substance", name)]));
+            world.turn_crates(&now, Vec3::ZERO);
+            world.treat_crates(&now);
+        };
+        turn(&mut world, "iron");
+        let iron = &world.bodies[0];
+        assert!(
+            (iron.piece.mass / 3.2 - 1.0).abs() < 0.1,
+            "{}",
+            iron.piece.mass
+        );
+        turn(&mut world, "jelly");
+        assert!(world.bodies.is_empty());
+        let jelly = &world.elastics[0];
+        assert!((jelly.mass() * 2.4 - 1.0).abs() < 0.1, "{}", jelly.mass());
+        (0..30).for_each(|_| world.step(1.0 / 60.0));
+        turn(&mut world, "wood");
+        assert!(world.elastics.is_empty());
+        let wood = &world.bodies[0];
+        assert!(
+            (wood.piece.mass / 0.3 - 1.0).abs() < 0.1,
+            "{}",
+            wood.piece.mass
+        );
+        assert!((wood.velocity.x - 3.0).abs() < 0.1, "{}", wood.velocity);
+        assert!((wood.position - Vec3::new(1.5, 48.8, 0.0)).length() < 0.2);
+        // Nothing but a swap says what they weigh.
+        let mass = wood.piece.mass;
+        world.treat_crates(&crates.with(&Change::default()));
+        assert_eq!(world.bodies[0].piece.mass, mass);
+    }
+
+    #[test]
+    fn only_the_nearest_crates_turn_soft_and_none_is_lost() {
+        let mut world = World::default();
+        for n in 0..20 {
+            let at = Vec3::new(2.0 * n as f32, 0.5, 0.0);
+            world.add_crate(at, Quat::IDENTITY, Vec3::ONE, Vec3::ZERO);
+        }
+        let jelly = Nature::of_crates().with(&change(&[("substance", "jelly")]));
+        world.turn_crates(&jelly, Vec3::ZERO);
+        assert_eq!((world.elastics.len(), world.bodies.len()), (MOST_SOFT, 8));
+        assert!(world.bodies.iter().all(|b| b.position.x > 23.0));
+        // One that is thrown now turns soft in any case, and the oldest goes for that.
+        let first = world.elastics[0].id;
+        let thrown = world.add_crate(Vec3::Y * 9.0, Quat::IDENTITY, Vec3::ONE, Vec3::ZERO);
+        world.soften_crate(thrown, &jelly);
+        assert_eq!((world.elastics.len(), world.bodies.len()), (MOST_SOFT, 8));
+        assert!(world.elastics.iter().all(|e| e.id != first));
     }
 
     #[test]

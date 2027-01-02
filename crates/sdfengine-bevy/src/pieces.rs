@@ -61,12 +61,14 @@ pub const FLESH_ALPHA: f32 = 0.35;
 pub const PLAIN_ALPHA: f32 = 0.25;
 
 /// What something looks like that is in no level, such as a ragdoll.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct OwnLook {
     /// As in [`SceneLook::tints`].
     pub tint: Color,
     /// As in [`SceneLook::insides`].
     pub inside: Option<Color>,
+    /// As in [`SceneLook::surfaces`].
+    pub surfaces: [SurfaceUniform; 2],
     /// What the chunks that fly off it are like, if it gives off any.
     pub makeup: Option<Makeup>,
 }
@@ -105,14 +107,14 @@ pub struct SceneLook {
 impl SceneLook {
     /// The glass tint of a tower, by its number, or `None` if it is invisible.
     pub fn glass_tint(&self, tower: u32) -> Option<Color> {
+        if let Some(own) = self.own.get(&tower) {
+            return Some(own.tint);
+        }
         if tower == scoops::TOWER || patch_gun::is_patch(tower) {
             return Some(ICE_CREAM);
         }
-        if tower == props::CRATE {
+        if [props::CRATE, props::SOFT_CRATE].contains(&tower) {
             return Some(CRATE_WOOD);
-        }
-        if let Some(own) = self.own.get(&tower) {
-            return Some(own.tint);
         }
         self.tints.get(tower as usize).copied().flatten()
     }
@@ -160,6 +162,9 @@ impl SceneLook {
 
     /// The materials of a tower from the scene's file, outside and inside.
     fn surfaces(&self, tower: u32) -> [SurfaceUniform; 2] {
+        if let Some(own) = self.own.get(&tower) {
+            return own.surfaces;
+        }
         let known = self.surfaces.get(tower as usize).copied();
         known.unwrap_or([SurfaceUniform::NONE; 2])
     }
@@ -302,6 +307,8 @@ pub fn draw_pieces(
         if let Some(drawn) = drawn.get_mut(&body.id)
             && drawn.version == body.version
             && drawn.filled == filled
+            && drawn.tint == tint
+            && drawn.surfaces == look.surfaces(body.tower)
             && drawn.burn.is_some() == body.burn.is_some()
             && drawn.leaf.is_some() == leaf.is_some()
         {

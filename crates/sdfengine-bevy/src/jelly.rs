@@ -71,14 +71,13 @@ fn draw(
 ) {
     let elastics = &simulation.0.elastics;
     let mut known: HashMap<u32, (Entity, Mut<Jelly>)> = HashMap::default();
-    // Those of the last scene go by themselves, and a new scene uses the same ids again.
-    if !look.is_changed() {
-        for (entity, jelly) in &mut shown {
-            if elastics.iter().any(|e| e.id == jelly.id) {
-                known.insert(jelly.id, (entity, jelly));
-            } else {
-                commands.entity(entity).try_despawn();
-            }
+    // A new scene uses the same ids again, and with a new look all of them need another material.
+    let is_new = look.is_changed();
+    for (entity, jelly) in &mut shown {
+        if !is_new && elastics.iter().any(|e| e.id == jelly.id) {
+            known.insert(jelly.id, (entity, jelly));
+        } else {
+            commands.entity(entity).try_despawn();
         }
     }
     for elastic in elastics {
