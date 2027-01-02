@@ -33,6 +33,15 @@ impl Default for Ripples {
 }
 
 impl Ripples {
+    /// Whether a ball that flies is in the sea, which starts its ripples. It has to go then.
+    pub fn swallow_ball(&mut self, at: Vec3, radius: f32) -> bool {
+        let is_in = at.y < SEA;
+        if is_in {
+            self.start(at.xz(), radius);
+        }
+        is_in
+    }
+
     fn start(&mut self, at: Vec2, size: f32) {
         let same = self.0.iter_mut().find(|ripple| {
             ripple.z < TOGETHER && ripple.xy().distance(at) < (size + ripple.w).max(2.0)
@@ -109,5 +118,15 @@ mod tests {
         assert_eq!(new.len(), 2, "{new:?}");
         assert!(new[0].xy().distance(Vec2::new(80.0, 7.0)) < 0.5 && new[1].x > 149.0);
         assert!((1.9..2.6).contains(&new[0].w));
+    }
+
+    #[test]
+    fn a_ball_that_flies_goes_in_too() {
+        let mut ripples = Ripples::default();
+        assert!(!ripples.swallow_ball(Vec3::new(3.0, SEA + 1.0, 4.0), 1.0));
+        assert!(ripples.0.iter().all(|ripple| ripple.z == LAST));
+        assert!(ripples.swallow_ball(Vec3::new(3.0, SEA - 1.0, 4.0), 1.0));
+        let new = ripples.0.iter().find(|ripple| ripple.z == 0.0);
+        assert_eq!(new, Some(&Vec4::new(3.0, 4.0, 0.0, 1.0)));
     }
 }

@@ -12,7 +12,7 @@ use crate::{
     players::Player,
     replay, rifle, ripples,
     saber::{self, Saber},
-    shots, substances, trebuchet, water_strike,
+    shots, spawned, substances, trebuchet, water_strike,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::{fires, simulation, water_view::Flows};
@@ -44,6 +44,7 @@ impl Plugin for TurnsPlugin {
             fireball::fire,
             water_strike::fire,
             lab::throw,
+            spawned::limit,
         );
         let fly = (
             shots::advance,

@@ -43,6 +43,7 @@ mod shots;
 mod sky;
 mod sky_map;
 mod sky_settings;
+mod spawned;
 mod split_screen;
 #[cfg(not(target_arch = "wasm32"))]
 mod substance_editor;

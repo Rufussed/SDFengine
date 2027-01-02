@@ -170,6 +170,9 @@ impl World {
                 piece.set_density(CRATE_DENSITY);
                 let (at, velocity) = (elastic.centre(), elastic.velocity());
                 self.add_prop(piece, at, elastic.turn(), CRATE, CRATE_PROP, velocity);
+                if let Some(body) = self.bodies.last_mut() {
+                    body.spawned = elastic.spawned;
+                }
             }
         }
         if now.elastic().is_none() {
@@ -202,6 +205,7 @@ impl World {
         let (at, turn) = (body.position, body.rotation);
         let mut elastic = Elastic::new(&body.piece, at, turn, elasticity, Some(density));
         elastic.throw(body.velocity, body.spin);
+        elastic.spawned = body.spawned;
         self.remove(id);
         self.add_elastic(elastic, SOFT_CRATE);
         let soft = self.elastics.iter().filter(|e| e.tower == SOFT_CRATE);

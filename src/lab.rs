@@ -161,6 +161,7 @@ pub fn throw(
             Weapon::CrateThrower => {
                 let velocity = **dir * settings.cube_speed;
                 let id = physics.add_cube(*from, turn, settings.cube, velocity);
+                physics.note_spawned(&[id]);
                 physics.soften_crate(id, &substances.of_crate());
             }
             Weapon::RagdollThrower => {

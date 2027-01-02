@@ -5,6 +5,7 @@
 use crate::{
     camera::{self, Eyes, Pov},
     cast::{Fire, Launched},
+    ripples::Ripples,
     settings::Settings,
     weapons::Weapon,
 };
@@ -85,13 +86,15 @@ pub fn fire(
 /// Moves the stones. One that has hit something is a body from then on, see [`draw_landed`].
 pub fn advance(
     mut simulation: ResMut<Simulation>,
+    mut ripples: ResMut<Ripples>,
     mut stones: Query<(Entity, &mut Thrown, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
     for (entity, mut stone, _) in stones.iter_mut().sort::<&Launched>() {
         simulation.0.advance_stone(&mut stone.0, time.delta_secs());
-        if stone.0.finished() {
+        let stone = &stone.0;
+        if stone.finished() || ripples.swallow_ball(stone.position, stone.ball.radius) {
             commands.entity(entity).despawn();
         }
     }
