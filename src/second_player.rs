@@ -108,7 +108,10 @@ fn come_and_go(
             let mut new = OnFoot::default();
             new.lab.seat = 1;
             join(&mut simulation.0, &mut new, place_of(body, pov), false);
-            let camera = newcomers.add(Player(1), pov.clone());
+            let camera = newcomers.add(
+                Player(1),
+                Pov::looking(pov.transform().translation, pov.ahead()),
+            );
             let commands = &mut newcomers.commands;
             if !cfg!(target_arch = "wasm32") {
                 let window = commands.spawn(window()).id();

@@ -3,6 +3,7 @@
 
 use crate::{
     camera::{self, Pov},
+    chase::{Chase, Followed, View},
     controls,
     gamepad::Pad,
     players::{HasKeys, Player},
@@ -14,20 +15,13 @@ use sdfengine_characters::{
     arms::Arm,
     lab::{Lab, Stance},
 };
-use sdfengine_core::{
-    physics::World as Physics,
-    rapier::rapier3d::prelude::{QueryFilter, Ray},
-};
+use sdfengine_core::physics::World as Physics;
 use std::f32::consts::{PI, TAU};
 
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
 const ABOVE: f32 = 1.6;
-/// The space between that place and a ceiling above somebody who crouches, in metres.
-const BELOW_CEILING: f32 = 0.25;
 /// Whoever moves this far in one step, in metres, was put there.
 const JUMPED: f32 = 2.0;
-/// How quickly the camera makes up for a step that the walker went up or down: this much of the way in a second.
-const FOLLOWS: f32 = 7.0;
 
 pub struct OnFootPlugin;
 
@@ -47,15 +41,10 @@ pub struct OnFoot {
     pub lab: Lab,
     /// How the walker stood one step ago.
     was: Option<Stance>,
-    /// How far the camera lags behind the ups and downs of their steps, in metres, and how high they were last.
-    bump: f32,
-    was_seen_at: f32,
     walks: bool,
     jumps: bool,
     /// Whether the walker crouches.
     crouches: bool,
-    /// How much lower the camera looks as something is above the walker, in metres.
-    under: f32,
     /// Where the camera flew before it went behind the walker.
     flew_at: Option<Pov>,
 }
@@ -211,50 +200,40 @@ pub fn walk(
     }
 }
 
-/// Keeps the camera behind the walker, and out of walls.
+/// Keeps the camera behind the walker. How is in `chase.rs`.
 fn follow_walker(
-    mut players: Query<(&mut OnFoot, &mut Pov)>,
+    mut players: Query<(&mut OnFoot, &mut Pov, &mut Chase, &Projection)>,
     simulation: Res<Simulation>,
     steps: Res<Time<Fixed>>,
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
-    let Some(engine) = simulation.0.engine.as_ref() else {
-        return;
-    };
-    for (mut body, mut pov) in &mut players {
-        if !body.is_walking() {
+    for (mut body, mut pov, mut chase, projection) in &mut players {
+        let Some(engine) = simulation.0.engine.as_ref().filter(|_| body.is_walking()) else {
+            *chase = Chase::default();
             continue;
-        }
+        };
         let Some(stance) = body.seen(steps.overstep_fraction()) else {
             continue;
         };
-        // On stairs, the body goes up step by step, and the camera glides.
-        let rose = stance.at.y - body.was_seen_at;
-        body.was_seen_at = stance.at.y;
-        if stance.grounded && stance.upright && rose.abs() < 0.5 {
-            body.bump += rose;
-        }
-        body.bump *= (-FOLLOWS * time.delta_secs()).exp();
-        // Only walls that stand get in its way, and it sees past threads.
-        let is_wall = |handle, _: &_| !engine.is_thread(handle);
-        let fixed = QueryFilter::only_fixed().predicate(&is_wall);
-        let queries = engine.rapier.query_pipeline_with_filter(fixed);
-        // Whoever crouches can be where there is no room for it above them.
-        let mut under = 0.0;
-        if stance.ducked > 0.0 {
-            let up = Ray::new(stance.at, Vec3::Y);
-            let room = queries.cast_ray(&up, ABOVE + BELOW_CEILING, true);
-            under = room.map_or(0.0, |(_, room)| ABOVE + BELOW_CEILING - room);
-        }
-        body.under += (under - body.under) * (1.0 - (-FOLLOWS * time.delta_secs()).exp());
-        let pivot = stance.at + Vec3::Y * (ABOVE - body.bump - body.under);
-        let back = Ray::new(pivot, -pov.ahead());
-        let wanted = settings.camera_distance;
-        let free = queries.cast_ray(&back, wanted, true);
-        let distance = free.map_or(wanted, |(_, distance)| (distance - 0.3).max(0.5));
+        let view = View {
+            ahead: pov.ahead(),
+            distance: settings.camera_distance,
+            aspect: match projection {
+                Projection::Perspective(view) => view.aspect_ratio,
+                _ => 1.0,
+            },
+        };
+        let walker = Followed {
+            at: stance.at,
+            above: ABOVE,
+            on_feet: stance.grounded && stance.upright,
+            ducks: stance.ducked > 0.0,
+        };
+        let dt = time.delta_secs();
+        let seen = chase.step(engine, &settings.leash, &view, &walker, dt);
         body.flew_at.get_or_insert_with(|| pov.clone());
-        pov.follow(pivot, distance);
+        pov.follow(seen.pivot, seen.distance, seen.player);
     }
 }
 

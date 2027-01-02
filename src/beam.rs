@@ -107,6 +107,7 @@ impl Beam {
 /// A beam from here, that ends where the crosshair is. It always aims that far, so that it doesn't jerk about when
 /// it has cut through something and there is nothing else behind.
 fn aimed(hilt: Vec3, pov: &Pov, size: &BeamSize) -> Blade {
+    let pov = pov.on_player();
     let camera = pov.transform();
     let ahead = camera.rotation * Vec3::NEG_Z;
     let end = camera.translation + ahead * (pov.distance() + size.length);

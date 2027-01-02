@@ -4,6 +4,7 @@
 
 use crate::{
     beam::BeamSize,
+    chase::Leash,
     controls, enemies,
     fireball::FireballSize,
     players::HasKeys,
@@ -94,6 +95,8 @@ pub struct Settings {
     pub player: Abilities,
     /// How far the camera is behind the player, in metres, where no wall is in the way.
     pub camera_distance: f32,
+    /// How much it lags behind them.
+    pub leash: Leash,
     /// All of their numbers are in `enemies.rs`.
     pub enemies: EnemyRules,
     pub spider: SpiderRules,
@@ -124,6 +127,7 @@ impl Default for Settings {
             sky: SkySettings::default(),
             player: Abilities::default(),
             camera_distance: 5.0,
+            leash: Leash::default(),
             enemies: enemies::RULES,
             spider: enemies::SPIDER,
             singularity: Singularity {
@@ -588,6 +592,24 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.camera_distance = to,
             )
             .wide(),
+            setting(
+                "camera_rests_within",
+                "Camera rests within",
+                METRES,
+                (0.0, 5.0, 0.1),
+                |s| s.leash.rests_within,
+                |s, to| s.leash.rests_within = to,
+            )
+            .note("How far the player can move before it follows"),
+            setting(
+                "camera_catches_up_in",
+                "Camera catches up in",
+                "s",
+                (0.0, 2.0, 0.05),
+                |s| s.leash.catches_up_in,
+                |s, to| s.leash.catches_up_in = to,
+            )
+            .note("0 follows at once"),
         ],
     },
     Group {
