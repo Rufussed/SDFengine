@@ -26,6 +26,8 @@ const EVERY: usize = 60;
 /// How long the made-up player plays each scene, in steps, and how long they keep each weapon.
 const CHECKS_FOR: usize = 480;
 const KEEPS: usize = 40;
+/// The check goes this many times as fast as the game, if the computer can. That changes nothing about what happens.
+const HURRIES: f32 = 4.0;
 
 pub struct ReplayPlugin;
 
@@ -104,6 +106,19 @@ struct Check {
     /// Of all that are done.
     all: Print,
     lines: Vec<String>,
+}
+
+impl Check {
+    /// What is shown of it.
+    fn text(&self) -> String {
+        let first = match self.left.front() {
+            Some(number) => {
+                format!("Scene {number} plays by itself. This goes on through all of them.")
+            }
+            None => format!("All scenes: {}", spelt(self.all.short())),
+        };
+        format!("{first}\n{}", self.lines.join("\n"))
+    }
 }
 
 /// The input of each step since the scene was opened, and the state after each second.
@@ -223,6 +238,7 @@ pub fn press(
     keys: Res<ButtonInput<KeyCode>>,
     mut tape: ResMut<Tape>,
     mut steady: ResMut<SteadyWater>,
+    mut time: ResMut<Time<Virtual>>,
 ) {
     if controls::take_check() {
         let left: VecDeque<_> = files::own_scenes().iter().map(|s| s.number).collect();
@@ -247,6 +263,11 @@ pub fn press(
     if steady.0 != is_busy {
         steady.0 = is_busy;
     }
+    let checks = [tape.doing, tape.next].contains(&Doing::Checking);
+    let speed = if checks { HURRIES } else { 1.0 };
+    if time.relative_speed() != speed {
+        time.set_relative_speed(speed);
+    }
 }
 
 /// Looks at the state at the end of each second, and says how it goes.
@@ -263,6 +284,9 @@ pub fn note(
     }
     if tape.step == 1 && tape.doing == Doing::Recording {
         controls::show_problems("Recording. Press O again to play it back.");
+    }
+    if tape.step == 1 && tape.doing == Doing::Checking {
+        controls::show_problems(&tape.check.text());
     }
     if tape.step.is_multiple_of(EVERY) {
         let state = State::of(&simulation, &flood, &spilt, &lab);
@@ -286,14 +310,7 @@ fn go_on(tape: &mut Tape) {
     check.all.whole(code);
     check.lines.push(format!("Scene {number}: {}", spelt(code)));
     let next = check.left.front().copied();
-    let text = match next {
-        Some(_) => check.lines.join("\n"),
-        None => {
-            let all = spelt(check.all.short());
-            format!("All scenes: {all}\n{}", check.lines.join("\n"))
-        }
-    };
-    controls::show_problems(&text);
+    controls::show_problems(&check.text());
     tape.stop();
     if let Some(next) = next {
         tape.next = Doing::Checking;

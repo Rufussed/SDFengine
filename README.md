@@ -197,6 +197,14 @@ Flames stop at whatever is above them, except for leaves, and lick around its ed
 
 The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.rs`.
 
+## Playing it again
+
+The same input, step by step, gives the same game on every computer, to the last bit. To see that, press O: the scene starts again and records what you do. Press O once more, and it plays that back and tells whether the same happened. Leave the panel alone in between, as that isn't recorded.
+
+To compare computers, add `?check` to the address, or start the Linux app with `cargo run --release -- --check`. Then all scenes play by themselves, and each gets a code. Computers with the same version of the game have to show the same codes. In a local copy, changed scenes and saved settings count too.
+
+While it records, plays back or checks, the processor moves all water. On the graphics chip, water goes a little differently each time.
+
 ## If it is slow
 
 Adding `?timings` to the address, or `&timings` after `?scene=2`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water. The last line counts what the game asks of the browser per frame. New buffers and bind groups should stay low however much breaks, as they can take the browser longer than the drawing itself, and no other line shows that.
@@ -332,6 +340,9 @@ The game, at the top of the repository:
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
 | `src/camera.rs` | The flying camera, and the touches, keys, mouse and game controller that steer it. |
+| `src/input.rs` | What the player does in each step, gathered from all of those. Everything that decides what happens reads only this. |
+| `src/turns.rs` | Everything that decides what happens, in the order of its turns in each step. |
+| `src/replay.rs` | Records that input and plays it again, and the check with `?check`. See [Playing it again](#playing-it-again). |
 | `src/aim.rs` | Where the player aims, by their own eyes and not by where the picture is taken from. |
 | `src/gamepad.rs` | What each stick and button of a game controller does. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |

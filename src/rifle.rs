@@ -96,11 +96,11 @@ pub fn fire(
 /// Moves the rounds. Each disappears once it is embedded and has cut its hole.
 pub fn advance(
     mut simulation: ResMut<Simulation>,
-    mut rounds: Query<(Entity, &mut Round)>,
+    mut rounds: Query<(Entity, &mut Round, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut round) in rounds.iter_mut().sort::<&Launched>() {
+    for (entity, mut round, _) in rounds.iter_mut().sort::<&Launched>() {
         round.is_new = false;
         let distance = round.speed * time.delta_secs();
         simulation.0.advance_bullet(&mut round.bullet, distance);

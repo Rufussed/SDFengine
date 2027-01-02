@@ -133,11 +133,11 @@ fn launch(
 /// Moves the balls, cutting whatever they reach.
 pub fn advance(
     mut simulation: ResMut<Simulation>,
-    mut balls: Query<(Entity, &mut Ball)>,
+    mut balls: Query<(Entity, &mut Ball, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut ball) in balls.iter_mut().sort::<&Launched>() {
+    for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
         ball.is_new = false;
         let speed = ball.speed;
         simulation

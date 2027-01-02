@@ -96,14 +96,14 @@ pub fn fire(
 pub fn advance(
     simulation: Res<Simulation>,
     mut flood: ResMut<Flood>,
-    mut balls: Query<(Entity, &mut Ball)>,
+    mut balls: Query<(Entity, &mut Ball, &Launched)>,
     mut commands: Commands,
     mut lab: ResMut<LabState>,
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
     let random = &mut lab.random;
-    for (entity, mut ball) in balls.iter_mut().sort::<&Launched>() {
+    for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
         let ball = &mut *ball;
         ball.age += dt;
         flood.advance(&simulation.0, &mut ball.flight, dt);

@@ -89,11 +89,11 @@ pub fn fire(
 /// Moves the scoops. One that has stuck to something is drawn by the engine from then on.
 pub fn advance(
     mut simulation: ResMut<Simulation>,
-    mut scoops: Query<(Entity, &mut Flying)>,
+    mut scoops: Query<(Entity, &mut Flying, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut scoop) in scoops.iter_mut().sort::<&Launched>() {
+    for (entity, mut scoop, _) in scoops.iter_mut().sort::<&Launched>() {
         simulation.0.advance_scoop(&mut scoop.0, time.delta_secs());
         if scoop.0.finished() {
             commands.entity(entity).despawn();

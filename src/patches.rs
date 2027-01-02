@@ -89,11 +89,11 @@ pub fn fire(
 pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut growing: ResMut<Growing>,
-    mut cubes: Query<(Entity, &mut Fired)>,
+    mut cubes: Query<(Entity, &mut Fired, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut cube) in cubes.iter_mut().sort::<&Launched>() {
+    for (entity, mut cube, _) in cubes.iter_mut().sort::<&Launched>() {
         let cube = &mut cube.0;
         simulation.0.advance_cube(cube, time.delta_secs());
         if !cube.finished() {

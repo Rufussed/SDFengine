@@ -88,11 +88,11 @@ pub fn fire(
 /// Moves the stones. One that has hit something is a body from then on, see [`draw_landed`].
 pub fn advance(
     mut simulation: ResMut<Simulation>,
-    mut stones: Query<(Entity, &mut Thrown)>,
+    mut stones: Query<(Entity, &mut Thrown, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut stone) in stones.iter_mut().sort::<&Launched>() {
+    for (entity, mut stone, _) in stones.iter_mut().sort::<&Launched>() {
         simulation.0.advance_stone(&mut stone.0, time.delta_secs());
         if stone.0.finished() {
             commands.entity(entity).despawn();

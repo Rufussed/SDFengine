@@ -373,7 +373,7 @@ fn show_speed(
     (*last, *frames) = (time.elapsed_secs(), 0);
     times.0.clear();
     #[cfg(target_arch = "wasm32")]
-    controls::show_stats(&text);
+    crate::controls::show_stats(&text);
     #[cfg(not(target_arch = "wasm32"))]
     {
         window.title = format!("SDFengine, {text}");

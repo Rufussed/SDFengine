@@ -135,11 +135,11 @@ pub fn fire(
 pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut flood: ResMut<Flood>,
-    mut balls: Query<(Entity, &mut Ball)>,
+    mut balls: Query<(Entity, &mut Ball, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut ball) in balls.iter_mut().sort::<&Launched>() {
+    for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
         let world = &mut simulation.0;
         let is_wet = flood.use_up(ball.0.position);
         if is_wet {
