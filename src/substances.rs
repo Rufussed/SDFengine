@@ -20,6 +20,7 @@ use sdfengine_core::{
     level::Level,
     props,
     ready::Ready,
+    snow,
     substance::Substance,
 };
 use std::collections::BTreeMap;
@@ -49,6 +50,8 @@ struct Turn {
 pub struct Substances {
     /// What each carvable object of the scene is like without any change, by its number.
     natures: Vec<Nature>,
+    /// The same for its layers of snow and sand.
+    layers: Vec<Nature>,
     crates: Nature,
     /// The same for each player.
     players: Vec<Nature>,
@@ -70,6 +73,7 @@ impl Default for Substances {
     fn default() -> Self {
         Self {
             natures: Vec::new(),
+            layers: Vec::new(),
             crates: Nature::of_crates(),
             players: (0..Player::MOST).map(of_flesh).collect(),
             saved: Changes::new(),
@@ -169,6 +173,7 @@ impl Substances {
         }
         let near = self.near.or(level.start.map(|(at, _)| at));
         self.natures = level.change_behaviour(&self.wanted, near);
+        self.layers = level.change_layers(&self.wanted);
         self.used = self.wanted.clone();
         self.rebuild = false;
         // Some are in the scene from the start.
@@ -195,6 +200,9 @@ impl Substances {
         if [props::CRATE, props::SOFT_CRATE].contains(&tower) {
             return Some(&self.crates);
         }
+        if let Some(layer) = snow::layer_of(tower) {
+            return self.layers.get(layer);
+        }
         self.natures.get(tower as usize)
     }
 
@@ -217,7 +225,8 @@ impl Substances {
 
     /// How many objects of the scene are of this kind.
     pub fn count(&self, kind: &str) -> usize {
-        self.natures.iter().filter(|n| n.kind == kind).count()
+        let all = self.natures.iter().chain(&self.layers);
+        all.filter(|n| n.kind == kind).count()
     }
 
     /// What is to be different about a kind now.
@@ -251,7 +260,7 @@ impl Substances {
     }
 
     fn needs_rebuild(&self) -> bool {
-        self.natures.iter().any(|nature| {
+        self.natures.iter().chain(&self.layers).any(|nature| {
             let swap = |changes| of(changes, &nature.kind).swap().map(|ready| ready.name);
             if swap(&self.wanted) != swap(&self.used) {
                 // Its look goes along.

@@ -15,6 +15,7 @@ know about it to ready_made.py.
 """
 
 import json
+import re
 from typing import NamedTuple
 
 import bpy
@@ -35,6 +36,7 @@ class Usual(NamedTuple):
     crumble: float
     density: float  # Compared to water.
     breaks: str
+    imprint: float = 0.0
 
 
 USUAL = {
@@ -42,9 +44,11 @@ USUAL = {
     "glass": Usual(350.0, 0.7, 2.38, "Jagged teeth and shards. It can't carry a building, unless it is very thick"),
     "wood": Usual(5000.0, 0.5, 0.71, "Upright splinters"),
     "iron": Usual(100000.0, 0.0, 7.62, "Smooth cuts"),
+    "snow": Usual(60.0, 0.8, 0.4, "Soft lumps. Feet and whatever falls on it leave crisp prints", 1.0),
+    "sand": Usual(25.0, 1.0, 1.79, "Round edges, and many small pieces. Prints in it round out", 0.3),
 }
 # Stone only looks different.
-KINDS = ("concrete", "stone", "glass", "wood", "iron")
+KINDS = ("concrete", "stone", "glass", "wood", "iron", "snow", "sand")
 
 # While this is set, changes to fields don't call for anything. For changing many at once.
 _quiet = False
@@ -96,7 +100,7 @@ def _retyped(one, context):
 
 def _starts(type_, breaks_like):
     """What the numbers of a type start at, by the names of their fields."""
-    rigid = {key: getattr(USUAL[breaks_like], key) for key in ("strength", "crumble", "density")}
+    rigid = {key: getattr(USUAL[breaks_like], key) for key in ("strength", "crumble", "density", "imprint")}
     more = {"rigid": {}, "soft": ready_made.SOFT, "string": ready_made.STRING}[type_]
     # A type that doesn't have some of them leaves them ready for the one that does.
     made = {**ready_made.STRING, **ready_made.SOFT, **rigid, **more}
@@ -134,6 +138,10 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
         name="Surface Friction", default=0.6, min=0, max=5, precision=2, step=5, update=_changed,
         description="How well things and feet hold on to it, without making it a loose block. Ice has 0.05. Of two "
                     "things that touch, the more slippery one counts")
+    imprint: FloatProperty(
+        name="Imprintability", default=0, min=0, max=1, subtype="FACTOR", update=_changed,
+        description="How well feet and whatever falls on it leave prints. At 0 it takes none, and at 1 they are deep, "
+                    "crisp and stay. In between they are shallower and round out. Snow has 1 and sand 0.3")
     flex: FloatProperty(
         name="Flex", default=0.3, min=0, max=1, subtype="FACTOR", update=_changed,
         description="How far a blow can bend it: 0 is rigid, and 1 is as floppy as wet cloth")
@@ -236,6 +244,12 @@ def _usual_flammable(one, outside):
     return named if named is not None else float(one.breaks_like == "wood")
 
 
+def _kind_of(material):
+    """What the game takes something for whose material has this name."""
+    words = re.split(r"[\W\d_]+", material.lower())
+    return materials.kind_of(material) or next((kind for kind in ("snow", "sand") if kind in words), None)
+
+
 # The keys that SDFify hasn't known for as long as the others.
 SINCE_2 = ("flammable", "flex", "elastic", "tears_at", "string_diameter", "string_slack", "stickiness")
 
@@ -254,7 +268,7 @@ def _fill_new(one, values, outside):
 
 def _fill(one, values, outside, inside):
     """Sets everything but the name, from the keys that the game reads. What isn't there is as usual."""
-    kind = str(values.get("breaks_like") or (outside and materials.kind_of(outside.name))).lower()
+    kind = str(values.get("breaks_like") or (outside and _kind_of(outside.name))).lower()
     one.breaks_like = usual_of(kind)
     usual = USUAL[one.breaks_like]
 
@@ -264,6 +278,7 @@ def _fill(one, values, outside, inside):
 
     one.strength = number("strength", usual.strength)
     one.crumble = number("crumble", usual.crumble)
+    one.imprint = number("imprint", usual.imprint)
     new = _fill_new(one, values, outside)
     one.density = number("density", _starts(one.type, one.breaks_like)["density"])
     one.surface_friction = number("surface_friction", 0.6)
@@ -271,7 +286,7 @@ def _fill(one, values, outside, inside):
     one.friction = number("friction", 0.6)
     one.outside_surface, one.inside_surface = settings.read_styles(values)
     one.outside, one.inside = outside, inside
-    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface_friction", "surface",
+    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface_friction", "imprint", "surface",
              "inside_surface", "material", "inside_material", "inside_color", *new}
     others = {key: value for key, value in values.items() if key not in known}
     one.others = json.dumps(others) if others else ""
@@ -382,6 +397,8 @@ def describe(one):
         made["flammable"] = round(one.flammable, 5)
     if one.type == "rigid" and not one.loose and round(one.surface_friction, 5) != 0.6:
         made["surface_friction"] = round(one.surface_friction, 5)
+    if one.type == "rigid":
+        _unusual(one, made, {"imprint": "imprint"})
     if one.type == "soft":
         made["elastic"] = round(one.elastic, 5)
         _unusual(one, made, {"tears_at": "tears_at", "flex": "flex"})

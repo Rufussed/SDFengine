@@ -110,7 +110,7 @@ impl Body {
     fn is_debris(&self) -> bool {
         let worth_keeping =
             self.is_scoop() || self.is_stone() || self.is_prop() && !self.is_scrap();
-        self.version > 0 && !self.anchored && !worth_keeping
+        self.version > self.prints && !self.anchored && !worth_keeping
     }
 
     /// Whether the fade rule has started to shrink it.

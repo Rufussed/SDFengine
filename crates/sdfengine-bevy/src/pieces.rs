@@ -58,6 +58,9 @@ pub const IRON_ALPHA: f32 = 0.2;
 pub const NOISE_ALPHA: f32 = 0.3;
 /// The alpha that tells the shader to draw flesh, which has colours of its own. The colour is that of its dust.
 pub const FLESH_ALPHA: f32 = 0.35;
+/// The same for snow and for sand.
+pub const SNOW_ALPHA: f32 = 0.40;
+pub const SAND_ALPHA: f32 = 0.45;
 /// The alpha that tells the shader to draw nothing but the colour.
 pub const PLAIN_ALPHA: f32 = 0.25;
 

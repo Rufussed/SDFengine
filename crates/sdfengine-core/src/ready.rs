@@ -47,6 +47,8 @@ pub const READY: &[Ready] = &[
     own("glass", Substance::Glass, [0.42, 0.66, 0.80], Finish::Glass),
     own("wood", Substance::Wood, [0.23, 0.13, 0.065], Finish::Wood),
     own("iron", Substance::Iron, [0.085, 0.088, 0.095], Finish::Iron),
+    own("snow", Substance::Snow, [0.80, 0.88, 1.0], Finish::Snow),
+    own("sand", Substance::Sand, [0.50, 0.36, 0.20], Finish::Sand),
     Ready {
         name: "straw",
         breaks_like: Substance::Wood,

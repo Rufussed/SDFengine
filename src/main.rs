@@ -114,7 +114,7 @@ fn main() {
                 split_screen::SplitScreenPlugin,
                 eyes::EyesPlugin,
                 gingerbread::GingerbreadPlugin,
-                made_of::MadePlugin,
+                made_of::MadeOfPlugin,
             ),
             (
                 (figure::FigurePlugin, health_bar::HealthBarPlugin),

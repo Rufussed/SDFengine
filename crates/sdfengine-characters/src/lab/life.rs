@@ -203,8 +203,9 @@ impl Lab {
         let velocity = walker.goes();
         let places = flesh::places(&walker.stance(), &arms, facing);
         let (seat, made_of) = (walker.seat, walker.made_of);
-        let flesh = (walker.flesh)
-            .get_or_insert_with(|| flesh::Flesh::new(world, seat, walker.strides.at, velocity, made_of));
+        let flesh = (walker.flesh).get_or_insert_with(|| {
+            flesh::Flesh::new(world, seat, walker.strides.at, velocity, made_of)
+        });
         flesh.show(world);
         flesh.place(world, &places, |_| (velocity, Vec3::ZERO));
     }

@@ -6,7 +6,12 @@ use crate::{
     ragdoll::{DOLL, HIPS, Ragdolls},
 };
 use glam::{Quat, Vec3};
-use sdfengine_core::{level::BoxShape, physics::World, snow::USUAL_CELL};
+use sdfengine_core::{
+    level::BoxShape,
+    physics::World,
+    snow::{Plan, USUAL_CELL},
+    substance::Substance,
+};
 
 const DEPTH: f32 = 0.2;
 const DT: f32 = 1.0 / 60.0;
@@ -20,7 +25,9 @@ fn snowy(width: f32) -> World {
         rotation: Quat::IDENTITY,
         round: false,
     };
-    world.snow.add_layer(&shape, USUAL_CELL, Vec3::ONE);
+    world
+        .snow
+        .add_layer(&Plan::new(shape, USUAL_CELL, Substance::Snow));
     world
 }
 

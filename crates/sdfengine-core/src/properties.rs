@@ -38,6 +38,7 @@ const DIAMETERS: std::ops::RangeInclusive<f64> = 0.002..=1.0;
 const SLACKS: std::ops::RangeInclusive<f64> = -0.5..=3.0;
 /// How sticky strings can be, in newtons for each metre.
 const STICKINESSES: std::ops::RangeInclusive<f64> = 0.0..=100_000.0;
+const IMPRINTS: std::ops::RangeInclusive<f64> = 0.0..=1.0;
 const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
@@ -81,6 +82,8 @@ pub struct Properties {
     /// `surface_friction`: how well things and feet hold on to its surface, without making it such a block. 0.6 is as
     /// usual, and ice has 0.05. Of two things that touch, the more slippery one counts.
     pub surface_friction: Option<f32>,
+    /// `imprint`: how well it takes prints, from 0 for not at all to 1 for crisp ones. See `imprint.rs`.
+    pub imprint: Option<f32>,
     /// `hinge`: makes it a door that hangs by its `left` or `right` side. `hinge_friction` says how hard it
     /// is to turn. See `hinges.rs`.
     pub hinge: Option<Hanging>,
@@ -183,6 +186,11 @@ impl Properties {
             let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));
             let friction = friction.ok_or("needs a surface_friction between 0 and 5")?;
             properties.surface_friction = Some(friction as f32);
+        }
+        if let Some(imprint) = all.get("imprint") {
+            let imprint = imprint.as_f64().filter(|i| IMPRINTS.contains(i));
+            let imprint = imprint.ok_or("needs an imprint between 0 and 1")?;
+            properties.imprint = Some(imprint as f32);
         }
         if let Some(size) = all.get("texture_size") {
             let size = size.as_f64().filter(|size| TEXTURE_SIZES.contains(size));

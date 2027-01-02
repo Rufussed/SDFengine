@@ -6,6 +6,10 @@ const DT: f32 = 1.0 / 60.0;
 
 /// A square of snow on the ground, this many metres wide, around the middle.
 fn snowy(width: f32) -> World {
+    layer_of(Substance::Snow, width)
+}
+
+fn layer_of(substance: Substance, width: f32) -> World {
     let mut world = World::default();
     let shape = BoxShape {
         centre: Vec3::Y * DEPTH * 0.5,
@@ -13,7 +17,9 @@ fn snowy(width: f32) -> World {
         rotation: Quat::IDENTITY,
         round: false,
     };
-    world.snow.add_layer(&shape, USUAL_CELL, Vec3::ONE);
+    world
+        .snow
+        .add_layer(&Plan::new(shape, USUAL_CELL, substance));
     world
 }
 
@@ -219,4 +225,62 @@ fn cost_of_a_step() {
         layer.tiles.len(),
         bytes / 1_000_000
     );
+}
+
+/// Steepest slope between two neighbours along a line through a print at the middle, and how deep that is.
+fn steepest_and_depth(snow: &Snow) -> (f32, f32) {
+    let line: Vec<f32> = (-40..=40)
+        .map(|n| height(snow, n as f32 * USUAL_CELL, 0.05))
+        .collect();
+    let slopes = line.windows(2).map(|w| (w[1] - w[0]).abs() / USUAL_CELL);
+    let lowest = line.iter().copied().fold(1.0, f32::min);
+    (slopes.fold(0.0, f32::max), DEPTH - lowest)
+}
+
+#[test]
+fn prints_round_out_in_sand_and_stay_in_snow() {
+    for substance in [Substance::Snow, Substance::Sand] {
+        let mut world = layer_of(substance, 6.0);
+        // Across the corner of four tiles.
+        world.snow.print(&standing(Vec3::ZERO));
+        let fresh = steepest_and_depth(&world.snow);
+        assert!(fresh.0 > 1.5 && fresh.1 > 0.12, "{substance:?}: {fresh:?}");
+        let mut lasted = 0;
+        for step in 0..1200 {
+            world.press_snow();
+            if !world.snow.layers[0].slump.restless.is_empty() {
+                lasted = step;
+            }
+        }
+        let after = steepest_and_depth(&world.snow);
+        println!("{substance:?}: {fresh:?}, {after:?} after {lasted} steps");
+        if substance == Substance::Snow {
+            assert_eq!((after, lasted), (fresh, 0));
+        } else {
+            assert!(after.0 < 0.75, "still steep: {after:?}");
+            assert!((0.015..0.1).contains(&after.1), "{after:?}");
+            assert!((20..900).contains(&lasted), "took {lasted} steps");
+        }
+        assert!((height(&world.snow, 1.5, 0.1) - DEPTH).abs() < 1e-3);
+        check_closed(&mut world.snow);
+    }
+}
+
+#[test]
+fn what_takes_no_prints_stays_flat() {
+    let mut world = World::default();
+    let mut plan = Plan::new(
+        BoxShape {
+            centre: Vec3::Y * 0.1,
+            size: Vec3::new(4.0, DEPTH, 4.0),
+            rotation: Quat::IDENTITY,
+            round: false,
+        },
+        USUAL_CELL,
+        Substance::Sand,
+    );
+    plan.imprint = 0.0;
+    world.snow.add_layer(&plan);
+    world.snow.print(&standing(Vec3::ZERO));
+    assert!((height(&world.snow, 0.0, 0.0) - DEPTH).abs() < 1e-3);
 }
