@@ -259,7 +259,9 @@ The engine, in `crates/sdfengine-core`:
 | `src/nets.rs` | Turns distances on a grid into a mesh, for the snow and the boots. |
 | `src/particles.rs` | How dust, spray and sparks move. |
 | `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
-| `src/collections.rs` | Hash maps that keep the simulation repeatable. |
+| `src/collections.rs` | Hash maps that keep the simulation repeatable, on every computer. |
+| `src/maths.rs` | Sines, powers and the like that come out the same on every computer. |
+| `src/fingerprint.rs` | A short number for the whole state of a world, to compare two of them. |
 
 Everything alive, in `crates/sdfengine-characters`:
 
@@ -275,6 +277,9 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/hanging.rs` | How the player swings in a web that they are stuck in, to get out of it. |
 | `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). How she hangs on a web (`web.rs`). |
+| `examples/same_everywhere.rs` | Plays levels with made-up input and prints the state, to compare computers. `tools/run_wasi.mjs` runs it in WebAssembly. |
+
+`vendor/glamx` is a library that Rapier uses, with one mistake put right. `Cargo.toml` says which.
 
 The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
 
