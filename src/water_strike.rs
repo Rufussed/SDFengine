@@ -3,7 +3,7 @@
 
 use crate::{
     camera::{self, Eyes, Pov},
-    cast::{Fire, Launched},
+    cast::{Fire, Launched, Shooters},
     lab::LabState,
     settings::Settings,
     weapons::Weapon,
@@ -14,6 +14,7 @@ use sdfengine_bevy::{
     water_view::{Flood, WaterLook, to_mesh},
 };
 use sdfengine_core::{maths, splashes::Flight, water_jets::Drop, water_surface::Surface};
+use std::f32::consts::PI;
 
 /// A ball starts out around the camera, and only shows once its outside is this far away, in metres.
 const SHOWS_FROM: f32 = 0.5;
@@ -27,6 +28,8 @@ const FOAM: f32 = 0.12;
 const TRAIL: f32 = 0.8;
 const TRAIL_SIZE: f32 = 0.09;
 const TRAIL_SPEED: f32 = 1.5;
+/// The mass of a cubic metre of it, where concrete is 1.
+const WATER: f32 = 0.42;
 
 pub struct WaterStrikePlugin;
 
@@ -70,7 +73,10 @@ pub fn fire(
     settings: Res<Settings>,
 ) {
     for Fire {
-        from, dir, number, ..
+        from,
+        dir,
+        launched,
+        ..
     } in fires
         .read()
         .filter(|fire| fire.weapon == Weapon::WaterStrike)
@@ -86,27 +92,36 @@ pub fn fire(
             },
             NotShadowCaster,
             SceneObject,
-            Launched(*number),
+            *launched,
         ));
     }
 }
 
 /// Moves the balls. One that has hit something is water like any other from then on.
 pub fn advance(
-    simulation: Res<Simulation>,
+    mut simulation: ResMut<Simulation>,
     mut flood: ResMut<Flood>,
     mut balls: Query<(Entity, &mut Ball, &Launched)>,
+    mut shooters: Shooters,
     mut commands: Commands,
     mut lab: ResMut<LabState>,
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
     let random = &mut lab.random;
-    for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
+    for (entity, mut ball, launched) in balls.iter_mut().sort::<&Launched>() {
         let ball = &mut *ball;
         ball.age += dt;
-        flood.advance(&simulation.0, &mut ball.flight, dt);
+        let now = (ball.flight.position, ball.flight.ball.radius);
+        // It is slowed down by what it hits.
+        let velocity = ball.flight.velocity;
+        shooters.spare(launched, now, &mut simulation.0, |world| {
+            flood.advance(world, &mut ball.flight, dt);
+        });
         if ball.flight.finished() {
+            let (now, radius) = (ball.flight.position, ball.flight.ball.radius);
+            let mass = WATER * 4.0 / 3.0 * PI * maths::powi(radius, 3);
+            shooters.land(launched, (now, radius), velocity, mass);
             commands.entity(entity).despawn();
             continue;
         }

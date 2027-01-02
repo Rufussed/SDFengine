@@ -149,6 +149,12 @@ The camera rests while they stay within a metre of where they were, so that they
   Then they tumble as a ragdoll with tense muscles, and once they lie still
   they get up with their arms: they roll onto their belly, fold in the elbows, push up the chest, put one foot in front and stand up from that knee. It's in `footing.rs`, `fallen.rs` and `rising.rs` of the characters, and the panel has the numbers.
   On [ice](docs/blender-naming.md#ice) their feet hold much less, so they hardly get going, and glide on after they stop.
+- Players have ten hit points, which a bar over each head shows. An impact costs one, and so does being knocked over, and a cut. A cut
+  in the head or the chest brings them to their knees, and they die like the enemies, and so they do without any hit points
+  left. An arm that is cut off is gone, and without the right one there is no lightsaber and no laserBeam. Without a leg they lie there
+  and die a little later. The dead are back after 5 seconds, or sooner with a jump. Whoever falls off the level dies in the sea: the camera
+  stays 50 m above that, and 2 seconds later they start again. Nobody is hurt by their own blade, nor by their own
+  shots close to where those start. The numbers are in the panel, group Player.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - Ragdolls are the enemies. The ragdollThrower fires them in random sizes from 2 to 5 m, and the big ones run faster
@@ -300,6 +306,7 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/crouch.rs`, `src/leap.rs` | What a crouch and a jump do to that: how low and how far bent, and the dip before a jump. They know no keys. |
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
+| `src/flesh.rs`, `src/lab/life.rs` | The player's limbs, which weapons can find and cut, and how much they can take: hit points, and how they die and come back. |
 | `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and lie there. |
 | `src/rising.rs` | How somebody gets up with the help of their arms, as poses and nothing else. |
 | `src/thud.rs` | How hard the player presses on what is below when they land or jump off. |
@@ -371,6 +378,8 @@ The game, at the top of the repository:
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and halos of the sky, the wind, and the shader that draws it and the ocean. |
+| `src/respawn.rs` | When weapons can find the players, and when the dead come back. |
+| `src/health_bar.rs` | The bar over each player's head. |
 | `src/spawned.rs` | How many crates, ragdolls, stones and scoops that were thrown can stay: 20 altogether, unless the panel says otherwise. |
 | `src/ripples.rs` | What falls into the sea vanishes there and leaves ripples. |
 | `src/sky_settings.rs` | What can be changed about the sky: each orbit, the clock and the clouds, with their usual numbers. |

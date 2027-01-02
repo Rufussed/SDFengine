@@ -24,6 +24,7 @@ pub mod strides;
 // The player.
 pub mod arms;
 mod fallen;
+pub mod flesh;
 mod footing;
 pub mod hanging;
 pub mod jelly_man;

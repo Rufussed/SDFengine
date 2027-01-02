@@ -4,14 +4,14 @@
 
 use crate::{
     enemies::{self, Held},
+    flesh::Flesh,
     footing::Hold,
     pose::Pose,
-    ragdoll::{HIPS, JOINTS, KIND, LIMBS, Ragdolls, SPINE2},
+    ragdoll::{HIPS, JOINTS, LIMBS, SPINE2},
     rising::{self, Rising},
 };
 use glam::{Mat3, Quat, Vec3};
 use sdfengine_core::{
-    links::Member,
     maths,
     physics::{Body, World},
     rapier::{Engine, push, rapier3d::prelude::Ray},
@@ -53,7 +53,7 @@ pub(crate) struct Toughness {
 }
 
 pub(crate) struct Fallen {
-    limbs: Vec<u32>,
+    pub flesh: Flesh,
     /// Where their feet were last.
     feet: Vec3,
     time: f32,
@@ -80,40 +80,32 @@ pub(crate) enum Next {
     Down(Vec3),
     /// They stand here again.
     Up(Vec3),
+    /// Their chest is gone, such as in the sea.
+    Gone,
 }
 
 impl Fallen {
     /// Somebody who stood or ran like this loses their footing. `velocity` is that of the whole body, and `spin` how it
     /// tips over, in radians a second.
-    pub fn new(world: &mut World, tower: u32, pose: &Pose, velocity: Vec3, spin: Vec3) -> Self {
-        let limbs = world.add_doll(pose.root, Quat::IDENTITY, tower, velocity);
-        let places = pose.places();
-        for (id, (at, turn)) in limbs.iter().zip(places) {
-            if let Some(body) = world.bodies.iter_mut().find(|body| body.id == *id) {
-                (body.position, body.rotation) = (at, turn);
-                body.velocity = velocity + spin.cross(at - pose.root);
-                body.spin = spin;
-            }
-        }
+    pub fn new(
+        world: &mut World,
+        mut flesh: Flesh,
+        pose: &Pose,
+        velocity: Vec3,
+        spin: Vec3,
+    ) -> Self {
+        flesh.show(world);
+        flesh.place(world, &pose.places(), |at| {
+            (velocity + spin.cross(at - pose.root), spin)
+        });
         Self {
-            limbs,
+            flesh,
             feet: pose.root,
             time: 0.0,
             lay_for: 0.0,
             in_air: 0.0,
             tension: 1.0,
             rises: None,
-        }
-    }
-
-    /// The id that a [limb](LIMBS) had at first.
-    pub fn limb(&self, limb: usize) -> Option<u32> {
-        self.limbs.get(limb).copied()
-    }
-
-    pub fn remove(self, world: &mut World) {
-        for limb in self.limbs {
-            world.remove(limb);
         }
     }
 
@@ -127,27 +119,11 @@ impl Fallen {
         dt: f32,
     ) -> Next {
         self.time += dt;
-        let held: Vec<Held> = (self.limbs.iter().enumerate())
-            .filter_map(|(part, id)| {
-                let i = world.bodies.iter().position(|body| body.id == *id)?;
-                let limb = Member {
-                    kind: KIND,
-                    whole: self.limbs[SPINE2],
-                    part,
-                    at: Vec3::ZERO,
-                    turn: Quat::IDENTITY,
-                    size: 1.0,
-                    fades: false,
-                    sticks: true,
-                    sole: None,
-                };
-                Some((i, limb))
-            })
-            .collect();
+        let held = self.flesh.held(world);
         let chest = held.iter().find(|(_, limb)| limb.part == SPINE2);
         let chest = chest.map(|&(i, _)| (world.bodies[i].position, world.bodies[i].velocity));
         let Some((chest, velocity)) = chest else {
-            return Next::Up(self.feet);
+            return Next::Gone;
         };
         let feet = chest - Vec3::Y * LIES_AT;
         self.feet = feet;
@@ -237,7 +213,9 @@ impl GetsUp {
             self.rising.lay.root += moved;
         }
         let is_off = |&(i, limb): &Held| {
-            let off = world.bodies[i].position.distance(self.places[limb.part].0);
+            let body = &world.bodies[i];
+            let middle = body.position - body.rotation * limb.at;
+            let off = middle.distance(self.places[limb.part].0);
             matches!(limb.part, SPINE2 | HIPS) && off > KNOCKED
         };
         if held.iter().any(is_off) {

@@ -3,7 +3,7 @@
 
 use crate::{
     camera::{self, Eyes, Pov},
-    cast::{Fire, Launched},
+    cast::{Fire, Launched, Shooters},
     ripples::Ripples,
     settings::Settings,
     weapons::Weapon,
@@ -76,7 +76,10 @@ pub fn fire(
         )
     });
     for Fire {
-        from, dir, number, ..
+        from,
+        dir,
+        launched,
+        ..
     } in fired
     {
         commands.spawn((
@@ -86,7 +89,7 @@ pub fn fire(
             Visibility::Hidden,
             Flying(Scoop::launch(ball, *from, **dir)),
             SceneObject,
-            Launched(*number),
+            *launched,
         ));
     }
 }
@@ -96,11 +99,20 @@ pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut ripples: ResMut<Ripples>,
     mut scoops: Query<(Entity, &mut Flying, &Launched)>,
+    mut shooters: Shooters,
+    settings: Res<Settings>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut scoop, _) in scoops.iter_mut().sort::<&Launched>() {
-        simulation.0.advance_scoop(&mut scoop.0, time.delta_secs());
+    let mass = settings.scoop.piece().mass;
+    for (entity, mut scoop, launched) in scoops.iter_mut().sort::<&Launched>() {
+        let (now, velocity) = ((scoop.0.position, scoop.0.ball.radius), scoop.0.velocity);
+        shooters.spare(launched, now, &mut simulation.0, |world| {
+            world.advance_scoop(&mut scoop.0, time.delta_secs());
+        });
+        // It goes through somebody like through soft snow, and takes them along.
+        let now = (scoop.0.position, now.1);
+        shooters.land(launched, now, velocity, mass);
         let scoop = &scoop.0;
         if scoop.finished() || ripples.swallow_ball(scoop.position, scoop.ball.radius) {
             commands.entity(entity).despawn();
