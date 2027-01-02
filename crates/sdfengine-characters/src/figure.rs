@@ -3,7 +3,7 @@
 
 use crate::{
     arms::Arm,
-    boot,
+    boot, hanging,
     lab::Stance,
     ragdoll::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, LEGS, LIMBS, SPINE2, UP_LEGS},
     strides::Strides,
@@ -59,11 +59,13 @@ pub fn torso(stance: &Stance, facing: Quat) -> [(usize, Place); 3] {
         let turn = Quat::IDENTITY.slerp(stance.lean, share) * facing;
         (limb, (at, turn))
     };
-    [
-        (HIPS, (feet + LIMBS[HIPS].at, hips)),
-        leans(SPINE2, 1.0),
-        leans(HEAD, NODS),
-    ]
+    [(HIPS, (feet + LIMBS[HIPS].at, hips)), leans(SPINE2, 1.0), {
+        // Thrown forward or back, the head goes further than the chest.
+        let (limb, (at, turn)) = leans(HEAD, NODS);
+        let ahead = facing * Vec3::NEG_Z;
+        let nods = hanging::leans(stance.bend, ahead)[1] * facing;
+        (limb, (at, turn.slerp(nods, stance.bend.abs())))
+    }]
 }
 
 /// The upper arm and the forearm of the left (0) or the right (1) arm.

@@ -23,6 +23,7 @@ pub mod strides;
 pub mod arms;
 mod fallen;
 mod footing;
+pub mod hanging;
 pub mod jelly_man;
 pub mod lab;
 mod parts;

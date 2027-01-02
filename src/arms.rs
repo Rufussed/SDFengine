@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
     arms::{Arm, BONE, SHOULDER},
+    hanging,
     lab::Stance,
     strides::Strides,
 };
@@ -100,14 +101,18 @@ pub fn hold(
         lab.hold(&mut simulation.0, Quat::IDENTITY, [Vec3::ZERO; 2]);
         return;
     };
-    let lean = lab.stance().map_or(Quat::IDENTITY, |stance| stance.lean);
+    let (lean, bend) = (lab.stance()).map_or((Quat::IDENTITY, 0.0), |s| (s.lean, s.bend));
     // As the player sees it.
     let lean = turn.inverse() * lean * turn;
     let pitch = pov.ahead().y.asin();
     arms.blade = saber.grip(pitch).dir;
     let hands = [-1.0, 1.0].map(|side| {
         let shoulder = SHOULDER * Vec3::new(side, 1.0, 1.0);
-        let hangs = hanging(side, Strides::leaned(lean, shoulder), arms.gait);
+        let shoulder = Strides::leaned(lean, shoulder);
+        // Thrown forward or back if they swing in a web.
+        let (way, share) = hanging::arms(bend);
+        let thrown = shoulder + (way * 2.0 + Vec3::X * side * 0.3) * BONE;
+        let hangs = hanging(side, shoulder, arms.gait).lerp(thrown, share);
         let hand = match *weapon {
             Weapon::Lightsaber if side > 0.0 => saber.grip(pitch).hand,
             Weapon::Lightsaber => hangs,
