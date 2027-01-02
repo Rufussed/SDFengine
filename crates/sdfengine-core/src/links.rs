@@ -38,6 +38,8 @@ pub struct Member {
     pub size: f32,
     /// Whether it fades now, whatever its size.
     pub fades: bool,
+    /// Whether sticky threads hold on to it. Spiders know how to avoid that.
+    pub sticks: bool,
     /// If it is a foot: its sole, and where the ankle is as the whole part sees it, for the usual size. See
     /// [`World::treading`].
     pub sole: Option<(&'static Sole, Vec3)>,

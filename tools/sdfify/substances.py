@@ -155,6 +155,11 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
         name="Bends Every", default=ready_made.STRING["cell_size"], min=0.02, max=2, precision=3, step=5,
         unit="LENGTH", update=_changed,
         description="Distance between the points that a thread bends at. Smaller ones make rounder arcs, and more work")
+    stickiness: FloatProperty(
+        name="Stickiness", default=ready_made.STRING["stickiness"], min=0, max=1e5, precision=0, step=10000,
+        update=_changed,
+        description="How hard something has to be pulled to come off a metre of thread, in newtons. At 0 nothing "
+                    "sticks to it")
     loose: BoolProperty(
         name="Loose Blocks", update=_changed,
         description="Objects lie on others without being joined to them, like the stones of a dry wall")
@@ -232,7 +237,7 @@ def _usual_flammable(one, outside):
 
 
 # The keys that SDFify hasn't known for as long as the others.
-SINCE_2 = ("flammable", "flex", "elastic", "tears_at", "string_diameter", "string_slack")
+SINCE_2 = ("flammable", "flex", "elastic", "tears_at", "string_diameter", "string_slack", "stickiness")
 
 
 def _fill_new(one, values, outside):
@@ -367,7 +372,7 @@ def describe(one):
         for key in ("string_diameter", "elastic"):
             made[key] = round(getattr(one, key), 5)
         _unusual(one, made, {"string_slack": "string_slack", "cell_size": "string_section", "tears_at": "tears_at",
-                             "density": "density"})
+                             "stickiness": "stickiness", "density": "density"})
         if one.outside:
             made["material"] = one.outside.name
         return made

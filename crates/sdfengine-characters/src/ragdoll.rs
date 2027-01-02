@@ -313,6 +313,7 @@ impl Ragdolls for World {
                     turn: Quat::IDENTITY,
                     size,
                     fades: false,
+                    sticks: true,
                     sole: FEET.contains(&limb).then(|| (&SOLE, to_ankle(limb))),
                 };
                 self.members.insert(id, part);

@@ -9,10 +9,12 @@
 //! along, and if it is shot away there, they come loose. See [`Hold`].
 //!
 //! - `strings/motion.rs` moves the points, and is what happens where threads touch other things.
+//! - `strings/glue.rs` lets sticky threads hold on to what touches them.
 //! - `strings/cuts.rs` is what weapons do to them, and snapping.
 //! - `strings/skin.rs` makes the mesh to draw.
 
 mod cuts;
+mod glue;
 mod motion;
 mod skin;
 #[cfg(test)]
@@ -25,6 +27,7 @@ use crate::{
 };
 use glam::{IVec3, Vec3};
 
+use glue::Bond;
 pub use skin::StringMesh;
 
 /// A net has no more sections than this at first. Those of bigger ones are longer.
@@ -54,6 +57,8 @@ pub struct Silk {
     pub slack: f32,
     /// Threads are divided into sections of about this length, in metres.
     pub section: f32,
+    /// How hard something has to be pulled to come off a metre of thread, in newtons. At 0 nothing sticks to it.
+    pub stickiness: f32,
 }
 
 impl Default for Silk {
@@ -66,6 +71,7 @@ impl Default for Silk {
             thickness: 0.03,
             slack: -0.06,
             section: 0.25,
+            stickiness: 0.0,
         }
     }
 }
@@ -152,6 +158,9 @@ enum Holder {
     Solid(u32),
     /// By its id.
     Body(u32),
+    Ground,
+    /// Somebody who walks, by the id of their [`Pusher`](crate::elastic::Pusher).
+    Pusher(u32),
 }
 
 /// A point of a thread.
@@ -186,6 +195,8 @@ struct Section {
     used_to: f32,
     /// The number of its silk.
     silk: usize,
+    /// What sticks to it, at each of its [`samples`](motion::samples).
+    stuck: [Option<Bond>; motion::SAMPLES],
 }
 
 /// A net of threads, with all that came off it.
@@ -202,6 +213,9 @@ pub struct Strings {
     still_for: f32,
     /// The sections that somebody who walks is near.
     reached: Vec<u32>,
+    /// How hard it pulled at those who walk in the last step, by the ids of their pushers. See
+    /// [`World::pull_of_strings`].
+    pulls: Vec<(u32, Vec3)>,
 }
 
 impl Strings {
@@ -235,6 +249,7 @@ impl Strings {
                     radius: silk.thickness * 0.5,
                     used_to: length(ends) / count as f32,
                     silk: number,
+                    stuck: Default::default(),
                 });
                 last = next;
             }
@@ -249,6 +264,7 @@ impl Strings {
             sections,
             still_for: 0.0,
             reached: Vec::new(),
+            pulls: Vec::new(),
         };
         net.weigh();
         net
@@ -314,7 +330,9 @@ impl Strings {
     fn carries(&self, body: &Body) -> bool {
         const REACH: f32 = 0.03;
         let holder = Holder::Body(body.id);
-        if (self.nodes.iter()).any(|n| n.held.is_some_and(|hold| hold.by == holder)) {
+        if (self.nodes.iter()).any(|n| n.held.is_some_and(|hold| hold.by == holder))
+            || self.bonds().any(|bond| bond.by == holder)
+        {
             return true;
         }
         let (lo, hi) = body.bounds();
@@ -398,6 +416,7 @@ impl World {
                     gap: hold.gap,
                 });
             }
+            changed |= net.pass_on_bonds(bodies, old, chunks);
             if changed {
                 net.weigh();
                 net.wake();

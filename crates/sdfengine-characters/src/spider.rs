@@ -367,6 +367,8 @@ impl Spider {
                     turn: within.rotation,
                     size: 1.0,
                     fades: false,
+                    // Spiders don't get caught in webs.
+                    sticks: false,
                     sole: None,
                 };
                 bones.insert(body.id, bone);

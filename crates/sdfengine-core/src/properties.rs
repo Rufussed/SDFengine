@@ -36,6 +36,8 @@ const STRETCHES: std::ops::RangeInclusive<f64> = 1.1..=10.0;
 const DIAMETERS: std::ops::RangeInclusive<f64> = 0.002..=1.0;
 /// How much longer, or shorter, than the way between their ends they can be, as a share of that.
 const SLACKS: std::ops::RangeInclusive<f64> = -0.5..=3.0;
+/// How sticky strings can be, in newtons for each metre.
+const STICKINESSES: std::ops::RangeInclusive<f64> = 0.0..=100_000.0;
 const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
@@ -71,6 +73,8 @@ pub struct Properties {
     pub string_diameter: Option<f32>,
     /// `string_slack`: how much longer they are than the way between their ends, as a share of that.
     pub string_slack: Option<f32>,
+    /// `stickiness`: how hard something has to be pulled to come off a metre of string, in newtons.
+    pub stickiness: Option<f32>,
     /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
     /// slide it, as a share of what presses on it. See `masonry.rs`.
     pub friction: Option<f32>,
@@ -163,6 +167,12 @@ impl Properties {
             let slack = slack.as_f64().filter(|s| SLACKS.contains(s));
             let slack = slack.ok_or("needs a string_slack between -0.5 and 3")?;
             properties.string_slack = Some(slack as f32);
+        }
+        if let Some(sticky) = all.get("stickiness") {
+            let sticky = sticky.as_f64().filter(|s| STICKINESSES.contains(s));
+            let sticky =
+                sticky.ok_or("needs a stickiness between 0 and 100000 newtons per metre")?;
+            properties.stickiness = Some(sticky as f32);
         }
         if let Some(friction) = all.get("friction") {
             let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));
