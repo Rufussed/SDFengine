@@ -627,9 +627,17 @@ impl Walker {
             .iter()
             .sum::<Vec3>()
             / mass;
+        let mut pull = self.tugged.with_y(0.0) * dt;
+        if !self.strides.is_held() {
+            // In the air they have nothing to push against, so first that stops them, or they'd go on through the web.
+            let way = self.velocity.normalize_or_zero();
+            let stopped = way * (-pull.dot(way)).clamp(0.0, self.velocity.length());
+            self.velocity -= stopped;
+            pull += stopped;
+        }
         // A web drags them along, but by itself never so fast that they fall over.
         let most = self.shove.length().max(DRAGS * able.trips_at);
-        self.shove = (self.shove + self.tugged.with_y(0.0) * dt).clamp_length_max(most);
+        self.shove = (self.shove + pull).clamp_length_max(most);
         let is_pulled = self.tugged != Vec3::ZERO;
         self.hanging.feel(is_pulled, self.strides.is_held(), dt);
         if is_pulled && !self.strides.is_held() {
@@ -1311,6 +1319,71 @@ mod tests {
             let at = lab.stance().unwrap().at;
             println!("{share} of a jump, every {every} steps: out after {out:?} steps, at {at}");
             assert_eq!(out.is_some(), share == 1.0, "{share} {every}: {at}");
+        }
+    }
+
+    /// Scene 19 as it was made, without the spider.
+    fn hoop() -> World {
+        let file = include_bytes!("../../sdfengine-core/tests/data/hoop-web.glb");
+        let mut level = Level::from_glb_with(file, 1.0, crate::CREATURES).unwrap();
+        let mut world = World::from_level(&mut level);
+        crate::spider::Spiders::awaken(&mut world, &level.rig_parts);
+        let hers = std::mem::take(&mut world.members);
+        world.bodies.retain(|b| !hers.contains_key(&b.id));
+        world
+    }
+
+    #[test]
+    fn a_web_with_wide_gaps_catches_who_jumps_into_it() {
+        // Its rings are a metre apart, so only one or two touch them.
+        for x in [-3.0, 0.3, 6.0] {
+            let (mut world, mut lab) = (hoop(), Lab::default());
+            lab.add_walker(&mut world, Vec3::new(x, 6.0, 1.5));
+            run(&mut world, &mut lab, Vec2::NEG_Y, 0.5);
+            run(&mut world, &mut lab, Vec2::ZERO, 2.0);
+            let before = lab.stance().unwrap().at;
+            run(&mut world, &mut lab, Vec2::ZERO, 1.0);
+            let at = lab.stance().unwrap().at;
+            assert!(before.distance(at) < 0.3, "still, {before} {at}");
+            assert!(at.y > 4.5 && at.z.abs() < 1.0, "in the web, {at}");
+            // Out again by swinging in its rhythm.
+            let (mut was, mut go) = (at.z, Vec2::NEG_Y);
+            let out = (0..900).find(|_| {
+                lab.walk(&mut world, go, false, DT);
+                world.step(DT);
+                let at = lab.stance().unwrap().at;
+                go = if at.z <= was { Vec2::NEG_Y } else { Vec2::Y };
+                was = at.z;
+                at.y < 2.0 || at.z.abs() > 4.0
+            });
+            println!("{x}: hung at {at:.1}, out after {out:?} steps");
+            assert!(out.is_some_and(|steps| steps > 60), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn who_walks_and_jumps_into_the_hoop_gets_stuck() {
+        for x in [-3.0, 0.3, 6.0] {
+            let (mut world, mut lab) = (hoop(), Lab::default());
+            lab.add_walker(&mut world, Vec3::new(x, 0.05, 6.0));
+            let mut jumps = [None; 2];
+            for n in 0..240 {
+                let z = lab.stance().unwrap().at.z;
+                // Once in front of the hoop, and again in the air.
+                let now = match jumps {
+                    [None, _] => z < 2.6,
+                    [Some(first), None] => n - first > 27,
+                    _ => false,
+                };
+                if let Some(jump) = jumps.iter_mut().find(|j| j.is_none()).filter(|_| now) {
+                    *jump = Some(n);
+                }
+                lab.walk(&mut world, Vec2::NEG_Y, now, DT);
+                world.step(DT);
+            }
+            let at = lab.stance().unwrap().at;
+            println!("{x}: {at:.1}");
+            assert!(at.z.abs() < 1.5 && at.y > 1.0, "{at}");
         }
     }
 

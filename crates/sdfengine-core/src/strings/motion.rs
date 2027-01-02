@@ -341,14 +341,18 @@ impl Strings {
                     let off = p - (from + way * along.clamp(0.0, 1.0));
                     let depth = pusher.radius + section.radius - off.length();
                     let (gives, moved) = self.motion_at(&section, share);
-                    if depth <= 0.0 || gives <= 0.0 || left <= 0.0 {
+                    let sticks = pusher.sticks > 0.0 && self.is_sticky(&section);
+                    // Whoever it sticks to feels what the thread pushes back with. Others don't, so how hard they push is
+                    // all that stops them from going through it.
+                    let most = if sticks { f32::INFINITY } else { left };
+                    if depth <= 0.0 || gives <= 0.0 || most <= 0.0 {
                         continue;
                     }
                     let out = off.normalize_or(Vec3::NEG_Y);
-                    let push = answer(depth, out, moved, gives, dt).clamp_length_max(left);
+                    let push = answer(depth, out, moved, gives, dt).clamp_length_max(most);
                     left -= push.length();
                     self.shove(&section, share, push);
-                    if pusher.sticks > 0.0 && self.is_sticky(&section) {
+                    if sticks {
                         // Else the threads in front of them would only ever pull, and drag them along by themselves.
                         self.note_pull(pusher.id, push, dt);
                         self.stick(n, k, Holder::Pusher(pusher.id), p + out * depth - from);
