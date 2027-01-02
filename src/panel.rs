@@ -379,8 +379,14 @@ fn draw_saving(
         // So that the label is level with the buttons.
         ui.set_min_height(24.0);
         ui.label(RichText::new("Save:").color(FAINT));
-        let scene = format!("Only for the scene that is showing: {}", saved.scene());
-        let all = "For all scenes that have nothing saved of their own".to_owned();
+        let scene = format!(
+            "Only for the scene that is showing, in {}",
+            saved.file_name(Place::Scene)
+        );
+        let all = format!(
+            "For all scenes that have nothing saved of their own, in {}",
+            saved.file_name(Place::Global)
+        );
         for (place, name, help) in [
             (Place::Scene, "per scene", scene),
             (Place::Global, "global", all),
