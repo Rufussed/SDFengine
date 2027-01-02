@@ -100,7 +100,8 @@ impl Piece {
         let mut dir = (start - centre).normalize_or(Vec3::NEG_Y);
         let mut best = self.first_solid(centre, dir, start.distance(centre));
         let mut turn = 0.4;
-        while turn > 0.01 {
+        // Right at the surface there is nothing closer, and it would look for that behind itself forever.
+        while turn > 0.01 && best > 1e-4 {
             let (u, v) = dir.any_orthonormal_pair();
             let mut better = false;
             for side in [u, -u, v, -v] {
@@ -161,6 +162,17 @@ mod tests {
             let touch = found[0];
             assert!((touch.distance - 0.9).abs() < 0.04, "{touch:?}");
             assert!(touch.normal.dot(dir) > 0.97, "{touch:?}");
+        }
+    }
+
+    #[test]
+    fn a_ball_whose_middle_is_at_the_surface_is_done_in_no_time() {
+        let piece = Piece::ball(3.0, 0.0, 0.25, 1.0);
+        let middle = piece.box_centre();
+        for deep in [0.0, 1e-5, 1e-3] {
+            let centre = middle + Vec3::X * (3.0 - deep);
+            let (distance, _) = piece.nearest_from(centre, middle + Vec3::X * 2.75);
+            assert!(distance < 0.05, "{deep}: {distance}");
         }
     }
 
