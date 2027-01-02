@@ -13,7 +13,11 @@
 //! The player and the ragdolls that run away share this. All lengths, speeds and accelerations here are for
 //! somebody who is 2 m tall, and grow with them. Whoever's `yaw` is 0 faces +z.
 
-use crate::boot::{self, SOLE};
+use crate::{
+    boot::{self, SOLE},
+    crouch::{self, Crouch},
+    leap::Leap,
+};
 use glam::{Quat, Vec3};
 use sdfengine_core::maths;
 use sdfengine_core::rapier::rapier3d::prelude::Pose;
@@ -115,6 +119,11 @@ const LOWER: [f32; 4] = [0.75, 0.5, 0.25, 0.0];
 /// A foot that would go into a wall comes back towards the body, by this much at a time and in all, in metres.
 const BACK: f32 = 0.02;
 const MOST_BACK: f32 = 0.2;
+/// The lowest that somebody gets who jumps out of a crouch, in metres.
+const LOWEST: f32 = 0.55;
+/// How quickly the legs stretch after a jump and give way in the air: most of the way in one over this, in seconds.
+const STRETCHES: f32 = 30.0;
+const GIVES_WAY: f32 = 10.0;
 const FALLS: f32 = 9.81;
 const FASTEST_FALL: f32 = 50.0;
 
@@ -260,6 +269,9 @@ pub struct Strides {
     lean: Vec3,
     /// How much lower than upright the body is, as the legs are spread.
     crouch: f32,
+    /// What bends their legs besides that: a crouch, and a jump.
+    pub squat: Crouch,
+    pub leap: Leap,
     /// The right and the left one, as in [`crate::ragdoll::LEGS`].
     feet: [Foot; 2],
     /// The height of the last place where a foot came down.
@@ -277,7 +289,7 @@ pub struct Strides {
 }
 
 /// Slower at both ends.
-fn ease(share: f32) -> f32 {
+pub(crate) fn ease(share: f32) -> f32 {
     let share = share.clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
 }
@@ -361,6 +373,8 @@ impl Strides {
             yaw,
             lean: Vec3::ZERO,
             crouch: 0.0,
+            squat: Crouch::default(),
+            leap: Leap::default(),
             feet,
             ground: at.y,
             phase: 0.0,
@@ -382,14 +396,69 @@ impl Strides {
         self.crouch * self.size
     }
 
+    /// The capsule around their torso as they are now, and how far its middle is above the ground. Crouching makes it
+    /// shorter, so they get through where it is low.
+    pub fn torso(&self) -> (Capsule, f32) {
+        let lower = 0.5 * self.squat.lower() * self.size;
+        let (shape, middle) = torso(self.size);
+        let half = shape.segment.b.y - lower;
+        (Capsule::new_y(half, shape.radius), middle - lower)
+    }
+
+    /// Whether there is nothing above them that would be in their way if they stood upright.
+    pub fn can_rise(&self, queries: &QueryPipeline) -> bool {
+        // A little thinner, so that a wall beside them doesn't count.
+        let ball = Ball::new((RADIUS - GAP) * self.size);
+        let from = self.at + Vec3::Y * ((HIGH - crouch::DEEP) * self.size);
+        let options = ShapeCastOptions::with_max_time_of_impact((crouch::DEEP + GAP) * self.size);
+        let place = Pose::from_translation(from);
+        (queries.cast_shape(&place, Vec3::Y, &ball, options)).is_none()
+    }
+
+    /// How far crouching moves the hips back.
+    pub(crate) fn sits_back(&self) -> Vec3 {
+        ahead(self.yaw) * (-self.squat.sits_back() * self.size)
+    }
+
+    /// Which way the knees point. On stairs, a foot of somebody who crouches can be as high as their hips, and then the
+    /// knee has to go up and not to the side.
+    fn knees_to(&self) -> Vec3 {
+        ahead(self.yaw) + Vec3::Y * (0.5 * self.squat.share())
+    }
+
+    /// How much further out from the middle a foot stands because they crouch.
+    fn spread(&self, n: usize) -> Vec3 {
+        let [out, forward] = self.squat.spread(n);
+        (side(self.yaw, n) * out + ahead(self.yaw) * forward) * self.size
+    }
+
+    /// How long a step is on level ground at this speed, in metres, for the usual size.
+    fn step(&self, speed: f32) -> f32 {
+        if self.squat.wants {
+            crouch::step(speed)
+        } else {
+            self.style.step(speed)
+        }
+    }
+
+    /// How long it takes at least at this speed, in seconds.
+    fn quickest(&self, speed: f32) -> f32 {
+        if self.squat.wants {
+            crouch::SHUFFLES_IN
+        } else {
+            quickest(speed)
+        }
+    }
+
     /// Where the hips face, as an angle about y from +z. The torso faces where they look.
     pub fn hips(&self) -> f32 {
         self.yaw
     }
 
-    /// How the torso is turned from upright, as it leans to where they go.
+    /// How the torso is turned from upright, as it leans to where they go, and forward if they crouch.
     pub fn lean(&self) -> Quat {
-        Quat::from_scaled_axis(Vec3::Y.cross(self.lean))
+        let bows = ahead(self.yaw) * (self.squat.bows() + self.leap.bows());
+        Quat::from_scaled_axis(Vec3::Y.cross(self.lean + bows))
     }
 
     /// Where a part of the torso is that would be at `part` if it didn't lean, both from between the feet of somebody
@@ -425,9 +494,9 @@ impl Strides {
         self.is_held() && self.feet.iter().all(|foot| foot.swing.is_none())
     }
 
-    /// 1 m above the feet while they stand upright, and lower while they walk.
+    /// 1 m above the feet while they stand upright, and lower while they walk. Crouching moves it back a little.
     pub fn middle(&self) -> Vec3 {
-        self.at + Vec3::Y * ((1.0 - self.crouch) * self.size)
+        self.at + Vec3::Y * ((1.0 - self.crouch) * self.size) + self.sits_back()
     }
 
     /// Takes them along with what they stand on: each foot by as much as what is under it moved, and the body, unless
@@ -469,6 +538,7 @@ impl Strides {
         hits: &mut Vec<CharacterCollision>,
     ) {
         let held = self.is_held();
+        self.squat.go(dt);
         self.turn_hips(wish, yaw, dt);
         for foot in &mut self.feet {
             foot.landed = false;
@@ -510,7 +580,7 @@ impl Strides {
         if step.length() <= 1e-4 {
             return Vec3::ZERO;
         }
-        let (shape, middle) = torso(self.size);
+        let (shape, middle) = self.torso();
         let place = Pose::from_translation(self.at + Vec3::Y * middle);
         let controller = KinematicCharacterController {
             offset: CharacterLength::Absolute(GAP),
@@ -593,7 +663,7 @@ impl Strides {
     fn turn_hips(&mut self, wish: Vec3, yaw: f32, dt: f32) {
         const TURNS: f32 = 12.0;
         let mut to = yaw;
-        if wish.length() > 0.1 {
+        if wish.length() > 0.1 && !self.squat.wants {
             let mut aside = turn_between(yaw, maths::atan2(wish.x, wish.z));
             if aside.abs() > FRAC_PI_2 + 0.2 {
                 aside -= PI * aside.signum();
@@ -667,7 +737,7 @@ impl Strides {
     /// How far to its side a foot stands, from the middle between both.
     fn track(&self, n: usize) -> Vec3 {
         let aside = self.way.normalize_or_zero().dot(side(self.yaw, 1)).abs();
-        side(self.yaw, n) * ((TRACK + WIDER * aside) * self.size)
+        side(self.yaw, n) * ((TRACK + WIDER * aside) * self.size) + self.spread(n)
     }
 
     /// How much further the feet have to go because the body isn't between them, as something holds it back.
@@ -732,8 +802,19 @@ impl Strides {
         let size = self.size;
         let far = step.length();
         let dir = step / far;
-        let from = self.beside(n) + self.track(n);
-        let longest = (far * LONGER).max(LONG_ENOUGH * size);
+        let mut from = self.beside(n) + self.track(n);
+        if self.squat.wants
+            && let Below::Ground(y) = self.below(queries, from)
+        {
+            // That is well behind or ahead of the other foot, and can be on another stair.
+            from.y = y;
+        }
+        let enough = if self.squat.wants {
+            crouch::SHUFFLES_FAR
+        } else {
+            LONG_ENOUGH
+        };
+        let longest = (far * LONGER).max(enough * size);
         let stairs = if runs { 2 } else { 1 };
         let every = LOOKS_EVERY * size;
 
@@ -785,13 +866,15 @@ impl Strides {
         }
         // The foot is a little ahead of the ankle.
         let toes = dir.dot(ahead(self.yaw)) * 0.05 * size;
+        // The foot that is ahead in a crouch may have to come back from a wall.
+        let back = (2.0 * self.spread(n).dot(dir)).max(0.0);
         let place = |n: usize| {
             let tread = treads[n];
             // The edges are somewhere between two looks.
             let (start, end) = (tread.from - 0.5 * every, tread.to + 0.5 * every);
             let is_open = n + 1 == count && !ends && !in_hole && !blocked;
             let inset = (INSET * size).min(0.5 * (end - start));
-            let least = if n == 0 { 0.0 } else { start + inset - toes };
+            let least = if n == 0 { -back } else { start + inset - toes };
             let most = if is_open {
                 f32::MAX
             } else {
@@ -834,7 +917,7 @@ impl Strides {
         let going = self.way;
         let speed = going.length() / size;
         let is_idle = speed < 0.1 || wish.length() < 0.1 * size;
-        let step = going.normalize_or_zero() * (self.style.step(speed) * size);
+        let step = going.normalize_or_zero() * (self.step(speed) * size);
         if is_idle {
             self.step_lasts = QUICKEST[0];
             self.stands_for = STANDS - EARLY;
@@ -849,7 +932,7 @@ impl Strides {
             let turn = self.turns()[n];
             let foot = self.feet[n];
             let Some(mut swing) = foot.swing else {
-                let gap = foot.at - self.at;
+                let gap = foot.at - self.spread(n) - self.at;
                 let beyond = gap.with_y(0.0).length() > TOO_FAR * size
                     || -gap.y > (HIGHEST_STEP + 0.1) * size;
                 let below = self.below(queries, foot.at);
@@ -914,7 +997,7 @@ impl Strides {
             }
             if !is_idle {
                 let length = swing.plan.length / size;
-                self.step_lasts = (length / speed).clamp(quickest(speed), SLOWEST);
+                self.step_lasts = (length / speed).clamp(self.quickest(speed), SLOWEST);
                 self.stands_for = (REACH / length.max(0.1)).min(STANDS) - EARLY;
             }
             let was = swing.share;
@@ -997,7 +1080,7 @@ impl Strides {
         let (knee, ankle) = bend(
             hip,
             at + Vec3::Y * (ANKLE * self.size),
-            ahead(self.yaw),
+            self.knees_to(),
             self.size,
         );
         let ball = Ball::new(THICK[1] * self.size);
@@ -1025,6 +1108,8 @@ impl Strides {
             HIP[1] - gap.y - ANKLE - (leg * leg - far * far).sqrt()
         });
         let needs = needs.fold(0.0, f32::max).min(0.3);
+        let low = (self.squat.lower() + self.leap.lower()).min(LOWEST);
+        let needs = needs.max(low);
         let was = self.crouch;
         self.crouch += (needs - was) * (10.0 * dt).min(1.0);
         // On rubble a foot can suddenly be much lower. Then its leg is too short for a moment.
@@ -1057,7 +1142,8 @@ impl Strides {
         } else {
             plan.to
         };
-        let lift = if is_idle { 0.4 } else { 1.0 } * self.style.lift * size;
+        let skims = self.squat.lifts();
+        let lift = if is_idle { 0.4 } else { skims } * self.style.lift * size;
         let top = (plan.top.max(from.y).max(plan.to.y) + lift)
             .min(self.at.y + HIGHEST_LIFT * size)
             .max(plan.to.y + 0.05 * size);
@@ -1102,12 +1188,21 @@ impl Strides {
     fn hang(&mut self, queries: &QueryPipeline, dt: f32) {
         let size = self.size;
         self.in_air += dt;
-        self.crouch -= self.crouch * (10.0 * dt).min(1.0);
+        let low = self.squat.lower();
+        self.leap.fly(dt);
+        let is_released = self.leap.released() > 0.0;
+        let quickly = if is_released { STRETCHES } else { GIVES_WAY };
+        self.crouch -= (self.crouch - low) * (quickly * dt).min(1.0);
         for n in 0..2 {
             // One leg ahead of the other.
             let leads = if n == 0 { 0.25 } else { -0.2 };
-            let to = self.at
-                + (side(self.yaw, n) * TRACK + ahead(self.yaw) * leads + Vec3::Y * 0.12) * size;
+            let to = if is_released {
+                // Pushed off, they hang straight down.
+                side(self.yaw, n) * TRACK - ahead(self.yaw) * 0.08
+            } else {
+                side(self.yaw, n) * TRACK + ahead(self.yaw) * leads + Vec3::Y * 0.12
+            };
+            let to = self.at + to * size;
             let foot = &mut self.feet[n];
             // They go along with the body.
             let gap = foot.at - self.at + self.way * dt + Vec3::Y * self.fall * dt;
@@ -1123,10 +1218,11 @@ impl Strides {
             return;
         };
         // The knees give way for a moment.
-        self.crouch = (self.crouch - 0.02 * self.fall / size.sqrt()).clamp(0.0, 0.3);
+        self.crouch = (self.crouch - 0.02 * self.fall / size.sqrt()).clamp(0.0, low.max(0.3));
         self.at.y = ground.y;
         self.ground = ground.y;
         (self.in_air, self.fall) = (0.0, 0.0);
+        self.leap = Leap::default();
         for n in 0..2 {
             let plan = self.settle(queries, n, self.at);
             let foot = &mut self.feet[n];
@@ -1161,7 +1257,7 @@ impl Strides {
     fn hip(&self, n: usize) -> Vec3 {
         let [wide, high] = HIP;
         let up = Vec3::Y * ((high - self.crouch) * self.size);
-        self.at + side(self.yaw, n) * (wide * self.size) + up
+        self.at + side(self.yaw, n) * (wide * self.size) + up + self.sits_back()
     }
 
     /// Where the legs are, with their knees ahead of them.
@@ -1171,7 +1267,7 @@ impl Strides {
             let foot = &self.feet[n];
             let hip = self.hip(n);
             let sole = foot.at + Vec3::Y * (ANKLE * size);
-            let (knee, ankle) = bend(hip, sole, ahead(self.yaw), size);
+            let (knee, ankle) = bend(hip, sole, self.knees_to(), size);
             Footing {
                 hip,
                 knee,
@@ -1187,7 +1283,7 @@ impl Strides {
     pub(crate) fn tilt(&self, n: usize) -> f32 {
         let foot = &self.feet[n];
         if !self.is_held() {
-            return 0.5;
+            return 0.5 + 0.4 * self.leap.released();
         }
         let Some(swing) = foot.swing else { return 0.0 };
         // Only as far as there is room for the toes.

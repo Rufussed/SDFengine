@@ -38,6 +38,9 @@ pub struct PlayerInput {
     pub go: Vec2,
     pub runs: bool,
     pub jumps: bool,
+    /// Crouches, or stands up again. The other one says which, whatever they did before.
+    pub ducks: bool,
+    pub crouches: Option<bool>,
     /// Goes from walking to flying, or back.
     pub swaps_view: bool,
     /// Shoots at the foot of the building.
@@ -58,6 +61,7 @@ impl PlayerInput {
     /// Forgets what only counts once.
     fn use_up(&mut self) {
         (self.jumps, self.swaps_view, self.blasts) = (false, false, false);
+        (self.ducks, self.crouches) = (false, None);
         (self.swings, self.levels) = (None, false);
         self.taps.clear();
     }
@@ -80,6 +84,8 @@ fn gather(
     input.go = Vec2::new(pointed.x, pointed.z) + controls::direction() + pad.go;
     input.runs = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     input.jumps |= keys.just_pressed(KeyCode::Space) | controls::take_jump_button() | pad.jumped;
+    input.ducks ^= keys.just_pressed(KeyCode::KeyX);
+    input.crouches = pad.crouches.or(input.crouches);
     input.swaps_view ^= controls::take_walk_button()
         | pad.swapped_view
         | keys.any_just_pressed([KeyCode::KeyP, KeyCode::KeyV]);

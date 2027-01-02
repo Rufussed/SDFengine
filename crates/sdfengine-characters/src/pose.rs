@@ -176,7 +176,7 @@ impl Pose {
         }
         let lift = LIMBS[HIPS].at.y * size - strides.crouch();
         let mut pose = Self {
-            root: strides.at + Vec3::Y * (lift + SOLE),
+            root: strides.at + strides.sits_back() + Vec3::Y * (lift + SOLE),
             size,
             turns,
         };

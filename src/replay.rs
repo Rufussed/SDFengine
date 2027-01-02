@@ -203,6 +203,7 @@ fn made_up(step: usize, lab: &LabState) -> PlayerInput {
         go: Vec2::new(maths::sin(0.5 * time), 1.0),
         runs: turn % 3 == 1,
         jumps: step % 130 == 100,
+        ducks: step % 240 == 180 || step % 240 == 230,
         swaps_view: step == 1 && !lab.is_walking(),
         holds_fire: within > 5,
         taps: if within == 5 || within == 25 {
