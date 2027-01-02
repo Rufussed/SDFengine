@@ -34,6 +34,9 @@ struct Ball {
     shot: Shot,
     /// In metres per second.
     speed: f32,
+    /// How long after the last step of the physics it was fired, in seconds. It is drawn that much later, or it
+    /// would be metres away the first time it shows.
+    late: f32,
 }
 
 /// Black with white arms that swirl. The shader does it all, so there is nothing to set.
@@ -68,7 +71,7 @@ fn prepare_look(
     commands.insert_resource(look);
 }
 
-/// Launches a ball from the camera towards whatever was aimed at.
+/// Launches the balls.
 fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
@@ -77,20 +80,23 @@ fn fire(
     simulation: Res<Simulation>,
     settings: Res<Settings>,
     mut lab: ResMut<LabState>,
+    time: Res<Time<Fixed>>,
 ) {
+    let late = time.overstep().as_secs_f32();
     let ball = settings.singularity;
     for (from, dir) in lab.blasts() {
-        launch(&mut commands, &simulation, &look, ball, from, dir);
+        launch(&mut commands, &simulation, &look, ball, from, dir, late);
     }
     if *weapon != Weapon::SingularityLauncher {
         fires.clear();
         return;
     }
     for Fire { from, dir } in fires.read() {
-        launch(&mut commands, &simulation, &look, ball, *from, **dir);
+        launch(&mut commands, &simulation, &look, ball, *from, **dir, late);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn launch(
     commands: &mut Commands,
     simulation: &Simulation,
@@ -98,6 +104,7 @@ fn launch(
     ball: Singularity,
     from: Vec3,
     to: Vec3,
+    late: f32,
 ) {
     let shot = simulation.0.launch(from, to, ball.radius, ball.range);
     commands.spawn((
@@ -110,6 +117,7 @@ fn launch(
         Ball {
             shot,
             speed: ball.speed,
+            late,
         },
         SceneObject,
     ));
@@ -135,8 +143,8 @@ fn advance(
 
 /// Places the balls, a little ahead of the simulation so that they move smoothly at any frame rate.
 fn draw_balls(mut balls: Query<(&Ball, &mut Transform)>, time: Res<Time<Fixed>>) {
-    for (Ball { shot, speed }, mut transform) in &mut balls {
-        let ahead = speed * time.overstep().as_secs_f32();
+    for (Ball { shot, speed, late }, mut transform) in &mut balls {
+        let ahead = speed * (time.overstep().as_secs_f32() - late);
         transform.translation = shot.position() + shot.dir * ahead;
     }
 }

@@ -110,8 +110,8 @@ In scene 18 you can walk into a spider web (`?scene=18`), and in scene 19 the sp
 - After that comes the `laserBeam`: the same in bright green and 20 m long. It is only there, and only cuts, while
   the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
   too. The panel changes the length and thickness of both.
-- To fire anything else, the walker reaches out with both arms first, and the shot leaves from 2 m in front of
-  their chest, but at least its own radius above the floor.
+- To fire anything else, the walker reaches out with both arms first, and the shot leaves from 1 m in front of
+  their chest, but at least its own radius above the floor. It flies where they face, wherever the camera is.
 - Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
   with 2000 N, which the panel can change, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
   ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is,
@@ -150,7 +150,7 @@ shapes. Carving, cracking and what holds what are our own.
   that and a button for B.
 
 The code is in `crates/sdfengine-core/src/rapier.rs` and `rapier/`, in `crates/sdfengine-characters/src/`, and in
-`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/cast.rs`, `src/saber.rs`, `src/beam.rs` and `src/glow.rs`. Crates and the cuts of the lightsaber are in the
+`src/lab.rs`, `src/figure.rs`, `src/arms.rs`, `src/aim.rs`, `src/cast.rs`, `src/saber.rs`, `src/beam.rs` and `src/glow.rs`. Crates and the cuts of the lightsaber are in the
 engine's `props.rs` and `saber.rs`, and ragdolls in the characters' `ragdoll.rs`. `cargo run --release -p sdfengine-characters --example measure -- skyscraper`
 plays a collapse without drawing it and measures it.
 `--example blade -- assets/scenes/scene04-castle.glb` measures what it costs that the lightsaber cuts all the time.
@@ -310,6 +310,7 @@ The game, at the top of the repository:
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
 | `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
+| `src/aim.rs` | Where the player aims, by their own eyes and not by where the picture is taken from. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
