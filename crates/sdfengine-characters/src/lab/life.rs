@@ -252,6 +252,9 @@ impl Lab {
     /// Does something as if somebody on their feet weren't there, such as what they do with their own weapons. Only
     /// while they are [exposed](Self::expose).
     pub fn spare<T>(&mut self, world: &mut World, act: impl FnOnce(&mut World) -> T) -> T {
+        if let Some(soft) = self.soft_body {
+            return world.sparing(Some(soft), act);
+        }
         let flesh = |lab: &mut Self| {
             let walker = lab.walker.as_mut().filter(|w| w.down.is_none());
             walker.and_then(|walker| walker.flesh.take())

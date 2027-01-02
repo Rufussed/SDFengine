@@ -12,6 +12,7 @@ use crate::{
     saved::Saved,
     shortcuts::{self, json_text},
     sky_settings::{self, SkySettings},
+    spawned,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
@@ -95,6 +96,8 @@ pub struct Settings {
     pub scene: SceneSettings,
     /// What the scene says itself.
     pub scene_default: SceneSettings,
+    /// How many things that were thrown stay, see `spawned.rs`.
+    pub most_thrown: usize,
     pub sky: SkySettings,
     pub player: Abilities,
     /// What hurts the players, and how much they can take. The sea in there is up to `on_foot.rs`.
@@ -132,6 +135,7 @@ impl Default for Settings {
         Self {
             scene: SceneSettings::default(),
             scene_default: SceneSettings::default(),
+            most_thrown: spawned::MOST,
             sky: SkySettings::default(),
             player: Abilities::default(),
             life: LifeRules::default(),
@@ -378,6 +382,15 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.scene.fade_seconds = to,
             )
             .wide(),
+            setting(
+                "most_thrown",
+                "Thrown things that stay",
+                "",
+                (0.0, 40.0, 1.0),
+                |s| s.most_thrown as f32,
+                |s, to| s.most_thrown = to.round() as usize,
+            )
+            .note("Crates, ragdolls, stones and scoops of all players together. Beyond that the oldest fades"),
         ],
     },
     Group {
