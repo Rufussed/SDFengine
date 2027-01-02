@@ -24,7 +24,8 @@ INSIDE_KEYS = ("inside_material", "inside_color")
 # came with a level, and counts for more than the substance. Those of the inside are the exception: see GIVEN_INSIDE.
 BEHAVIOUR = (*NUMBERS, "surface", "inside_surface", *INSIDE_KEYS)
 # These have no place in the modifier, only in substances and in files.
-ONLY_IN_FILES = ("breaks_like", "density")
+ONLY_IN_FILES = ("breaks_like", "density", "flammable", "elastic", "tears_at", "flex")
+
 
 def modifier(thing):
     """The SDFify modifier of an object, if it has one."""

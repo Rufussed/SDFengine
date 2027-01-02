@@ -33,13 +33,13 @@ const RUNS: f32 = 9.0;
 /// A foot is never lifted higher than this above the ground that they stand on, in metres.
 const HIGHEST_LIFT: f32 = 0.68;
 /// The hips are this high and this far to each side, in metres. The feet come down a little closer together.
-const HIP: [f32; 2] = [0.12, 1.02];
+pub(crate) const HIP: [f32; 2] = [0.12, 1.02];
 const TRACK: f32 = 0.09;
 /// So much further apart if they go to the side of where the hips face, so that the legs don't get in each other's way.
 const WIDER: f32 = 0.06;
 /// From the hip to the knee and from there to the ankle, and how high that is above the sole, in metres.
-const THIGH: f32 = 0.5;
-const SHIN: f32 = 0.42;
+pub(crate) const THIGH: f32 = 0.5;
+pub(crate) const SHIN: f32 = 0.42;
 pub const ANKLE: f32 = boot::ANKLE.y;
 /// How far the toes are ahead of the ankle, in metres.
 const TOES: f32 = 0.18;
@@ -311,10 +311,19 @@ fn quickest(speed: f32) -> f32 {
 
 /// Where the knee and the ankle are of a leg that reaches from the hip towards `sole`, with its knee to the front.
 pub(crate) fn bend(hip: Vec3, sole: Vec3, front: Vec3, size: f32) -> (Vec3, Vec3) {
-    let way = (sole - hip).clamp_length_max((THIGH + SHIN) * STRETCH * size);
+    bend_leg(hip, sole, front, [THIGH * size, SHIN * size])
+}
+
+/// The same for a leg whose thigh and shin are this long.
+pub(crate) fn bend_leg(
+    hip: Vec3,
+    sole: Vec3,
+    front: Vec3,
+    [thigh, shin]: [f32; 2],
+) -> (Vec3, Vec3) {
+    let way = (sole - hip).clamp_length_max((thigh + shin) * STRETCH);
     let far = way.length().max(1e-3);
     // The part of the thigh that is along the way to the ankle.
-    let (thigh, shin) = (THIGH * size, SHIN * size);
     let along = (far * far + thigh * thigh - shin * shin) / (2.0 * far);
     let along = along.clamp(-thigh, thigh);
     let out = (thigh * thigh - along * along).max(0.0).sqrt();

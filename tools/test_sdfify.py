@@ -199,7 +199,10 @@ class Layout:
 
     row = column = box = _inner
 
-    def prop(self, data, name, text=None, toggle=False, icon="NONE"):
+    def separator(self):
+        pass
+
+    def prop(self, data, name, text=None, toggle=False, icon="NONE", expand=False):
         assert name.startswith('["') or name in data.bl_rna.properties, name
         assert icon in ICONS
         if text is None:  # Then Blender shows the name of the property.

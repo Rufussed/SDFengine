@@ -172,7 +172,7 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `flammable` | carvable objects, visual objects parented to them | Float | How fast it [burns](#fire), from 0 to 20. 1 for wood and 0 for everything else if left out, and 0 never burns. |
 | `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
 | `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood` or `iron`. |
-| `substance` | carvable objects | String | The name of a [substance](#substances), which has all of these at once. |
+| `substance` | carvable objects, strings | String | The name of a [substance](#substances), which has all of these at once. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
 | `hinge` | carvable objects, colliders | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
 | `hinge_friction` | doors | Float | How hard it is to turn, from 0 to 1000. 0.02 if left out. See [Doors](#doors). |
@@ -212,7 +212,8 @@ With an `elastic` above 0, an object is not rigid: it sags, wobbles, bulges unde
 
 An object whose name ends in `-string` is made of stretchy threads: each of its edges is one. Model it from vertices and edges, without faces. The game puts more points into each edge, so two vertices are enough for a thread that hangs in an arc.
 
-- **Exporting:** tick Loose Edges under Data > Mesh in Blender's own glTF export, or the edges are left out. SDFify's export doesn't include them yet.
+- **Exporting:** with [SDFify](../tools/sdfify/README.md#strings) the edges are in the file, whichever export you use. Without it, tick Loose Edges under Data > Mesh in Blender's own glTF export, or they are left out.
+- **On a substance** it works like the other properties. `tears_at` only counts together with `elastic`: `{"rope": {"string_diameter": 0.05, "string_slack": 0.1, "elastic": 5000, "tears_at": 1.5}}`.
 - **Where threads meet** at a vertex, they are bound together. That goes for two objects as well, if their vertices are in the same place. So a web can have thick threads outwards in one object, and thin ones around in another. Threads that just cross go past each other.
 - **What holds them:** whatever a vertex touches or is inside of, within 5 cm: `-col`, `-colvis`, the ground, or something carvable. If that breaks off, falls or is shot away there, the thread goes along or comes loose.
 - **How they hang:** with a `string_slack` of 0.1 a thread is a tenth longer than it needs to be and sags like a clothesline. At -0.06 it is tight, and springs back when it is cut.
@@ -413,6 +414,20 @@ Glass with another inside isn't see-through: it is a pane in front of that. If b
 ## The spiderCreature
 
 The enemy that DungeonBuilder makes walks by herself in any level. The game knows her parts by their names, such as `spider-body-mesh-sdf` or `spider-femur-L1-mesh-sdf`, and which belong together by the object called `spiderCreature` that they hang on. So keep those names, and the origins at the joints. Put her with all her feet on the ground, in her standing pose. She may be turned and scaled evenly. Give her about twelve neck pieces and a neck of 1.5 if she is to walk under ceilings, as it makes a U there that has to go around the front of her body.
+
+## Humanoids
+
+Somebody with human bones inside a soft body walks by themselves in any level. **Humanoids** in [DungeonBuilder](../tools/dungeon_builder.py) adds one at the 3D cursor, as a gingerbread man or as an armature for a mesh of your own.
+
+- **Who is who:** the first humanoid of a level is the player. All others go round in circles of 4 m, which start behind them, and walk, run and jump at random.
+- **The object that all of it hangs on** is called `humanoidCreature`. It may be moved, turned about Z and scaled evenly.
+- **The bones** go by their names, which are those of Mixamo: `Hips`, `Spine2`, `Head`, and with `Left` or `Right` in front `Arm`, `ForeArm`, `Hand`, `UpLeg`, `Leg` and `Foot`. Only the place where a bone starts counts. Others are ignored, and so is `mixamorig:` in front of a name.
+- **To fit them to your mesh,** move the joints in the armature's Edit Mode. Those on the other side move along. All of them have to be well inside of the mesh. Poses and animations do nothing in the game, which makes every step by itself.
+- **The body** is one `mesh-sdf` that is parented to the armature, plainly or with Armature Deform, and is [elastic](#elastic-objects). The gingerbread man has an `elastic` of 15, `tears_at` 6, `flex` 0.1 and a `cell_size` of 0.025. Model it standing, with its arms away from its sides and its legs apart, as whatever touches grows together.
+- **Proportions:** the steps are made for somebody who is 2 m tall. Arms and legs of other lengths work, but with much shorter legs the feet don't reach the ground in long steps.
+- **Gingerbread:** with that word in the name of the body, it gets eyes, a smile, buttons and icing. They sit where they would on a gingerbread man of the usual shape.
+
+If something is missing, the game says so at the top of the screen, and the body lies down.
 
 ## When an object doesn't fit
 

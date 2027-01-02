@@ -1,6 +1,7 @@
 """Tests the DungeonBuilder addon in Blender's Python module, together with SDFify.
 
-pip install bpy, then python tools/test_dungeon_builder.py [level to write, for a look at it in the game]
+pip install bpy, then python tools/test_dungeon_builder.py [level to write, for a look at it in the game] [humanoids.glb]
+The second file is a level with two humanoids. The one in crates/sdfengine-core/tests/data was written like that.
 """
 
 import json
@@ -395,6 +396,67 @@ found = next(thing for thing in new if thing.name.startswith("spider-head"))
 assert (found.matrix_world.translation - posed).length < 1e-3
 for thing in new | set(enemy_parts()) | {armature, root}:
     bpy.data.objects.remove(thing)
+
+# Humans to walk with: bones with the names and places that the game knows, and a body of dough around them.
+men = []
+for place, turn, size in (((0, -2, 0), 0, 1), ((3, 1, 0), 90, 1.2)):
+    assert bpy.ops.dungeon.humanoid() == {"FINISHED"}
+    men.append(bpy.context.object)
+    men[-1].location, men[-1].scale = place, [size]*3
+    men[-1].rotation_euler.z = math.radians(turn)
+bpy.context.view_layer.update()
+man = men[0]
+assert dungeon_builder.humanoid_root(man.children_recursive[1]) == man and not dungeon_builder.humanoid_problem(man)
+skeleton = next(thing for thing in man.children if thing.type == "ARMATURE")
+body = skeleton.children[0]
+assert len(skeleton.data.bones) == 15
+for bone in skeleton.data.bones:
+    twin = skeleton.data.bones[bpy.utils.flip_name(bone.name)]
+    assert (bone.head_local - Vector((-twin.head_local.x, *twin.head_local.yz))).length < 1e-6, bone.name
+shape = bmesh.new()
+shape.from_mesh(body.data)
+assert all(len(edge.link_faces) == 2 and edge.is_contiguous for edge in shape.edges) and shape.calc_volume(signed=True) > .3
+shape.free()
+# Every bone lies inside of the dough.
+tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+for bone in skeleton.data.bones:
+    near, normal, *_ = tree.find_nearest(bone.head_local)
+    assert normal.dot(near - bone.head_local) > .04, bone.name
+# A pose doesn't move the bones away from the body in the file.
+skeleton.pose.bones["LeftArm"].matrix_basis = Matrix.Rotation(1, 4, "X")
+two = str(FOLDER / "humanoid.glb")
+assert bpy.ops.dungeon.export_enemy(filepath=two) == {"FINISHED"}
+before = set(bpy.data.objects)
+bpy.ops.import_scene.gltf(filepath=two)
+new = set(bpy.data.objects) - before
+copied = next(thing for thing in new if thing.type == "ARMATURE")
+assert all((copied.data.bones[bone.name].head_local - bone.head_local).length < 1e-5 for bone in skeleton.data.bones)
+assert any(thing.get("elastic") == 15 for thing in new)
+for thing in new:
+    bpy.data.objects.remove(thing)
+skeleton.pose.bones["LeftArm"].matrix_basis = Matrix()
+# And all of it in a level, by SDFify.
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, -.5))
+ground = bpy.context.object
+ground.name, ground.scale = "ground-colvis", (60, 60, 1)
+HUMANOIDS = sys.argv[2] if len(sys.argv) > 2 else str(FOLDER / "humanoids.glb")
+elsewhere = [thing for thing in scene.objects if thing != ground and dungeon_builder.humanoid_root(thing) not in men]
+homes = {thing: list(thing.users_collection) for thing in elsewhere}
+for thing in elsewhere:
+    for home in homes[thing]:
+        home.objects.unlink(thing)
+bpy.ops.export_scene.sdfengine(filepath=HUMANOIDS)
+for thing in elsewhere:
+    for home in homes[thing]:
+        home.objects.link(thing)
+data = Path(HUMANOIDS).read_bytes()
+nodes = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])["nodes"]
+names = [node["name"] for node in nodes]
+assert sum(name.startswith("humanoidCreature") for name in names) == 2 and names.count("LeftForeArm") == 2, names
+for man in men:
+    for thing in [man, *man.children_recursive]:
+        bpy.data.objects.remove(thing)
+bpy.data.objects.remove(ground)
 
 master.name = "Pillar-mesh-sdf"
 settings.setting(one, "Outside Surface").value = "Flat Shaded"

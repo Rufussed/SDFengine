@@ -36,11 +36,14 @@ In the Linux app, each section can be saved with the two buttons below it:
 
 - **per scene** saves it for the scene that is showing, and **global** for all scenes that have nothing saved of their
   own. The button has a green border while what is saved there is what you see.
-- Both write into `assets/settings.txt`, which belongs to the project like the scenes do: commit and push it, and the
-  web page has the same settings after the next build. It is plain text and can be changed by hand.
-- **Reset** goes back to what is saved. **Forget**, next to the two buttons, takes a section out of the file again.
-- What is saved counts more than the settings in a scene's file from Blender. Scenes go by their names there, so they
-  can get other numbers.
+- The first writes into a file beside the level in `assets/scenes/`, with the same name and `-overrides`, such as
+  `scene16-spider-room-overrides.txt`. The second writes into `global-overrides.txt` there. Both belong to the project
+  like the scenes do: commit and push them, and the web page has the same settings after the next build. They are plain
+  text and can be changed by hand. Without them, everything is as the level's file and the game's own numbers say.
+- What was saved in `assets/settings.txt`, where all of it was before, moves into these files when the app starts.
+- **Reset** goes back to what is saved. **Forget**, next to the two buttons, takes a section out of its file again.
+- What is saved counts more than the settings in a scene's file from Blender. If a level gets
+  another name, give its `-overrides` file the same one.
 
 In the Linux app, a **right-click** on an object opens what its substance is like: what it breaks like, its strength,
 crumbliness, density and flammability, and its flex, from rigid at 0 to floppy as wet cloth at 1.
@@ -257,7 +260,7 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
 | `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and get up again. |
-| `src/jelly_man.rs` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. |
+| `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). |
 
 The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
@@ -294,7 +297,7 @@ The game, at the top of the repository:
 | `web/webgpu-check.html` | A page that shows whether a phone can run the water on its graphics chip, and how fast. |
 | `src/files.rs` | Reading the GLB files while the game runs: from the disk in the Linux app, and by download on the web. |
 | `src/blood.rs`, `src/blood.wesl` | Drawing the blood. |
-| `src/gingerbread.rs` | The gingerbread men of scene 17: the one who goes round in a circle, and the icing on both. |
+| `src/gingerbread.rs` | Soft characters such as the gingerbread men of scene 17: who is the player, how the others go round in circles, and the icing. |
 | `src/weapons.rs` | Which weapon a tap fires. |
 | `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
 | `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |
@@ -315,7 +318,8 @@ The game, at the top of the repository:
 | `src/sky_map.rs`, `src/sky_map.wesl` | Images of the sky for mirrors, water and matte surfaces. |
 | `src/main.rs` | Puts the parts together. |
 | `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |
-| `src/saved.rs`, `assets/settings.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
+| `src/saved.rs`, `assets/scenes/*-overrides.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
+| `src/saved/old.rs`, `assets/settings.txt` | Moves what was saved in the old file into the new ones. |
 | `src/substances.rs`, `src/substance_editor.rs` | What was changed about substances, and the window for that. The engine's part is `behaviour.rs`. |
 | `src/shortcuts.rs` | The list of keys that the panel shows. |
 | `src/panel.rs`, `web/panel.js`, `web/panel.css` | That panel, in the Linux app and on the web page. |
@@ -393,7 +397,9 @@ Nothing about her walk is an animation. She steps like real spiders do, on two s
 
 Her feet don't hold on for ever. Whatever hits or pushes her is shared out among those that stand on something, together with her weight, and a foot that has to bear too much is torn off, which leaves more to the others. So a hit works best in the middle of a step, or when she has lost legs. One thrown crate can be enough. Her own weight alone never tears a foot off. Then she falls and tumbles like any loose thing, and can be hit, pushed and rolled about, while her legs wave in search of a hold. As soon as three feet have found one, she pulls herself up. On her back they find nothing, so she rocks from side to side, more and more, until she tips over. `grip` and `gets_up` of `SPIDER` in `src/enemies.rs` say how much a foot holds and how long she lies there. Unhurt parts of her survive any fall, and those that were shot or cut may break.
 
-**17, gingerbread.** Two gingerbread men of jelly. You walk with one, and the other goes round in a circle by himself, walking, running and jumping at random. Each is a single mesh, like a big cutout, and elastic like the jelly in scene 15. Inside are the 13 bones of a human, which go wherever those of the usual walker go. What a bone runs through follows it exactly, and everything else hangs on that and wobbles (`elastic/bones.rs`). Bones stop short of the joints, so the jelly between them bends into a knee or an elbow. `flex` is measured from the nearest bones here, and not from the shape of the whole thing. Cut a hand off the other one and it lies there as a lump of jelly while he walks on. Without a leg or his head, he collapses. Your own weapons go past your own body. How thick the bones are and how he goes round is at the top of `src/gingerbread.rs`, and how soft the jelly is, in the scene: `elastic` and `flex`. `tools/make_gingerbread.py` made it. `cargo run --release -p sdfengine-characters --example gingerbread` measures both: about 4 ms a step together. In a file that is opened by its path they just lie there, as for now only the scene of that name puts bones in.
+**17, gingerbread.** Two gingerbread men of jelly. You walk with one, and the other goes round in a circle by himself, walking, running and jumping at random. Each is a single mesh, like a big cutout, and elastic like the jelly in scene 15. Inside are the 13 bones of a human, which go wherever those of the usual walker go. What a bone runs through follows it exactly, and everything else hangs on that and wobbles (`elastic/bones.rs`). Bones stop short of the joints, so the jelly between them bends into a knee or an elbow. `flex` is measured from the nearest bones here, and not from the shape of the whole thing. Cut a hand off the other one and it lies there as a lump of jelly while he walks on. Without a leg or his head, he collapses. Your own weapons go past your own body. How thick the bones are and how he goes round is at the top of `src/gingerbread.rs`, and how soft the jelly is, in the scene: `elastic` and `flex`. `tools/make_gingerbread.py` made it. `cargo run --release -p sdfengine-characters --example gingerbread` measures both: about 4 ms a step together. Scene 17 has no armature, so the bones go where the usual ones are.
+
+**Your own humanoids.** The `Humanoids` menu of [DungeonBuilder](tools/dungeon_builder.py) adds the same man to any level, with an armature, or only the armature for a mesh of your own. The game finds the joints by the names of the bones, so you can move them to fit another shape. The first humanoid in a level is the player, and the others go round in circles. [What they need](docs/blender-naming.md#humanoids).
 
 **18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. Nothing sticks to them yet. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
 

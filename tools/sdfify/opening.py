@@ -7,6 +7,7 @@ and this file adds what it doesn't know about:
 - The materials of their insides are made. No face has those, so Blender leaves them out.
 - The game's own concrete, glass, stone, wood, iron and noise get their patterns, as only their colour is in the file.
 - The substances that the level defines are added to those of the scene.
+- Strings get the modifier that shows how thick they are.
 - Holes are cut out in the preview, and the level's camera becomes that of the scene.
 """
 
@@ -17,7 +18,7 @@ import bpy
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
 
-from . import holes, materials, names, settings, substances
+from . import holes, materials, names, settings, strings, substances
 from .scene_settings import SUBSTANCES
 
 
@@ -35,7 +36,8 @@ class glTF2ImportUserExtension:
         carvable = [(thing, node) for thing, node in self.things
                     if thing.type == "MESH" and thing.data.vertices and settings.is_carvable(thing)]
         cameras = [thing for thing, _ in self.things if thing.type == "CAMERA"]
-        if not carvable and not any(names.water_role(thing.name) for thing, _ in self.things):
+        threads = [(thing, node) for thing, node in self.things if strings.is_string(thing) and strings.can_be(thing)]
+        if not carvable and not threads and not any(names.water_role(thing.name) for thing, _ in self.things):
             return  # Not a level, but something else that was saved as GLB.
         for thing, _ in self.things:
             if names.water_role(thing.name) in ("source", "remover"):
@@ -45,9 +47,12 @@ class glTF2ImportUserExtension:
         insides = [inside_material(thing, node, gltf) for thing, node in carvable]
         defined = (gltf_scene.extras or {}).get(SUBSTANCES)
         defined = substances.merge(scene, defined if isinstance(defined, dict) else {},
-                                   [thing for thing, _ in carvable], MaterialFinder(gltf))
+                                   [thing for thing, _ in carvable + threads], MaterialFinder(gltf))
         dress_all([thing for thing, _ in self.things], insides + [one.inside for one in defined])
-        weld_all(carvable)
+        weld_all(carvable + threads)
+        for thing, _ in threads:
+            strings.make(thing)
+            strings.show(thing, substances.of(thing, scene))
         for (thing, _), inside in zip(carvable, insides):
             if settings.modifier(thing):
                 continue
@@ -106,15 +111,7 @@ def imported_material(gltf, index):
 def colored_material(name, color):
     """A material for a file that has no more of it than a name and a colour. All objects share it."""
     color = tuple(color) if hasattr(color, "__len__") and len(color) == 3 else (0.8, 0.8, 0.8)
-    found = bpy.data.materials.get(name)
-    if found and all(abs(a - b) < 1e-4 for a, b in zip(materials.base_color(found), color)):
-        return found
-    made = bpy.data.materials.new(name)
-    made.use_nodes = True
-    shader = materials.shader_of(made)
-    shader.inputs["Base Color"].default_value = made.diffuse_color = (*color, 1.0)
-    shader.inputs["Roughness"].default_value = 1.0  # What the game takes in this case.
-    return made
+    return materials.colored(name, color)  # As rough as the game takes it to be then.
 
 
 def dress_all(things, insides):
@@ -142,7 +139,7 @@ def weld_all(carvable):
         welded.free()
         # They are stored as angles to what the corners were before. Faces that went change the count, and
         # then Blender works out new ones.
-        if len(mesh.loops) == len(normals):
+        if normals and len(mesh.loops) == len(normals):
             mesh.normals_split_custom_set(normals)
 
 

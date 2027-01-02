@@ -1,8 +1,8 @@
-"""Generate a hexagonal field of rock columns and matching floor tiles, and enemies to put there."""
+"""Generate a hexagonal field of rock columns and matching floor tiles, enemies to put there, and humans to move by bones."""
 bl_info = {
     "name": "DungeonBuilder",
     "author": "SDFengine",
-    "version": (1, 6, 0),
+    "version": (1, 7, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > DungeonBuilder",
     "category": "Add Mesh",
@@ -2170,7 +2170,7 @@ class DUNGEON_OT_enemy_armature(bpy.types.Operator):
 
 
 class DUNGEON_OT_export_enemy(bpy.types.Operator, ExportHelper):
-    """Save the selected enemy as a GLB file of its own, standing at the origin"""
+    """Save the selected enemy or humanoid as a GLB file of its own, standing at the origin"""
     bl_idname = "dungeon.export_enemy"
     bl_label = "Export as GLB"
     filename_ext = ".glb"
@@ -2178,10 +2178,11 @@ class DUNGEON_OT_export_enemy(bpy.types.Operator, ExportHelper):
 
     @classmethod
     def poll(cls, context):
-        return context.mode == 'OBJECT' and enemy_root(context.object)
+        return context.mode == 'OBJECT' and (enemy_root(context.object) or humanoid_root(context.object))
 
     def execute(self, context):
-        root = enemy_root(context.object)
+        enemy = enemy_root(context.object)
+        root = enemy or humanoid_root(context.object)
         chosen, active = list(context.selected_objects), context.object
         place = root.matrix_basis.copy()
         # What ties the parts to these sliders stays out of the file, or sliders with other numbers would reshape them
@@ -2199,7 +2200,9 @@ class DUNGEON_OT_export_enemy(bpy.types.Operator, ExportHelper):
             context.view_layer.update()
             return bpy.ops.export_scene.gltf(filepath=self.filepath, export_format='GLB', use_selection=True,
                                              export_extras=True, export_apply=False,
-                                             export_rest_position_armature=False)
+                                             # The bones of a humanoid have to be where they are in its body, which no pose
+                                             # bends in the game.
+                                             export_rest_position_armature=not enemy)
         finally:
             for thing, key, value in marks:
                 thing[key] = value
@@ -2207,6 +2210,206 @@ class DUNGEON_OT_export_enemy(bpy.types.Operator, ExportHelper):
             select_only(context, active)
             for thing in chosen:
                 thing.select_set(True)
+
+
+# Everybody that the game walks with on two legs hangs on an object whose name starts with this.
+HUMANOID = "humanoidCreature"
+# The joints of a human who is 2 m tall and faces -Y, in metres. Each bone has what it hangs on, where it starts and
+# where it ends. Those of the right side are mirrored. The game goes by the names, which are those of Mixamo, and by
+# where bones start. `Build::default` in crates/sdfengine-characters/src/jelly_man/build.rs has the same numbers.
+ARMS_DROP, LEGS_SPREAD = .3, .13
+ARM = Vector((math.cos(ARMS_DROP), 0, -math.sin(ARMS_DROP)))
+LEG = Vector((math.sin(LEGS_SPREAD), 0, -math.cos(LEGS_SPREAD)))
+SHOULDER, HIP = Vector((.24, 0, 1.55)), Vector((.18, 0, 1.02))
+ELBOW, HAND = SHOULDER + .32*ARM, SHOULDER + .64*ARM
+KNEE, ANKLE = HIP + .5*LEG, HIP + .92*LEG
+HUMAN_BONES = [
+    ("Hips", None, Vector((0, 0, 1.05)), Vector((0, 0, 1.35))),
+    ("Spine2", "Hips", Vector((0, 0, 1.35)), Vector((0, 0, 1.6))),
+    ("Head", "Spine2", Vector((0, 0, 1.6)), Vector((0, 0, 1.9))),
+    ("LeftArm", "Spine2", SHOULDER, ELBOW),
+    ("LeftForeArm", "LeftArm", ELBOW, HAND),
+    ("LeftHand", "LeftForeArm", HAND, HAND + .1*ARM),
+    ("LeftUpLeg", "Hips", HIP, KNEE),
+    ("LeftLeg", "LeftUpLeg", KNEE, ANKLE),
+    ("LeftFoot", "LeftLeg", ANKLE, ANKLE + Vector((0, -.1, -.05))),
+]
+# The outline of a gingerbread man: lines from one point to another, in x and z, that are this thick to either side, each
+# on the right and the left. Then how softly those run into each other, half the thickness of the dough, how round its
+# edges are, and the size of its faces.
+DOUGH_LINES = [
+    ((0, 1.05), (0, 1.36), .225),  # belly and chest
+    ((0, 1.79), (0, 1.79), .25),  # head
+    ((.20, 1.54), (.84, 1.36), .115),  # arm
+    ((.17, 1.02), (.30, .125), .125),  # leg
+]
+DOUGH_BLEND, DOUGH_HALF_THICK, DOUGH_ROUND, DOUGH_STEP = .05, .14, .07, .04
+DOUGH_COLOR = (.42, .13, .025)
+# How it behaves in the game, see docs/blender-naming.md.
+DOUGH = {"elastic": 15.0, "tears_at": 6.0, "flex": .1, "cell_size": .025}
+
+
+def dough_distance(p):
+    """From points to the surface of a gingerbread man, negative inside."""
+    flat = None
+    for a, b, thick in DOUGH_LINES:
+        a, way = np.array(a), np.subtract(b, a)
+        off = np.stack([np.abs(p[..., 0]), p[..., 2]], -1) - a
+        share = np.clip(off @ way / max(way @ way, 1e-9), 0, 1)
+        far = np.linalg.norm(off - share[..., None]*way, axis=-1) - thick
+        if flat is None:
+            flat = far
+        else:
+            mix = np.maximum(DOUGH_BLEND - np.abs(flat-far), 0)/DOUGH_BLEND
+            flat = np.minimum(flat, far) - mix*mix*DOUGH_BLEND/4
+    across, along = flat + DOUGH_ROUND, np.abs(p[..., 1]) - DOUGH_HALF_THICK + DOUGH_ROUND
+    return np.hypot(np.maximum(across, 0), np.maximum(along, 0)) + np.minimum(np.maximum(across, along), 0) - DOUGH_ROUND
+
+
+def gingerbread_mesh():
+    """A closed mesh around that, out of quads: one corner in each cell of a grid that the surface goes through."""
+    step = DOUGH_STEP
+    low = np.array((-1.04, -.24, -.08))
+    counts = np.round((np.array((1.04, .24, 2.16)) - low)/step).astype(int) + 1
+    grid = np.stack(np.meshgrid(*map(np.arange, counts), indexing="ij"), -1)
+    far = dough_distance(low + grid*step)
+    inside = far < 0
+    # The middle of where the surface crosses the edges of each cell.
+    total, count = np.zeros((*counts-1, 3)), np.zeros(counts-1)
+    edges = []
+    for axis in range(3):
+        rest = [n for n in range(3) if n != axis]
+        here, there = (np.take(far, range(k, counts[axis]-1+k), axis) for k in (0, 1))
+        crossed = np.argwhere((here < 0) != (there < 0))
+        at = crossed.astype(float)
+        a, b = here[tuple(crossed.T)], there[tuple(crossed.T)]
+        at[:, axis] += a/(a-b)
+        for shift in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            cell = crossed.copy()
+            cell[:, rest] -= shift
+            np.add.at(total, tuple(cell.T), at)
+            np.add.at(count, tuple(cell.T), 1)
+        edges.append((axis, rest, crossed))
+    cells = np.argwhere(count > 0)
+    points = low + step*total[count > 0]/count[count > 0][:, None]
+    for _ in range(2):
+        # Onto the surface.
+        slope = np.stack([dough_distance(points+d) - dough_distance(points-d) for d in np.eye(3)*1e-3], -1)
+        slope /= np.maximum(np.linalg.norm(slope, axis=1, keepdims=True), 1e-9)
+        points -= slope*dough_distance(points)[:, None]
+    number = np.full(counts-1, -1)
+    number[tuple(cells.T)] = np.arange(len(cells))
+    faces = []
+    for axis, rest, crossed in edges:
+        ring = []
+        for shift in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            cell = crossed.copy()
+            cell[:, rest] -= shift
+            ring.append(number[tuple(cell.T)])
+        ring = np.stack(ring, 1)
+        # So that all of them face outwards.
+        turned = inside[tuple(crossed.T)] == (axis == 1)
+        ring[turned] = ring[turned][:, ::-1]
+        faces += ring.tolist()
+    points[:, 2] -= points[:, 2].min()
+    mesh = bpy.data.meshes.new("gingerbread")
+    mesh.from_pydata(points.tolist(), [], faces)
+    mesh.polygons.foreach_set("use_smooth", [True]*len(faces))
+    look = bpy.data.materials.get("gingerbread") or bpy.data.materials.new("gingerbread")
+    if look.users == 0:
+        look.use_nodes = True
+        look.diffuse_color = (*DOUGH_COLOR, 1)
+        inputs = look.node_tree.nodes["Principled BSDF"].inputs
+        inputs["Base Color"].default_value = (*DOUGH_COLOR, 1)
+        inputs["Roughness"].default_value = .4
+    mesh.materials.append(look)
+    return mesh
+
+
+def humanoid_root(obj):
+    """The empty of the humanoid that an object belongs to."""
+    while obj and not obj.name.lower().startswith(HUMANOID.lower()):
+        obj = obj.parent
+    return obj
+
+
+def human_armature(context, root):
+    """Gives a humanoid its bones, in the pose that its model stands in."""
+    armature = bpy.data.objects.new("humanoid-armature", bpy.data.armatures.new("humanoid-armature"))
+    root.users_collection[0].objects.link(armature)
+    armature.parent = root
+    # The bones are inside of the body.
+    armature.show_in_front = True
+    armature.data.display_type = 'STICK'
+    # Whoever moves a joint moves that on the other side as well.
+    armature.data.use_mirror_x = True
+    select_only(context, armature)
+    bpy.ops.object.mode_set(mode='EDIT')
+    try:
+        bones = armature.data.edit_bones
+        for side in ("Left", "Right"):
+            for name, above, start, end in HUMAN_BONES:
+                if side == "Right":
+                    if not name.startswith("Left"):
+                        continue
+                    name, above = name.replace("Left", side), above.replace("Left", side)
+                    start, end = (Vector((-p.x, p.y, p.z)) for p in (start, end))
+                bone = bones.new(name)
+                bone.head, bone.tail = start, end
+                bone.parent = bones.get(above) if above else None
+                bone.use_connect = bool(above) and (bone.parent.tail - start).length < 1e-5
+                bone.align_roll(Vector((0, -1, 0)) if abs(bone.y_axis.y) < .7 else Vector((0, 0, 1)))
+    finally:
+        bpy.ops.object.mode_set(mode='OBJECT')
+    return armature
+
+
+class DUNGEON_OT_humanoid(bpy.types.Operator):
+    """Add the bones that the game walks with at the 3D cursor, facing -Y. In the game, the first humanoid of a level is the player, and all others go round in circles"""
+    bl_idname = "dungeon.humanoid"
+    bl_label = "Add Humanoid"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    shape: EnumProperty(name="Body", items=[
+        ('GINGERBREAD', "Gingerbread man", "One soft mesh, like a big cutout, that hangs on the bones"),
+        ('NONE', "Armature only", "For a mesh of your own")])
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT'
+
+    def execute(self, context):
+        home = bpy.data.collections.new(HUMANOID)
+        context.scene.collection.children.link(home)
+        root = bpy.data.objects.new(HUMANOID, None)
+        root.empty_display_size = .5
+        root.location = context.scene.cursor.location
+        home.objects.link(root)
+        armature = human_armature(context, root)
+        if self.shape == 'GINGERBREAD':
+            body = bpy.data.objects.new("humanoid-gingerbread-mesh-sdf", gingerbread_mesh())
+            home.objects.link(body)
+            body.parent = armature
+            for key, value in DOUGH.items():
+                body[key] = value
+        select_only(context, root)
+        return {'FINISHED'}
+
+
+def humanoid_problem(root):
+    """What keeps a humanoid from walking in the game, if anything does."""
+    armature = next((thing for thing in root.children_recursive if thing.type == 'ARMATURE'), None)
+    if not armature:
+        return "It has no armature"
+    needed = {name for name, *_ in HUMAN_BONES}
+    needed |= {name.replace("Left", "Right") for name in needed}
+    missing = sorted(needed - {bone.name.rpartition(":")[2] for bone in armature.data.bones})
+    if missing:
+        return "Missing bones: " + ", ".join(missing)
+    if not any("sdf" in thing.name and (thing.get("elastic") or thing.get("substance"))
+               for thing in root.children_recursive if thing.type == 'MESH'):
+        return "Needs a -mesh-sdf with the property 'elastic'"
+    return ""
 
 
 class DUNGEON_PT_field(bpy.types.Panel):
@@ -2255,6 +2458,16 @@ class DUNGEON_PT_field(bpy.types.Panel):
             self.draw_enemy(box, enemy.dungeon_enemy)
             if not enemy_armature(enemy):
                 box.operator("dungeon.enemy_armature", icon='ARMATURE_DATA')
+            box.operator("dungeon.export_enemy", icon='EXPORT')
+        human = None if enemy else humanoid_root(context.object)
+        if human:
+            box = layout.box()
+            box.label(text=human.name, icon='ARMATURE_DATA')
+            box.label(text="Move joints in Edit Mode")
+            box.label(text="The game ignores poses")
+            problem = humanoid_problem(human)
+            if problem:
+                box.label(text=problem, icon='ERROR')
             box.operator("dungeon.export_enemy", icon='EXPORT')
         for i, s in enumerate(grids(context.scene)):
             if active and active == s.origin:
@@ -2319,6 +2532,13 @@ class DUNGEON_PT_field(bpy.types.Panel):
             self.draw_enemy(body, e)
             body.label(text="Place at 3D cursor, facing -Y")
             body.operator("dungeon.enemy", text=f"Generate {ENEMIES[e.kind][0]}")
+
+        header, body = layout.panel("dungeon_humanoids", default_closed=bool(enemy))
+        header.label(text="Humanoids")
+        if body:
+            body.label(text="Place at 3D cursor, facing -Y")
+            body.operator("dungeon.humanoid", text="Add Gingerbread Man").shape = 'GINGERBREAD'
+            body.operator("dungeon.humanoid", text="Add Armature Only").shape = 'NONE'
 
     @staticmethod
     def draw_enemy(layout, e):
@@ -2387,7 +2607,8 @@ class DUNGEON_PT_field(bpy.types.Panel):
 classes = (DUNGEON_OT_bind, DungeonSettings, LayoutRecord, BridgeSettings, StairSettings, DUNGEON_OT_stairs, DUNGEON_OT_convert,
            DUNGEON_OT_pavers, DUNGEON_OT_flatten, DUNGEON_OT_build,
            DUNGEON_OT_origin, DUNGEON_OT_layout, DUNGEON_OT_bridge,
-           EnemySettings, DUNGEON_OT_enemy, DUNGEON_OT_enemy_armature, DUNGEON_OT_export_enemy, DUNGEON_PT_field)
+           EnemySettings, DUNGEON_OT_enemy, DUNGEON_OT_enemy_armature, DUNGEON_OT_export_enemy, DUNGEON_OT_humanoid,
+           DUNGEON_PT_field)
 
 def register():
     for cls in classes:

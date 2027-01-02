@@ -1,12 +1,19 @@
 //! A character that is all soft, such as a gingerbread man of jelly: one elastic thing with the bones of a human in
 //! it. The bones go wherever those of a walker go, see `lab.rs`, and the rest hangs on them and wobbles.
 //!
-//! The model is 2 m tall, stands on both feet with its front towards +z, and holds its arms out to the sides, a little
-//! down. Its joints have to be about where [`Joints::of_model`] has them. All places here are in metres.
+//! The joints of the model come from an armature in the level, see `build.rs`, or are about where [`Build::default`]
+//! has them. It stands on both feet. The walker always is 2 m tall, and somebody with other proportions does the same with
+//! bones of their own length. All places here are in metres.
 //!
 //! As with the ragdolls in `props.rs`, the right arm and leg come first. Somebody who faces +z has them at lower x.
 
-use crate::{arms::BONE, boot, lab::Stance, strides::Strides};
+use crate::{
+    arms::{BONE, SHOULDER},
+    boot,
+    lab::Stance,
+    strides::{self, Strides},
+};
+use build::{Build, Standing};
 use glam::{Quat, Vec3};
 use sdfengine_core::{
     elastic::{Bone, Shift},
@@ -14,20 +21,11 @@ use sdfengine_core::{
 };
 use std::{array, f32::consts::PI};
 
-/// From between the feet, for somebody who stands: the middle of the hips, the chest, and where the head turns.
-const HIPS: Vec3 = Vec3::new(0.0, 1.05, 0.0);
-const CHEST: Vec3 = Vec3::new(0.0, 1.35, 0.0);
-const NECK: Vec3 = Vec3::new(0.0, 1.6, 0.0);
-/// The left shoulder, and how far the arms of the model point down, in radians.
-const SHOULDER: Vec3 = Vec3::new(0.24, 1.55, 0.0);
-const ARMS_DROP: f32 = 0.3;
-/// The left hip joint of the model, the lengths of a thigh and a shin, and how far its legs are spread, in radians.
-const HIP: Vec3 = Vec3::new(0.18, 1.02, 0.0);
-const THIGH: f32 = 0.5;
-const SHIN: f32 = 0.42;
-const LEGS_SPREAD: f32 = 0.13;
-/// The legs are so thick that they need this much more room on either side than those of a ragdoll.
-const WIDER: f32 = 0.06;
+pub mod build;
+
+/// What the names of such a character and its parts start with in a level: all of it hangs on `humanoidCreature`.
+pub const KIND: &str = "humanoid";
+
 /// Arms that hang down stay this far away from the thick body, at the elbow and the hand.
 const ASIDE: [f32; 2] = [0.06, 0.16];
 /// Bones end this far from a joint, so that the soft part between them can bend.
@@ -48,6 +46,23 @@ const THIGHS: [usize; 2] = [7, 8];
 const SHINS: [usize; 2] = [9, 10];
 const FEET: [usize; 2] = [11, 12];
 const COUNT: usize = 13;
+
+/// What they are called in an armature, for whoever made one.
+const NAMES: [&str; COUNT] = [
+    "Spine2",
+    "Hips",
+    "Head",
+    "RightArm",
+    "LeftArm",
+    "RightForeArm",
+    "LeftForeArm",
+    "RightUpLeg",
+    "LeftUpLeg",
+    "RightLeg",
+    "LeftLeg",
+    "RightFoot",
+    "LeftFoot",
+];
 
 /// How thick each bone is, as a share of what was asked for. A big head on a thin one would flop about.
 const fn thickness(bone: usize) -> f32 {
@@ -82,38 +97,35 @@ fn along(from: Vec3, to: Vec3, base: Quat) -> Quat {
 
 impl Joints {
     /// Those of the model, from between its feet.
-    pub fn of_model() -> Self {
+    pub fn of_model(build: &Build) -> Self {
         let turned = Quat::IDENTITY;
         Self {
-            hips: (HIPS, turned),
-            chest: (CHEST, turned),
-            head: (NECK, turned),
-            arms: array::from_fn(|n| {
-                let out = Vec3::new(side(n), 1.0, 1.0);
-                let way = Vec3::new(ARMS_DROP.cos(), -ARMS_DROP.sin(), 0.0);
-                [0.0, 1.0, 2.0].map(|bones| (SHOULDER + way * (bones * BONE)) * out)
-            }),
-            legs: array::from_fn(|n| {
-                let out = Vec3::new(side(n), 1.0, 1.0);
-                let way = Vec3::new(LEGS_SPREAD.sin(), -LEGS_SPREAD.cos(), 0.0);
-                [0.0, THIGH, THIGH + SHIN].map(|far| (HIP + way * far) * out)
-            }),
+            hips: (build.hips, turned),
+            chest: (build.chest, turned),
+            head: (build.neck, turned),
+            arms: build.arms,
+            legs: build.legs,
             feet: [turned; 2],
         }
     }
 
-    /// Those of a walker who stands like this, and whose chest faces `facing`, as an angle about y from +z. `arms` are the
-    /// shoulder, elbow and hand on the right and the left.
-    pub fn of_walker(stance: &Stance, facing: f32, arms: [[Vec3; 3]; 2]) -> Self {
+    /// Those of a walker with this build who stands like this, and whose chest faces `facing`, as an angle about y from
+    /// +z. `arms` are the shoulder, elbow and hand on the right and the left of somebody with the usual build.
+    pub fn of_walker(build: &Build, stance: &Stance, facing: f32, arms: [[Vec3; 3]; 2]) -> Self {
         let feet = stance.at - Vec3::Y;
         let front = Quat::from_rotation_y(facing);
         let chest = stance.lean * front;
         let hips = Quat::from_rotation_y(stance.hips);
-        let on_torso = |part: Vec3| feet + Strides::leaned(stance.lean, front * part);
+        // They stand on the same ground, so longer legs put all of the rest higher up.
+        let [taller, straighter] = build.rises().map(|rise| Vec3::Y * rise);
+        let on_torso = |part: Vec3| {
+            let part = part + straighter - taller;
+            feet + taller + Strides::leaned(stance.lean, front * part)
+        };
         Self {
-            hips: (feet + hips * HIPS, hips),
-            chest: (on_torso(CHEST), chest),
-            head: (on_torso(NECK), front.slerp(chest, HEAD_LEANS)),
+            hips: (feet + hips * (build.hips + straighter), hips),
+            chest: (on_torso(build.chest), chest),
+            head: (on_torso(build.neck), front.slerp(chest, HEAD_LEANS)),
             arms: array::from_fn(|n| {
                 let [shoulder, elbow, hand] = arms[n];
                 let down = chest * Vec3::NEG_Y;
@@ -122,12 +134,23 @@ impl Joints {
                 let hangs = (hand - shoulder).normalize_or_zero().dot(down).max(0.0);
                 let hangs = hangs * hangs;
                 let [by_elbow, by_hand] = ASIDE.map(|aside| out * (aside * hangs));
-                [shoulder, elbow + by_elbow, hand + by_hand]
+                let (elbow, hand) = (elbow + by_elbow, hand + by_hand);
+                // Their own arm points the same way, from their own shoulder.
+                let usual = SHOULDER * Vec3::new(side(n), 1.0, 1.0);
+                let own = shoulder + chest * (build.arms[n][0] + straighter - usual);
+                let [upper, fore] = Build::lengths(build.arms[n]).map(|length| length / BONE);
+                let own_elbow = own + (elbow - shoulder) * upper;
+                [own, own_elbow, own_elbow + (hand - elbow) * fore]
             }),
             legs: array::from_fn(|n| {
                 let leg = &stance.legs[n];
-                let aside = hips * Vec3::X * (side(n) * WIDER);
-                [leg.hip, leg.knee, leg.ankle].map(|p| p + aside)
+                let model = build.legs[n];
+                let aside = hips * Vec3::X * (model[0].x - side(n) * strides::HIP[0]);
+                let hip = leg.hip + aside + taller;
+                let ankle = leg.ankle + aside + Vec3::Y * (model[2].y - boot::ANKLE.y);
+                let front = leg.knee - (leg.hip + leg.ankle) * 0.5;
+                let (knee, ankle) = strides::bend_leg(hip, ankle, front, Build::lengths(model));
+                [hip, knee, ankle]
             }),
             feet: [0, 1].map(|n| stance.legs[n].turn),
         }
@@ -152,17 +175,21 @@ impl Joints {
         frames
     }
 
-    /// The bones themselves, this thick.
-    fn bones(&self, radius: f32) -> [Bone; COUNT] {
+    /// The bones of the model itself, this thick, for somebody of this size.
+    fn bones(&self, radius: f32, size: f32) -> [Bone; COUNT] {
         let between = |a: Vec3, b: Vec3, from: f32, to: f32| {
             let way = (b - a).normalize_or_zero();
-            [a + way * from, b - way * to]
+            [a + way * (from * size), b - way * (to * size)]
         };
         let (hips, chest, head) = (self.hips.0, self.chest.0, self.head.0);
         let mut ends = [[Vec3::ZERO; 2]; COUNT];
-        ends[TORSO] = [chest - Vec3::Y * 0.1, chest + Vec3::Y * 0.12];
-        ends[BELLY] = [hips - Vec3::X * 0.09, hips + Vec3::X * 0.09];
-        ends[HEAD] = [head + Vec3::Y * 0.1, head + Vec3::Y * 0.3];
+        ends[TORSO] = [
+            chest - Vec3::Y * (0.1 * size),
+            chest + Vec3::Y * (0.12 * size),
+        ];
+        // Half of the way to the hip joints.
+        ends[BELLY] = [0, 1].map(|n| hips + Vec3::X * (self.legs[n][0].x * 0.5));
+        ends[HEAD] = [head + Vec3::Y * (0.1 * size), head + Vec3::Y * (0.3 * size)];
         for n in 0..2 {
             let [shoulder, elbow, hand] = self.arms[n];
             ends[UPPER_ARMS[n]] = between(shoulder, elbow, FROM_JOINT, FROM_JOINT);
@@ -171,8 +198,8 @@ impl Joints {
             ends[THIGHS[n]] = between(hip, knee, FROM_JOINT, FROM_JOINT);
             ends[SHINS[n]] = between(knee, ankle, FROM_JOINT, FROM_JOINT);
             // Along the sole, from below the ankle to the toes.
-            let low = ankle - Vec3::Y * (boot::ANKLE.y * 0.3);
-            ends[FEET[n]] = [low - Vec3::Z * 0.04, low + Vec3::Z * 0.06];
+            let low = ankle - Vec3::Y * (boot::ANKLE.y * 0.3 * size);
+            ends[FEET[n]] = [low - Vec3::Z * (0.04 * size), low + Vec3::Z * (0.06 * size)];
         }
         array::from_fn(|n| Bone {
             ends: ends[n],
@@ -185,25 +212,72 @@ impl Joints {
 pub struct JellyMan {
     /// The id of the elastic thing.
     pub id: u32,
-    /// Where its bones were when they were added.
+    /// How they are built, and how they stood when they got their bones: the place between their feet on the ground.
+    pub build: Build,
+    pub stood: Standing,
+    /// Where the bones were then.
     model: [(Vec3, Quat); COUNT],
 }
 
 impl JellyMan {
-    /// Puts bones of this radius into an elastic model that stands in the world as it was made, see above. Returns
-    /// that and the place between its feet.
-    pub fn with_bones(world: &mut World, id: u32, radius: f32) -> Option<(Self, Vec3)> {
-        let elastic = world.elastic_mut(id)?;
-        let (lo, hi) = elastic.skin_bounds();
-        let feet = ((lo + hi) * 0.5).with_y(lo.y);
-        let joints = Joints::of_model();
-        let bones = joints.bones(radius).map(|bone| Bone {
-            ends: bone.ends.map(|p| p + feet),
+    /// Puts bones of this radius into an elastic model with the usual build that stands in the world as it was made, with
+    /// its front towards +z.
+    pub fn with_bones(world: &mut World, id: u32, radius: f32) -> Option<Self> {
+        let (lo, hi) = world.elastic(id)?.skin_bounds();
+        let stood = Standing {
+            at: ((lo + hi) * 0.5).with_y(lo.y),
+            faces: 0.0,
+        };
+        Self::put_in(world, id, radius, Build::default(), stood).ok()
+    }
+
+    /// The same for one with an armature, given as the names and places of its bones. Says what is wrong if they don't
+    /// fit.
+    pub fn with_armature(
+        world: &mut World,
+        id: u32,
+        radius: f32,
+        bones: &[(String, Vec3)],
+    ) -> Result<Self, String> {
+        let (build, mut stood) = Build::read(bones)?;
+        let elastic = world.elastic(id).ok_or("isn't there")?;
+        // On the ground that the soles are on, and not at the ankles.
+        stood.at.y = elastic.skin_bounds().0.y;
+        let build = build.seen_from(stood.at, Quat::from_rotation_y(stood.faces));
+        Self::put_in(world, id, radius, build, stood)
+    }
+
+    fn put_in(
+        world: &mut World,
+        id: u32,
+        radius: f32,
+        build: Build,
+        stood: Standing,
+    ) -> Result<Self, String> {
+        let elastic = world.elastic_mut(id).ok_or("isn't there")?;
+        let turn = Quat::from_rotation_y(stood.faces);
+        let joints = Joints::of_model(&build);
+        let size = build.size();
+        let bones = joints.bones(radius * size, size).map(|bone| Bone {
+            ends: bone.ends.map(|p| stood.at + turn * p),
             ..bone
         });
         elastic.add_bones(&bones);
-        let model = joints.frames().map(|(at, turn)| (at + feet, turn));
-        Some((Self { id, model }, feet))
+        let outside = (0..COUNT).filter(|bone| elastic.bone_left(*bone) == 0.0);
+        let outside: Vec<&str> = outside.map(|bone| NAMES[bone]).collect();
+        if !outside.is_empty() {
+            elastic.drop_bones();
+            return Err(format!("has bones outside of it: {}", outside.join(", ")));
+        }
+        let model = joints
+            .frames()
+            .map(|(at, by)| (stood.at + turn * at, turn * by));
+        Ok(Self {
+            id,
+            build,
+            stood,
+            model,
+        })
     }
 
     /// Moves the bones to where they should be at the end of the next step.

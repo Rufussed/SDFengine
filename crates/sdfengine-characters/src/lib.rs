@@ -41,4 +41,4 @@ mod testing;
 
 /// The kinds of creatures that a level may have, for
 /// [`Level::from_glb_with`](sdfengine_core::level::Level::from_glb_with).
-pub const CREATURES: &[&str] = &[spider::KIND];
+pub const CREATURES: &[&str] = &[spider::KIND, jelly_man::KIND];

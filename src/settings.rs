@@ -27,6 +27,8 @@ pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::saved::old::move_all();
         let saved = Saved::load();
         let settings = saved.usual().clone();
         app.insert_resource(settings)
