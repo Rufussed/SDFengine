@@ -9,10 +9,12 @@
 //! along, and if it is shot away there, they come loose. See [`Hold`].
 //!
 //! - `strings/motion.rs` moves the points, and is what happens where threads touch other things.
+//! - `strings/climbers.rs` is for whoever walks on them.
 //! - `strings/glue.rs` lets sticky threads hold on to what touches them.
 //! - `strings/cuts.rs` is what weapons do to them, and snapping.
 //! - `strings/skin.rs` makes the mesh to draw.
 
+mod climbers;
 mod cuts;
 mod glue;
 mod motion;
@@ -27,6 +29,7 @@ use crate::{
 };
 use glam::{IVec3, Vec3};
 
+pub use climbers::{Grasp, Load, Threads};
 use glue::Bond;
 pub use skin::StringMesh;
 
@@ -174,6 +177,8 @@ struct Node {
     velocity: Vec3,
     /// 0 for one that is held.
     inv_mass: f32,
+    /// What pulls at it besides its weight, as a force.
+    pulled: Vec3,
     held: Option<Hold>,
 }
 
@@ -213,6 +218,9 @@ pub struct Strings {
     still_for: f32,
     /// The sections that somebody who walks is near.
     reached: Vec<u32>,
+    /// What hangs on it, and the ids of the bodies that hold on to it.
+    loads: Vec<Load>,
+    climbers: Vec<u32>,
     /// How hard it pulled at those who walk in the last step, by the ids of their pushers. See
     /// [`World::pull_of_strings`].
     pulls: Vec<(u32, Vec3)>,
@@ -264,13 +272,15 @@ impl Strings {
             sections,
             still_for: 0.0,
             reached: Vec::new(),
+            loads: Vec::new(),
+            climbers: Vec::new(),
             pulls: Vec::new(),
         };
         net.weigh();
         net
     }
 
-    /// Shares out the mass of the threads over their points.
+    /// Shares out the mass of the threads, and of what hangs on them, over their points.
     fn weigh(&mut self) {
         let mut masses = vec![0.0; self.nodes.len()];
         for section in &self.sections {
@@ -279,6 +289,7 @@ impl Strings {
                 masses[n as usize] += 0.5 * section.rest * area * self.silks[section.silk].density;
             }
         }
+        self.add_loads(&mut masses);
         for (node, mass) in self.nodes.iter_mut().zip(masses) {
             node.inv_mass = if node.held.is_some() || mass <= 0.0 {
                 0.0

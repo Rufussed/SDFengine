@@ -35,6 +35,7 @@ const STAIRS: &str = "stairs";
 const JELLY: &str = "jelly";
 /// The one with the spider webs.
 const WEB: &str = "web";
+const HOOP: &str = "hoop-web";
 /// The one with the soft characters.
 const GINGERBREAD: &str = "gingerbread";
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
@@ -111,6 +112,7 @@ impl LabState {
             GARDEN => self.lab.furnish_garden(physics),
             STAIRS => self.lab.furnish_stairs(physics),
             WEB => self.lab.furnish_web(physics),
+            HOOP => self.lab.furnish_hoop(physics),
             JELLY => self.lab.furnish_jelly(physics),
             GINGERBREAD if !self.gingerbread.is_player() => {
                 self.gingerbread = Gingerbread::wake(physics, &mut self.lab);

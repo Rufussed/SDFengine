@@ -286,6 +286,12 @@ impl Lab {
         stack_crates(world, Vec3::new(-7.0, 0.0, 3.0), 2);
     }
 
+    /// Puts a walker in front of the web in the big hoop, where they see all of it, with a few crates to throw.
+    pub fn furnish_hoop(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 27.0));
+        stack_crates(world, Vec3::new(-6.0, 0.0, 22.0), 2);
+    }
+
     /// Puts somebody at `feet` who can be told where to go. If there is somebody already, they go there. Only
     /// with Rapier.
     pub fn add_walker(&mut self, world: &mut World, feet: Vec3) {

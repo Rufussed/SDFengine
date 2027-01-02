@@ -47,6 +47,8 @@ fn loose(net: &Strings) -> Strings {
         nodes: net.nodes.clone(),
         sections: net.sections.clone(),
         reached: Vec::new(),
+        loads: Vec::new(),
+        climbers: Vec::new(),
         pulls: Vec::new(),
         ..*net
     }
@@ -300,6 +302,70 @@ fn a_scene_hangs_its_webs_up_by_itself() {
     run(&mut world, 3.0);
     let after: Vec<_> = world.strings.iter().map(Strings::count).collect();
     assert_eq!(threads, after);
+}
+
+#[test]
+fn a_net_sags_under_who_climbs_on_it_and_springs_back() {
+    let mut world = framed(2.0, Silk::default());
+    let way = [Vec3::new(0.1, 2.4, 0.55), Vec3::new(0.1, 1.6, 0.55)];
+    let find = |world: &World| {
+        let near = Threads::near(world, Vec3::new(0.0, 2.0, 0.0), 2.0);
+        near.along(way, 0.3).first().map(|(_, grasp)| *grasp)
+    };
+    // The thread at z = 0.5 is closer than the one at x = 0.
+    let mut grasp = find(&world).unwrap();
+    assert!(
+        (grasp.at - Vec3::new(0.1, 2.0, 0.5)).length() < 0.02,
+        "{}",
+        grasp.at
+    );
+    let mut hang = |world: &mut World, mass: f32, seconds: f32| {
+        for _ in 0..(seconds / DT) as usize {
+            grasp = world.strings[0].follow(&grasp).unwrap();
+            let load = Load {
+                grasp,
+                mass,
+                force: Vec3::ZERO,
+            };
+            let loads = if mass > 0.0 { vec![load] } else { vec![] };
+            world.hang_on_strings(&loads, &[]);
+            world.step(DT);
+        }
+        grasp.at.y
+    };
+    let empty = hang(&mut world, 0.0, 6.0);
+    // 50 and 200 kg.
+    let light = hang(&mut world, 50.0 / 2400.0, 4.0);
+    let heavy = hang(&mut world, 200.0 / 2400.0, 6.0);
+    assert!(
+        light < empty - 0.05 && heavy < light - 0.05 && heavy > 0.9,
+        "{light} {heavy}"
+    );
+    assert!(
+        world.strings[0].asleep,
+        "it comes to rest with somebody on it"
+    );
+    let after = hang(&mut world, 0.0, 6.0);
+    assert!((after - empty).abs() < 0.01, "{after} {empty}");
+}
+
+#[test]
+fn a_grip_stays_where_it_is_when_the_net_is_cut_elsewhere() {
+    let mut world = framed(2.0, Silk::default());
+    let near = Threads::near(&world, Vec3::new(0.0, 2.0, 0.0), 2.0);
+    let way = [Vec3::new(0.6, 2.4, 0.5), Vec3::new(0.6, 1.6, 0.5)];
+    let grasp = near.along(way, 0.3)[0].1;
+    let cut = |world: &mut World, x: f32| {
+        let at = Vec3::new(x, 2.0, 0.5);
+        world.strings[0].cut((at - 0.2, at + 0.2), |p, _| p.distance(at) - 0.1)
+    };
+    assert!(cut(&mut world, -0.7));
+    let now = world.strings[0].follow(&grasp).unwrap();
+    assert!(now.at.distance(grasp.at) < 0.01);
+    // And it is gone with the thread.
+    let at = grasp.at;
+    assert!(world.strings[0].cut((at - 1.0, at + 1.0), |p, _| p.distance(at) - 0.6));
+    assert!(world.strings[0].follow(&grasp).is_none());
 }
 
 fn sticky(stickiness: f32) -> Silk {

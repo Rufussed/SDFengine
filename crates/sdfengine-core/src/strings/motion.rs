@@ -108,6 +108,19 @@ impl Strings {
         near.map(|(n, _)| n as u32).collect()
     }
 
+    /// Leaves out the sections of these that are nowhere near the material, such as all those in the middle of a big ring.
+    /// `is_near` is given the middle of one and how far it can be from that.
+    fn only_near(&self, mut found: Vec<u32>, is_near: impl Fn(Vec3, f32) -> bool) -> Vec<u32> {
+        found.retain(|&n| {
+            let section = &self.sections[n as usize];
+            let [a, b] = self.places(section);
+            // What sticks to something may be stretched away from that.
+            section.stuck.iter().any(Option::is_some)
+                || is_near(a.midpoint(b), 0.5 * a.distance(b) + section.radius)
+        });
+        found
+    }
+
     fn look_around(&self, world: &World, index: &HashMap<u32, usize>, dt: f32) -> Around {
         let carriers = self.nodes.iter().map(|node| match node.held?.by {
             Holder::Body(id) => index.get(&id).copied(),
@@ -118,10 +131,15 @@ impl Strings {
         let margin = MARGIN + speed * dt;
         let mut bodies = Vec::new();
         for (i, body) in world.bodies.iter().enumerate() {
+            if self.climbers.contains(&body.id) {
+                continue;
+            }
             let turning = body.spin.length() * body.piece.size().length();
             let margin = margin + (body.velocity.length() + turning) * dt;
             if overlap(bounds, body.bounds(), margin) {
-                let near = self.near(body.bounds(), margin);
+                let near = self.only_near(self.near(body.bounds(), margin), |middle, reach| {
+                    surface_of(body, body.to_local(middle), reach + margin).is_some()
+                });
                 let limb = world.members.get(&body.id);
                 let sticks = limb.is_none_or(|limb| limb.sticks);
                 bodies.extend((!near.is_empty()).then_some((i, near, sticks)));
@@ -131,7 +149,9 @@ impl Strings {
         for (s, solid) in world.solids.iter().enumerate() {
             let space = (solid.min, solid.max);
             if !self.asleep && overlap(bounds, space, margin) {
-                let near = self.near(space, margin);
+                let near = self.only_near(self.near(space, margin), |middle, reach| {
+                    solid.surface(middle).0 < reach + margin
+                });
                 fixed.extend((!near.is_empty()).then_some((s, near)));
             }
         }
@@ -178,7 +198,7 @@ impl Strings {
                 let (middle, turn) = ghosts.pose(&world.bodies[carrier], carrier);
                 node.shift(middle + turn * hold.place - node.before);
             } else if node.inv_mass > 0.0 {
-                node.velocity += GRAVITY * dt;
+                node.velocity += (GRAVITY + node.pulled * node.inv_mass) * dt;
                 node.shift(node.velocity * dt);
             }
         }
@@ -451,6 +471,7 @@ impl World {
             }
             if net.bounds().0.y < super::ABYSS {
                 net.sweep();
+                net.version += 1;
                 net.weigh();
             }
         }
