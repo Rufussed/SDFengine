@@ -159,12 +159,12 @@ fn draw(
         return;
     };
     for (n, arm) in now.iter().enumerate() {
-        for (limb, (at, turn)) in figure::arm(n, arm) {
+        for (limb, (at, turn)) in figure::arm(n, arm, Quat::IDENTITY) {
             set(limb, Transform::from_translation(at).with_rotation(turn));
         }
     }
-    // From where the hand got to, as something may be in its way.
-    let at = glow::place(now[1].hand, dir, size.length);
+    // From the palm, wherever that got to, as something may be in its way.
+    let at = glow::place(now[1].palm, dir, size.length);
     for &(part, _) in &on_screen.blade {
         commands.entity(part).insert((at, shown(holds)));
     }
@@ -191,7 +191,8 @@ fn spawn(
         let mesh = meshes.add(if limb.is_boot() {
             net_mesh(boot::mesh())
         } else {
-            Capsule3d::new(limb.radius, limb.half * 2.0).into()
+            let capsule: Mesh = Capsule3d::new(limb.radius, limb.half * 2.0).into();
+            capsule.scaled_by(Vec3::new(limb.flat, 1.0, 1.0))
         });
         let entity = commands.spawn((Mesh3d(mesh), MeshMaterial3d(skin.clone()), at));
         entity.id()

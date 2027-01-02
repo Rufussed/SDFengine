@@ -69,8 +69,9 @@ const CRACK_BUDGET: f32 = 20_000.0;
 pub(crate) const BOUNCE: f32 = 0.2;
 /// How quickly stones that roll slow down, in radians per second squared.
 const ROLLING: f32 = 3.0;
-/// Bodies that fall off the edge of the level are removed below this height.
-const ABYSS: f32 = -300.0;
+/// The height of the sea far below the level, in metres. Whatever falls off the edge is gone there. `now.wesl` of the
+/// game has the same number.
+pub const SEA: f32 = -210.0;
 /// Hits faster than this raise dust.
 const DUST_SPEED: f32 = 4.0;
 const SLEEP_SPEED: f32 = 0.12;
@@ -515,6 +516,8 @@ pub struct World {
     pub ground: bool,
     /// What happened since this list was last emptied.
     pub effects: Vec<Effect>,
+    /// What fell into the sea since this was last emptied: where, and how wide it was from its middle on.
+    pub drowned: Vec<(Vec3, f32)>,
     /// Boxes in which something was cut since this was last emptied, so that water can get through.
     pub changed: Vec<(Vec3, Vec3)>,
     /// What fireballs left on solids. That on bodies is in their `burn`.
@@ -574,6 +577,7 @@ impl Default for World {
             pushers: Vec::new(),
             ground: true,
             effects: Vec::new(),
+            drowned: Vec::new(),
             changed: Vec::new(),
             soot: Soot::default(),
             welds: Vec::new(),
@@ -600,6 +604,12 @@ impl Default for World {
             engine: Some(Box::default()),
         }
     }
+}
+
+/// What [`World::drowned`] says about something with these bounds.
+pub(crate) fn splash((lo, hi): (Vec3, Vec3)) -> (Vec3, f32) {
+    let size = hi - lo;
+    (((lo + hi) * 0.5).with_y(SEA), size.x.max(size.z) * 0.5)
 }
 
 impl World {
@@ -1065,7 +1075,14 @@ impl World {
     }
 
     pub fn step(&mut self, dt: f32) {
-        self.bodies.retain(|body| body.position.y > ABYSS);
+        let drowned = &mut self.drowned;
+        self.bodies.retain(|body| {
+            let is_above = body.position.y > SEA;
+            if !is_above {
+                drowned.push(splash(body.bounds()));
+            }
+            is_above
+        });
         self.fade_debris(dt);
         self.step_fires(dt);
         self.crack_cost = (self.crack_cost - CRACK_BUDGET).max(0.0);
@@ -1814,6 +1831,10 @@ mod tests {
             2,
             "the one beside the floor should be gone"
         );
+        let [(at, size)] = world.drowned[..] else {
+            panic!("{:?}", world.drowned)
+        };
+        assert!(at.distance(Vec3::new(80.0, SEA, 0.0)) < 3.0 && (3.9..7.0).contains(&size));
         let mut bottoms: Vec<f32> = world.bodies.iter().map(|b| b.bounds().0.y).collect();
         bottoms.sort_by(f32::total_cmp);
         assert!(

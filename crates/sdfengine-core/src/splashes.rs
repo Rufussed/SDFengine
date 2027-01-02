@@ -10,7 +10,7 @@
 use crate::{
     flip::{Pool, RATE},
     maths,
-    physics::World,
+    physics::{SEA, World},
     random::Random,
     scoops::fall,
     water_jets::Drop,
@@ -33,8 +33,6 @@ const BRAKES: f32 = 3.0;
 const LOOKS: f32 = 0.25;
 /// Balls are checked this often along their way, in metres.
 const STRIDE: f32 = 0.15;
-/// Whatever fell into nothing is gone below this height.
-const ABYSS: f32 = -300.0;
 /// How far from the middle of a ball things get soaked when it bursts, compared to its radius, and for how
 /// long, in seconds. Water that hits something that hard is hardly there long enough to be noticed.
 const SOAKS: f32 = 2.5;
@@ -160,7 +158,7 @@ impl Splashes {
                 flight.finished = true;
                 self.burst(world, &flight.ball, before, flight.velocity);
             }
-            flight.finished |= at.y < ABYSS || flight.age > FLIES_FOR;
+            flight.finished |= at.y < SEA || flight.age > FLIES_FOR;
         }
         None
     }
@@ -269,7 +267,7 @@ impl Splashes {
                         && at.cmple(*hi).all()
                         && body.piece.distance(body.to_local(at)) < 0.0
                 });
-                if inside || world.touches_fixed(at, 0.0) || at.y < ABYSS {
+                if inside || world.touches_fixed(at, 0.0) || at.y < SEA {
                     return false;
                 }
             }

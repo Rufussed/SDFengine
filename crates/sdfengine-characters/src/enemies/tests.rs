@@ -374,7 +374,8 @@ fn a_cornered_one_jumps_over_a_wall_that_is_low_enough() {
         scene.run(PLAYER, 8.0);
         assert!(scene.limb(HIPS).position.z > -7.0);
         let mut highest = 0.0_f32;
-        for _ in 0..240 {
+        // It is over the wall after 11.5 to 12 s, depending on how it lay at first.
+        for _ in 0..300 {
             scene.run(PLAYER, DT);
             highest = highest.max(scene.limb(HIPS).position.y);
         }

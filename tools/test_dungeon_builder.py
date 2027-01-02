@@ -409,7 +409,10 @@ man = men[0]
 assert dungeon_builder.humanoid_root(man.children_recursive[1]) == man and not dungeon_builder.humanoid_problem(man)
 skeleton = next(thing for thing in man.children if thing.type == "ARMATURE")
 body = skeleton.children[0]
-assert len(skeleton.data.bones) == 15
+assert len(skeleton.data.bones) == 17
+for side in ("Left", "Right"):
+    chain = [skeleton.data.bones[side + part] for part in ("Shoulder", "Arm", "ForeArm", "Hand")]
+    assert all(bone.parent == above for above, bone in zip([skeleton.data.bones["Spine2"], *chain], chain)), side
 for bone in skeleton.data.bones:
     twin = skeleton.data.bones[bpy.utils.flip_name(bone.name)]
     assert (bone.head_local - Vector((-twin.head_local.x, *twin.head_local.yz))).length < 1e-6, bone.name

@@ -26,6 +26,8 @@ const MIDNIGHT: f32 = -FRAC_PI_2;
 
 /// In how many parts `sky_map.rs` draws the soft clouds, one after the other.
 pub const CLOUD_BANDS: usize = 32;
+/// How many rings of ripples there can be on the sea at once.
+pub const RIPPLES: usize = 16;
 
 /// The light of the halos right beside the planet, the first moon and the second: green, red and blue.
 const GLOWS: [Vec3; 3] = [
@@ -43,10 +45,15 @@ const BOUNCE: Vec3 = Vec3::new(0.42, 0.38, 0.32);
 
 /// How far a halo reaches, in radians. This much is a third of everything around us.
 const GLOW_REACH: f32 = 1.23;
-/// The halo of the sun is sky blue, and white near it. It reaches farther. `heavens.wesl` has the same numbers.
+/// The halo of the sun is sky blue, and white near it. It reaches farther. `heavens.wesl` has the same reach.
 const SUN_BLUE: Vec3 = Vec3::new(0.08, 0.50, 1.35);
 const SUN_WHITE: Vec3 = Vec3::new(1.10, 1.00, 0.85);
 const SUN_REACH: f32 = 1.95;
+/// What both turn into when the sun goes down, and come from when it rises.
+const SUN_RED: Vec3 = Vec3::new(1.30, 0.17, 0.07);
+const SUN_ORANGE: Vec3 = Vec3::new(1.60, 0.62, 0.20);
+/// The height of the sun where they begin to, in radians: 15 degrees. They are all red once it is below the horizon.
+const REDDENS: f32 = 0.262;
 /// How rich the colours of the sky are. 1 leaves them as they are.
 const RICH: f32 = 1.22;
 /// What is left without any halo: straight up and at the horizon.
@@ -117,6 +124,9 @@ pub struct Heavens {
     pub ring: Vec4,
     /// The halo of the sun is this strong, from 0 to 1.
     pub sun_glow: Vec4,
+    /// The colours of that halo: far from the sun, and near it.
+    pub sun_far: Vec4,
+    pub sun_near: Vec4,
     /// The light of the other halos beside their middle, and how far they reach in radians.
     pub glows: [Vec4; 3],
     /// The colours without any halo, straight up and at the horizon.
@@ -128,7 +138,8 @@ pub struct Heavens {
     pub sunlight: Vec4,
     /// The light that matte surfaces get from all around, and how much more there is if they face along X, Y and Z.
     pub soft: [Vec4; 4],
-    /// The radius of our own planet, the seconds that passed, and how much sunlight gets to a level.
+    /// The radius of our own planet, the seconds that passed, how much sunlight gets to a level, and the number of
+    /// `ripples`.
     pub more: Vec4,
     /// How far the wind has carried the painted clouds around us, in radians, then the type of clouds, 0 for those, and
     /// how far the soft ones have come, in metres along X and Z.
@@ -138,6 +149,9 @@ pub struct Heavens {
     /// Their lowest and highest point in metres, how many times as big as usual they are, and how many there are: none
     /// at 0, and a good part of the sky at 1.
     pub soft_clouds: Vec4,
+    /// Where something fell into the sea a moment ago: X and Z, the seconds since then, and how wide it was from its
+    /// middle on. `more` says how many there are.
+    pub ripples: [Vec4; RIPPLES],
     /// What `clouds` was when each part of the soft ones was drawn. `sky_map.rs` writes it.
     pub drawn: [Vec4; CLOUD_BANDS],
 }
@@ -184,6 +198,9 @@ impl Heavens {
         // An eclipse makes a night of its own, but never quite.
         let glow = smooth(HORIZON - 0.35, 0.15, height) * (0.10 + 0.90 * smooth(0.0, 0.8, seen));
         all.sun_glow = Vec4::splat(glow);
+        let red = 1.0 - smooth(HORIZON, REDDENS, height);
+        all.sun_far = SUN_BLUE.lerp(SUN_RED, red).extend(0.0);
+        all.sun_near = SUN_WHITE.lerp(SUN_ORANGE, red).extend(0.0);
         for (n, body) in [planet, moon_a, moon_b].into_iter().enumerate() {
             // They glow by themselves too, so that there is some of it left when they are new or in our shadow.
             let strength = (0.25 + 0.75 * all.phase(body)) * (1.0 - 0.7 * all.in_our_shadow(body));
@@ -228,7 +245,8 @@ impl Heavens {
         let mut light = self.empty_low.lerp(self.empty, up).truncate();
         let near = 1.0 - dir.angle_between(self.sun.truncate()) / SUN_REACH;
         if near > 0.0 {
-            light += (SUN_BLUE * near * near + SUN_WHITE * near.powi(8)) * self.sun_glow.x;
+            let colors = self.sun_far * near * near + self.sun_near * near.powi(8);
+            light += colors.truncate() * self.sun_glow.x;
         }
         for (glow, body) in self
             .glows
@@ -564,6 +582,20 @@ mod tests {
         assert!(height(6.0).abs() < 1e-3 && height(18.0).abs() < 1e-3);
         for hour in 0..24 {
             assert!(height(12.0) >= height(hour as f32) && height(0.0) <= height(hour as f32));
+        }
+    }
+
+    #[test]
+    fn the_sky_reddens_as_the_sun_goes_down() {
+        // The height of the sun in degrees, and how red its halo is compared to how blue, at every minute.
+        let sky = SkySettings::default();
+        let minutes = (0..1440).map(|n| {
+            let now = Heavens::at(n as f32 / 1440.0 * DAY, [0.0; 3], &sky);
+            (now.sun.y.asin().to_degrees(), now.sun_far.x - now.sun_far.z)
+        });
+        for (height, red) in minutes {
+            assert!(height < 15.1 || red < -1.2, "{height}: {red}");
+            assert!(height > -12.1 || red > 1.2, "{height}: {red}");
         }
     }
 }

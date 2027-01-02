@@ -42,8 +42,6 @@ const SAME: f32 = 0.002;
 const HOLDS_WITHIN: f32 = 0.05;
 /// A point is let go once the material there is this much further away than it was, in metres.
 const LETS_GO: f32 = 0.1;
-/// What falls off the level is gone below this height.
-const ABYSS: f32 = -300.0;
 
 /// What threads are like.
 #[derive(Clone, Copy, Debug, PartialEq)]

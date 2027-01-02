@@ -131,7 +131,7 @@ pub fn cut(
 ) {
     let hilt = if lab.is_walking() {
         let stand = arms::stand(&lab, &input.pov);
-        (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.hand)
+        (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.palm)
     } else {
         Some(beside_camera(&input.pov))
     };
@@ -184,7 +184,7 @@ fn draw(
     let hilt = if lab.is_walking() {
         let feet = lab.seen(share).map(|stance| stance.at - Vec3::Y);
         let turn = arms::stand(&lab, &pov).map(|(_, turn)| turn);
-        let hand = arms.seen(share).map(|(arms, _)| arms[1].hand);
+        let hand = arms.seen(share).map(|(arms, _)| arms[1].palm);
         (feet.zip(turn).zip(hand)).map(|((feet, turn), hand)| feet + turn * hand)
     } else {
         Some(beside_camera(&pov))

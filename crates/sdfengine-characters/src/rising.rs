@@ -8,7 +8,7 @@ use crate::{
     boot,
     enemies::ease,
     pose::{Gait, Pose},
-    ragdoll::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, LEGS, LIMBS, SPINE2, UP_LEGS},
+    ragdoll::{ARMS, FEET, FORE_ARMS, HANDS, HEAD, HIPS, LEGS, LIMBS, SHOULDERS, SPINE2, UP_LEGS},
     strides::Strides,
 };
 use glam::{Quat, Vec3};
@@ -106,8 +106,18 @@ fn crawls(limb: usize) -> [f32; 2] {
 /// The hand on the side of the foot in front comes off the ground with that, and the other one pushes a little longer.
 fn steps(limb: usize) -> [f32; 2] {
     match limb {
-        _ if limb == ARMS[LEADS] || limb == FORE_ARMS[LEADS] => [0.0, 0.8],
-        _ if limb == ARMS[1 - LEADS] || limb == FORE_ARMS[1 - LEADS] => [0.3, 1.0],
+        _ if [ARMS, FORE_ARMS, HANDS]
+            .iter()
+            .any(|arms| arms[LEADS] == limb) =>
+        {
+            [0.0, 0.8]
+        }
+        _ if [ARMS, FORE_ARMS, HANDS]
+            .iter()
+            .any(|arms| arms[1 - LEADS] == limb) =>
+        {
+            [0.3, 1.0]
+        }
         _ => [0.0, 1.0],
     }
 }
@@ -236,6 +246,7 @@ impl Rising {
         pose.turns[SPINE2] = tilt(key.chest);
         pose.turns[HEAD] = tilt(key.head);
         for n in 0..2 {
+            pose.turns[SHOULDERS[n]] = pose.turns[SPINE2];
             let leg = usize::from(n != LEADS);
             pose.turns[UP_LEGS[n]] = tilt(key.thighs[leg]);
             pose.turns[LEGS[n]] = tilt(key.shins[leg]);
@@ -249,7 +260,8 @@ impl Rising {
     /// Between two of those with both hands on the ground.
     fn pushing(&self, from: &Key, to: &Key, share: f32, order: fn(usize) -> [f32; 2]) -> Pose {
         let pose = self.key(from).limbs_towards(&self.key(to), share, order);
-        self.with_hands_down(pose.above(self.feet.y, 1.0))
+        // The hands are put down after that.
+        self.with_hands_down(pose.above_without(&HANDS, self.feet.y, 1.0))
     }
 
     fn with_hands_down(&self, mut pose: Pose) -> Pose {
@@ -259,6 +271,7 @@ impl Rising {
             // The elbows stay close to the body.
             let out = self.facing() * Vec3::X * side * 0.35;
             pose.put_hand(n, hand, back + out);
+            pose.lay_hand(n, self.facing());
         }
         pose
     }
