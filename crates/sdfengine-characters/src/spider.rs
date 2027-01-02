@@ -1413,6 +1413,47 @@ mod tests {
     }
 
     #[test]
+    fn crates_knock_her_about_but_every_leg_stays_in_use() {
+        let mut scene = Scene::room();
+        let rules = SpiderRules {
+            strays: 11.0,
+            ..RULES
+        };
+        let mut random = Random::default();
+        let mut crates = std::collections::VecDeque::new();
+        let (until, end) = (60 * 20, 60 * 50);
+        // When each foot last stood on something.
+        let mut stood = [0; 8];
+        for step in 0..end {
+            if step > 120 && step < until && step % 40 == 0 {
+                let spider = &scene.spiders.all[0];
+                let leg = random.range(0.0, 7.99) as usize;
+                let at = spider.places[spider.rig.legs[leg].segments[1 + leg % 2]].translation;
+                let (x, z) = (random.range(-1.0, 1.0), random.range(-1.0, 1.0));
+                let way = Vec3::new(x, random.range(-0.3, 0.1), z).normalize();
+                let cube = sdfengine_core::props::Cube::default();
+                (scene.world).add_cube(at - way * 4.0, Quat::IDENTITY, cube, way * 30.0);
+                crates.push_back(scene.world.bodies.last().unwrap().id);
+                if crates.len() > 12 {
+                    scene.world.remove(crates.pop_front().unwrap());
+                }
+            }
+            scene.spiders.step(&mut scene.world, None, &rules, DT);
+            scene.world.step(DT);
+            let gait = &scene.spiders.all[0].gait;
+            for (foot, stood) in gait.feet.iter().zip(&mut stood) {
+                if matches!(foot, gait::Foot::On(_)) && !gait.is_falling() {
+                    *stood = step;
+                }
+            }
+        }
+        println!("{:?}, feet stood at {stood:?} of {end}", scene.at());
+        // Some of them used to hang in the air from then on, or she lay there for good.
+        let idle = stood.iter().filter(|&&stood| stood < end - 60 * 20);
+        assert!(idle.count() == 0, "{stood:?}");
+    }
+
+    #[test]
     fn a_pillar_that_she_is_driven_into_may_break_but_never_vanishes() {
         let mut scene = Scene::room();
         let pillar = Vec3::new(11.25, 4.5, 5.5);
