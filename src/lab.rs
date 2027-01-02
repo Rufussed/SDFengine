@@ -3,7 +3,7 @@
 
 use crate::{
     cast::Fire, enemies, gingerbread::Gingerbread, input::PlayerInput, on_foot::OnFoot,
-    settings::Settings, weapons::Weapon,
+    settings::Settings, substances::Substances, weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::{Simulation, StepTimes};
@@ -148,6 +148,7 @@ pub fn throw(
     mut state: ResMut<LabState>,
     mut fires: MessageReader<Fire>,
     settings: Res<Settings>,
+    substances: Res<Substances>,
     mut simulation: ResMut<Simulation>,
 ) {
     let physics = &mut simulation.0;
@@ -159,7 +160,8 @@ pub fn throw(
         match weapon {
             Weapon::CrateThrower => {
                 let velocity = **dir * settings.cube_speed;
-                physics.add_cube(*from, turn, settings.cube, velocity);
+                let id = physics.add_cube(*from, turn, settings.cube, velocity);
+                physics.soften_crate(id, &substances.of_crate());
             }
             Weapon::RagdollThrower => {
                 let velocity = **dir * settings.doll_speed;

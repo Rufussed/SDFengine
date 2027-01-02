@@ -66,11 +66,14 @@ crumbliness, density, flammability and surface friction (0.05 is ice), and its f
 
 - A change is about every object of the same kind: those with the same `substance` from Blender, or else the same
   material. Numbers at the end of names don't count, so all stones of a castle change together.
-- Most changes work at once, and a building that gets too weak for its own weight comes down. Another **Breaks like**, and
+- **Substance** swaps all of it for concrete, stone, glass, wood, iron, straw, ice, jelly or rubber, and its look goes along.
+  **as it was** takes that back. They are in `crates/sdfengine-core/src/ready.rs`, with the numbers of SDFify's ready-made ones.
+- Crates that you throw are a kind too, and turn into something else on the spot.
+- Most changes work at once, and a building that gets too weak for its own weight comes down. Another **Substance** or **Breaks like**, and
   going from rigid to soft or back, starts the scene again.
 - **per scene**, **global**, **Reset** and **Forget** do the same as in the panel. What isn't saved is gone when another scene
   opens.
-- Soft things take a lot of work, so at most the 12 nearest objects of a kind become soft.
+- Soft things take a lot of work, so at most the 12 nearest objects of a kind become soft, and the others stay what they were.
 
 Some things to know:
 
@@ -229,6 +232,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/piece.rs` | A solid chunk of tower: an exact box, plus a grid of distances to the holes cut in it. Handles carving, and splitting into separate chunks. |
 | `src/substance.rs` | How strong concrete and glass are, how much they crumble, and what they do to the shape of a cut. |
 | `src/own_substances.rs` | Substances that a level defines itself, in Blender. |
+| `src/ready.rs` | Ready-made substances that an object can be swapped to, with their numbers and their look. |
 | `src/behaviour.rs` | What objects are like as substances, by kind, and changing that while the game runs. |
 | `src/surface_style.rs` | The five ways a surface can look, from smooth to faceted. |
 | `src/chisel.rs` | Cuts with big flat sides, or jagged as in glass, for objects that ask for them. |
