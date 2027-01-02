@@ -247,7 +247,9 @@ pub fn cut(
         if moved > CUTS_EVERY || saber.steps >= STILL {
             if moved < JUMPED {
                 let (from, to) = (last, blade);
-                simulation.0.slash(&Slash { from, to });
+                // Not their own body.
+                let own = body.lab.soft_body;
+                simulation.0.sparing(own, |w| w.slash(&Slash { from, to }));
             }
             (saber.last, saber.steps) = (Some(blade), 0);
         }

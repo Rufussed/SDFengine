@@ -131,10 +131,6 @@ impl Gingerbread {
         if self.player.is_none() {
             player.add_walker(physics, feet);
             player.soft_body = Some(man.id);
-            if let Some(elastic) = physics.elastic_mut(man.id) {
-                // Their own shots start inside of them.
-                elastic.is_spared = true;
-            }
             self.player = Some(man);
             return;
         }
@@ -410,6 +406,28 @@ mod tests {
         let mut player = Lab::default();
         let gingerbread = Gingerbread::wake(&mut physics, &mut player);
         (physics, player, gingerbread)
+    }
+
+    #[test]
+    fn only_their_own_blade_goes_past_the_player() {
+        let (mut physics, player, gingerbread) = scene();
+        let id = gingerbread.player.as_ref().unwrap().id;
+        assert_eq!(player.soft_body, Some(id));
+        let at = player.stance().unwrap().at;
+        let hits = |physics: &mut Physics| physics.first_hit(at + Vec3::Z * 3.0, Vec3::NEG_Z, 3.5);
+        assert!(hits(&mut physics).is_some());
+        assert!(physics.sparing(Some(id), hits).is_none());
+        let blade = |y: f32| Blade {
+            hilt: at + Vec3::new(-2.0, y, 0.0),
+            dir: Vec3::X,
+            length: 4.0,
+            thickness: 0.05,
+            in_limbs: 0.05,
+        };
+        let (from, to) = (blade(-0.2), blade(0.2));
+        let slash = Slash { from, to };
+        assert!(!physics.sparing(Some(id), |physics| physics.slash(&slash)));
+        assert!(physics.slash(&slash));
     }
 
     #[test]
