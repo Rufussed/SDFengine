@@ -35,8 +35,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # A graphics driver in software, for the tests of the water on the graphics chip.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+      # A graphics driver in software, for the tests of the water on the graphics chip, and what game controllers need.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libudev-dev
       - run: cargo test --locked
 
   deploy:

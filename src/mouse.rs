@@ -1,7 +1,7 @@
 //! Capturing the mouse in the desktop app, and the crosshair it then aims with. On the web, the page
 //! does both: see `index.html`.
 
-use crate::{controls, panel::Panel, scenes::ctrl_held, substance_editor::Editor};
+use crate::{controls, gamepad::Pad, panel::Panel, scenes::ctrl_held, substance_editor::Editor};
 use bevy::{
     input::InputSystems,
     light::NotShadowCaster,
@@ -124,9 +124,9 @@ fn add_crosshair(
     }
 }
 
-/// The crosshair only shows while the mouse is captured, because that is when clicks fire at it.
-fn show_crosshair(mut crosshair: Single<&mut Visibility, With<Crosshair>>) {
-    crosshair.set_if_neq(if controls::mouse_captured() {
+/// The crosshair only shows while the mouse is captured or a controller is used, because that is when shots go to it.
+fn show_crosshair(pad: Res<Pad>, mut crosshair: Single<&mut Visibility, With<Crosshair>>) {
+    crosshair.set_if_neq(if controls::mouse_captured() || pad.aims {
         Visibility::Inherited
     } else {
         Visibility::Hidden

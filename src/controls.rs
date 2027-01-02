@@ -188,6 +188,20 @@ pub fn show_stats(text: &str) {
     show_stats(text);
 }
 
+/// Shows the page's crosshair for a game controller, or hides it. The mouse has it on the page's own account.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+pub fn show_aim(shown: bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_name = showAim)]
+            fn show_aim(shown: bool);
+        }
+        show_aim(shown);
+    }
+}
+
 /// Puts the name of the current weapon on its button.
 pub fn show_weapon(name: &str) {
     #[cfg(target_arch = "wasm32")]

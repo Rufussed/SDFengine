@@ -51,6 +51,20 @@ pub const TOPICS: &[Topic] = &[
         is_touch: false,
     },
     Topic {
+        title: "Game controller",
+        keys: &[
+            ("LS", "Left stick: walk or fly"),
+            ("RS", "Right stick: look around"),
+            ("RT", "Right trigger: fire, hold it for the laserBeam"),
+            ("A", "Jump"),
+            ("Y", "Player on or off"),
+            ("B", "Next weapon"),
+            ("X", "The weapon used before, and back again"),
+            ("LB RB", "Bumpers: the scene before, next scene"),
+        ],
+        is_touch: false,
+    },
+    Topic {
         title: "Scenes",
         keys: &[
             ("1 … 9 0", "Go to scene 1 to 10"),

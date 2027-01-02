@@ -12,6 +12,7 @@ mod eyes;
 mod figure;
 mod files;
 mod fireball;
+mod gamepad;
 mod gingerbread;
 mod glow;
 mod heavens;
@@ -78,7 +79,7 @@ fn main() {
                 ..default()
             }),
         (sky::SkyPlugin, sdfengine_bevy::DrawingPlugin),
-        camera::CameraPlugin,
+        (camera::CameraPlugin, gamepad::GamepadPlugin),
         scenes::ScenesPlugin,
         weapons::WeaponsPlugin,
         shots::ShotsPlugin,
