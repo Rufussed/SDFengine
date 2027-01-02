@@ -57,6 +57,8 @@ const MOST_PUSHES: usize = 8;
 /// as it may bend from one thing into another.
 const HAND_ROOM: f32 = 0.05;
 const HAND_BENDS: usize = 4;
+/// It looks for another way if it lacks more room than this, as a share of its length.
+const HAND_LACKS: f32 = 0.15;
 /// How much a hand that points straight at something bends towards its back, rather than any other way.
 const BACKWARDS: f32 = 0.3;
 /// A hand touches what is this much further away than an arm is thick, in metres.
@@ -273,31 +275,48 @@ impl Obstacles<'_> {
     fn lay_hand(&self, arm: &Arm, facing: Quat, side: f32) -> Vec3 {
         let along = (arm.hand - arm.elbow).normalize_or(Vec3::NEG_Y);
         let back = back_of_hand(along, facing, side);
-        let mut way = along;
-        for _ in 0..HAND_BENDS {
-            let missing = [PALM, PALM + HAND_HALF].into_iter().filter_map(|far| {
-                let p = arm.hand + way * far;
-                // Its own shoulder is in the way of the hand of an arm that is folded up.
-                let from = p - arm.shoulder;
-                let shoulder = from.length() - LIMBS[SHOULDERS[0]].radius;
-                let shoulder =
-                    (shoulder < HAND_ROOM).then(|| (shoulder, from.normalize_or(Vec3::NEG_Y)));
-                let near = self.nearest(p, HAND_ROOM).into_iter().chain(shoulder);
-                let (distance, out) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
-                Some(((HAND_ROOM - distance) / far, out))
-            });
-            let Some((missing, out)) = missing.max_by(|a, b| a.0.total_cmp(&b.0)) else {
+        let across = back.cross(along);
+        let mut best = (f32::INFINITY, along);
+        // Straight on if it can. In a tight spot, such as between a knee and a wall, some other way has more room.
+        for start in [along, back, -back, across, -across] {
+            let mut way = start;
+            for _ in 0..HAND_BENDS {
+                let lacks = self.lacks_room(arm, way);
+                let missing = lacks.map_or(0.0, |(missing, _)| missing);
+                if missing < best.0 {
+                    best = (missing, way);
+                }
+                let Some((missing, out)) = lacks else { break };
+                // It turns away just as far as it takes.
+                let leaves = way.dot(out);
+                let bias = back * BACKWARDS * (-leaves).max(0.0).powi(2);
+                let aside = (way + bias).reject_from(out).normalize_or(back);
+                let leaves = (leaves + missing).clamp(-1.0, 1.0);
+                let bent = out * leaves + aside * (1.0 - leaves * leaves).sqrt();
+                way = bent.normalize_or(way);
+            }
+            if best.0 < HAND_LACKS {
                 break;
-            };
-            // It turns away just as far as it takes.
-            let leaves = way.dot(out);
-            let bias = back * BACKWARDS * (-leaves).max(0.0).powi(2);
-            let aside = (way + bias).reject_from(out).normalize_or(back);
-            let leaves = (leaves + missing).clamp(-1.0, 1.0);
-            let bent = out * leaves + aside * (1.0 - leaves * leaves).sqrt();
-            way = bent.normalize_or(way);
+            }
         }
-        arm.hand + way * PALM
+        arm.hand + best.1 * PALM
+    }
+
+    /// How much room a hand lacks that points this way, as a share of how far that place is from the wrist, and which way
+    /// is out.
+    fn lacks_room(&self, arm: &Arm, way: Vec3) -> Option<(f32, Vec3)> {
+        let missing = [PALM, PALM + HAND_HALF].into_iter().filter_map(|far| {
+            let p = arm.hand + way * far;
+            // Its own shoulder is in the way of the hand of an arm that is folded up.
+            let from = p - arm.shoulder;
+            let shoulder = from.length() - LIMBS[SHOULDERS[0]].radius;
+            let shoulder =
+                (shoulder < HAND_ROOM).then(|| (shoulder, from.normalize_or(Vec3::NEG_Y)));
+            let near = self.nearest(p, HAND_ROOM).into_iter().chain(shoulder);
+            let (distance, out) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
+            Some(((HAND_ROOM - distance) / far, out))
+        });
+        missing.max_by(|a, b| a.0.total_cmp(&b.0))
     }
 }
 

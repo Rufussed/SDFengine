@@ -16,6 +16,9 @@ const KNEE: f32 = 0.52;
 /// How much of the lean of the torso the head goes along with. It stays more upright.
 const NODS: f32 = 0.4;
 
+/// A shoulder is this much closer to the chest than where the arm turns, or it would hardly touch that, in metres.
+const SINKS: f32 = 0.02;
+
 /// Where the middle of a limb is in the world, and how it is turned.
 pub type Place = (Vec3, Quat);
 
@@ -78,7 +81,10 @@ pub fn arm(n: usize, arm: &Arm, facing: Quat) -> [(usize, Place); 4] {
     let back = Quat::from_rotation_arc(along, fingers) * arms::back_of_hand(along, facing, side);
     let turn = Quat::from_mat3(&Mat3::from_cols(back, fingers, back.cross(fingers)));
     [
-        (SHOULDERS[n], (arm.shoulder, facing)),
+        (
+            SHOULDERS[n],
+            (arm.shoulder - facing * Vec3::X * side * SINKS, facing),
+        ),
         (ARMS[n], between(arm.shoulder, arm.elbow)),
         (FORE_ARMS[n], between(arm.elbow, arm.hand)),
         (HANDS[n], (arm.palm, turn)),
