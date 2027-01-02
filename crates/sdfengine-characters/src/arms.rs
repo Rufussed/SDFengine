@@ -2,12 +2,18 @@
 //! hand slides along whatever is in its way, and the elbow bends to where there is room. That way an arm never
 //! gets into a wall, however it is animated.
 //!
+//! The hand itself goes on from the forearm, and bends at the wrist where there is no room for that: a palm is laid
+//! flat on a wall.
+//!
 //! Nor does it get into the rest of the player, or into the other arm.
 //!
 //! Each arm has colliders too, which push light things about, such as ragdolls: see `parts.rs`. Heavier ones hold the
 //! arm back, and so does somebody who is on their feet. Those are pushed with the strength of the player: see `push.rs`.
 
-use crate::{figure::Place, ragdoll};
+use crate::{
+    figure::Place,
+    ragdoll::{self, HAND_HALF, LIMBS, PALM, SHOULDERS},
+};
 use glam::{Quat, Vec3};
 use sdfengine_core::rapier::rapier3d::prelude::*;
 use sdfengine_core::{
@@ -19,7 +25,7 @@ use sdfengine_core::{
     },
 };
 
-/// From the shoulder to the elbow, and from there to the hand, in metres.
+/// From the shoulder to the elbow, and from there to the wrist, in metres.
 pub const BONE: f32 = 0.32;
 /// The arms are this thick for whatever is in their way.
 const RADIUS: f32 = 0.06;
@@ -37,12 +43,24 @@ const ELBOWS: [Vec3; 5] = [
     Vec3::new(1.0, 0.0, 0.5),
     Vec3::new(-0.3, -1.0, 0.5),
 ];
+/// A wrist that gets no further than this from its own shoulder, in metres, tries to go around the chest by way of these
+/// places: in front of the right shoulder, and then beside it.
+const FOLDED: f32 = 0.15;
+const AROUND: [Vec3; 2] = [Vec3::new(0.0, -0.1, -0.3), Vec3::new(0.3, -0.1, 0.0)];
 /// The places where an arm is checked while its elbow looks for room, as shares of its two halves.
 const UPPER: [f32; 2] = [0.5, 0.8];
 const FORE: [f32; 4] = [0.0, 0.3, 0.6, 0.85];
 /// It has enough room with this share of its thickness, and its hand is pushed around at most so many times for that.
 const ENOUGH: f32 = 0.85;
 const MOST_PUSHES: usize = 8;
+/// The middle of a hand and its finger tips stay this far away from things, in metres. They are checked so many times,
+/// as it may bend from one thing into another.
+const HAND_ROOM: f32 = 0.05;
+const HAND_BENDS: usize = 4;
+/// It looks for another way if it lacks more room than this, as a share of its length.
+const HAND_LACKS: f32 = 0.15;
+/// How much a hand that points straight at something bends towards its back, rather than any other way.
+const BACKWARDS: f32 = 0.3;
 /// A hand touches what is this much further away than an arm is thick, in metres.
 const TOUCHES: f32 = 0.03;
 /// The places along a forearm where it is checked against things, from the elbow to the hand.
@@ -58,7 +76,10 @@ pub(crate) const ARMS: Group = Group::GROUP_2;
 pub struct Arm {
     pub shoulder: Vec3,
     pub elbow: Vec3,
+    /// The wrist. That is what gets to where a hand wants to be.
     pub hand: Vec3,
+    /// The middle of the hand, which holds things.
+    pub palm: Vec3,
 }
 
 impl Arm {
@@ -68,8 +89,33 @@ impl Arm {
             shoulder: to(self.shoulder),
             elbow: to(self.elbow),
             hand: to(self.hand),
+            palm: to(self.palm),
         }
     }
+
+    /// Places all along the forearm and the hand.
+    fn along(&self) -> impl Iterator<Item = Vec3> {
+        let forearm = ALONG.map(|share| self.elbow.lerp(self.hand, share));
+        let fingers = (self.palm - self.hand).normalize_or_zero();
+        forearm
+            .into_iter()
+            .chain([self.palm, self.palm + fingers * HAND_HALF])
+    }
+}
+
+/// Where the back of a hand faces whose forearm points along this: outwards if it hangs down, up if it is stretched out,
+/// and towards the player if it is held up.
+pub(crate) fn back_of_hand(along: Vec3, facing: Quat, side: f32) -> Vec3 {
+    // As the player sees it, with -z ahead. The bit of that keeps it from flipping over in front of the body.
+    let way = facing.inverse() * along;
+    let back = Vec3::new(
+        side * (-way.y).max(0.0),
+        1.0 - way.y.abs(),
+        way.y.max(0.0) - 0.3,
+    );
+    let back = facing * back.reject_from(way);
+    back.try_normalize()
+        .unwrap_or_else(|| along.any_orthonormal_vector())
 }
 
 /// Whether an arm just pushes it aside, and isn't held back.
@@ -203,6 +249,7 @@ impl Obstacles<'_> {
                     shoulder,
                     elbow,
                     hand,
+                    palm: hand,
                 };
                 let push = push.filter(|_| !is_enough);
                 best = Some(Bent { arm, room, push });
@@ -217,10 +264,59 @@ impl Obstacles<'_> {
                 shoulder,
                 elbow: shoulder,
                 hand,
+                palm: hand,
             },
             room: 0.0,
             push: None,
         })
+    }
+
+    /// Where the middle of the hand of an arm gets to.
+    fn lay_hand(&self, arm: &Arm, facing: Quat, side: f32) -> Vec3 {
+        let along = (arm.hand - arm.elbow).normalize_or(Vec3::NEG_Y);
+        let back = back_of_hand(along, facing, side);
+        let across = back.cross(along);
+        let mut best = (f32::INFINITY, along);
+        // Straight on if it can. In a tight spot, such as between a knee and a wall, some other way has more room.
+        for start in [along, back, -back, across, -across] {
+            let mut way = start;
+            for _ in 0..HAND_BENDS {
+                let lacks = self.lacks_room(arm, way);
+                let missing = lacks.map_or(0.0, |(missing, _)| missing);
+                if missing < best.0 {
+                    best = (missing, way);
+                }
+                let Some((missing, out)) = lacks else { break };
+                // It turns away just as far as it takes.
+                let leaves = way.dot(out);
+                let bias = back * BACKWARDS * (-leaves).max(0.0).powi(2);
+                let aside = (way + bias).reject_from(out).normalize_or(back);
+                let leaves = (leaves + missing).clamp(-1.0, 1.0);
+                let bent = out * leaves + aside * (1.0 - leaves * leaves).sqrt();
+                way = bent.normalize_or(way);
+            }
+            if best.0 < HAND_LACKS {
+                break;
+            }
+        }
+        arm.hand + best.1 * PALM
+    }
+
+    /// How much room a hand lacks that points this way, as a share of how far that place is from the wrist, and which way
+    /// is out.
+    fn lacks_room(&self, arm: &Arm, way: Vec3) -> Option<(f32, Vec3)> {
+        let missing = [PALM, PALM + HAND_HALF].into_iter().filter_map(|far| {
+            let p = arm.hand + way * far;
+            // Its own shoulder is in the way of the hand of an arm that is folded up.
+            let from = p - arm.shoulder;
+            let shoulder = from.length() - LIMBS[SHOULDERS[0]].radius;
+            let shoulder =
+                (shoulder < HAND_ROOM).then(|| (shoulder, from.normalize_or(Vec3::NEG_Y)));
+            let near = self.nearest(p, HAND_ROOM).into_iter().chain(shoulder);
+            let (distance, out) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
+            Some(((HAND_ROOM - distance) / far, out))
+        });
+        missing.max_by(|a, b| a.0.total_cmp(&b.0))
     }
 }
 
@@ -235,7 +331,19 @@ pub fn reach(
     own: &[(usize, Place)],
 ) -> Arm {
     let obstacles = Obstacles::near(world, shoulder, own);
-    let mut hand = obstacles.slide(shoulder, shoulder + longest(wanted - shoulder));
+    let wanted = shoulder + longest(wanted - shoulder);
+    let mut hand = obstacles.slide(shoulder, wanted);
+    for way in AROUND {
+        if hand.distance(shoulder) > FOLDED {
+            break;
+        }
+        // The chest is in the way.
+        let from = shoulder + facing * (way * Vec3::new(side, 1.0, 1.0));
+        let other = obstacles.slide(obstacles.slide(shoulder, from), wanted);
+        if other.distance(shoulder) > hand.distance(shoulder) {
+            hand = other;
+        }
+    }
     let mut best = obstacles.bend(shoulder, hand, facing, side);
     // The hand has room, but the rest of the arm may not, if it reaches around something. Then that pushes the
     // hand along.
@@ -249,21 +357,22 @@ pub fn reach(
             best.push = next.push;
         }
     }
-    best.arm
+    let palm = obstacles.lay_hand(&best.arm, facing, side);
+    Arm { palm, ..best.arm }
 }
 
 /// Wakes things that an arm is about to push.
 pub(crate) fn wake_touched(world: &mut World, arm: &Arm) {
-    let (from, to) = (arm.elbow.min(arm.hand), arm.elbow.max(arm.hand));
+    let (from, to) = arm.along().fold((arm.hand, arm.hand), |(from, to), p| {
+        (from.min(p), to.max(p))
+    });
     let area = (from - RADIUS - TOUCHES, to + RADIUS + TOUCHES);
     let stirs = |b: &Body| !b.anchored && !b.unbreakable && b.piece.mass < push::STIRS;
     let sleeps = |b: &&Body| b.asleep && stirs(b) && overlap(area, b.bounds());
     let touched: Vec<u32> = (world.bodies.iter().filter(sleeps))
         .filter(|b| {
-            ALONG.into_iter().any(|share| {
-                let p = arm.elbow.lerp(arm.hand, share);
-                b.piece.distance(b.to_local(p)) < RADIUS + TOUCHES
-            })
+            arm.along()
+                .any(|p| b.piece.distance(b.to_local(p)) < RADIUS + TOUCHES)
         })
         .map(|b| b.cluster)
         .collect();
@@ -347,6 +456,10 @@ mod tests {
                 let upper = arm.shoulder.lerp(arm.elbow, share).z;
                 assert!(forearm.min(upper) > 0.03, "{dir}: {arm:?}");
             }
+            // The palm lies flat on it.
+            let fingers = arm.palm + (arm.palm - arm.hand).normalize() * HAND_HALF;
+            assert!(arm.palm.z.min(fingers.z) > 0.03, "{dir}: {arm:?}");
+            assert!((arm.palm.distance(arm.hand) - PALM).abs() < 1e-3);
             // It slides along the wall, and otherwise gets where it wants to be.
             let expected = wanted.with_z(wanted.z.max(RADIUS));
             assert!(arm.hand.distance(expected) < 0.05, "{dir}: {arm:?}");

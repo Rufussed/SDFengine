@@ -245,7 +245,7 @@ fn limbs(lab: &Lab, facing: Quat, arms: Option<[Arm; 2]>) -> Vec<(usize, Place)>
     let mut limbs = figure::legs(&stance).to_vec();
     limbs.extend(figure::torso(&stance, facing));
     for (n, arm) in arms.iter().flatten().enumerate() {
-        limbs.extend(figure::arm(n, arm));
+        limbs.extend(figure::arm(n, arm, facing));
     }
     limbs
 }

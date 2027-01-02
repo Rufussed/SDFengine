@@ -142,7 +142,7 @@ fn cut(
     for (_, mut beam, body, arms, pov) in players.iter_mut().sort::<&Player>() {
         let hilt = if body.is_walking() {
             let stand = arms::stand(body, pov);
-            (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.hand)
+            (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.palm)
         } else {
             Some(beside_camera(pov))
         };
@@ -208,7 +208,7 @@ fn draw(
         let hilt = if body.is_walking() {
             let feet = body.seen(share).map(|stance| stance.at - Vec3::Y);
             let turn = arms::stand(body, pov).map(|(_, turn)| turn);
-            let hand = arms.seen(share).map(|(arms, _)| arms[1].hand);
+            let hand = arms.seen(share).map(|(arms, _)| arms[1].palm);
             (feet.zip(turn).zip(hand)).map(|((feet, turn), hand)| feet + turn * hand)
         } else {
             Some(beside_camera(pov))

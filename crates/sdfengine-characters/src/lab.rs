@@ -475,7 +475,7 @@ impl Lab {
                 let shoulder = facing * (arms::SHOULDER * Vec3::new(side, 1.0, 1.0));
                 let shoulder = feet + Strides::leaned(lean, shoulder);
                 let arm = arms::reach(world, shoulder, hand, facing, side, &own);
-                own.extend(figure::arm(usize::from(side > 0.0), &arm));
+                own.extend(figure::arm(usize::from(side > 0.0), &arm, facing));
                 arm
             };
             // The right one holds the weapon, so the left one makes room for it.
@@ -487,8 +487,8 @@ impl Lab {
         }
         if let Some(engine) = &mut world.engine {
             if let Some([left, right]) = &arms {
-                walker.parts.follow(engine, &figure::arm(0, left));
-                walker.parts.follow(engine, &figure::arm(1, right));
+                walker.parts.follow(engine, &figure::arm(0, left, facing));
+                walker.parts.follow(engine, &figure::arm(1, right, facing));
             }
             for (arm, wanted) in arms.iter().flatten().zip(hands) {
                 arms::press(engine, &world.bodies, arm, wanted, &mut walker.strength);

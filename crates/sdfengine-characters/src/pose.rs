@@ -3,7 +3,10 @@
 
 use crate::{
     enemies::ease,
-    ragdoll::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS, boot_of},
+    ragdoll::{
+        ARMS, FEET, FORE_ARMS, HANDS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SHOULDERS, SPINE2, UP_LEGS,
+        boot_of,
+    },
     strides::{ANKLE, Strides, bend, bend_leg},
 };
 use glam::{Mat3, Quat, Vec3};
@@ -59,6 +62,15 @@ const FORE_ARM: f32 = 0.32;
 /// How far an elbow bends, in radians. A little less than the joint allows.
 const ELBOW: f32 = 2.25;
 
+/// The shoulders go along with the chest, and the hands with the forearms.
+fn with_ends(mut turns: [Quat; COUNT]) -> [Quat; COUNT] {
+    for n in 0..2 {
+        turns[SHOULDERS[n]] = turns[SPINE2];
+        turns[HANDS[n]] = turns[FORE_ARMS[n]];
+    }
+    turns
+}
+
 impl Pose {
     /// See [`lies`].
     pub fn lies(limb: usize) -> Quat {
@@ -98,7 +110,7 @@ impl Pose {
         Self {
             root: Vec3::ZERO,
             size: 1.0,
-            turns,
+            turns: with_ends(turns),
         }
     }
 
@@ -138,7 +150,10 @@ impl Pose {
                 return self.boot(n, places[n]).lowest().y;
             }
             let half = (turn * Vec3::Y).y.abs() * LIMBS[n].half;
-            at.y - (half + LIMBS[n].radius) * self.size
+            // Flat ones are thinner one way.
+            let wide = Vec3::new(LIMBS[n].flat, 1.0, 1.0) * LIMBS[n].radius;
+            let thick = (turn.inverse() * Vec3::Y * wide).length();
+            at.y - (half + thick) * self.size
         });
         let lowest = lowest.fold(f32::MAX, f32::min);
         self.root.y += (ground + SOLE - lowest).max(0.0) * share;
@@ -178,7 +193,7 @@ impl Pose {
         let mut pose = Self {
             root: strides.at + strides.sits_back() + Vec3::Y * (lift + SOLE),
             size,
-            turns,
+            turns: with_ends(turns),
         };
         let soles = strides.soles();
         for (n, sole) in soles.into_iter().enumerate() {
@@ -251,6 +266,13 @@ impl Pose {
         self.turns[ARMS[n]] = Quat::from_mat3(&turn).normalize();
         let bends = upper.angle_between(fore).min(ELBOW);
         self.turns[FORE_ARMS[n]] = self.turns[ARMS[n]] * Quat::from_rotation_y(-side * bends);
+        self.turns[HANDS[n]] = self.turns[FORE_ARMS[n]];
+    }
+
+    /// Turns a hand so that its palm is down and its fingers point to the front, as on the ground.
+    pub fn lay_hand(&mut self, n: usize, facing: Quat) {
+        let side = if n == 0 { -1.0 } else { 1.0 };
+        self.turns[HANDS[n]] = facing * Quat::from_rotation_y(-side * TAU / 4.0);
     }
 
     /// Lets an arm hang down from the chest, bent this far, in radians.
@@ -258,6 +280,7 @@ impl Pose {
         let side = if n == 0 { -1.0 } else { 1.0 };
         self.turns[ARMS[n]] = self.turns[SPINE2] * Quat::from_rotation_z(-side * HANG);
         self.turns[FORE_ARMS[n]] = self.turns[ARMS[n]] * Quat::from_rotation_y(-side * bent);
+        self.turns[HANDS[n]] = self.turns[FORE_ARMS[n]];
     }
 
     /// Somebody on their knees whose arms hang down. `sway` is how far they lean over to their left and forward,
@@ -283,7 +306,7 @@ impl Pose {
             turns[ARMS[n]] = turns[SPINE2] * Quat::from_rotation_z(-side * HANG);
             turns[FORE_ARMS[n]] = turns[ARMS[n]] * Quat::from_rotation_y(-side * 0.25);
         }
-        Self::on_ground(feet, size, turns)
+        Self::on_ground(feet, size, with_ends(turns))
     }
 
     /// Puts the lowest point of the legs on the ground.

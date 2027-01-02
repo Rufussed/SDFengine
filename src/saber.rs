@@ -238,7 +238,7 @@ fn cut(
             continue;
         };
         let blade = Blade {
-            hilt: feet + turn * arm.hand,
+            hilt: feet + turn * arm.palm,
             dir: turn * saber.grip(pov.ahead().y.asin()).dir,
             length: size.length,
             thickness: size.thickness,

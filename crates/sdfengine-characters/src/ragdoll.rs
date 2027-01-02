@@ -1,4 +1,4 @@
-//! Ragdolls: figures of 13 limbs that hang together by links. Each limb is an ordinary body with a fine grid, so that
+//! Ragdolls: figures of 17 limbs that hang together by links. Each limb is an ordinary body with a fine grid, so that
 //! everything that carves, hits or pushes a building does the same to them, and limbs can be shot off.
 
 use crate::boot::{self, SOLE};
@@ -29,6 +29,8 @@ pub const KIND: &str = "ragdoll";
 const DOLL_DENSITY: f32 = 0.45;
 /// How far apart the grid nodes are, in metres.
 const DOLL_CELL: f32 = 0.025;
+/// Those of a hand are closer together by this much, as it is so thin.
+const HAND_CELL: f32 = 0.6;
 /// How tall [`LIMBS`] are together, in metres, and the steps in which other ragdolls differ from that.
 pub const DOLL_HEIGHT: f32 = 2.0;
 const HEIGHT_STEP: f32 = 0.25;
@@ -37,11 +39,18 @@ const LIMB: Prop = Prop {
     scrap: 0.0012,
     is_limb: true,
 };
+/// Half the width of a hand, half the length of its straight part, and how thick it is as a share of its width. It is
+/// 19 cm long then.
+const HAND_RADIUS: f32 = 0.05;
+pub(crate) const HAND_HALF: f32 = 0.045;
+const HAND_FLAT: f32 = 0.6;
+/// From the wrist to the middle of the hand, in metres.
+pub const PALM: f32 = 0.07;
 /// Whatever cuts more than this away around a joint takes the limb off, in metres for a ragdoll of the usual size.
 pub const NEAR: f32 = 0.012;
 
-/// A limb of a ragdoll that stands with its arms stretched out to the sides: a capsule, except for the feet, which
-/// are the boots of `boot.rs`.
+/// A limb of a ragdoll that stands with its arms stretched out to the sides and its palms down: a capsule, except for
+/// the feet, which are the boots of `boot.rs`. That of a hand is flattened, and that of a shoulder just a ball.
 pub struct Limb {
     /// The bone that it is in a humanoid rig, as Mixamo and many other tools call it.
     pub name: &'static str,
@@ -51,6 +60,8 @@ pub struct Limb {
     pub radius: f32,
     /// Half the length of its straight part.
     pub half: f32,
+    /// How thick it is along its x axis, as a share of how wide it is along z.
+    pub flat: f32,
     /// How far it is turned from upright about the z axis, in radians.
     pub lies: f32,
 }
@@ -61,7 +72,16 @@ const fn limb(name: &'static str, at: [f32; 3], radius: f32, half: f32, lies: f3
         at: Vec3::from_array(at),
         radius,
         half,
+        flat: 1.0,
         lies: lies * PI,
+    }
+}
+
+/// A hand, which is stretched out like its arm.
+const fn hand(name: &'static str, x: f32) -> Limb {
+    Limb {
+        flat: HAND_FLAT,
+        ..limb(name, [x, 1.575, 0.0], HAND_RADIUS, HAND_HALF, 0.5)
     }
 }
 
@@ -80,7 +100,7 @@ impl Limb {
         if self.is_boot() {
             return boot::VOLUME;
         }
-        PI * self.radius * self.radius * (2.0 * self.half + 4.0 / 3.0 * self.radius)
+        PI * self.radius * self.radius * self.flat * (2.0 * self.half + 4.0 / 3.0 * self.radius)
     }
 }
 
@@ -94,22 +114,28 @@ pub const FORE_ARMS: [usize; 2] = [5, 6];
 pub const UP_LEGS: [usize; 2] = [7, 8];
 pub const LEGS: [usize; 2] = [9, 10];
 pub const FEET: [usize; 2] = [11, 12];
+pub const SHOULDERS: [usize; 2] = [13, 14];
+pub const HANDS: [usize; 2] = [15, 16];
 
 /// A figure that is [`DOLL_HEIGHT`] tall.
-pub const LIMBS: [Limb; 13] = [
+pub const LIMBS: [Limb; 17] = [
     limb("Spine2", [0.0, 1.42, 0.0], 0.165, 0.11, 0.0),
     limb("Hips", [0.0, 1.11, 0.0], 0.155, 0.055, 0.5),
     limb("Head", [0.0, 1.835, 0.0], 0.13, 0.035, 0.0),
-    limb("RightArm", [-0.365, 1.575, 0.0], 0.06, 0.13, 0.5),
-    limb("LeftArm", [0.365, 1.575, 0.0], 0.06, 0.13, 0.5),
-    limb("RightForeArm", [-0.685, 1.575, 0.0], 0.055, 0.13, 0.5),
-    limb("LeftForeArm", [0.685, 1.575, 0.0], 0.055, 0.13, 0.5),
+    limb("RightArm", [-0.395, 1.575, 0.0], 0.06, 0.13, 0.5),
+    limb("LeftArm", [0.395, 1.575, 0.0], 0.06, 0.13, 0.5),
+    limb("RightForeArm", [-0.715, 1.575, 0.0], 0.055, 0.13, 0.5),
+    limb("LeftForeArm", [0.715, 1.575, 0.0], 0.055, 0.13, 0.5),
     limb("RightUpLeg", [-0.12, 0.765, 0.0], 0.085, 0.175, 0.0),
     limb("LeftUpLeg", [0.12, 0.765, 0.0], 0.085, 0.175, 0.0),
     limb("RightLeg", [-0.12, 0.3, 0.0], 0.07, 0.16, 0.0),
     limb("LeftLeg", [0.12, 0.3, 0.0], 0.07, 0.16, 0.0),
     foot("RightFoot", -0.12),
     foot("LeftFoot", 0.12),
+    limb("RightShoulder", [-0.23, 1.575, 0.0], 0.09, 0.0, 0.0),
+    limb("LeftShoulder", [0.23, 1.575, 0.0], 0.09, 0.0, 0.0),
+    hand("RightHand", -0.88 - PALM),
+    hand("LeftHand", 0.88 + PALM),
 ];
 
 /// The eyes, as seen from the middle of the head of somebody who faces +z, and their radius. In metres for the
@@ -129,11 +155,15 @@ const fn joint(limbs: [usize; 2], at: [f32; 3], limits: [[f32; 2]; 3]) -> Joint 
 }
 
 const SHOULDER: [[f32; 2]; 3] = [[-1.4, 1.4], [-1.2, 1.2], [-1.4, 1.4]];
+/// Shoulders give way a little, as if there were a collarbone.
+const COLLAR: [[f32; 2]; 3] = [[-0.15, 0.15], [-0.15, 0.15], [-0.15, 0.15]];
+/// So far that a hand can lie flat on the ground whichever way the forearm comes down, as that doesn't twist by itself.
+const WRIST: [[f32; 2]; 3] = [[-1.7, 1.7], [-1.7, 1.7], [-1.7, 1.7]];
 const KNEE: [[f32; 2]; 3] = [[0.0, 2.2], [-0.05, 0.05], [-0.05, 0.05]];
 /// The toes go down further than up.
 const ANKLE: [[f32; 2]; 3] = [[-0.8, 1.3], [-0.2, 0.2], [-0.2, 0.2]];
 
-pub(crate) const JOINTS: [Joint; 12] = [
+pub(crate) const JOINTS: [Joint; 16] = [
     joint(
         [SPINE2, HIPS],
         [0.0, 1.245, 0.0],
@@ -144,18 +174,22 @@ pub(crate) const JOINTS: [Joint; 12] = [
         [0.0, 1.69, 0.0],
         [[-0.6, 0.6], [-1.5, 1.5], [-0.4, 0.4]],
     ),
-    joint([SPINE2, ARMS[0]], [-0.2, 1.575, 0.0], SHOULDER),
-    joint([SPINE2, ARMS[1]], [0.2, 1.575, 0.0], SHOULDER),
+    joint([SPINE2, SHOULDERS[0]], [-0.16, 1.575, 0.0], COLLAR),
+    joint([SPINE2, SHOULDERS[1]], [0.16, 1.575, 0.0], COLLAR),
+    joint([SHOULDERS[0], ARMS[0]], [-0.23, 1.575, 0.0], SHOULDER),
+    joint([SHOULDERS[1], ARMS[1]], [0.23, 1.575, 0.0], SHOULDER),
     joint(
         [ARMS[0], FORE_ARMS[0]],
-        [-0.53, 1.575, 0.0],
+        [-0.56, 1.575, 0.0],
         [[-0.1, 0.1], [0.0, 2.3], [-0.1, 0.1]],
     ),
     joint(
         [ARMS[1], FORE_ARMS[1]],
-        [0.53, 1.575, 0.0],
+        [0.56, 1.575, 0.0],
         [[-0.1, 0.1], [-2.3, 0.0], [-0.1, 0.1]],
     ),
+    joint([FORE_ARMS[0], HANDS[0]], [-0.88, 1.575, 0.0], WRIST),
+    joint([FORE_ARMS[1], HANDS[1]], [0.88, 1.575, 0.0], WRIST),
     joint(
         [HIPS, UP_LEGS[0]],
         [-0.12, 1.02, 0.0],
@@ -230,6 +264,24 @@ fn boot_piece(size: f32, cell: f32) -> Piece {
     piece
 }
 
+/// A capsule along y that is thinner along x, for somebody who is this many times bigger than usual.
+fn flat_piece(limb: &Limb, size: f32, cell: f32) -> Piece {
+    let (wide, half) = (limb.radius * size, limb.half * size);
+    let radii = Vec3::new(wide * limb.flat, wide, wide);
+    let box_size = (radii + Vec3::Y * half) * 2.0 + 4.0 * cell;
+    let mut piece = Piece::with_cell(box_size, cell);
+    piece.carve_everywhere(|p| {
+        let p = p.with_y(p.y - p.y.clamp(-half, half));
+        // Close to the distance to an ellipsoid, and exact on its surface.
+        let (near, steep) = ((p / radii).length(), (p / (radii * radii)).length());
+        if steep < 1e-6 {
+            return radii.x;
+        }
+        near * (1.0 - near) / steep
+    });
+    piece
+}
+
 /// The limbs, each with its middle as its origin. All ragdolls of the same size share their grids.
 pub(crate) fn limb_pieces(size: f32) -> Vec<Piece> {
     static KNOWN: Mutex<Vec<(f32, Vec<Piece>)>> = Mutex::new(Vec::new());
@@ -243,6 +295,8 @@ pub(crate) fn limb_pieces(size: f32) -> Vec<Piece> {
         let make = |limb: &Limb| {
             let mut piece = if limb.is_boot() {
                 boot_piece(size, cell)
+            } else if limb.flat < 1.0 {
+                flat_piece(limb, size, cell * HAND_CELL)
             } else {
                 Piece::capsule(limb.radius * size, limb.half * size, 2.0 * cell, cell)
             };
@@ -425,14 +479,14 @@ mod tests {
         let lost = (before - mass(&world)) / 0.45;
         let expected = 2.0 * std::f32::consts::PI * 0.085 * 0.085 * IN_LIMBS;
         assert!((lost / expected - 1.0).abs() < 0.3, "{lost} of {expected}");
-        assert_eq!(world.links.len(), 12);
+        assert_eq!(world.links.len(), JOINTS.len());
     }
 
     #[test]
     fn a_doll_loses_what_is_shot_off_and_comes_to_rest() {
         let mut world = World::default();
         let limbs = world.add_doll(Vec3::Y * 0.02, Quat::IDENTITY, DOLL, Vec3::ZERO);
-        assert_eq!(world.links.len(), 12);
+        assert_eq!(world.links.len(), JOINTS.len());
         // Three rounds next to each other through the middle of the right upper arm.
         let arm = LIMBS[ARMS[1]].at;
         for up in [-0.05, 0.0, 0.05] {
@@ -443,8 +497,8 @@ mod tests {
             }
         }
         // Both halves of the arm are still there, and each holds on to its end.
-        assert_eq!(world.bodies.len(), 14);
-        assert_eq!(world.links.len(), 12);
+        assert_eq!(world.bodies.len(), LIMBS.len() + 1);
+        assert_eq!(world.links.len(), JOINTS.len());
         run(&mut world, 12.0);
         // Everything that the chest is still joined to.
         let mut seen = vec![limbs[SPINE2]];

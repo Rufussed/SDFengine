@@ -2,19 +2,22 @@
 //! of a [`Stance`]. The game draws them there.
 
 use crate::{
-    arms::Arm,
+    arms::{self, Arm},
     boot, hanging,
     lab::Stance,
-    ragdoll::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, LEGS, LIMBS, SPINE2, UP_LEGS},
+    ragdoll::{ARMS, FEET, FORE_ARMS, HANDS, HEAD, HIPS, LEGS, LIMBS, SHOULDERS, SPINE2, UP_LEGS},
     strides::Strides,
 };
-use glam::{Quat, Vec3};
+use glam::{Mat3, Quat, Vec3};
 
 /// How high the hips and knees of a ragdoll are that stands, in metres.
 const HIP: f32 = 1.02;
 const KNEE: f32 = 0.52;
 /// How much of the lean of the torso the head goes along with. It stays more upright.
 const NODS: f32 = 0.4;
+
+/// A shoulder is this much closer to the chest than where the arm turns, or it would hardly touch that, in metres.
+const SINKS: f32 = 0.02;
 
 /// Where the middle of a limb is in the world, and how it is turned.
 pub type Place = (Vec3, Quat);
@@ -68,10 +71,22 @@ pub fn torso(stance: &Stance, facing: Quat) -> [(usize, Place); 3] {
     }]
 }
 
-/// The upper arm and the forearm of the left (0) or the right (1) arm.
-pub fn arm(n: usize, arm: &Arm) -> [(usize, Place); 2] {
+/// The shoulder, the upper arm, the forearm and the hand of the left (0) or the right (1) arm. `facing` turns from the
+/// player to wherever the arm is given.
+pub fn arm(n: usize, arm: &Arm, facing: Quat) -> [(usize, Place); 4] {
+    let along = (arm.hand - arm.elbow).normalize_or(Vec3::NEG_Y);
+    let fingers = (arm.palm - arm.hand).normalize_or(along);
+    // The back of the hand turns along when the wrist bends.
+    let side = if n == 0 { -1.0 } else { 1.0 };
+    let back = Quat::from_rotation_arc(along, fingers) * arms::back_of_hand(along, facing, side);
+    let turn = Quat::from_mat3(&Mat3::from_cols(back, fingers, back.cross(fingers)));
     [
+        (
+            SHOULDERS[n],
+            (arm.shoulder - facing * Vec3::X * side * SINKS, facing),
+        ),
         (ARMS[n], between(arm.shoulder, arm.elbow)),
         (FORE_ARMS[n], between(arm.elbow, arm.hand)),
+        (HANDS[n], (arm.palm, turn)),
     ]
 }
