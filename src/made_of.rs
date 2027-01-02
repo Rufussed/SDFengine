@@ -77,11 +77,9 @@ impl MadeOf {
         let Ok(man) = made else {
             return;
         };
-        let Some(elastic) = physics.elastic_mut(man.id) else {
+        let Some(elastic) = physics.elastic(man.id) else {
             return;
         };
-        // Their own shots start inside of them.
-        elastic.is_spared = true;
         let turn = Quat::from_rotation_y(faces);
         let eyes = EYES.map(|eye| elastic.at_rest(feet + turn * (LIMBS[HEAD].at + eye)));
         body.lab.soft_body = Some(man.id);
