@@ -22,7 +22,7 @@ const GAP: f32 = 0.07;
 const MOST_WAITING: usize = 6;
 /// Where shots start: all of what is fired is this far ahead of the player, and its middle that far above the feet, in
 /// metres. Big balls would start around the player or even the camera otherwise.
-const AHEAD: f32 = 2.0;
+const AHEAD: f32 = 1.0;
 const CHEST: f32 = 1.4;
 /// If something is closer than that, they start this far in front of it.
 const SPARE: f32 = 0.3;

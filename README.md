@@ -137,7 +137,7 @@ The camera rests while they stay within a metre of where they were, so that they
   the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
   too. The panel changes the length and thickness of both.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves at the height of
-  their chest, or higher up if it would be in the floor. All of it starts at least 2 m in front of them, so the middle of a big ball is further away. It flies where they face, wherever the camera is.
+  their chest, or higher up if it would be in the floor. It starts 1 m plus its own radius in front of them, so 4 m for the usual ball of the singularityLauncher. It flies where they face, wherever the camera is.
 - Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
   with 2000 N, which the panel can change, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
   ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is,
