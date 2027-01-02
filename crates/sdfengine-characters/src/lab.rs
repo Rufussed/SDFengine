@@ -26,6 +26,7 @@ use sdfengine_core::{
     },
     snow::Foot,
     solid::Solid,
+    strings::Pull,
 };
 use std::f32::consts::PI;
 
@@ -84,6 +85,9 @@ const CLINGS: f32 = 0.3;
 const DRAGS: f32 = 0.6;
 /// How much faster somebody gets who hangs in a web and throws their body forward or back, in metres a second.
 const PUMPS: f32 = 1.0;
+/// How hard a sticky web has to pull at somebody on their feet who walks away from it until they tear loose, in newtons. By
+/// then it is stretched about as far as they can stretch it.
+const TEARS_LOOSE: f32 = 1000.0;
 /// How high they can jump while they are stuck in a web, as a share of how high they usually do.
 const STUCK_JUMP: f32 = 0.05;
 
@@ -111,6 +115,8 @@ pub struct Abilities {
     pub trips_at: f32,
     /// How much faster they get with each stroke when they swing in a web, in metres a second. See `hanging.rs`.
     pub pumps: f32,
+    /// How hard a sticky web has to pull at them until they tear loose, when they walk away from it on their feet, in newtons.
+    pub tears_loose: f32,
     /// How high they can jump while they are stuck in one, as a share of how high they usually do.
     pub stuck_jump: f32,
     /// How quickly they get faster and slower, on their feet and in the air, in metres per second squared.
@@ -136,6 +142,7 @@ impl Default for Abilities {
             grip: GRIP,
             trips_at: TRIPS_AT,
             pumps: PUMPS,
+            tears_loose: TEARS_LOOSE,
             stuck_jump: STUCK_JUMP,
             hurry: HURRY,
             air_hurry: AIR_HURRY,
@@ -171,6 +178,8 @@ pub struct Walker {
     legs: Vec3,
     /// How hard sticky threads pull at them, as what that does to their speed in a second.
     tugged: Vec3,
+    /// To which side of them that is, if it sticks to them. See [`Pull::side`].
+    web_side: Vec3,
     /// What they do about it while their feet are on nothing.
     hanging: Hanging,
     /// What they stand on, and how well.
@@ -331,6 +340,7 @@ impl Lab {
             slip: Vec3::ZERO,
             legs: Vec3::ZERO,
             tugged: Vec3::ZERO,
+            web_side: Vec3::ZERO,
             hanging: Hanging::default(),
             ride: Ride::default(),
             struck: Vec::new(),
@@ -622,11 +632,10 @@ impl Walker {
                 pushes.push((hit.id, hit.at, -hit.change * mass));
             }
         }
-        self.tugged = PUSHERS
-            .map(|id| world.pull_of_strings(id))
-            .iter()
-            .sum::<Vec3>()
-            / mass;
+        let pulls = PUSHERS.map(|id| world.pull_of_strings(id));
+        let tug = (pulls.iter()).fold(Pull::default(), |sum, pull| sum.plus(pull));
+        self.tugged = tug.force / mass;
+        self.web_side = tug.side;
         let mut pull = self.tugged.with_y(0.0) * dt;
         if !self.strides.is_held() {
             // In the air they have nothing to push against, so first that stops them, or they'd go on through the web.
@@ -798,7 +807,12 @@ fn step_walker(
     let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(able.running);
     let hurry = if was_held { able.hurry } else { able.air_hurry };
     // The harder a web holds them back, the slower they get on.
-    let against = -walker.tugged.dot(ahead.normalize_or_zero()) * able.weight / able.push.max(1.0);
+    let pulled = -walker.tugged.dot(ahead.normalize_or_zero()) * able.weight;
+    let against = pulled / able.push.max(1.0);
+    // Only away from it: who walks on into it stretches it as well, but doesn't get through like that.
+    // The web may lift them a little as it pulls.
+    let backs_off = walker.is_grounded() && walker.web_side.dot(ahead) < 0.0;
+    (walker.hanging).strain(backs_off && pulled > able.tears_loose, dt);
     let mut wanted = ahead * able.walk_speed * (1.0 - against.clamp(0.0, 1.0));
     let front = walker.ahead();
     let stroke = (walker.hanging).pump(ahead.dot(front), able.pumps, dt);
@@ -1263,7 +1277,7 @@ mod tests {
     }
 
     /// How long it takes somebody to get 2 m away from a web that they ran into, in seconds, and whether they fell over.
-    fn gets_away(stickiness: f32) -> (f32, bool) {
+    fn gets_away(stickiness: f32, tears_loose: f32) -> (f32, bool) {
         let mut world = World::default();
         for (x, y) in [(-2.25, 0.25), (2.25, 0.25), (-2.25, 4.25), (2.25, 4.25)] {
             block(&mut world, Vec3::new(x, y, -2.0));
@@ -1272,6 +1286,7 @@ mod tests {
             Vec3::new(u - 2.0, v + 0.1, -2.0)
         });
         let mut lab = Lab::default();
+        lab.abilities.tears_loose = tears_loose;
         lab.add_walker(&mut world, Vec3::ZERO);
         run(&mut world, &mut lab, Vec2::NEG_Y, 1.5);
         let (mut time, mut fell) = (0.0, false);
@@ -1279,7 +1294,7 @@ mod tests {
             && (lab.stance().unwrap().at.z < 0.0
                 || PUSHERS
                     .iter()
-                    .any(|id| world.pull_of_strings(*id) != Vec3::ZERO))
+                    .any(|id| world.pull_of_strings(*id) != Default::default()))
         {
             lab.walk(&mut world, Vec2::Y, false, DT);
             world.step(DT);
@@ -1287,17 +1302,21 @@ mod tests {
             let stance = lab.stance().unwrap();
             fell |= !stance.upright;
         }
-        println!("{stickiness}: {time} s, fell {fell}");
+        println!("{stickiness}, {tears_loose} N: {time} s, fell {fell}");
         (time, fell)
     }
 
     #[test]
     fn a_sticky_web_holds_on_to_who_runs_into_it_until_they_tear_loose() {
-        let (dry, _) = gets_away(0.0);
-        let (sticky, _) = gets_away(10_000.0);
-        let (glue, _) = gets_away(100_000.0);
+        // Only as the glue itself gives way.
+        let (dry, _) = gets_away(0.0, f32::INFINITY);
+        let (sticky, _) = gets_away(10_000.0, f32::INFINITY);
+        let (glue, _) = gets_away(100_000.0, f32::INFINITY);
         assert!(dry < 1.0 && sticky > dry + 0.3 && sticky < 10.0);
         assert!(glue >= 20.0);
+        // With their feet on the ground they tear loose even from that.
+        let (torn, fell) = gets_away(100_000.0, TEARS_LOOSE);
+        assert!(torn < 3.0 && !fell, "{torn}");
     }
 
     #[test]
@@ -1362,7 +1381,7 @@ mod tests {
     }
 
     #[test]
-    fn who_walks_and_jumps_into_the_hoop_gets_stuck() {
+    fn who_walks_and_jumps_into_the_hoop_gets_stuck_until_they_back_away() {
         for x in [-3.0, 0.3, 6.0] {
             let (mut world, mut lab) = (hoop(), Lab::default());
             lab.add_walker(&mut world, Vec3::new(x, 0.05, 6.0));
@@ -1382,8 +1401,15 @@ mod tests {
                 world.step(DT);
             }
             let at = lab.stance().unwrap().at;
-            println!("{x}: {at:.1}");
             assert!(at.z.abs() < 1.5 && at.y > 1.0, "{at}");
+            // They stand on the hoop, or on a thread.
+            let out = (0..180).find(|_| {
+                lab.walk(&mut world, Vec2::Y, false, DT);
+                world.step(DT);
+                lab.stance().unwrap().at.z > 2.5
+            });
+            println!("{x}: stuck at {at:.1}, out after {out:?} steps");
+            assert!(out.is_some(), "{}", lab.stance().unwrap().at);
         }
     }
 

@@ -354,7 +354,7 @@ impl Strings {
                     self.shove(&section, share, push);
                     if sticks {
                         // Else the threads in front of them would only ever pull, and drag them along by themselves.
-                        self.note_pull(pusher.id, push, dt);
+                        self.note_pull(pusher.id, push, Vec3::ZERO, dt);
                         self.stick(n, k, Holder::Pusher(pusher.id), p + out * depth - from);
                     }
                 }

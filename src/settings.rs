@@ -505,6 +505,16 @@ pub const GROUPS: &[Group] = &[
             .wide()
             .note("The push from throwing the body forward or back while stuck, with the keys for forward and back"),
             setting(
+                "tears_loose",
+                "Tears loose from a web at",
+                "N",
+                (0.0, 3000.0, 50.0),
+                |s| s.player.tears_loose,
+                |s, to| s.player.tears_loose = to,
+            )
+            .wide()
+            .note("How hard it has to pull back while the player walks away from it. More stretches it further first"),
+            setting(
                 "stuck_jump",
                 "Jumping in a web",
                 "x",
