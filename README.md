@@ -27,6 +27,7 @@ With a game controller, in the browser or the Linux app:
 
 - The **left stick** walks or flies, and the **right stick** looks around.
 - The **right trigger** fires at the crosshair. Hold it for the laserBeam.
+- The **d-pad** crouches with down, and stands up with up.
 - **A** jumps, and **Y** goes from flying to walking and back.
 - **B** swaps weapons. **X** goes back to the one you used before, and pressed again to this one. Those you only passed on the way don't count.
 - The **right bumper** goes to the next scene, and the **left bumper** to the one before.
@@ -100,7 +101,10 @@ flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=11`). `to
 Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`), and in scene 17 you are a gingerbread man made of it.
 In scene 18 you can walk into a spider web (`?scene=18`), and in scene 19 the spiderCreature walks about on a huge one (`?scene=19`).
 
-- P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
+- P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, after a short dip of the body whose time is in the panel (C), and 3 m further each time it is pressed in the air.
+- X crouches, and X again stands up. Whoever crouches is 42 cm lower and fits under things from 1.65 m up, and doesn't stand up
+  while there is no room above them. They shuffle in any direction at a third of their walking speed, with small
+  steps in which neither foot passes the other. Shift makes no difference then.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
   then the body rises to that height. The body stays between the feet. So speeds are only the most they do: of
   7 m/s, a step of 1.1 m leaves about 5.5. The feet look for edges ahead, so stairs work by themselves, up to 55 cm for
@@ -131,7 +135,7 @@ In scene 18 you can walk into a spider web (`?scene=18`), and in scene 19 the sp
   them pushes them. Each foot holds 0.7 times their weight, like hers, and friction does the rest. Past that they slide, and only
   if they slide faster than 5 m/s they fall over. That goes for everything: legs, crates, falling walls and a floor that jerks away.
   Then they tumble as a ragdoll with tense muscles, and once they lie still
-  they get up limb by limb, to their knees and then to their feet. It's in `footing.rs` and `fallen.rs` of the characters, and the panel has the numbers.
+  they get up with their arms: they roll onto their belly, fold in the elbows, push up the chest, put one foot in front and stand up from that knee. It's in `footing.rs`, `fallen.rs` and `rising.rs` of the characters, and the panel has the numbers.
   On [ice](docs/blender-naming.md#ice) their feet hold much less, so they hardly get going, and glide on after they stop.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
@@ -269,9 +273,11 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/boot.rs` | The shape of the boots that the player and ragdolls have, and that leaves the prints. |
 | `src/blood.rs`, `src/blood/` | What ragdolls give off where they are cut: finding the wounds, drops that fly, flow and spread, and the fine grid of distances (1 cm) that they are drawn from. |
 | `src/strides.rs`, `src/figure.rs` | How two legs walk and run, and where that puts the rest of the body. |
+| `src/crouch.rs`, `src/leap.rs` | What a crouch and a jump do to that: how low and how far bent, and the dip before a jump. They know no keys. |
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
-| `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and get up again. |
+| `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and lie there. |
+| `src/rising.rs` | How somebody gets up with the help of their arms, as poses and nothing else. |
 | `src/hanging.rs` | How the player swings in a web that they are stuck in, to get out of it. |
 | `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). How she hangs on a web (`web.rs`). |
@@ -324,6 +330,7 @@ The game, at the top of the repository:
 | `src/aim.rs` | Where the player aims, by their own eyes and not by where the picture is taken from. |
 | `src/gamepad.rs` | What each stick and button of a game controller does. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |
+| `web/gamepads.js` | Puts the buttons of controllers that the browser doesn't know in the usual order. |
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and halos of the sky, the wind, and the shader that draws it and the ocean. |

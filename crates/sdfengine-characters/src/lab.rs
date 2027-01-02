@@ -3,11 +3,13 @@
 
 use crate::{
     arms::{self, Arm},
+    crouch,
     enemies::Enemies,
     fallen::{Fallen, Next, Toughness},
     figure,
     footing::{self, Ride},
     hanging::{self, Hanging},
+    leap::Leap,
     parts::{self, Parts},
     pose::{Gait, Pose as Figure},
     ragdoll::{DOLL, HEAD, Ragdolls},
@@ -41,6 +43,8 @@ pub const RUNNING: f32 = 2.0;
 /// any number of those.
 const JUMP: f32 = 2.0;
 const AIR_JUMP: f32 = 3.0;
+/// How long the body is pressed down before it leaves the ground, in seconds.
+const DIPS_FOR: f32 = 0.12;
 const FALLS: f32 = 9.81;
 /// Only something as level as this can be stood on, as the height of its normal.
 const LEVEL: f32 = 0.5;
@@ -104,6 +108,8 @@ pub struct Abilities {
     /// How high a jump from the ground goes, and how much further each one in the air, in metres.
     pub jump: f32,
     pub air_jump: f32,
+    /// How long they press their body down before a jump from the ground, in seconds.
+    pub dips_for: f32,
     /// How they walk.
     pub style: Style,
     /// How hard they push, with their body and arms together, in newtons.
@@ -136,6 +142,7 @@ impl Default for Abilities {
             running: RUNNING,
             jump: JUMP,
             air_jump: AIR_JUMP,
+            dips_for: DIPS_FOR,
             style: Style::default(),
             push: push::NEWTONS,
             weight: WEIGHT,
@@ -148,7 +155,7 @@ impl Default for Abilities {
             air_hurry: AIR_HURRY,
             tension: 1.0,
             lies_for: 0.8,
-            rises_for: 1.6,
+            rises_for: 2.6,
         }
     }
 }
@@ -158,6 +165,8 @@ pub struct Walker {
     /// The torso, which is all of them that walls stop.
     body: RigidBodyHandle,
     collider: ColliderHandle,
+    /// Whether they want to crouch. They stay down for as long as there is no room above them.
+    pub crouches: bool,
     parts: Parts,
     strides: Strides,
     /// Where they were put first, which is where they come back to.
@@ -221,6 +230,11 @@ pub struct Stance {
     /// How the body is bent while they hang in a web, from 1 for forward to -1 for back. The legs are bent already, and `lean`
     /// too. See `hanging.rs`.
     pub bend: f32,
+    /// How far they crouch: 0 is upright, and 1 all the way down. The rest is lowered and bent for that already.
+    pub ducked: f32,
+    /// How far the body is pressed down before a jump, and how far it is stretched right after that, both from 0 to 1.
+    pub coiled: f32,
+    pub released: f32,
     /// How far each leg is through its two steps, in turns: it is right ahead and comes down at 0.
     pub turns: [f32; 2],
 }
@@ -315,6 +329,7 @@ impl Lab {
         if let Some(walker) = &mut self.walker {
             walker.stop();
             walker.strides = Strides::new(feet, 1.0, walker.faces);
+            walker.straighten(engine);
             let place = Pose::from_translation(walker.torso());
             engine.rapier.bodies[walker.body].set_position(place, true);
             return;
@@ -329,6 +344,7 @@ impl Lab {
         self.walker = Some(Walker {
             body,
             collider,
+            crouches: false,
             parts: Parts::new(engine),
             strides,
             home: feet,
@@ -398,6 +414,28 @@ impl Lab {
             walker.get_up(engine);
         }
         true
+    }
+
+    /// Has the walker crouch, or stand up as soon as there is room for that.
+    pub fn crouch(&mut self, crouches: bool) {
+        if let Some(walker) = &mut self.walker {
+            walker.crouches = crouches;
+        }
+    }
+
+    /// Where the limbs of that ragdoll are.
+    #[cfg(test)]
+    pub(crate) fn fallen_places(&self, world: &World) -> Option<Vec<(Vec3, Quat)>> {
+        let fallen = self.walker.as_ref()?.down.as_ref()?;
+        let limb = |n| {
+            world
+                .bodies
+                .iter()
+                .find(|body| Some(body.id) == fallen.limb(n))
+        };
+        (0..crate::ragdoll::LIMBS.len())
+            .map(|n| limb(n).map(|body| (body.position, body.rotation)))
+            .collect()
     }
 
     /// The head of the ragdoll that lies in place of the walker, if they were knocked over.
@@ -556,6 +594,9 @@ impl Walker {
             hips: self.strides.hips(),
             lean: self.lean(),
             bend,
+            ducked: self.strides.squat.share(),
+            coiled: self.strides.leap.coiled(),
+            released: self.strides.leap.released(),
             turns: self.strides.turns(),
         }
     }
@@ -572,7 +613,14 @@ impl Walker {
 
     /// Where the middle of the torso is.
     fn torso(&self) -> Vec3 {
-        self.strides.at + Vec3::Y * strides::torso(1.0).1
+        self.strides.at + Vec3::Y * self.strides.torso().1
+    }
+
+    /// Gives the torso the shape of somebody who stands upright, after they crouched.
+    fn straighten(&self, engine: &mut Engine) {
+        if let Some(collider) = engine.rapier.colliders.get_mut(self.collider) {
+            collider.set_shape(SharedShape::new(strides::torso(1.0).0));
+        }
     }
 
     /// Forgets how they moved.
@@ -582,6 +630,7 @@ impl Walker {
         self.tugged = Vec3::ZERO;
         self.hanging = Hanging::default();
         self.ride = Ride::default();
+        self.strides.leap = Leap::default();
     }
 
     /// Goes along with what they stand on, and feels what hits them. If that is too much for their feet, returns how
@@ -615,6 +664,7 @@ impl Walker {
         for hit in footing::hits(
             bodies,
             self.strides.at,
+            self.strides.squat.lower(),
             (ground + self.moves, ground),
             mass,
             dt,
@@ -713,7 +763,7 @@ impl Walker {
         if world.elastics.is_empty() && world.strings.is_empty() {
             return;
         }
-        let (shape, _) = strides::torso(1.0);
+        let (shape, _) = self.strides.torso();
         // Bent over, they press against the web with another part of them.
         let soles = self.strides.at;
         let along = |end: Vec3| soles + Strides::leaned(self.lean(), self.torso() + end - soles);
@@ -755,6 +805,7 @@ impl Walker {
         self.strides = Strides::new(self.strides.at, 1.0, self.faces);
         self.strides.in_air = 0.0;
         self.finds_feet = FINDS_FEET;
+        self.straighten(engine);
         let place = Pose::from_translation(self.torso());
         let body = &mut engine.rapier.bodies[self.body];
         body.set_enabled(true);
@@ -788,8 +839,22 @@ fn step_walker(
     dt: f32,
     wake: &mut Wake,
 ) {
+    // First they press their body down, and jump when it lets go. In the air there is nothing to press against.
+    let is_grounded = walker.is_grounded();
+    let leap = &mut walker.strides.leap;
+    if jump && is_grounded && !walker.hanging.is_held() {
+        leap.start();
+    }
+    // They also jump if the ground is suddenly gone.
+    let has_started = leap.has_started();
+    let jump = if has_started {
+        leap.coil(able.dips_for, dt) || !is_grounded
+    } else {
+        jump
+    };
     if jump {
-        let height = if walker.is_grounded() {
+        walker.strides.leap.release();
+        let height = if has_started || is_grounded {
             able.jump
         } else {
             able.air_jump
@@ -804,7 +869,18 @@ fn step_walker(
     }
     walker.strides.style = able.style;
     let was_held = walker.strides.is_held();
-    let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(able.running);
+    // Nobody gets up where it is too low, but threads give way.
+    let is_solid = |handle, _: &_| !engine.is_thread(handle);
+    let overhead = walker.obstacles().predicate(&is_solid);
+    let overhead = engine.rapier.query_pipeline_with_filter(overhead);
+    walker.strides.squat.wants = walker.crouches
+        || walker.strides.squat.share() > 0.0 && !walker.strides.can_rise(&overhead);
+    let (fastest, full_speed) = if walker.strides.squat.wants {
+        (1.0, able.style.pace(able.walk_speed) * crouch::SPEED)
+    } else {
+        (able.running, able.walk_speed)
+    };
+    let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(fastest);
     let hurry = if was_held { able.hurry } else { able.air_hurry };
     // The harder a web holds them back, the slower they get on.
     let pulled = -walker.tugged.dot(ahead.normalize_or_zero()) * able.weight;
@@ -813,7 +889,7 @@ fn step_walker(
     // The web may lift them a little as it pulls.
     let backs_off = walker.is_grounded() && walker.web_side.dot(ahead) < 0.0;
     (walker.hanging).strain(backs_off && pulled > able.tears_loose, dt);
-    let mut wanted = ahead * able.walk_speed * (1.0 - against.clamp(0.0, 1.0));
+    let mut wanted = ahead * full_speed * (1.0 - against.clamp(0.0, 1.0));
     let front = walker.ahead();
     let stroke = (walker.hanging).pump(ahead.dot(front), able.pumps, dt);
     walker.shove += front * stroke;
@@ -826,6 +902,7 @@ fn step_walker(
 
     let mut hits = Vec::new();
     let from = walker.strides.at;
+    let was_ducked = walker.strides.squat.share();
     let aside = parts::pushed_out(engine, walker.colliders());
     // The threads that they hang in pull at them, and aren't a wall as well, or they could never swing.
     let engine_now = &*engine;
@@ -879,6 +956,11 @@ fn step_walker(
 
     walker.parts.follow(engine, &figure::legs(&walker.stance()));
     let rapier = &mut engine.rapier;
+    if walker.strides.squat.share() != was_ducked
+        && let Some(collider) = rapier.colliders.get_mut(walker.collider)
+    {
+        collider.set_shape(SharedShape::new(walker.strides.torso().0));
+    }
     walker.strength = Strength::fresh(able.push, dt);
     let mass_of = |id: u32| {
         let body = bodies.iter().find(|b| b.id == id)?;
@@ -888,8 +970,9 @@ fn step_walker(
     let mass = able.weight / push::CONCRETE;
     let hold = walker.ride.hold().filter(|_| is_held);
     if let Some(dir) = ahead.try_normalize() {
-        let shoulders = from + Vec3::Y * (MIDDLE + SHOULDERS) + dir * RADIUS;
-        let speed = ahead.length() * able.walk_speed;
+        let high = MIDDLE + SHOULDERS - walker.strides.squat.lower();
+        let shoulders = from + Vec3::Y * high + dir * RADIUS;
+        let speed = ahead.length() * full_speed;
         // Not what they stand on.
         for hit in hits.iter().filter(|hit| hit.hit.normal1.y.abs() < LEVEL) {
             let Some(collider) = rapier.colliders.get(hit.handle) else {
@@ -975,6 +1058,7 @@ mod tests {
                 world = World::from_level(&mut Level::from_glb(level).unwrap());
             }
             lab.add_walker(&mut world, Vec3::new(8.0, 0.0, 48.0));
+            lab.abilities.dips_for = 0.0;
             run(&mut world, &mut lab, Vec2::ZERO, 0.5);
             assert!(lab.stance().unwrap().grounded);
             let height = |lab: &Lab| lab.stance().unwrap().at.y;

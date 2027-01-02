@@ -15,6 +15,10 @@ use std::f32::consts::TAU;
 /// How far the arms swing at a normal walk, in radians, and how much they are bent while they hang.
 const SWING: f32 = 0.6;
 const BEND: f32 = 0.35;
+/// How far the upper arms of somebody who crouches reach forward, and how much more their elbows are bent, in radians.
+const GUARDS: [f32; 2] = [0.35, 1.1];
+/// How far the arms are thrown back before a jump, and forward as it starts, in radians.
+const THROWN: [f32; 2] = [0.9, 1.2];
 /// Where a hand goes to fire: this far to the side of the middle and below the shoulders, in metres.
 const CAST_ASIDE: f32 = 0.12;
 const CAST_BELOW: f32 = 0.1;
@@ -68,12 +72,16 @@ pub fn gait(stance: &Stance, brisk: f32) -> (f32, f32) {
     (phase, (stance.speed / brisk).min(1.0))
 }
 
-/// Where a hand is that hangs down from this shoulder and swings against the leg on its side.
-pub fn hanging(side: f32, shoulder: Vec3, (phase, share): (f32, f32)) -> Vec3 {
+/// Where a hand is that hangs down from this shoulder and swings against the leg on its side. Somebody who crouches
+/// holds it in front of them, and a jump throws it back and then forward.
+pub fn hanging(side: f32, shoulder: Vec3, (phase, share): (f32, f32), stance: &Stance) -> Vec3 {
     let phase = phase + if side > 0.0 { 0.5 } else { 0.0 };
-    let angle = -(phase * TAU).sin() * SWING * share;
+    let [reaches, bends] = GUARDS.map(|angle| angle * stance.ducked);
+    let [back, forward] = THROWN;
+    let thrown = forward * stance.released - back * stance.coiled;
+    let angle = reaches + thrown - (phase * TAU).sin() * SWING * share;
     let down = |angle: f32| Vec3::new(side * 0.06, -angle.cos(), -angle.sin()) * BONE;
-    shoulder + down(angle) + down(angle + BEND + 0.5 * share)
+    shoulder + down(angle) + down(angle + BEND + 0.5 * share + bends)
 }
 
 /// Where a hand is that is stretched out to where the player looks.
@@ -101,7 +109,10 @@ pub fn hold(
         lab.hold(&mut simulation.0, Quat::IDENTITY, [Vec3::ZERO; 2]);
         return;
     };
-    let (lean, bend) = (lab.stance()).map_or((Quat::IDENTITY, 0.0), |s| (s.lean, s.bend));
+    let Some(stance) = lab.stance() else {
+        return;
+    };
+    let Stance { lean, bend, .. } = stance;
     // As the player sees it.
     let lean = turn.inverse() * lean * turn;
     let pitch = pov.ahead().y.asin();
@@ -112,7 +123,7 @@ pub fn hold(
         // Thrown forward or back if they swing in a web.
         let (way, share) = hanging::arms(bend);
         let thrown = shoulder + (way * 2.0 + Vec3::X * side * 0.3) * BONE;
-        let hangs = hanging(side, shoulder, arms.gait).lerp(thrown, share);
+        let hangs = hanging(side, shoulder, arms.gait, &stance).lerp(thrown, share);
         let hand = match *weapon {
             Weapon::Lightsaber if side > 0.0 => saber.grip(pitch).hand,
             Weapon::Lightsaber => hangs,
