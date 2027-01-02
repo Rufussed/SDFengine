@@ -1261,9 +1261,8 @@ fn step_walker(
         }
         // What is too heavy for them may as well stay asleep.
         let moves = push::STIRS * newtons / push::NEWTONS;
-        let held = walker.grasp.held();
-        wake.stirred
-            .extend(held.filter(|id| mass_of(*id).is_some_and(|mass| mass < moves)));
+        let is_light = |id: u32| mass_of(id).is_some_and(|mass| mass < moves);
+        wake.stirred.extend(walker.grasp.stirs(bodies, is_light));
     }
     let rapier = &mut engine.rapier;
     if let Some((hold, other)) = hold.and_then(|hold| Some((hold, mass_of(hold.id)?))) {

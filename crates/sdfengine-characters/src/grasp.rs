@@ -59,6 +59,10 @@ const STEEP: f32 = 0.7;
 const FROM_EDGE: f32 = 0.07;
 const FROM_OTHER: f32 = 0.1;
 
+/// Things this close to each other touch, in metres, and at most so many that touch each other are kept awake.
+const TOUCHES: f32 = 0.05;
+const MOST_STIRRED: usize = 40;
+
 /// A place on a surface.
 #[derive(Clone, Copy)]
 struct Grip {
@@ -359,9 +363,34 @@ impl Grasp {
         lowest.map_or(0.0, |y| ((shoulders - LOW - y) / LOWER).clamp(0.0, 1.0))
     }
 
-    /// The bodies that they hold.
-    pub fn held(&self) -> impl Iterator<Item = u32> {
-        self.grips().filter_map(|grip| Some(grip.on?.0))
+    /// The bodies that move if what they hold does, as far as they are `light` enough: that, what touches it, what touches
+    /// that, and so on. Whatever sleeps among those would be in the way like a wall.
+    pub fn stirs(&self, bodies: &[Body], light: impl Fn(u32) -> bool) -> Vec<u32> {
+        let mut found: Vec<&Body> = Vec::new();
+        let held = self.grips().filter_map(|grip| find(bodies, grip.on?.0));
+        for body in held {
+            let is_new = found.iter().all(|known| known.id != body.id);
+            if is_new && !body.anchored && light(body.id) {
+                found.push(body);
+            }
+        }
+        let mut next = 0;
+        while let Some(body) = found.get(next).copied() {
+            next += 1;
+            let (lo, hi) = body.bounds();
+            for other in bodies.iter().filter(|other| !other.anchored) {
+                if found.len() >= MOST_STIRRED {
+                    break;
+                }
+                let (other_lo, other_hi) = other.bounds();
+                let touches =
+                    (lo - TOUCHES).cmple(other_hi).all() && (hi + TOUCHES).cmpge(other_lo).all();
+                if touches && found.iter().all(|known| known.id != other.id) && light(other.id) {
+                    found.push(other);
+                }
+            }
+        }
+        found.iter().map(|body| body.id).collect()
     }
 
     /// How the left (0) or the right hand lies on what it holds after this step, if it does or just did.

@@ -182,3 +182,26 @@ fn nobody_pushes_what_they_stand_on() {
     let moved = world.bodies[0].position.distance(before);
     assert!(moved < 0.05, "{moved}");
 }
+
+#[test]
+fn crates_that_sleep_in_a_stack_are_pushed_and_pulled_too() {
+    for (go, way) in [(AHEAD, -1.0), (BACK, 1.0)] {
+        let mut world = World::default();
+        crate::lab::stack_crates(&mut world, Vec3::new(0.5, 0.0, -0.5), 2);
+        for _ in 0..600 {
+            world.step(DT);
+        }
+        assert!(world.bodies.iter().all(|body| body.asleep));
+        let before: Vec<Vec3> = world.bodies.iter().map(|body| body.position).collect();
+        let (mut world, mut lab) = in_front(world, 0.5);
+        lab.grasp([true; 2]);
+        run(&mut world, &mut lab, Vec2::ZERO, 0.5, |_, _| {});
+        run(&mut world, &mut lab, go, 2.0, |_, _| {});
+        let moved = (world.bodies.iter().zip(before)).map(|(b, was)| (b.position.z - was.z) * way);
+        let moved: Vec<f32> = moved.collect();
+        println!("{go}: {moved:?}, {}", lab.stance().unwrap().at);
+        // To push, they take the others along. To pull, at least the one on top comes, as that is at the height of their hands.
+        let count = moved.iter().filter(|moved| **moved > 0.9).count();
+        assert!(count >= if way < 0.0 { 3 } else { 1 }, "{moved:?}");
+    }
+}
