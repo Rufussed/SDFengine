@@ -131,7 +131,7 @@ In scene 18 you can walk into a spider web (`?scene=18`), and in scene 19 the sp
   them pushes them. Each foot holds 0.7 times their weight, like hers, and friction does the rest. Past that they slide, and only
   if they slide faster than 5 m/s they fall over. That goes for everything: legs, crates, falling walls and a floor that jerks away.
   Then they tumble as a ragdoll with tense muscles, and once they lie still
-  they get up limb by limb, to their knees and then to their feet. It's in `footing.rs` and `fallen.rs` of the characters, and the panel has the numbers.
+  they get up with their arms: they roll onto their belly, fold in the elbows, push up the chest, put one foot in front and stand up from that knee. It's in `footing.rs`, `fallen.rs` and `rising.rs` of the characters, and the panel has the numbers.
   On [ice](docs/blender-naming.md#ice) their feet hold much less, so they hardly get going, and glide on after they stop.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
@@ -271,7 +271,8 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/strides.rs`, `src/figure.rs` | How two legs walk and run, and where that puts the rest of the body. |
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
-| `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and get up again. |
+| `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and lie there. |
+| `src/rising.rs` | How somebody gets up with the help of their arms, as poses and nothing else. |
 | `src/hanging.rs` | How the player swings in a web that they are stuck in, to get out of it. |
 | `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). How she hangs on a web (`web.rs`). |
