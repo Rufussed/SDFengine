@@ -13,7 +13,7 @@ use sdfengine_characters::{
     lab::Stance,
     strides::Strides,
 };
-use sdfengine_core::maths;
+use sdfengine_core::{maths, timing};
 use std::f32::consts::TAU;
 
 /// How far the arms swing at a normal walk, in radians, and how much they are bent while they hang.
@@ -109,6 +109,7 @@ pub fn hold(
     )>,
     mut simulation: ResMut<Simulation>,
 ) {
+    let _time = timing::span("walking");
     for (_, mut arms, mut body, saber, beam, cast, input) in players.iter_mut().sort::<&Player>() {
         arms.before = arms.now.map(|now| (now, arms.blade));
         let Some((feet, turn)) = stand(&body, &input.pov) else {

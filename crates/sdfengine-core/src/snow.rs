@@ -26,6 +26,7 @@ use crate::{
     nets::{self, Net},
     physics::{Body, World},
     substance::{Substance, noise},
+    timing,
 };
 use glam::{IVec3, Quat, UVec2, UVec3, Vec3, Vec3Swizzles, Vec4};
 use slump::Slump;
@@ -695,6 +696,7 @@ impl Snow {
 impl World {
     /// Presses everything that moves into the snow, has the feet of those who walk leave prints, and lets sand slide.
     pub(crate) fn press_snow(&mut self) {
+        let _time = timing::span("snow");
         let has_layers = !self.snow.is_empty();
         let mut boots = Vec::new();
         let snow = &mut self.snow;

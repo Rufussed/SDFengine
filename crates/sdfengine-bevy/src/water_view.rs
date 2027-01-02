@@ -24,6 +24,7 @@ use sdfengine_core::{
     flip::{self, Chip, Flip},
     physics::World,
     splashes::{Flight, Spill, Splashes},
+    timing,
     water_jets::{self, Drop},
     water_simple::{self, Water},
     water_surface::{self, CHUNK, Surface},
@@ -363,6 +364,7 @@ pub fn to_mesh(surface: Surface) -> Mesh {
 
 /// Moves simple water, less often than the physics runs.
 fn flow_simple(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+    let _time = timing::span("water");
     let flood = &mut *flood;
     let Some(water) = &mut flood.simple else {
         return;
@@ -385,6 +387,7 @@ fn draw_simple(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    let _time = timing::span("picture: water");
     let flood = &mut *flood;
     let Some(water) = &mut flood.simple else {
         return;
@@ -432,6 +435,7 @@ fn flow_complex(
     mut reports: MessageWriter<WaterReport>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("water");
     let flood = &mut *flood;
     let Some(water) = &mut flood.complex else {
         return;
@@ -497,6 +501,7 @@ fn draw_complex(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    let _time = timing::span("picture: water");
     let flood = &mut *flood;
     let Some(water) = &flood.complex else {
         return;
@@ -585,6 +590,7 @@ fn flow_splashes(
     steady: Res<SteadyWater>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("water");
     let flood = &mut *flood;
     let world = &mut simulation.0;
     if flood.simple.is_none() && flood.complex.is_none() {
@@ -628,6 +634,7 @@ fn draw_splashes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    let _time = timing::span("picture: water");
     let flood = &mut *flood;
     let (splashes, picture) = (&flood.splashes, &mut flood.splash);
     if splashes.is_empty() && picture.pools.is_empty() && picture.jets.is_none() {

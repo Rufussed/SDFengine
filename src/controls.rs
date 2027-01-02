@@ -74,6 +74,22 @@ pub fn take_check() -> bool {
     CHECK.swap(false, Ordering::Relaxed)
 }
 
+static BUSY: Mutex<Option<String>> = Mutex::new(None);
+
+/// Called by the page if its address has `?busy`, and by the desktop app for `--busy`, with the numbers of scenes as in
+/// "2,8", or nothing. See `busy.rs`.
+#[wasm_bindgen]
+pub fn busy(scenes: String) {
+    if let Ok(mut busy) = BUSY.lock() {
+        *busy = Some(scenes);
+    }
+}
+
+/// Whether that was asked for since this was last asked.
+pub fn take_busy() -> Option<String> {
+    BUSY.lock().ok()?.take()
+}
+
 /// Called by the page if its address has numbers for the fade rule, as in `?fade=1,2,6`: the thickness and
 /// the length below which debris fades, in metres, and the seconds that it takes.
 #[wasm_bindgen]

@@ -12,6 +12,7 @@ use crate::{
     maths,
     physics::{CRACK_PAUSE, Contact, Effect, World},
     piece::Piece,
+    timing,
 };
 use glam::Vec3;
 use std::f32::consts::PI;
@@ -235,6 +236,7 @@ impl World {
     /// Breaks whatever stones run into after their first hit, if that is still hard enough. Returns
     /// whether that broke anything, which puts the contacts out of date.
     pub fn stones_hit(&mut self, contacts: &[Contact]) -> bool {
+        let _time = timing::span("breaking: trebuchet hits");
         let mut hits = Vec::new();
         for contact in contacts {
             let Some(b) = contact.b else { continue };

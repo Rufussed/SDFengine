@@ -25,7 +25,7 @@ use sdfengine_characters::{
     lab::Lab,
     strides::Strides,
 };
-use sdfengine_core::{maths, physics::World as Physics, random::Random, rig::Creature};
+use sdfengine_core::{maths, physics::World as Physics, random::Random, rig::Creature, timing};
 use std::f32::consts::PI;
 
 /// How thick their bones are, as a radius in metres for somebody who is 2 m tall. Thicker ones make a firmer body.
@@ -168,6 +168,7 @@ pub fn follow_player(
     mut simulation: ResMut<Simulation>,
     player: Single<(&OnFoot, &Arms, &PlayerInput), With<HasKeys>>,
 ) {
+    let _time = timing::span("walking");
     let (body, arms, input) = *player;
     if let Some(man) = &state.gingerbread.player {
         made_of::pose(man, &mut simulation.0, body, arms, input);
@@ -236,6 +237,7 @@ pub fn go_round(
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
+    let _time = timing::span("walking");
     for circler in &mut state.gingerbread.circlers {
         circler.lab.abilities = settings.player;
         circler.step(&mut simulation.0, time.delta_secs());

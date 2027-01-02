@@ -11,7 +11,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::{SceneObject, Simulation};
-use sdfengine_core::trebuchet::Stone;
+use sdfengine_core::{timing, trebuchet::Stone};
 use std::collections::HashMap;
 
 /// A stone starts out around the camera, and only shows once its outside is this far away, in metres.
@@ -66,6 +66,7 @@ pub fn fire(
     look: Res<StoneLook>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     let ball = settings.stone.ball();
     for Fire {
         from,
@@ -95,6 +96,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut stone, launched) in stones.iter_mut().sort::<&Launched>() {
         let now = (stone.0.position, stone.0.ball.radius);
         shooters.spare(launched, now, &mut simulation.0, |world| {

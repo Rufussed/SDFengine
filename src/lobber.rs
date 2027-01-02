@@ -17,7 +17,10 @@ use sdfengine_bevy::{
     sky_image::SkyImage,
     surfaces::{Pictures, Stack},
 };
-use sdfengine_core::scoops::{self, Scoop};
+use sdfengine_core::{
+    scoops::{self, Scoop},
+    timing,
+};
 
 /// A scoop starts out around the camera, and only shows once its outside is this far away, in metres.
 const SHOWS_FROM: f32 = 1.0;
@@ -50,6 +53,7 @@ pub fn fire(
     mirrors: Res<Mirrors>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     let fired = fires
         .read()
         .filter(|fire| fire.weapon == Weapon::IcecreamLobber);
@@ -117,6 +121,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     // One of iron hits harder. In what the engine measures masses in.
     let mass = settings.scoop.volume() * substances.scoop_density(settings.scoop.density);
     for (entity, mut scoop, launched) in scoops.iter_mut().sort::<&Launched>() {

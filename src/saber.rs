@@ -15,6 +15,7 @@ use sdfengine_bevy::simulation::Simulation;
 use sdfengine_core::{
     maths,
     saber::{Blade, Slash},
+    timing,
 };
 use std::f32::consts::{FRAC_PI_4, PI};
 
@@ -221,6 +222,7 @@ pub fn cut(
     mut simulation: ResMut<Simulation>,
     size: Res<SaberSize>,
 ) {
+    let _time = timing::span("weapons: blades");
     for (_, mut saber, mut body, arms, input) in players.iter_mut().sort::<&Player>() {
         let pov = &input.pov;
         let holds = input.weapon == Weapon::Lightsaber && body.lab.has_right_hand();

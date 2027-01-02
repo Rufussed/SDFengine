@@ -26,6 +26,7 @@ use crate::{
     collections::HashMap,
     physics::{Body, World},
     piece::Bounds,
+    timing,
 };
 use glam::{IVec3, Vec3};
 
@@ -458,6 +459,7 @@ impl World {
 
     /// Moves all nets by one step, and pushes what they touch. Comes before the bodies move.
     pub(crate) fn step_strings(&mut self, dt: f32) {
+        let _time = timing::span("webs");
         if self.strings.is_empty() {
             return;
         }

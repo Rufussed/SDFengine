@@ -8,7 +8,10 @@ use crate::{
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::{SceneObject, Simulation};
-use sdfengine_core::bullets::{Bullet, Hole};
+use sdfengine_core::{
+    bullets::{Bullet, Hole},
+    timing,
+};
 
 /// The visible part of a round is narrower than the hole it leaves: by this share.
 const BULLET_SHARE: f32 = 0.7;
@@ -65,6 +68,7 @@ pub fn fire(
     simulation: Res<Simulation>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     let wide = bullet_radius(settings.hole);
     for Fire {
         from,
@@ -101,6 +105,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut round, launched) in rounds.iter_mut().sort::<&Launched>() {
         round.is_new = false;
         let distance = round.speed * time.delta_secs();

@@ -16,7 +16,7 @@ use sdfengine_bevy::{
     simulation::{SceneObject, Simulation},
     water_view::Flood,
 };
-use sdfengine_core::{fire::Fireball, physics::Effect};
+use sdfengine_core::{fire::Fireball, physics::Effect, timing};
 
 const SHADER: &str = "embedded://sdfengine/fireball.wesl";
 /// Flames lick out of the ball by this much, as a share of its radius. As in the shader.
@@ -103,6 +103,7 @@ pub fn fire(
     look: Res<BallLook>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     let FireballSize {
         radius,
         speed,
@@ -145,6 +146,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut ball, launched) in balls.iter_mut().sort::<&Launched>() {
         let world = &mut simulation.0;
         let is_wet = flood.use_up(ball.0.position);

@@ -14,7 +14,7 @@ use sdfengine_bevy::{
     pieces::{self, ICE_CREAM},
     simulation::{SceneObject, Simulation},
 };
-use sdfengine_core::patch_gun::Cube;
+use sdfengine_core::{patch_gun::Cube, timing};
 
 /// A flying cube is drawn this wide, in metres. Its collider is much smaller.
 pub const WIDTH: f32 = 0.5;
@@ -66,6 +66,7 @@ pub fn fire(
     look: Res<CubeLook>,
     settings: Res<Settings>,
 ) {
+    let _time = timing::span("weapons");
     for Fire {
         from,
         dir,
@@ -96,6 +97,7 @@ pub fn advance(
     mut commands: Commands,
     time: Res<Time>,
 ) {
+    let _time = timing::span("weapons");
     for (entity, mut cube, launched) in cubes.iter_mut().sort::<&Launched>() {
         let cube = &mut cube.0;
         let now = (cube.position, WIDTH * 0.5);

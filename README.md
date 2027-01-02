@@ -227,7 +227,7 @@ The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.r
 
 The same input, step by step, gives the same game on every computer, to the last bit. To see that, press O: the scene starts again and records what you do. Press O once more, and it plays that back and tells whether the same happened. Leave the panel alone in between, as that isn't recorded.
 
-To compare computers, add `?check` to the address, or start the Linux app with `cargo run --release -- --check`. Then all scenes play by themselves, and each gets a code. Computers with the same version of the game have to show the same codes. In a local copy, changed scenes and saved settings count too.
+To compare computers, add `?check` to the address, or start the Linux app with `cargo run --release -- --check`. Then all scenes play by themselves, and each gets a code, and how long its steps took. Computers with the same version of the game have to show the same codes. In a local copy, changed scenes and saved settings count too.
 
 While it records, plays back or checks, the processor moves all water. On the graphics chip, water goes a little differently each time.
 
@@ -236,6 +236,8 @@ While it records, plays back or checks, the processor moves all water. On the gr
 Adding `?timings` to the address, or `&timings` after `?scene=2`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water. The last line counts what the game asks of the browser per frame. New buffers and bind groups should stay low however much breaks, as they can take the browser longer than the drawing itself, and no other line shows that.
 
 On the web, the game draws fewer pixels when the graphics chip can't keep up, and more again when it can. On very sharp screens it goes down to 60% along each side, and on others to 75%. `?sharpness=1` always draws all of them, and `?sharpness=0.7` always 70%. The limits are in `src/sharpness.rs`.
+
+To see what costs the time when much is going on, start the Linux app with `cargo run --release -- --busy`, or add `?busy` to the address. Made-up players then fight their way through scenes 2, 4 and 8, first one alone and then two, and set fire to what burns. In the end a table tells how long each part of the game took, per frame and in the slowest frames, and how much there was of everything second by second. The Linux app also times the graphics chip, writes it all to `target/busy.txt` and quits. `--busy 8,10 15`, or `?busy=8,10+15`, plays scenes 8 and 10 for 15 seconds each. To measure something new, open a `timing::span` in it.
 
 ## How it works
 
@@ -301,6 +303,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/nets.rs` | Turns distances on a grid into a mesh, for the snow and the boots. |
 | `src/particles.rs` | How dust, spray and sparks move. |
 | `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
+| `src/timing.rs` | Notes what takes how long while somebody measures, see `src/busy.rs` of the game. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable, on every computer. |
 | `src/maths.rs` | Sines, powers and the like that come out the same on every computer. |
 | `src/fingerprint.rs` | A short number for the whole state of a world, to compare two of them. |
@@ -377,6 +380,7 @@ The game, at the top of the repository:
 | `src/camera.rs` | The flying camera, and the touches, keys, mouse and game controller that steer it. |
 | `src/input.rs` | What each player does in each step, gathered from all of those. Everything that decides what happens reads only this. |
 | `src/turns.rs` | Everything that decides what happens, in the order of its turns in each step. |
+| `src/busy.rs` | Measures what takes how long while one or two made-up players are busy, for `--busy` and `?busy`. |
 | `src/replay.rs` | Records that input and plays it again, and the check with `?check`. See [Playing it again](#playing-it-again). |
 | `src/aim.rs` | Where the player aims, by their own eyes and not by where the picture is taken from. |
 | `src/players.rs` | Who plays. Each player is one entity, which is also their camera. Everything that is theirs is a component on it. |

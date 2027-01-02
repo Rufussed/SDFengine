@@ -19,6 +19,7 @@ use crate::{
     maths,
     physics::{Body, Contact, Effect, World, friction_between},
     piece::{Bounds, Piece},
+    timing,
 };
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -276,6 +277,7 @@ impl World {
 
     /// Moves what is sliding, and checks what was changed.
     pub fn step_masonry(&mut self, dt: f32) {
+        let _time = timing::span("breaking: stone walls");
         self.masonry.pause = self.masonry.pause.saturating_sub(1);
         if self.masonry.pause == 0 {
             self.renew_joints();
@@ -639,6 +641,7 @@ impl World {
     /// Lets rubble that slams into a wall shove it. Stones that bounced off the ground still crack it.
     /// Returns whether it cracked anything, which puts the contacts out of date.
     pub fn batter(&mut self, contacts: &[Contact]) -> bool {
+        let _time = timing::span("breaking: stone walls");
         let mut strikes: Vec<(u32, u32, Strike)> = Vec::new();
         for contact in contacts {
             let Some(b) = contact.b else { continue };

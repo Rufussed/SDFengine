@@ -28,6 +28,7 @@ use sdfengine_core::{
     substance::Substance,
     surface::Surface,
     surface_style::{SurfaceStyle, SurfaceStyles},
+    timing,
 };
 use std::sync::Arc;
 
@@ -287,6 +288,7 @@ pub fn draw_pieces(
     uploads: Res<Uploads>,
     between: Res<PlacedBetween>,
 ) {
+    let _time = timing::span("picture: carvable pieces");
     let bodies = &simulation.0.bodies;
     let drawn = &mut on_screen.0;
     let mut changed = false;
