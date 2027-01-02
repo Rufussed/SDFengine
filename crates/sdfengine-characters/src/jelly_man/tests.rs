@@ -13,7 +13,8 @@ fn gingerbread() -> (World, JellyMan, Lab) {
     let level = include_bytes!("../../../sdfengine-core/tests/data/gingerbread.glb");
     let mut world = World::from_level(&mut Level::from_glb(level).unwrap());
     let id = world.elastics[0].id;
-    let (man, feet) = JellyMan::with_bones(&mut world, id, 0.03).unwrap();
+    let man = JellyMan::with_bones(&mut world, id, 0.03).unwrap();
+    let feet = man.stood.at;
     assert!(feet.distance(Vec3::Z * 2.5) < 0.01, "{feet}");
     let mut lab = Lab {
         soft_body: Some(id),
@@ -29,7 +30,7 @@ fn step(world: &mut World, man: &JellyMan, lab: &mut Lab, go: Vec2, jumps: bool)
     let stance = lab.stance().unwrap();
     let feet = stance.at - Vec3::Y;
     let arms = [-0.3, 0.3].map(|x| [1.55, 1.25, 0.95].map(|y| feet + Vec3::new(x, y, 0.0)));
-    let joints = Joints::of_walker(&stance, 0.0, arms);
+    let joints = Joints::of_walker(&man.build, &stance, 0.0, arms);
     man.follow(world, &joints);
     world.step(DT);
     joints
@@ -144,4 +145,106 @@ fn without_a_leg_he_falls_and_lies_there() {
     }
     let body = world.elastic(man.id).unwrap();
     assert!(body.bounds().1.y < 1.0, "{:?}", body.bounds());
+}
+
+/// The level with two humanoids from DungeonBuilder that its test writes. The second one is turned to the left, by a quarter,
+/// and 1.2 times as big.
+fn from_blender() -> (World, Vec<sdfengine_core::rig::Creature>) {
+    let file = include_bytes!("../../../sdfengine-core/tests/data/humanoids.glb");
+    let mut level = Level::from_glb_with(file, 1.0, crate::CREATURES).unwrap();
+    let creatures = std::mem::take(&mut level.creatures);
+    (World::from_level(&mut level), creatures)
+}
+
+/// Puts the bones of an armature into its body.
+fn wake(world: &mut World, one: &sdfengine_core::rig::Creature) -> Result<JellyMan, String> {
+    let tower = one.carvables[0] as u32;
+    let id = world.elastics.iter().find(|e| e.tower == tower).unwrap().id;
+    JellyMan::with_armature(world, id, 0.03, &one.joints)
+}
+
+#[test]
+fn the_armature_from_blender_is_the_usual_build() {
+    let (mut world, creatures) = from_blender();
+    assert_eq!(creatures.len(), 2);
+    for (one, at, faces, size) in [
+        (&creatures[0], Vec3::new(0.0, 0.0, 2.0), 0.0, 1.0),
+        (&creatures[1], Vec3::new(3.0, 0.0, -1.0), PI / 2.0, 1.2),
+    ] {
+        assert_eq!((one.kind, one.joints.len()), (KIND, 16));
+        let man = wake(&mut world, one).unwrap();
+        assert!(man.stood.at.distance(at) < 0.01, "{:?}", man.stood);
+        assert!((man.stood.faces - faces).abs() < 1e-3, "{:?}", man.stood);
+        let joints = |build: &Build| {
+            let limbs = build.arms.iter().chain(&build.legs).flatten().copied();
+            let torso = [build.hips, build.chest, build.neck];
+            torso.into_iter().chain(limbs).collect::<Vec<_>>()
+        };
+        for (p, usual) in joints(&man.build).iter().zip(joints(&Build::default())) {
+            assert!(p.distance(usual * size) < 0.01, "{p} {usual}");
+        }
+        assert!(man.can_walk(&world));
+    }
+}
+
+#[test]
+fn a_bigger_one_who_faced_elsewhere_walks_on_soles_that_touch_the_ground() {
+    let (mut world, creatures) = from_blender();
+    let man = wake(&mut world, &creatures[1]).unwrap();
+    let mut lab = Lab {
+        soft_body: Some(man.id),
+        ..Lab::default()
+    };
+    lab.add_walker(&mut world, man.stood.at);
+    for (speed, frames) in [(0.0, 90), (0.5, 180), (2.0, 120)] {
+        let mut lowest = f32::INFINITY;
+        for _ in 0..frames {
+            let joints = step(&mut world, &man, &mut lab, Vec2::Y * speed, false);
+            let feet = lab.stance().unwrap().at - Vec3::Y;
+            for [hip, knee, ankle] in joints.legs {
+                lowest = lowest.min(ankle.y - feet.y);
+                let [thigh, shin] = Build::lengths([hip, knee, ankle]);
+                assert!((thigh - 0.6).abs() < 1e-3 && (shin - 0.504).abs() < 1e-3);
+            }
+        }
+        // His ankles are 1.2 times as high as usual above his soles.
+        assert!((0.09..0.18).contains(&lowest), "{speed}: {lowest}");
+        let (lo, hi) = world.elastic(man.id).unwrap().skin_bounds();
+        let floor = lab.stance().unwrap().at.y - 1.0;
+        println!("{speed}: {lo} {hi} {floor}");
+        assert!(hi.y - floor > 2.2, "{hi}");
+    }
+    assert!(man.can_walk(&world) && world.elastics.len() == 2);
+}
+
+#[test]
+fn an_armature_that_does_not_fit_says_why() {
+    let (mut world, mut creatures) = from_blender();
+    let one = &mut creatures[0];
+    one.joints.retain(|(name, _)| name != "LeftLeg");
+    let problem = wake(&mut world, one).err().unwrap();
+    assert_eq!(problem, "has no bones called LeftLeg");
+    let (mut world, mut creatures) = from_blender();
+    let one = &mut creatures[0];
+    for (name, at) in &mut one.joints {
+        // As in Mixamo, and far out.
+        name.insert_str(0, "mixamorig:");
+        if name.ends_with("Head") {
+            at.y += 2.0;
+        }
+    }
+    let problem = wake(&mut world, one).err().unwrap();
+    assert_eq!(problem, "has bones outside of it: Head");
+}
+
+#[test]
+fn a_body_that_is_bound_to_the_bones_is_where_they_are() {
+    // Bound with Armature Deform, turned and moved: the file then has the corners of the mesh somewhere else.
+    let file = include_bytes!("../../../sdfengine-core/tests/data/humanoid-bound.glb");
+    let mut level = Level::from_glb_with(file, 1.0, crate::CREATURES).unwrap();
+    let creatures = std::mem::take(&mut level.creatures);
+    let mut world = World::from_level(&mut level);
+    let man = wake(&mut world, &creatures[0]).unwrap();
+    assert!(man.stood.at.distance(Vec3::X * 5.0) < 0.01);
+    assert!((man.stood.faces - 1.0).abs() < 1e-3 && man.can_walk(&world));
 }

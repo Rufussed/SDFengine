@@ -1,6 +1,8 @@
-//! The gingerbread men of jelly in the scene of that name: the first one is the player, and the other one goes round
-//! in a circle by himself, walking, running and jumping as he likes. How their bones move them is in the engine's
-//! `rapier/jelly_man.rs`. Here is also what is stuck on them: eyes, a mouth, buttons and icing.
+//! Everybody of jelly with human bones inside, such as the gingerbread men: the first one of a scene is the player, and
+//! all others go round in circles by themselves, walking, running and jumping as they like. They come from any level
+//! that has a `humanoidCreature` of DungeonBuilder in it, whose armature says where the bones are. The scene called
+//! `gingerbread` is older than that and has two without. How their bones move them is in `jelly_man.rs` of the
+//! characters. Here is also what is stuck on those of gingerbread: eyes, a mouth, buttons and icing.
 
 use crate::{
     arms::{self, Arms},
@@ -16,17 +18,20 @@ use sdfengine_bevy::{
 };
 use sdfengine_characters::{
     arms::{Arm, SHOULDER},
-    jelly_man::{JellyMan, Joints, facing},
+    jelly_man::{self, JellyMan, Joints, facing},
     lab::Lab,
     strides::Strides,
 };
-use sdfengine_core::{physics::World as Physics, random::Random};
+use sdfengine_core::{physics::World as Physics, random::Random, rig::Creature};
 use std::f32::consts::PI;
 
-/// How thick their bones are, as a radius in metres. Thicker ones make a firmer body.
+/// How thick their bones are, as a radius in metres for somebody who is 2 m tall. Thicker ones make a firmer body.
 const BONES: f32 = 0.03;
 
-/// The circle that the other one goes round: its radius in metres. He starts on it, and it lies behind him.
+/// Whoever has this in the name of their shape or of a part of it gets eyes and icing.
+const DOUGH: &str = "gingerbread";
+
+/// The circle that the other ones go round: its radius in metres. They start on it, and it lies behind them.
 const CIRCLE: f32 = 4.0;
 /// For how long he walks or runs before he changes his mind, in seconds, and how likely it is that he runs then.
 const LASTS: [f32; 2] = [1.5, 4.5];
@@ -54,16 +59,16 @@ impl Plugin for GingerbreadPlugin {
     }
 }
 
-/// Everybody made of gingerbread in a scene.
+/// Everybody made of jelly in a scene.
 #[derive(Default)]
 pub struct Gingerbread {
     player: Option<JellyMan>,
-    circler: Option<Circler>,
+    circlers: Vec<Circler>,
     /// What is stuck on them: the id of each, where it sits in his shape at rest, its radius, and what it is.
     icing: Vec<(u32, Vec3, f32, Icing)>,
 }
 
-/// The one who goes round.
+/// One who goes round.
 struct Circler {
     man: JellyMan,
     /// His legs and arms.
@@ -84,48 +89,74 @@ enum Icing {
 }
 
 impl Gingerbread {
-    /// Puts bones into the first two elastic things of a level. The player becomes the first one.
+    /// Puts bones into the first two elastic things of a level, which both are gingerbread men of the usual build.
     pub fn wake(physics: &mut Physics, player: &mut Lab) -> Self {
         let mut all: Vec<(u32, u32)> = physics.elastics.iter().map(|e| (e.tower, e.id)).collect();
         all.sort_unstable();
-        let mut men = Vec::new();
-        for (_, id) in all.into_iter().take(2) {
-            let Some((man, feet)) = JellyMan::with_bones(physics, id, BONES) else {
-                continue;
-            };
-            men.push((man, feet));
-        }
         let mut made = Self::default();
-        for (man, feet) in &men {
-            made.icing.extend(ice(physics, man.id, *feet));
+        for (_, id) in all.into_iter().take(2) {
+            if let Some(man) = JellyMan::with_bones(physics, id, BONES) {
+                made.add(physics, player, man, true);
+            }
         }
-        let mut men = men.into_iter();
-        if let Some((man, feet)) = men.next() {
+        made
+    }
+
+    /// Puts bones into all humanoids of a level, where their armatures have them. Returns what is wrong with any too.
+    pub fn awaken(
+        physics: &mut Physics,
+        player: &mut Lab,
+        creatures: &[Creature],
+    ) -> (Self, Vec<String>) {
+        let (mut made, mut problems) = (Self::default(), Vec::new());
+        for one in creatures.iter().filter(|c| c.kind == jelly_man::KIND) {
+            let is_body = |n: usize| one.carvables.contains(&n);
+            let body = physics
+                .elastics
+                .iter()
+                .find(|e| is_body(e.tower as usize))
+                .map(|e| e.id);
+            let man = body
+                .ok_or_else(|| "has no carvable mesh that is elastic".to_owned())
+                .and_then(|id| JellyMan::with_armature(physics, id, BONES, &one.joints));
+            match man {
+                Ok(man) => made.add(physics, player, man, one.is_called(DOUGH)),
+                Err(problem) => problems.push(format!("{} {problem}", one.name)),
+            }
+        }
+        (made, problems)
+    }
+
+    /// The first one is the player, and the next ones go round.
+    fn add(&mut self, physics: &mut Physics, player: &mut Lab, man: JellyMan, iced: bool) {
+        if iced {
+            self.icing.extend(ice(physics, &man));
+        }
+        let (feet, faces) = (man.stood.at, man.stood.faces);
+        if self.player.is_none() {
             player.add_walker(physics, feet);
             player.soft_body = Some(man.id);
             if let Some(elastic) = physics.elastic_mut(man.id) {
-                // His own shots start inside of him.
+                // Their own shots start inside of them.
                 elastic.is_spared = true;
             }
-            made.player = Some(man);
+            self.player = Some(man);
+            return;
         }
-        made.circler = men.next().map(|(man, feet)| {
-            let mut lab = Lab {
-                soft_body: Some(man.id),
-                ..default()
-            };
-            lab.add_walker(physics, feet);
-            Circler {
-                man,
-                lab,
-                middle: feet - Vec3::Z * CIRCLE,
-                runs: false,
-                changes_in: LASTS[1],
-                jumps_in: JUMPS[1],
-                random: Random::default(),
-            }
+        let mut lab = Lab {
+            soft_body: Some(man.id),
+            ..default()
+        };
+        lab.add_walker(physics, feet);
+        self.circlers.push(Circler {
+            man,
+            lab,
+            middle: feet - Quat::from_rotation_y(faces) * Vec3::Z * CIRCLE,
+            runs: false,
+            changes_in: LASTS[1],
+            jumps_in: JUMPS[1],
+            random: Random::default(),
         });
-        made
     }
 
     /// Whether the player has a body of jelly.
@@ -154,7 +185,12 @@ fn follow_player(
     };
     // The arms are as the player sees them, with the left one first.
     let [left, right] = held.map(|arm| joints(arm.map(|p| feet + turn * p)));
-    let joints = Joints::of_walker(&stance, facing(turn * Vec3::NEG_Z), [right, left]);
+    let joints = Joints::of_walker(
+        &man.build,
+        &stance,
+        facing(turn * Vec3::NEG_Z),
+        [right, left],
+    );
     man.follow(&mut simulation.0, &joints);
 }
 
@@ -207,32 +243,38 @@ impl Circler {
         });
         if let Some([left, right]) = self.lab.hold(physics, turn, hands) {
             let arms = [joints(right), joints(left)];
-            let joints = Joints::of_walker(&stance, facing(front), arms);
+            let joints = Joints::of_walker(&self.man.build, &stance, facing(front), arms);
             self.man.follow(physics, &joints);
         }
     }
 }
 
-/// Lets the other one go on.
+/// Lets the other ones go on.
 fn go_round(
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
-    if let Some(circler) = &mut state.gingerbread.circler {
+    for circler in &mut state.gingerbread.circlers {
         circler.lab.abilities = settings.player;
         circler.step(&mut simulation.0, time.delta_secs());
     }
 }
 
 /// What is stuck on a man of gingerbread, found by looking at him from the front.
-fn ice(physics: &Physics, id: u32, feet: Vec3) -> Vec<(u32, Vec3, f32, Icing)> {
+fn ice(physics: &Physics, man: &JellyMan) -> Vec<(u32, Vec3, f32, Icing)> {
     /// How far in front of him to start looking, in metres.
     const AHEAD: f32 = 0.5;
+    let id = man.id;
     let Some(elastic) = physics.elastic(id) else {
         return Vec::new();
     };
+    let turn = Quat::from_rotation_y(man.stood.faces);
+    // The places below are for somebody who is 2 m tall.
+    let size = man.build.size();
+    let seen =
+        |x: f32, y: f32, z: f32| elastic.at_rest(man.stood.at + turn * Vec3::new(x, y, z) * size);
     let mut spots = Vec::new();
     for side in [-1.0, 1.0] {
         spots.push((side * 0.085, 1.84, 0.032, Icing::Black));
@@ -266,10 +308,10 @@ fn ice(physics: &Physics, id: u32, feet: Vec3) -> Vec<(u32, Vec3, f32, Icing)> {
         spots.push((0.0, 1.42 - 0.16 * n as f32, 0.034, kind));
     }
     let spots = spots.into_iter().filter_map(|(x, y, radius, kind)| {
-        let from = elastic.at_rest(feet + Vec3::new(x, y, AHEAD));
-        let way = elastic.at_rest(feet + Vec3::new(x, y, AHEAD - 1.0)) - from;
-        let on = elastic.surface_along(from, way, AHEAD)?;
-        Some((id, on, radius, kind))
+        let from = seen(x, y, AHEAD);
+        let way = (seen(x, y, AHEAD - 1.0) - from).normalize();
+        let on = elastic.surface_along(from, way, AHEAD * size)?;
+        Some((id, on, radius * size, kind))
     });
     spots.collect()
 }
@@ -377,9 +419,9 @@ mod tests {
 
     #[test]
     fn the_second_one_goes_round_until_he_loses_a_leg() {
-        let (mut physics, player, gingerbread) = scene();
+        let (mut physics, player, mut gingerbread) = scene();
         assert!(gingerbread.is_player() && player.walker.is_some());
-        let mut circler = gingerbread.circler.unwrap();
+        let mut circler = gingerbread.circlers.pop().unwrap();
         let (mut round, mut highest, mut last) = (0.0, 0.0_f32, Vec3::Z);
         for frame in 0..1800 {
             circler.step(&mut physics, DT);
@@ -415,6 +457,37 @@ mod tests {
         assert!(circler.lab.walker.is_none());
         let top = physics.elastic(circler.man.id).unwrap().bounds().1.y;
         assert!(top < 1.2, "he still stands: {top}");
+    }
+
+    #[test]
+    fn humanoids_of_any_level_wake_up_and_the_second_goes_round() {
+        let file = include_bytes!("../crates/sdfengine-core/tests/data/humanoids.glb");
+        let kinds = sdfengine_characters::CREATURES;
+        let mut level = Level::from_glb_with(file, 1.0, kinds).unwrap();
+        let mut creatures = std::mem::take(&mut level.creatures);
+        let mut physics = Physics::from_level(&mut level);
+        let mut player = Lab::default();
+        let (mut made, problems) = Gingerbread::awaken(&mut physics, &mut player, &creatures);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(made.is_player() && player.stance().unwrap().at.z > 1.9);
+        assert_eq!(made.icing.len(), 2 * 34);
+        let mut circler = made.circlers.pop().unwrap();
+        // He faces +x, so the middle is that much further the other way.
+        assert!(circler.middle.distance(Vec3::new(-1.0, 0.0, -1.0)) < 0.02);
+        for _ in 0..300 {
+            circler.step(&mut physics, DT);
+            physics.step(DT);
+        }
+        let at = circler.lab.stance().unwrap().at;
+        let far = (at - circler.middle).with_y(0.0).length();
+        assert!((far - CIRCLE).abs() < 1.0 && circler.man.can_walk(&physics));
+
+        creatures[0].carvables.clear();
+        let (_, problems) = Gingerbread::awaken(&mut physics, &mut Lab::default(), &creatures[..1]);
+        assert_eq!(
+            problems,
+            ["humanoidCreature has no carvable mesh that is elastic"]
+        );
     }
 
     #[test]
