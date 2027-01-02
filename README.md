@@ -101,6 +101,8 @@ flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=11`). `to
 Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`), and in scene 17 you are a gingerbread man made of it.
 In scene 18 you can walk into a spider web (`?scene=18`), and in scene 19 the spiderCreature walks about on a huge one (`?scene=19`).
 
+The camera rests while they stay within a metre of where they were, so that they can be seen wobbling, for example in a web. Once they go further, it glides after them. Turning it is immediate. Shots still go straight out from them, so they can land as far beside the crosshair as the player is beside the middle of the picture. "Camera rests within" and "Camera catches up in" in the panel change that, and 0 for both keeps it right behind them.
+
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, after a short dip of the body whose time is in the panel (C), and 3 m further each time it is pressed in the air.
 - X crouches, and X again stands up. Whoever crouches is 42 cm lower and fits under things from 1.65 m up, and doesn't stand up
   while there is no room above them. They shuffle in any direction at a third of their walking speed, with small
@@ -326,6 +328,7 @@ The game, at the top of the repository:
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
+| `src/chase.rs` | The camera behind somebody, whoever that is: it rests while they wobble about near it, glides after them once they go further, and stays out of walls. |
 | `src/camera.rs` | The flying camera, and the touches, keys, mouse and game controller that steer it. |
 | `src/aim.rs` | Where the player aims, by their own eyes and not by where the picture is taken from. |
 | `src/gamepad.rs` | What each stick and button of a game controller does. |
