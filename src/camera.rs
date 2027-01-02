@@ -336,7 +336,7 @@ fn middle(camera: &Camera) -> Option<Vec2> {
 }
 
 /// The right stick turns the camera, and the trigger fires at the crosshair in the middle of the view.
-fn follow_pad(
+pub fn follow_pad(
     mut players: Query<(Entity, &Pad, &Camera, &mut Pov, &mut Held)>,
     time: Res<Time>,
     mut taps: MessageWriter<Tap>,
