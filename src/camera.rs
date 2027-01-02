@@ -125,6 +125,10 @@ impl Pov {
         (self.pivot, self.distance) = (pivot, distance);
     }
 
+    pub fn pivot(&self) -> Vec3 {
+        self.pivot
+    }
+
     /// How far the camera is behind what it looks at. 0 when it flies.
     pub fn distance(&self) -> f32 {
         self.distance

@@ -3,6 +3,7 @@
 //! the same game again: see `replay.rs`.
 
 use crate::{
+    aim::Sights,
     camera::{self, Held, Pov, Tap},
     controls,
     gamepad::Pad,
@@ -43,7 +44,7 @@ pub struct PlayerInput {
     pub blasts: bool,
     /// Whether the button to fire is held down, for what lasts as long as that.
     pub holds_fire: bool,
-    /// Where taps and clicks were aimed at, as seen from the camera, with -z ahead.
+    /// Where taps and clicks were aimed at. See [`Sights::at`].
     pub taps: Vec<Vec3>,
     /// The way to swing the lightsaber, and whether to hold it straight ahead or lower it.
     pub swings: Option<Way>,
@@ -71,9 +72,9 @@ fn gather(
     (keys, pad, held): (Res<ButtonInput<KeyCode>>, Res<Pad>, Res<Held>),
     mut taps: MessageReader<Tap>,
     weapon: Res<Weapon>,
-    camera: Single<(&Camera, &Transform, &Pov)>,
+    sights: Sights,
+    pov: Single<&Pov>,
 ) {
-    let (camera, transform, pov) = *camera;
     let input = &mut gathered.0;
     let pointed = camera::key_direction(&keys);
     input.go = Vec2::new(pointed.x, pointed.z) + controls::direction() + pad.go;
@@ -84,11 +85,8 @@ fn gather(
         | keys.any_just_pressed([KeyCode::KeyP, KeyCode::KeyV]);
     input.blasts |= keys.just_pressed(KeyCode::KeyB) | controls::take_blast_button();
     input.holds_fire = held.is_down();
-    let back = transform.rotation.inverse();
-    input.taps.extend(taps.read().filter_map(|Tap(at)| {
-        let ray = camera.viewport_to_world(&GlobalTransform::from(*transform), *at);
-        Some(back * *ray.ok()?.direction)
-    }));
+    let aims = taps.read().filter_map(|Tap(at)| sights.at(*at));
+    input.taps.extend(aims);
     let swung = Way::KEYS.iter().find(|(key, _)| keys.just_pressed(*key));
     input.swings = swung.map(|&(_, way)| way).or(input.swings);
     input.levels ^= keys.just_pressed(KeyCode::KeyH);

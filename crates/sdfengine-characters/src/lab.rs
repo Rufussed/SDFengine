@@ -149,7 +149,7 @@ impl Default for Abilities {
             air_hurry: AIR_HURRY,
             tension: 1.0,
             lies_for: 0.8,
-            rises_for: 1.6,
+            rises_for: 2.6,
         }
     }
 }
@@ -399,6 +399,21 @@ impl Lab {
             walker.get_up(engine);
         }
         true
+    }
+
+    /// Where the limbs of that ragdoll are.
+    #[cfg(test)]
+    pub(crate) fn fallen_places(&self, world: &World) -> Option<Vec<(Vec3, Quat)>> {
+        let fallen = self.walker.as_ref()?.down.as_ref()?;
+        let limb = |n| {
+            world
+                .bodies
+                .iter()
+                .find(|body| Some(body.id) == fallen.limb(n))
+        };
+        (0..crate::ragdoll::LIMBS.len())
+            .map(|n| limb(n).map(|body| (body.position, body.rotation)))
+            .collect()
     }
 
     /// The head of the ragdoll that lies in place of the walker, if they were knocked over.

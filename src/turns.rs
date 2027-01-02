@@ -29,7 +29,7 @@ impl Plugin for TurnsPlugin {
             beam::reach,
             arms::hold,
         );
-        // Only the weapon in hand does something.
+        // Only the weapon in hand does something. What is fired flies from the next step on.
         let fire = (
             cast::cast,
             shots::fire,
@@ -61,7 +61,7 @@ impl Plugin for TurnsPlugin {
         );
         app.add_systems(
             FixedUpdate,
-            (player.chain(), fire.chain(), fly.chain(), others.chain())
+            (player.chain(), fly.chain(), fire.chain(), others.chain())
                 .chain()
                 .before(simulation::step),
         )

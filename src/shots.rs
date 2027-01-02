@@ -35,6 +35,8 @@ pub struct Ball {
     shot: Shot,
     /// In metres per second.
     speed: f32,
+    /// Whether it was launched in the last step, and hasn't moved yet.
+    is_new: bool,
 }
 
 /// Black with white arms that swirl. The shader does it all, so there is nothing to set.
@@ -69,7 +71,7 @@ fn prepare_look(
     commands.insert_resource(look);
 }
 
-/// Launches a ball from the camera towards whatever was aimed at.
+/// Launches the balls.
 pub fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
@@ -121,6 +123,7 @@ fn launch(
         Ball {
             shot,
             speed: ball.speed,
+            is_new: true,
         },
         SceneObject,
         number,
@@ -135,6 +138,7 @@ pub fn advance(
     time: Res<Time>,
 ) {
     for (entity, mut ball) in balls.iter_mut().sort::<&Launched>() {
+        ball.is_new = false;
         let speed = ball.speed;
         simulation
             .0
@@ -145,10 +149,11 @@ pub fn advance(
     }
 }
 
-/// Places the balls, a little ahead of the simulation so that they move smoothly at any frame rate.
+/// Places the balls between their last two steps, as the player is. So they first show where they start.
 fn draw_balls(mut balls: Query<(&Ball, &mut Transform)>, time: Res<Time<Fixed>>) {
-    for (Ball { shot, speed }, mut transform) in &mut balls {
-        let ahead = speed * time.overstep().as_secs_f32();
-        transform.translation = shot.position() + shot.dir * ahead;
+    let late = (time.timestep() - time.overstep()).as_secs_f32();
+    for (ball, mut transform) in &mut balls {
+        let behind = if ball.is_new { 0.0 } else { ball.speed * late };
+        transform.translation = ball.shot.position() - ball.shot.dir * behind;
     }
 }

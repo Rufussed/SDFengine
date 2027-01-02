@@ -1,20 +1,20 @@
 //! The one who walks after they lost their footing. They tumble as a ragdoll with some tension left in its muscles: those
 //! pull each joint towards a crouch with the arms up, but only so hard, and can't move the body as a whole. Once it
-//! lies still they get up limb by limb: first to their knees, and from there straight up to where they stand.
+//! lies still they get up with the help of their arms, see `rising.rs`.
 
 use crate::{
     enemies::{self, Held},
     footing::Hold,
-    pose::{Gait, Pose},
+    pose::Pose,
     ragdoll::{FALLEN_PLAYER, HIPS, JOINTS, KIND, LIMBS, Ragdolls, SPINE2},
-    strides::Strides,
+    rising::{self, Rising},
 };
 use glam::{Mat3, Quat, Vec3};
 use sdfengine_core::{
     links::Member,
     maths,
     physics::{Body, World},
-    rapier::{Engine, push},
+    rapier::{Engine, push, rapier3d::prelude::Ray},
 };
 
 /// What the joints of somebody hold with all of their strength, in newton metres, and how quickly they go back to where
@@ -39,8 +39,8 @@ const TRIES_AGAIN: f32 = 0.5;
 const KNOCKED: f32 = 0.9;
 /// How far their chest is above the ground while they lie there, in metres.
 const LIES_AT: f32 = 0.17;
-/// Which share of getting up is spent on getting to their knees.
-const KNEELS: f32 = 0.55;
+/// They don't come up ahead of where they lie if the ground there is higher or lower by this, in metres.
+const STEP: f32 = 0.3;
 
 /// What somebody is like who falls.
 #[derive(Clone, Copy, Debug)]
@@ -61,13 +61,14 @@ pub(crate) struct Fallen {
     lay_for: f32,
     in_air: f32,
     tension: f32,
-    rises: Option<Rising>,
+    rises: Option<GetsUp>,
 }
 
-struct Rising {
-    lay: Pose,
-    feet: Vec3,
-    yaw: f32,
+/// Somebody who is getting up.
+struct GetsUp {
+    rising: Rising,
+    /// Where their feet were said to be when they started.
+    from: Vec3,
     time: f32,
     places: [(Vec3, Quat); LIMBS.len()],
     hold: Option<Hold>,
@@ -151,12 +152,15 @@ impl Fallen {
         let feet = chest - Vec3::Y * LIES_AT;
         self.feet = feet;
 
-        if let Some(rising) = &mut self.rises {
-            if rising.step(world, engine, &held, tough.rises_for, faces, dt) {
-                if rising.time >= tough.rises_for {
-                    return Next::Up(rising.feet);
+        if let Some(rises) = &mut self.rises {
+            if rises.step(world, engine, &held, tough.rises_for, faces, dt) {
+                let (from, to) = (rises.from, rises.rising.feet);
+                if rises.time >= tough.rises_for {
+                    return Next::Up(to);
                 }
-                return Next::Down(rising.feet);
+                // The camera looks at that, so it goes there little by little.
+                let share = enemies::ease(rises.time / tough.rises_for);
+                return Next::Down(from.lerp(to, share));
             }
             (self.rises, self.lay_for) = (None, 0.0);
         }
@@ -176,7 +180,7 @@ impl Fallen {
         tense(&mut world.bodies, &held, self.tension * tough.tension, dt);
 
         if self.lay_for >= tough.lies_for {
-            self.rises = Rising::new(world, engine, &held);
+            self.rises = GetsUp::new(world, engine, &held, feet);
             if self.rises.is_none() {
                 self.lay_for = tough.lies_for - TRIES_AGAIN;
             }
@@ -189,37 +193,30 @@ impl Fallen {
     }
 }
 
-impl Rising {
-    /// Somebody who starts to get up from how they lie, unless there is no room.
-    fn new(world: &World, engine: &Engine, held: &[Held]) -> Option<Self> {
+impl GetsUp {
+    /// Somebody who starts to get up from how they lie, unless there is no room. `from` is where their feet are now.
+    fn new(world: &World, engine: &Engine, held: &[Held], from: Vec3) -> Option<Self> {
         let (belly, turns) = Pose::turns_of(&world.bodies, held)?;
         let lay = Pose::of(belly, 1.0, turns);
+        let yaw = rising::faces(turns[SPINE2]);
+        // They come up a little ahead of where their belly is. In front of a wall they have to push themselves back.
+        let ahead = Quat::from_rotation_y(yaw) * Vec3::NEG_Z * rising::BELLY;
         let (feet, hold) = enemies::with_obstacles(engine, &world.bodies, |queries| {
-            let feet = enemies::find_room(queries, belly, 1.0)?;
+            let way = Ray::new(belly, ahead);
+            let is_free = queries.cast_ray(&way, 1.0, true).is_none();
+            let there = || enemies::find_room(queries, belly + ahead, 1.0);
+            let level = |feet: &Vec3| (feet.y - from.y).abs() < STEP;
+            let feet = (is_free.then(there).flatten().filter(level))
+                .or_else(|| enemies::find_room(queries, belly, 1.0))?;
             Some((feet, Hold::below(queries, &world.bodies, feet)))
         })?;
-        let yaw = enemies::gets_up_to(turns[SPINE2]);
         Some(Self {
-            lay,
-            feet,
-            yaw,
+            rising: Rising::new(lay, feet, yaw),
+            from,
             time: 0.0,
             places: lay.places(),
             hold,
         })
-    }
-
-    /// How they hold themselves this far through it, from 0 to 1.
-    fn pose(&self, share: f32) -> Pose {
-        let knees = Pose::kneeling(self.feet, 1.0, self.yaw, [0.0; 2]);
-        if share < KNEELS {
-            return (self.lay).limb_by_limb(&knees, share / KNEELS, self.feet.y);
-        }
-        let share = enemies::ease((share - KNEELS) / (1.0 - KNEELS));
-        let mut strides = Strides::new(self.feet, 1.0, self.yaw);
-        strides.in_air = 0.0;
-        let stands = Pose::running(&strides, self.yaw, Gait::default());
-        knees.towards(&stands, share).above(self.feet.y, 1.0)
     }
 
     /// Returns whether they are still at it.
@@ -235,8 +232,9 @@ impl Rising {
         // What they are on may move.
         if let Some(hold) = &mut self.hold {
             let moved = hold.follow(&world.bodies);
-            self.feet += moved;
-            self.lay.root += moved;
+            self.from += moved;
+            self.rising.feet += moved;
+            self.rising.lay.root += moved;
         }
         let is_off = |&(i, limb): &Held| {
             let off = world.bodies[i].position.distance(self.places[limb.part].0);
@@ -245,13 +243,15 @@ impl Rising {
         if held.iter().any(is_off) {
             return false;
         }
-        // They look ahead again by the time they stand.
-        let turn = faces - self.yaw;
-        let turn = maths::atan2(maths::sin(turn), maths::cos(turn));
-        let left = (lasts - self.time).max(dt);
-        self.yaw += turn * (dt / left).min(1.0);
+        // They look ahead again by the time they stand, and turn there once their hands are off the ground.
+        if self.time > self.rising.turns_from() * lasts {
+            let turn = faces - self.rising.yaw;
+            let turn = maths::atan2(maths::sin(turn), maths::cos(turn));
+            let left = (lasts - self.time).max(dt);
+            self.rising.yaw += turn * (dt / left).min(1.0);
+        }
         self.time += dt;
-        let places = self.pose(self.time / lasts.max(dt)).places();
+        let places = self.rising.pose(self.time / lasts.max(dt)).places();
         for &(i, limb) in held {
             let (from, to) = (self.places[limb.part], places[limb.part]);
             let body = &mut world.bodies[i];

@@ -31,6 +31,8 @@ pub struct Round {
     bullet: Bullet,
     /// In metres per second.
     speed: f32,
+    /// Whether it was launched in the last step, and hasn't moved yet.
+    is_new: bool,
 }
 
 /// The radius of the visible part of a round that leaves such a hole.
@@ -58,7 +60,7 @@ fn prepare_look(
     ));
 }
 
-/// Launches one round from the camera straight at whatever is under the tapped point.
+/// Launches one round straight at whatever is under the tapped point.
 pub fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
@@ -83,6 +85,7 @@ pub fn fire(
             Round {
                 bullet,
                 speed: settings.bullet_speed,
+                is_new: true,
             },
             SceneObject,
             Launched(*number),
@@ -98,6 +101,7 @@ pub fn advance(
     time: Res<Time>,
 ) {
     for (entity, mut round) in rounds.iter_mut().sort::<&Launched>() {
+        round.is_new = false;
         let distance = round.speed * time.delta_secs();
         simulation.0.advance_bullet(&mut round.bullet, distance);
         if round.bullet.finished() {
@@ -106,10 +110,16 @@ pub fn advance(
     }
 }
 
-/// Places the rounds, a little ahead of the simulation so that they move smoothly.
+/// Places the rounds between their last two steps, as the player is. So they first show where they start.
 fn draw_rounds(mut rounds: Query<(&Round, &mut Transform)>, time: Res<Time<Fixed>>) {
-    for (Round { bullet, speed }, mut transform) in &mut rounds {
-        let ahead = speed * time.overstep().as_secs_f32();
-        transform.translation = bullet.nose() + bullet.dir * (ahead - BULLET_LENGTH * 0.5);
+    let late = (time.timestep() - time.overstep()).as_secs_f32();
+    for (round, mut transform) in &mut rounds {
+        let behind = if round.is_new {
+            0.0
+        } else {
+            round.speed * late
+        };
+        let bullet = &round.bullet;
+        transform.translation = bullet.nose() - bullet.dir * (behind + BULLET_LENGTH * 0.5);
     }
 }

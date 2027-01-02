@@ -4,9 +4,9 @@
 use crate::{
     enemies::ease,
     ragdoll::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS, boot_of},
-    strides::{ANKLE, Strides, bend},
+    strides::{ANKLE, Strides, bend, bend_leg},
 };
-use glam::{Quat, Vec3};
+use glam::{Mat3, Quat, Vec3};
 use sdfengine_core::{links::Member, maths, physics::Body, snow::Boot};
 use std::f32::consts::TAU;
 
@@ -53,23 +53,11 @@ fn lies(limb: usize) -> Quat {
     Quat::from_rotation_z(LIMBS[limb].lies)
 }
 
-/// When each of [`LIMBS`] starts to move, and when it gets there, for somebody who gets to their knees: their legs come
-/// first, one after the other, then the belly and the chest, and the arms and the head last. As shares of the whole time.
-const ORDER: [[f32; 2]; COUNT] = [
-    [0.3, 0.85],
-    [0.1, 0.75],
-    [0.5, 1.0],
-    [0.35, 0.9],
-    [0.45, 1.0],
-    [0.35, 0.9],
-    [0.45, 1.0],
-    [0.0, 0.5],
-    [0.2, 0.7],
-    [0.0, 0.5],
-    [0.2, 0.7],
-    [0.0, 0.5],
-    [0.2, 0.7],
-];
+/// From the shoulder to the elbow and from there to the wrist, in metres.
+const UPPER_ARM: f32 = 0.33;
+const FORE_ARM: f32 = 0.32;
+/// How far an elbow bends, in radians. A little less than the joint allows.
+const ELBOW: f32 = 2.25;
 
 impl Pose {
     /// See [`lies`].
@@ -114,10 +102,14 @@ impl Pose {
         }
     }
 
-    /// Between this pose and another one, with each limb in its own time. What changes are the angles of the joints, so
-    /// none of them bends the wrong way. `ground` is the height of what they are on.
-    pub fn limb_by_limb(&self, to: &Self, share: f32, ground: f32) -> Self {
-        let shares = ORDER.map(|[from, to]| ease((share - from) / (to - from)));
+    /// Between this pose and another one, with each limb in its own time: `order` says when it starts to move, and when it
+    /// gets there, as shares of the whole time. What changes are the angles of the joints, so none of them bends the
+    /// wrong way.
+    pub fn limbs_towards(&self, to: &Self, share: f32, order: impl Fn(usize) -> [f32; 2]) -> Self {
+        let shares: [f32; COUNT] = std::array::from_fn(|limb| {
+            let [from, to] = order(limb);
+            ease((share - from) / (to - from))
+        });
         let mut pose = *self;
         pose.root = self.root.lerp(to.root, shares[HIPS]);
         pose.turns[HIPS] = self.turns[HIPS].slerp(to.turns[HIPS], shares[HIPS]);
@@ -128,14 +120,19 @@ impl Pose {
             let bent = bent(self).slerp(bent(to), shares[limb]);
             pose.turns[limb] = pose.turns[from] * bent;
         }
-        // They may lie in a hollow, so not all at once.
-        pose.above(ground, ease(4.0 * share))
+        pose
     }
 
     /// Lifts all of it by this share of what it takes to have nothing below the ground.
-    pub fn above(mut self, ground: f32, share: f32) -> Self {
+    pub fn above(self, ground: f32, share: f32) -> Self {
+        self.above_without(&[], ground, share)
+    }
+
+    /// The same, whatever these limbs do.
+    pub fn above_without(mut self, without: &[usize], ground: f32, share: f32) -> Self {
         let places = self.places();
-        let lowest = (0..COUNT).map(|n| {
+        let counts = (0..COUNT).filter(|n| !without.contains(n));
+        let lowest = counts.map(|n| {
             let (at, turn) = places[n];
             if LIMBS[n].is_boot() {
                 return self.boot(n, places[n]).lowest().y;
@@ -193,7 +190,7 @@ impl Pose {
 
     /// Bends a leg so that its ankle gets to this place. `toes` is how far they point down, and `leans` how far the
     /// belly is tilted forward.
-    fn put_foot(&mut self, n: usize, ankle: Vec3, toes: f32, faces: Quat, leans: f32) {
+    pub fn put_foot(&mut self, n: usize, ankle: Vec3, toes: f32, faces: Quat, leans: f32) {
         let joint = JOINTS
             .iter()
             .find(|joint| joint.limbs == [HIPS, UP_LEGS[n]]);
@@ -214,6 +211,53 @@ impl Pose {
         self.turns[LEGS[n]] = faces * aside * Quat::from_rotation_x(shin);
         let foot = shin + (toes - shin).clamp(ANKLES[0], ANKLES[1]);
         self.turns[FEET[n]] = faces * aside * Quat::from_rotation_x(foot);
+    }
+
+    /// Where a limb meets the one that it hangs on.
+    fn joint(&self, limb: usize) -> Vec3 {
+        let places = self.places();
+        let joint = JOINTS.iter().find(|joint| joint.limbs[1] == limb);
+        let at = joint.map_or(LIMBS[limb].at, |joint| Vec3::from_array(joint.at));
+        places[limb].0 + self.turns[limb] * (at - LIMBS[limb].at) * self.size
+    }
+
+    #[cfg(test)]
+    pub fn wrist(&self, n: usize) -> Vec3 {
+        let side = if n == 0 { -1.0 } else { 1.0 };
+        self.joint(FORE_ARMS[n]) + self.turns[FORE_ARMS[n]] * Vec3::X * side * FORE_ARM * self.size
+    }
+
+    pub fn ankle(&self, n: usize) -> Vec3 {
+        self.joint(FEET[n])
+    }
+
+    pub fn knee(&self, n: usize) -> Vec3 {
+        self.joint(LEGS[n])
+    }
+
+    /// Bends an arm so that its wrist gets to this place, or as close as it can. `elbow` is where the elbow points.
+    pub fn put_hand(&mut self, n: usize, wrist: Vec3, elbow: Vec3) {
+        let shoulder = self.joint(ARMS[n]);
+        let lengths = [UPPER_ARM * self.size, FORE_ARM * self.size];
+        let (elbow, wrist) = bend_leg(shoulder, wrist, elbow, lengths);
+        let upper = (elbow - shoulder).normalize_or(Vec3::NEG_Y);
+        let fore = (wrist - elbow).normalize_or(upper);
+        // The elbow is a hinge, and the front of the arm is where it bends to.
+        let side = if n == 0 { -1.0 } else { 1.0 };
+        let front = fore.reject_from_normalized(upper);
+        let front = front.normalize_or(upper.any_orthonormal_vector());
+        let along = upper * side;
+        let turn = Mat3::from_cols(along, front.cross(along), front);
+        self.turns[ARMS[n]] = Quat::from_mat3(&turn).normalize();
+        let bends = upper.angle_between(fore).min(ELBOW);
+        self.turns[FORE_ARMS[n]] = self.turns[ARMS[n]] * Quat::from_rotation_y(-side * bends);
+    }
+
+    /// Lets an arm hang down from the chest, bent this far, in radians.
+    pub fn hang_arm(&mut self, n: usize, bent: f32) {
+        let side = if n == 0 { -1.0 } else { 1.0 };
+        self.turns[ARMS[n]] = self.turns[SPINE2] * Quat::from_rotation_z(-side * HANG);
+        self.turns[FORE_ARMS[n]] = self.turns[ARMS[n]] * Quat::from_rotation_y(-side * bent);
     }
 
     /// Somebody on their knees whose arms hang down. `sway` is how far they lean over to their left and forward,
@@ -345,11 +389,6 @@ pub(crate) mod tests {
             let (sin, cos) = maths::sin_cos(phase * TAU);
             let pose = Pose::kneeling(Vec3::ZERO, 1.0, 2.0, [0.25 * sin, 0.25 * cos]);
             assert_joints_hold(&pose, "on their knees");
-            let stands = Pose::running(&Strides::new(Vec3::ZERO, 1.0, 2.0), 2.0, Gait::default());
-            let rises = Pose::crouching().limb_by_limb(&pose, phase, 0.0);
-            assert_joints_hold(&rises, "on their way to their knees");
-            let rises = pose.towards(&stands, phase);
-            assert_joints_hold(&rises, "on their way up");
         }
     }
 
