@@ -420,6 +420,27 @@ impl Strides {
         self.at + Vec3::Y * ((1.0 - self.crouch) * self.size)
     }
 
+    /// Takes them along with what they stand on: each foot by as much as what is under it moved, and the body, unless
+    /// something is in its way. `turn` is how far that turned about the vertical, in radians.
+    pub fn carry(&mut self, queries: &QueryPipeline, feet: [Vec3; 2], body: Vec3, turn: f32) {
+        if body == Vec3::ZERO && feet == [Vec3::ZERO; 2] && turn == 0.0 {
+            return;
+        }
+        for (foot, moved) in self.feet.iter_mut().zip(feet) {
+            foot.at += moved;
+            foot.yaw += turn;
+            if let Some(swing) = &mut foot.swing {
+                swing.from += moved;
+                swing.plan.to += moved;
+                swing.plan.top += moved.y;
+            }
+        }
+        self.yaw += turn;
+        self.ground += body.y;
+        // The time doesn't matter for this.
+        self.at += self.slide(queries, body, 1.0, &mut Vec::new());
+    }
+
     /// Leaves the ground this fast.
     pub fn jump(&mut self, speed: f32) {
         self.fall = speed;

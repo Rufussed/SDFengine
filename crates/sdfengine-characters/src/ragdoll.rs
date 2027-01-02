@@ -272,7 +272,7 @@ pub trait Ragdolls {
     ) -> Vec<u32>;
 
     /// The eyes that ragdolls have, as far as there is still some head behind them: the body and which of
-    /// [`EYES`] it is, its middle and its radius. `player` is the head of the fallen player, who faces -z.
+    /// [`EYES`] it is, its middle and its radius. `player` is the head of the fallen player.
     fn eyes(&self, player: Option<u32>) -> Vec<(u32, usize, Vec3, f32)>;
 
     /// Lets everything that is left of a ragdoll fade, also what was cut off it, and its blood.
@@ -344,16 +344,13 @@ impl Ragdolls for World {
     fn eyes(&self, player: Option<u32>) -> Vec<(u32, usize, Vec3, f32)> {
         let mut eyes = Vec::new();
         for body in self.bodies.iter().filter(|b| b.is_limb()) {
-            let (size, shift, front) = match self.members.get(&body.id) {
-                Some(part) if part.part == HEAD => (part.size, part.at, 1.0),
-                None if player == Some(body.id) => (1.0, Vec3::ZERO, -1.0),
+            let (size, shift) = match self.members.get(&body.id) {
+                Some(part) if part.part == HEAD => (part.size, part.at),
+                None if player == Some(body.id) => (1.0, Vec3::ZERO),
                 _ => continue,
             };
             for (n, eye) in EYES.into_iter().enumerate() {
-                let place = |eye: Vec3| {
-                    let eye = Vec3::new(eye.x, eye.y, eye.z * front) * size;
-                    (eye - shift) * body.scale
-                };
+                let place = |eye: Vec3| (eye * size - shift) * body.scale;
                 let behind = place(eye.with_z(eye.z - EYE_RADIUS));
                 if body.piece.distance(behind) < 0.0 {
                     let radius = EYE_RADIUS * size * body.scale;

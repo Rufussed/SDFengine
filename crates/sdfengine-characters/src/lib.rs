@@ -21,6 +21,8 @@ pub mod strides;
 
 // The player.
 pub mod arms;
+mod fallen;
+mod footing;
 pub mod jelly_man;
 pub mod lab;
 mod parts;
@@ -30,6 +32,8 @@ pub mod spider;
 
 #[cfg(test)]
 mod passing_tests;
+#[cfg(test)]
+mod physical_tests;
 #[cfg(test)]
 mod snow_tests;
 #[cfg(test)]

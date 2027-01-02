@@ -1,0 +1,251 @@
+//! The one who walks has weight: what they stand on takes them along, hits shove them or knock them over, and they
+//! get up again.
+
+use crate::{
+    enemies::ease,
+    lab::{Abilities, Lab},
+    ragdoll::HIPS,
+    spider::{SpiderRules, Spiders},
+};
+use glam::{Quat, Vec2, Vec3};
+use sdfengine_core::{level::Level, physics::World, piece::Piece};
+
+const DT: f32 = 1.0 / 60.0;
+
+fn step(world: &mut World, lab: &mut Lab, go: Vec2) {
+    lab.walk(world, go, false, DT);
+    world.step(DT);
+}
+
+fn run(world: &mut World, lab: &mut Lab, go: Vec2, seconds: f32) {
+    for _ in 0..(seconds / DT) as usize {
+        step(world, lab, go);
+    }
+}
+
+/// Somebody on a raft in the air, 6 m wide, with its top at 0.
+fn raft() -> (World, Lab) {
+    let mut world = World::default();
+    world.ground = false;
+    let raft = Piece::with_cell(Vec3::new(6.0, 1.0, 6.0), 0.25);
+    world.place(raft, Vec3::NEG_Y * 0.5, Quat::IDENTITY, false);
+    let mut lab = Lab::default();
+    lab.add_walker(&mut world, Vec3::new(1.5, 0.05, 0.0));
+    (world, lab)
+}
+
+/// Has the raft move like this, whatever else happens to it.
+fn steer(world: &mut World, velocity: Vec3, spin: Vec3) {
+    let raft = &mut world.bodies[0];
+    raft.wake();
+    (raft.velocity, raft.spin) = (velocity + Vec3::Y * 9.81 * DT, spin);
+}
+
+#[test]
+fn what_they_stand_on_takes_them_along() {
+    for (way, spin) in [
+        (Vec3::new(3.0, 0.0, 0.0), 0.0),
+        (Vec3::new(0.0, 1.5, -2.0), 0.0),
+        (Vec3::new(2.0, -1.5, 1.0), 0.0),
+        (Vec3::ZERO, 1.0),
+    ] {
+        let (mut world, mut lab) = raft();
+        let (mut first, mut worst) = (Vec3::ZERO, 0.0_f32);
+        for n in 0..300 {
+            lab.walk(&mut world, Vec2::ZERO, false, DT);
+            let faster = ease(n as f32 / 60.0 - 0.5);
+            steer(&mut world, way * faster, Vec3::Y * spin * faster);
+            world.step(DT);
+            let stance = lab.stance().unwrap();
+            assert!(stance.upright && (n < 20 || stance.grounded), "{way} {n}");
+            let on = world.bodies[0].to_local(stance.at);
+            if n == 28 {
+                first = on;
+            }
+            if n > 28 {
+                worst = worst.max(on.distance(first));
+            }
+        }
+        println!("{way} {spin}: off by {worst}");
+        assert!(worst < 0.12, "{way} {spin}: off by {worst}");
+    }
+}
+
+#[test]
+fn a_jerk_of_the_ground_throws_them_off_and_a_jump_keeps_its_speed() {
+    let (mut world, mut lab) = raft();
+    for n in 0..60 {
+        lab.walk(&mut world, Vec2::ZERO, false, DT);
+        steer(
+            &mut world,
+            Vec3::X * if n < 30 { 0.0 } else { 9.0 },
+            Vec3::ZERO,
+        );
+        world.step(DT);
+    }
+    assert!(!lab.stance().unwrap().upright);
+
+    let (mut world, mut lab) = raft();
+    for n in 0..120 {
+        lab.walk(&mut world, Vec2::ZERO, n == 90, DT);
+        steer(
+            &mut world,
+            Vec3::X * 3.0 * ease(n as f32 / 60.0),
+            Vec3::ZERO,
+        );
+        world.step(DT);
+    }
+    // Up there for half a second, and still above the same place.
+    let stance = lab.stance().unwrap();
+    let on = world.bodies[0].to_local(stance.at);
+    assert!(!stance.grounded && (on.x - 1.5).abs() < 0.2, "{on}");
+}
+
+#[test]
+fn they_ride_on_the_back_of_the_spider() {
+    const RULES: SpiderRules = SpiderRules {
+        speed: 1.0,
+        turn: 0.4,
+        strays: 100.0,
+        walks_for: 1000.0,
+        rests_for: 0.1,
+        grip: 0.7,
+        gets_up: 3.0,
+    };
+    let file = include_bytes!("../../sdfengine-core/tests/data/spider-room.glb");
+    let mut level = Level::from_glb_with(file, 1.0, crate::CREATURES).unwrap();
+    let mut world = World::from_level(&mut level);
+    let spiders = Spiders::awaken(&mut world, &level.rig_parts);
+    let members = &world.members;
+    world.bodies.retain(|b| members.contains_key(&b.id));
+    world.solids.clear();
+    world.ground = true;
+    let mut lab = Lab {
+        spiders,
+        ..Lab::default()
+    };
+    let her = |lab: &Lab| lab.spiders.stances()[0];
+    for _ in 0..60 {
+        lab.spiders.step(&mut world, None, &RULES, DT);
+        world.step(DT);
+    }
+    let start = her(&lab).at;
+    lab.add_walker(&mut world, start + Vec3::Y * 1.5);
+    let mut rode = 0;
+    for n in 0..480 {
+        lab.walk(&mut world, Vec2::ZERO, false, DT);
+        lab.spiders.step(&mut world, None, &RULES, DT);
+        world.step(DT);
+        let (stance, at) = (lab.stance().unwrap(), her(&lab).at);
+        if n % 60 == 0 {
+            println!("{n}: {} on {at}, {}", stance.at, stance.upright);
+        }
+        let above = (stance.at - at).with_y(0.0).length() < 1.5;
+        rode += usize::from(stance.upright && above && stance.at.y > at.y + 1.0);
+    }
+    let went = her(&lab).at.distance(start);
+    println!("rode for {rode} steps, she went {went} m");
+    assert!(went > 3.0 && rode > 420, "{rode} steps, {went} m");
+}
+
+/// Throws a cube of wood at somebody, 48 kg for half a metre and 0.8 of it. Returns how far that moves them, and
+/// whether they fall.
+fn thrown(size: f32, speed: f32) -> (f32, bool, World, Lab) {
+    let mut world = World::default();
+    let mut lab = Lab::default();
+    lab.add_walker(&mut world, Vec3::ZERO);
+    run(&mut world, &mut lab, Vec2::ZERO, 0.5);
+    let at = Vec3::new(0.0, 1.4, -2.0);
+    world.add_crate(at, Quat::IDENTITY, Vec3::splat(size), Vec3::Z * speed);
+    let mut falls = false;
+    for _ in 0..90 {
+        step(&mut world, &mut lab, Vec2::ZERO);
+        falls |= !lab.stance().unwrap().upright;
+    }
+    (lab.stance().unwrap().at.z, falls, world, lab)
+}
+
+#[test]
+fn a_soft_hit_shoves_them_and_a_hard_one_knocks_them_over() {
+    let (soft, falls, ..) = thrown(0.5, 4.0);
+    println!("moved by {soft}");
+    assert!(!falls && soft > 0.05 && soft < 1.0, "{soft} {falls}");
+    let (.., falls, mut world, mut lab) = thrown(0.5, 14.0);
+    assert!(falls);
+    // They get up again by themselves, and get to their knees before that.
+    let mut heights = Vec::new();
+    for _ in 0..480 {
+        let hips = world.bodies.iter().filter(|b| b.is_limb()).nth(HIPS);
+        heights.extend(hips.map(|b| b.position.y));
+        step(&mut world, &mut lab, Vec2::ZERO);
+        if lab.stance().unwrap().upright {
+            break;
+        }
+    }
+    println!("{heights:.2?}");
+    assert!(lab.stance().unwrap().upright);
+    assert!(heights.last().unwrap() > &0.95);
+    let kneels = heights.iter().filter(|h| (0.5..0.75).contains(*h)).count();
+    assert!(kneels > 8, "{kneels}");
+    assert_eq!(world.bodies.len(), 1);
+}
+
+#[test]
+fn somebody_who_runs_keeps_going_for_a_moment_also_in_the_air() {
+    let mut world = World::default();
+    let mut lab = Lab::default();
+    lab.add_walker(&mut world, Vec3::ZERO);
+    run(&mut world, &mut lab, Vec2::X * 2.0, 2.0);
+    let x = |lab: &Lab| lab.stance().unwrap().at.x;
+    let from = x(&lab);
+    run(&mut world, &mut lab, Vec2::ZERO, 1.0);
+    let slid = x(&lab) - from;
+    assert!((0.5..3.5).contains(&slid), "stops after {slid}");
+    run(&mut world, &mut lab, Vec2::X * 2.0, 2.0);
+    let from = x(&lab);
+    lab.walk(&mut world, Vec2::ZERO, true, DT);
+    run(&mut world, &mut lab, Vec2::ZERO, 0.6);
+    let flew = x(&lab) - from;
+    assert!(flew > 2.5, "flies on for {flew}");
+}
+
+#[test]
+fn who_runs_into_something_hits_it_with_all_their_weight() {
+    let moved = |go: f32, weight: f32| {
+        let mut world = World::default();
+        let at = Vec3::new(0.0, 0.5, -6.0);
+        world.add_crate(at, Quat::IDENTITY, Vec3::ONE, Vec3::ZERO);
+        let mut lab = Lab {
+            abilities: Abilities {
+                weight,
+                push: 0.0,
+                ..Abilities::default()
+            },
+            ..Lab::default()
+        };
+        lab.add_walker(&mut world, Vec3::ZERO);
+        let mut falls = false;
+        for _ in 0..180 {
+            step(&mut world, &mut lab, Vec2::NEG_Y * go);
+            falls |= !lab.stance().unwrap().upright;
+        }
+        assert!(!falls);
+        -6.0 - world.bodies[0].position.z
+    };
+    let (walks, runs, heavy) = (moved(0.2, 80.0), moved(2.0, 80.0), moved(2.0, 400.0));
+    println!("{walks} {runs} {heavy}");
+    assert!(walks < 0.02 && runs > walks + 0.03 && heavy > 2.0 * runs);
+}
+
+#[test]
+fn what_lies_still_stays_so_with_somebody_on_it() {
+    let mut world = World::default();
+    let size = Vec3::new(1.5, 0.5, 1.5);
+    world.add_crate(Vec3::Y * 0.25, Quat::IDENTITY, size, Vec3::ZERO);
+    let mut lab = Lab::default();
+    lab.add_walker(&mut world, Vec3::new(0.3, 0.55, 0.2));
+    run(&mut world, &mut lab, Vec2::ZERO, 4.0);
+    let (at, on) = (lab.stance().unwrap().at, world.bodies[0].position);
+    assert!(at.distance(Vec3::new(0.3, 1.5, 0.2)) < 0.03, "{at}");
+    assert!(on.distance(Vec3::Y * 0.25) < 0.02, "{on}");
+}

@@ -111,7 +111,13 @@ In scene 18 you can walk into a spider web (`?scene=18`).
   their chest, but at least its own radius above the floor.
 - Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
   with 2000 N, which the panel can change, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
-  ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is. What hits them hard knocks them over for 4 seconds.
+  ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is,
+  unless they run into it: then it gets all of their momentum.
+- The player weighs 80 kg and always balances, but isn't nailed down. What they stand on takes them along, such as a sliding slab or the
+  back of the spiderCreature, and a jump keeps that speed. They need a moment to stop, and steer less in the air. What hits
+  them shoves them. Each foot holds 0.7 times their weight, like hers, and friction does the rest. A hit that would change their speed by more than about 2 m/s
+  breaks that, 1.5 m/s with only one foot down. Then they tumble as a ragdoll with tense muscles, and once they lie still
+  they get up limb by limb, to their knees and then to their feet. It's in `footing.rs` and `fallen.rs` of the characters, and the panel has the numbers.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - Ragdolls are the enemies. The ragdollThrower fires them in random sizes from 2 to 5 m, and the big ones run faster
@@ -250,6 +256,7 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/strides.rs`, `src/figure.rs` | How two legs walk and run, and where that puts the rest of the body. |
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
+| `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and get up again. |
 | `src/jelly_man.rs` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). |
 

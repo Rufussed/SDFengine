@@ -2,11 +2,12 @@
 //! where that puts them, so nothing ever comes apart, not even halfway between two poses.
 
 use crate::{
+    enemies::ease,
     ragdoll::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS, boot_of},
     strides::{ANKLE, Strides, bend},
 };
 use glam::{Quat, Vec3};
-use sdfengine_core::snow::Boot;
+use sdfengine_core::{links::Member, physics::Body, snow::Boot};
 use std::f32::consts::TAU;
 
 const COUNT: usize = LIMBS.len();
@@ -52,7 +53,101 @@ fn lies(limb: usize) -> Quat {
     Quat::from_rotation_z(LIMBS[limb].lies)
 }
 
+/// When each of [`LIMBS`] starts to move, and when it gets there, for somebody who gets to their knees: their legs come
+/// first, one after the other, then the belly and the chest, and the arms and the head last. As shares of the whole time.
+const ORDER: [[f32; 2]; COUNT] = [
+    [0.3, 0.85],
+    [0.1, 0.75],
+    [0.5, 1.0],
+    [0.35, 0.9],
+    [0.45, 1.0],
+    [0.35, 0.9],
+    [0.45, 1.0],
+    [0.0, 0.5],
+    [0.2, 0.7],
+    [0.0, 0.5],
+    [0.2, 0.7],
+    [0.0, 0.5],
+    [0.2, 0.7],
+];
+
 impl Pose {
+    /// See [`lies`].
+    pub fn lies(limb: usize) -> Quat {
+        lies(limb)
+    }
+
+    /// Where the belly of these limbs is, and how all of them are turned as bodies.
+    pub fn turns_of(bodies: &[Body], held: &[(usize, Member)]) -> Option<(Vec3, [Quat; COUNT])> {
+        let mut turns = [None; COUNT];
+        let mut belly = Vec3::ZERO;
+        for &(i, part) in held {
+            let body = &bodies[i];
+            turns[part.part] = Some(body.rotation);
+            if part.part == HIPS {
+                belly = body.position - body.rotation * part.at;
+            }
+        }
+        // Limbs that are gone don't matter, but need some direction.
+        let chest = turns[SPINE2]?;
+        Some((belly, turns.map(|turn| turn.unwrap_or(chest))))
+    }
+
+    /// How somebody braces themselves who falls: knees and back bent, and the arms in front of them.
+    pub fn crouching() -> Self {
+        let tilt = Quat::from_rotation_x;
+        let mut turns = [Quat::IDENTITY; COUNT];
+        turns[SPINE2] = tilt(0.35);
+        turns[HEAD] = turns[SPINE2] * tilt(0.3);
+        for (n, side) in [-1.0, 1.0].into_iter().enumerate() {
+            turns[UP_LEGS[n]] = tilt(-0.9);
+            turns[LEGS[n]] = tilt(0.3);
+            turns[FEET[n]] = tilt(0.5);
+            let arm = Quat::from_rotation_z(-side * 0.5) * Quat::from_rotation_y(-side * 0.8);
+            turns[ARMS[n]] = turns[SPINE2] * arm;
+            turns[FORE_ARMS[n]] = turns[ARMS[n]] * Quat::from_rotation_y(-side * 1.3);
+        }
+        Self {
+            root: Vec3::ZERO,
+            size: 1.0,
+            turns,
+        }
+    }
+
+    /// Between this pose and another one, with each limb in its own time. What changes are the angles of the joints, so
+    /// none of them bends the wrong way. `ground` is the height of what they are on.
+    pub fn limb_by_limb(&self, to: &Self, share: f32, ground: f32) -> Self {
+        let shares = ORDER.map(|[from, to]| ease((share - from) / (to - from)));
+        let mut pose = *self;
+        pose.root = self.root.lerp(to.root, shares[HIPS]);
+        pose.turns[HIPS] = self.turns[HIPS].slerp(to.turns[HIPS], shares[HIPS]);
+        for joint in &JOINTS {
+            let [one, two] = joint.limbs;
+            let (from, limb) = if two == HIPS { (two, one) } else { (one, two) };
+            let bent = |pose: &Self| pose.turns[from].inverse() * pose.turns[limb];
+            let bent = bent(self).slerp(bent(to), shares[limb]);
+            pose.turns[limb] = pose.turns[from] * bent;
+        }
+        // They may lie in a hollow, so not all at once.
+        pose.above(ground, ease(4.0 * share))
+    }
+
+    /// Lifts all of it by this share of what it takes to have nothing below the ground.
+    pub fn above(mut self, ground: f32, share: f32) -> Self {
+        let places = self.places();
+        let lowest = (0..COUNT).map(|n| {
+            let (at, turn) = places[n];
+            if LIMBS[n].is_boot() {
+                return self.boot(n, places[n]).lowest().y;
+            }
+            let half = (turn * Vec3::Y).y.abs() * LIMBS[n].half;
+            at.y - (half + LIMBS[n].radius) * self.size
+        });
+        let lowest = lowest.fold(f32::MAX, f32::min);
+        self.root.y += (ground + SOLE - lowest).max(0.0) * share;
+        self
+    }
+
     /// The pose that somebody is in whose limbs are turned like this in the world.
     pub fn of(root: Vec3, size: f32, rotations: [Quat; COUNT]) -> Self {
         let turns = std::array::from_fn(|n| rotations[n] * lies(n).inverse());
@@ -250,6 +345,11 @@ pub(crate) mod tests {
             let (sin, cos) = (phase * TAU).sin_cos();
             let pose = Pose::kneeling(Vec3::ZERO, 1.0, 2.0, [0.25 * sin, 0.25 * cos]);
             assert_joints_hold(&pose, "on their knees");
+            let stands = Pose::running(&Strides::new(Vec3::ZERO, 1.0, 2.0), 2.0, Gait::default());
+            let rises = Pose::crouching().limb_by_limb(&pose, phase, 0.0);
+            assert_joints_hold(&rises, "on their way to their knees");
+            let rises = pose.towards(&stands, phase);
+            assert_joints_hold(&rises, "on their way up");
         }
     }
 

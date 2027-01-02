@@ -200,7 +200,7 @@ struct Around<'a> {
 }
 
 /// A bit of a limb that is still joined to the belly: its place in the list of bodies, and what it is.
-type Held = (usize, Member);
+pub(crate) type Held = (usize, Member);
 
 /// What the state of its limbs means for a ragdoll.
 struct Health {
@@ -396,7 +396,7 @@ fn look_over(world: &World, index: &HashMap<u32, usize>, belly: u32) -> Health {
 }
 
 /// Whether it lies on something.
-fn rests(engine: &Engine, world: &World, held: &[Held]) -> bool {
+pub(crate) fn rests(engine: &Engine, world: &World, held: &[Held]) -> bool {
     let own: Vec<u32> = held.iter().map(|&(i, _)| world.bodies[i].id).collect();
     let narrow = &engine.rapier.narrow_phase;
     held.iter().any(|&(i, _)| {
@@ -438,7 +438,11 @@ fn kicked(bodies: &[Body]) -> HashSet<u32> {
 }
 
 /// Asks what is in the way of a capsule. That isn't what is light, nor the player's arms.
-fn with_obstacles<T>(engine: &Engine, bodies: &[Body], ask: impl FnOnce(&QueryPipeline) -> T) -> T {
+pub(crate) fn with_obstacles<T>(
+    engine: &Engine,
+    bodies: &[Body],
+    ask: impl FnOnce(&QueryPipeline) -> T,
+) -> T {
     let kicked = kicked(bodies);
     let stops = |_, collider: &Collider| {
         let data = collider.user_data;
@@ -459,14 +463,14 @@ fn jump_speed(height: f32) -> f32 {
 }
 
 /// Slower at both ends.
-fn ease(share: f32) -> f32 {
+pub(crate) fn ease(share: f32) -> f32 {
     let share = share.clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
 }
 
 /// Where the feet of somebody can be who gets up from `belly`: above it, or a little to the side if a wall is
 /// too close.
-fn find_room(queries: &QueryPipeline, belly: Vec3, size: f32) -> Option<Vec3> {
+pub(crate) fn find_room(queries: &QueryPipeline, belly: Vec3, size: f32) -> Option<Vec3> {
     const LIFTS: [f32; 2] = [MIDDLE, MIDDLE + 0.4];
     const ASIDE: [f32; 3] = [0.0, 0.25, 0.5];
     const WAYS: usize = 8;
@@ -490,28 +494,22 @@ fn find_room(queries: &QueryPipeline, belly: Vec3, size: f32) -> Option<Vec3> {
     None
 }
 
+/// Where somebody faces who gets up, as an angle about y from +z: where their head or their feet point, depending on which
+/// side they lie on.
+pub(crate) fn gets_up_to(chest: Quat) -> f32 {
+    let (front, up) = (chest * Vec3::Z, chest * Vec3::Y);
+    let faces = if front.y > 0.5 { -up } else { front + up };
+    faces.x.atan2(faces.z)
+}
+
 impl Runner {
     /// One that starts to get up from how it lies, unless there is no room.
     fn from(engine: &Engine, world: &World, held: &[Held]) -> Option<Self> {
-        let mut rotations = [None; LIMBS.len()];
-        let mut belly = Vec3::ZERO;
         let size = held.first()?.1.size;
-        for &(i, part) in held {
-            let body = &world.bodies[i];
-            rotations[part.part] = Some(body.rotation);
-            if part.part == HIPS {
-                belly = body.position - body.rotation * part.at;
-            }
-        }
+        let (belly, rotations) = Pose::turns_of(&world.bodies, held)?;
         let at = with_obstacles(engine, &world.bodies, |q| find_room(q, belly, size))?;
-        // Limbs that are gone don't matter, but need some direction.
-        let chest = rotations[SPINE2]?;
-        let lay = Pose::of(belly, size, rotations.map(|r| r.unwrap_or(chest)));
-        // It gets up facing where its head or its feet point, depending on which side it lies on.
-        let front = chest * Vec3::Z;
-        let up = chest * Vec3::Y;
-        let faces = if front.y > 0.5 { -up } else { front + up };
-        let yaw = faces.x.atan2(faces.z);
+        let lay = Pose::of(belly, size, rotations);
+        let yaw = gets_up_to(rotations[SPINE2]);
         let mut strides = Strides::new(at, size, yaw);
         strides.in_air = 0.0;
         Some(Self {
@@ -782,7 +780,7 @@ impl Runner {
 
 /// Takes away the part of the speed of a limb with which its muscles press it into something that it is in already.
 /// It may still press against its surface.
-fn hold_back(engine: &Engine, body: &mut Body) {
+pub(crate) fn hold_back(engine: &Engine, body: &mut Body) {
     let Some(collider) = engine.collider_of(body) else {
         return;
     };
@@ -800,14 +798,17 @@ fn hold_back(engine: &Engine, body: &mut Body) {
     }
 }
 
+/// How something turns from one to the other, as an axis times an angle.
+pub(crate) fn turn_between(from: Quat, to: Quat) -> Vec3 {
+    let way = to * from.inverse();
+    let way = if way.w < 0.0 { -way } else { way };
+    way.to_scaled_axis()
+}
+
 /// Pulls a part of a limb along with the place where the whole limb should be, as hard as muscles can.
-fn pull(body: &mut Body, part: Member, from: (Vec3, Quat), to: (Vec3, Quat), dt: f32) {
+pub(crate) fn pull(body: &mut Body, part: Member, from: (Vec3, Quat), to: (Vec3, Quat), dt: f32) {
     let middle = |(at, turn): (Vec3, Quat)| at + turn * part.at;
-    let turn = |from: Quat, to: Quat| {
-        let way = to * from.inverse();
-        let way = if way.w < 0.0 { -way } else { way };
-        way.to_scaled_axis()
-    };
+    let turn = turn_between;
     let velocity = (middle(to) - middle(from)) / dt + (middle(from) - body.position) * EAGER;
     let spin = turn(from.1, to.1) / dt + turn(body.rotation, from.1) * EAGER;
     let hurry = part.size * dt;
