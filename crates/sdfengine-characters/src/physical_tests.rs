@@ -314,3 +314,72 @@ fn her_legs_shove_them_and_do_not_knock_them_over() {
     assert!(falls.len() <= 2, "{falls:?}");
     assert!((0.3..12.0).contains(&furthest), "{furthest}");
 }
+
+/// Somebody on a floor with this much friction, after they ran for a second and then stood for as long: how far they got,
+/// and how far they glided after that.
+fn on_floor(friction: Option<f32>) -> (f32, f32) {
+    let mut world = World::default();
+    let floor = Piece::with_cell(Vec3::new(60.0, 1.0, 6.0), 0.5);
+    let n = world.place(floor, Vec3::Y * 0.5, Quat::IDENTITY, false);
+    world.bodies[n].anchored = true;
+    world.bodies[n].asleep = true;
+    world.bodies[n].surface_friction = friction;
+    let mut lab = Lab::default();
+    lab.add_walker(&mut world, Vec3::new(-20.0, 1.05, 0.0));
+    run(&mut world, &mut lab, Vec2::ZERO, 0.5);
+    let x = |lab: &Lab| {
+        let stance = lab.stance().unwrap();
+        assert!(stance.upright && stance.grounded);
+        stance.at.x
+    };
+    let start = x(&lab);
+    let mut way = [Vec2::X, Vec2::ZERO].map(|go| {
+        for _ in 0..60 {
+            step(&mut world, &mut lab, go);
+            x(&lab);
+        }
+        x(&lab) - start
+    });
+    way[1] -= way[0];
+    println!("{friction:?}: ran {} m, glided {} m", way[0], way[1]);
+    way.into()
+}
+
+#[test]
+fn on_ice_they_hardly_get_going_and_hardly_stop() {
+    let usual = on_floor(None);
+    assert_eq!(usual, on_floor(Some(0.6)));
+    let ice = on_floor(Some(0.05));
+    assert!(ice.0 < 0.5 * usual.0 && ice.0 > 0.2, "{ice:?} {usual:?}");
+    // As slow as they are by then, they still get further than from full speed on the ground.
+    assert!(ice.1 > usual.1, "{ice:?} {usual:?}");
+    let smooth = on_floor(Some(0.0));
+    assert!(smooth.0.abs() < 0.3, "{smooth:?}");
+}
+
+#[test]
+fn a_floor_can_turn_to_ice_under_a_crate() {
+    let slid = |is_ice: bool| {
+        let mut world = World::default();
+        let floor = Piece::with_cell(Vec3::new(40.0, 1.0, 6.0), 0.5);
+        world.place(floor, Vec3::Y * 0.5, Quat::IDENTITY, false);
+        (world.bodies[0].anchored, world.bodies[0].asleep) = (true, true);
+        world.add_crate(
+            Vec3::new(-15.0, 1.5, 0.0),
+            Quat::IDENTITY,
+            Vec3::ONE,
+            Vec3::ZERO,
+        );
+        (0..10).for_each(|_| world.step(DT));
+        if is_ice {
+            world.bodies[0].surface_friction = Some(0.05);
+        }
+        world.bodies[1].wake();
+        world.bodies[1].velocity = Vec3::X * 4.0;
+        (0..120).for_each(|_| world.step(DT));
+        world.bodies[1].position.x + 15.0
+    };
+    let (usual, ice) = (slid(false), slid(true));
+    println!("{usual} {ice}");
+    assert!(usual < 2.0 && ice > 5.0, "{usual} {ice}");
+}

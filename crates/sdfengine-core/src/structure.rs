@@ -131,6 +131,8 @@ pub struct Block {
     pub is_leafy: bool,
     /// How much it resists sliding, if it is laid on others and not fused to them. See `masonry.rs`.
     pub friction: Option<f32>,
+    /// How much its surface resists that, if it isn't as usual.
+    pub surface_friction: Option<f32>,
     /// Which of its sides are fused to what they touch.
     pub bonds: Bonds,
     /// Whether it is set into what it overlaps, like a window into a wall.
@@ -254,6 +256,7 @@ impl World {
             flammable: carvable.flammable,
             is_leafy: carvable.surface.is_leafy,
             friction: carvable.friction,
+            surface_friction: carvable.surface_friction,
             bonds: carvable.bonds,
             inset: carvable.inset,
             hinge: carvable.hinge,
@@ -602,6 +605,7 @@ impl World {
                         body.foliage = (block.is_leafy.then(|| Foliage::of(&body.piece))).flatten();
                         body.unbreakable = block.unbreakable;
                         body.has_opening = has_opening;
+                        body.surface_friction = block.surface_friction;
                         if block.friction.is_some() {
                             body.friction = block.friction;
                             body.anchored = true;
@@ -1799,6 +1803,7 @@ pub mod tests {
             flammable: 0.0,
             is_leafy: false,
             friction: None,
+            surface_friction: None,
             bonds: Bonds::default(),
             inset,
         };
@@ -1906,6 +1911,7 @@ pub mod tests {
             flammable: 0.0,
             is_leafy: false,
             friction: None,
+            surface_friction: None,
             bonds,
             inset: false,
         };
@@ -1991,6 +1997,7 @@ pub mod tests {
                 flammable: 0.0,
                 is_leafy: false,
                 friction: None,
+                surface_friction: None,
                 bonds,
                 inset: false,
             });

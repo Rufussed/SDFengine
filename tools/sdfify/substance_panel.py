@@ -110,7 +110,7 @@ class SDFIFY_OT_give_substance(NeedsMesh, bpy.types.Operator):
             choose(scene, one)
         if wrong:
             self.report({"WARNING"}, f"{one.name} is only for strings, so for objects made of edges without faces"
-                        if one.type == "string" else f"{one.name} isn't for strings. Pick Silk, Rope, Chain or a String "
+                        if one.type == "string" else f"{one.name} isn't for strings. Pick Silk, Rope, Chain or another String "
                                                      "of your own")
         return {"FINISHED"}
 
@@ -192,6 +192,8 @@ class SDFIFY_PT_substances(bpy.types.Panel):
         column.row().prop(one, "type", expand=True)
         column.separator()
         for key in ready_made.SHOWN[one.type]:
+            if key == "surface_friction" and one.loose:
+                continue  # Loose blocks have that of their own, which comes next.
             if key == "friction":
                 column.prop(one, "loose")
                 if not one.loose:

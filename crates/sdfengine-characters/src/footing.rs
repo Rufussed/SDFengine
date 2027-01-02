@@ -8,7 +8,7 @@ use crate::strides::Strides;
 use glam::Vec3;
 use sdfengine_core::rapier::rapier3d::prelude::*;
 use sdfengine_core::{
-    physics::{Body, GRAVITY},
+    physics::{Body, FRICTION as USUAL, GRAVITY},
     rapier::BODY,
 };
 
@@ -48,17 +48,29 @@ fn find(bodies: &[Body], id: u32) -> Option<&Body> {
     bodies.iter().find(|body| body.id == id)
 }
 
+/// The body below this place.
+fn below<'a>(queries: &QueryPipeline, bodies: &'a [Body], at: Vec3) -> Option<&'a Body> {
+    let ray = Ray::new(at + Vec3::Y * ABOVE, Vec3::NEG_Y);
+    let (collider, _) = queries.cast_ray(&ray, ABOVE + BELOW, true)?;
+    let data = queries.colliders.get(collider)?.user_data;
+    (data & !0xFFFF_FFFF == BODY).then(|| find(bodies, data as u32))?
+}
+
+/// How well feet hold on to something, as a share of how well they usually do. What is slippery takes from their friction and
+/// from their grip alike, or they would cling to ice.
+pub(crate) fn sticks(body: &Body) -> f32 {
+    (body.friction() / USUAL).min(1.0)
+}
+
 impl Hold {
-    /// The body below this place, unless that can't move.
+    /// The same for whatever is below this place.
     pub fn below(queries: &QueryPipeline, bodies: &[Body], at: Vec3) -> Option<Self> {
-        let ray = Ray::new(at + Vec3::Y * ABOVE, Vec3::NEG_Y);
-        let (collider, _) = queries.cast_ray(&ray, ABOVE + BELOW, true)?;
-        let data = queries.colliders.get(collider)?.user_data;
-        if data & !0xFFFF_FFFF != BODY {
-            return None;
-        }
-        let body = find(bodies, data as u32).filter(|body| !body.anchored)?;
-        Some(Self {
+        Self::on(below(queries, bodies, at)?, at)
+    }
+
+    /// A place on this body, unless that can't move.
+    fn on(body: &Body, at: Vec3) -> Option<Self> {
+        (!body.anchored).then(|| Self {
             id: body.id,
             version: body.version,
             on: body.to_local(at),
@@ -100,6 +112,8 @@ pub(crate) struct Ride {
     last: Option<Hold>,
     /// How fast all of that goes.
     pub velocity: Vec3,
+    /// How much of their usual hold it takes from them, from 0 to 1. See [`sticks`].
+    slippery: f32,
 }
 
 impl Ride {
@@ -114,6 +128,11 @@ impl Ride {
     /// What they stand on, if that can move.
     pub fn hold(&self) -> Option<Hold> {
         self.feet.iter().flatten().flatten().next().copied()
+    }
+
+    /// How well their feet hold on to what they stand on, from 0 to 1 for as usual.
+    pub fn sticks(&self) -> f32 {
+        1.0 - self.slippery
     }
 
     /// Something about what is under each foot, and the mean of that for the body.
@@ -156,7 +175,15 @@ impl Ride {
     ) {
         let soles = strides.soles();
         let stand = strides.footing().map(|leg| leg.stands);
-        self.feet = [0, 1].map(|n| stand[n].then(|| Hold::below(queries, bodies, soles[n])));
+        let under = [0, 1].map(|n| stand[n].then(|| below(queries, bodies, soles[n])));
+        self.feet =
+            [0, 1].map(|n| under[n].map(|body| body.and_then(|body| Hold::on(body, soles[n]))));
+        let count = under.iter().flatten().count();
+        if count > 0 {
+            let under = under.iter().flatten();
+            let sum: f32 = under.map(|body| body.map_or(1.0, sticks)).sum();
+            self.slippery = 1.0 - sum / count as f32;
+        }
         if let Some(under) = self.feet.iter().flatten().next() {
             self.last = *under;
         }

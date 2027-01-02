@@ -47,6 +47,7 @@ fn loose(net: &Strings) -> Strings {
         nodes: net.nodes.clone(),
         sections: net.sections.clone(),
         reached: Vec::new(),
+        pulls: Vec::new(),
         ..*net
     }
 }
@@ -272,7 +273,7 @@ fn threads_stay_on_the_part_that_holds_them() {
     let holders = world.strings[0].nodes.iter().filter_map(|n| n.held);
     let on_body = holders.filter_map(|hold| match hold.by {
         Holder::Body(id) => Some(id),
-        Holder::Solid(_) => None,
+        _ => None,
     });
     let ids: Vec<u32> = on_body.collect();
     let holder = world.bodies.iter().find(|b| b.id == ids[0]).unwrap();
@@ -299,4 +300,97 @@ fn a_scene_hangs_its_webs_up_by_itself() {
     run(&mut world, 3.0);
     let after: Vec<_> = world.strings.iter().map(Strings::count).collect();
     assert_eq!(threads, after);
+}
+
+fn sticky(stickiness: f32) -> Silk {
+    Silk {
+        stickiness,
+        ..Silk::default()
+    }
+}
+
+/// An upright net of 3 x 3 m with its middle 3 m up, and a crate of 0.8 m that is thrown into that.
+fn thrown(stickiness: f32) -> World {
+    let mut world = World::default();
+    for side in [-1.0, 1.0] {
+        let post = Vec3::new(side * 1.65, 2.4, 0.0);
+        world.solids.push(solid(post, Vec3::new(0.3, 4.8, 0.3)));
+    }
+    let mut ends = Vec::new();
+    for n in 0..8 {
+        let row = n as f32 * 0.4 - 1.4;
+        for m in 0..8 {
+            let (a, b) = (m as f32 * 0.4 - 1.4, m as f32 * 0.4 - 1.0);
+            if m < 7 {
+                ends.push([Vec3::new(a, 3.0 + row, 0.0), Vec3::new(b, 3.0 + row, 0.0)]);
+                ends.push([Vec3::new(row, 3.0 + a, 0.0), Vec3::new(row, 3.0 + b, 0.0)]);
+            }
+        }
+        for side in [-1.0, 1.0] {
+            let y = 3.0 + row;
+            ends.push([Vec3::new(side * 1.4, y, 0.0), Vec3::new(side * 1.5, y, 0.0)]);
+        }
+    }
+    world.add_strings(&Plan::new(&ends, sticky(stickiness)), 0);
+    let size = Vec3::splat(0.8);
+    world.add_crate(
+        Vec3::new(0.0, 3.0, 1.5),
+        Quat::IDENTITY,
+        size,
+        Vec3::NEG_Z * 6.0,
+    );
+    world
+}
+
+#[test]
+fn a_crate_hangs_in_a_sticky_net_and_falls_off_another() {
+    for (stickiness, hangs) in [(0.0, false), (1000.0, false), (10_000.0, true)] {
+        let mut world = thrown(stickiness);
+        run(&mut world, 20.0);
+        let body = &world.bodies[0];
+        let (at, speed) = (body.position, body.velocity.length());
+        let bonds = world.strings[0].bonds().count();
+        println!(
+            "{stickiness}: {at} at {speed}, {bonds} bonds, asleep {}",
+            body.asleep
+        );
+        assert_eq!(at.y > 1.5, hangs, "{stickiness}: {at}");
+        assert!(body.asleep, "{stickiness}: {speed}");
+        // Cut off, it falls.
+        if hangs {
+            let from = blade(Vec3::new(-1.45, 5.0, 2.0), Vec3::NEG_Z);
+            let to = blade(Vec3::new(-1.45, 0.0, 2.0), Vec3::NEG_Z);
+            world.slash(&Slash { from, to });
+            let turn = |b: Blade| blade(b.hilt.with_x(1.45), b.dir);
+            world.slash(&Slash {
+                from: turn(from),
+                to: turn(to),
+            });
+            run(&mut world, 3.0);
+            assert!(world.bodies[0].position.y < 1.0);
+        }
+    }
+}
+
+#[test]
+fn what_sticks_to_a_string_from_below_hangs_if_that_is_sticky_enough() {
+    // A crate of 2400 N, and 0.8 m of string across its top.
+    for (stickiness, hangs) in [(0.0, false), (4000.0, false), (30_000.0, true)] {
+        let mut world = line();
+        world.strings.clear();
+        let silk = Silk {
+            thickness: 0.05,
+            slack: 0.0,
+            tears_at: 6.0,
+            ..sticky(stickiness)
+        };
+        let ends = [Vec3::new(-2.0, 3.0, 0.0), Vec3::new(2.0, 3.0, 0.0)];
+        world.add_strings(&Plan::new(&[ends], silk), 0);
+        let at = Vec3::Y * (3.0 - 0.024 - 0.4);
+        world.add_crate(at, Quat::IDENTITY, Vec3::splat(0.8), Vec3::ZERO);
+        run(&mut world, 5.0);
+        let high = world.bodies[0].position.y;
+        println!("{stickiness}: {high}");
+        assert_eq!(high > 0.8, hangs, "{stickiness}: {high}");
+    }
 }

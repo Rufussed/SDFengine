@@ -13,9 +13,9 @@ use crate::{
 use glam::{Quat, Vec3};
 
 /// How many small steps go into one. With fewer, strings are softer than their stiffness says.
-const SUBSTEPS: usize = 16;
+pub(super) const SUBSTEPS: usize = 16;
 /// Masses are in cubic metres of concrete, which weigh this much, in kilograms.
-const CONCRETE: f32 = 2400.0;
+pub(super) const CONCRETE: f32 = 2400.0;
 /// How quickly the air slows threads down, as a share of their speed in each second.
 const AIR: f32 = 0.9;
 /// Silk swallows most of a blow. Besides what always pulls back, something that is this many times as stiff does so too,
@@ -28,7 +28,7 @@ const MAX_SPEED: f32 = 80.0;
 const SLEEP_SPEED: f32 = 0.03;
 const SLEEP_DELAY: f32 = 1.0;
 /// How many places along a section are tested against other things.
-const SAMPLES: usize = 4;
+pub(super) const SAMPLES: usize = 4;
 /// The threads that are this close to somebody who walks are solid to them, in metres.
 const NEAR_WALKER: f32 = 1.0;
 
@@ -53,8 +53,9 @@ pub(super) fn surface_of(body: &Body, local: Vec3, margin: f32) -> Option<(f32, 
 struct Around {
     /// For each of its points that is held by a body: the number of that in the list of bodies.
     carriers: Vec<Option<usize>>,
-    /// The sections near each body and each solid, by their numbers. The ground is `GROUND`.
-    bodies: Vec<(usize, Vec<u32>)>,
+    /// The sections near each body, and whether it sticks to threads at all. Then those near each solid, by their numbers.
+    /// The ground is `GROUND`.
+    bodies: Vec<(usize, Vec<u32>, bool)>,
     fixed: Vec<(usize, Vec<u32>)>,
     /// The same for each of the world's pushers.
     pushers: Vec<(usize, Vec<u32>)>,
@@ -67,7 +68,7 @@ struct Around {
 const GROUND: usize = usize::MAX;
 
 /// Everything that moves along with the nets in the small steps.
-struct Ghosts {
+pub(super) struct Ghosts {
     movers: Vec<Mover>,
     mover_of: Vec<usize>,
     ways: Vec<Way>,
@@ -84,7 +85,7 @@ impl Ghosts {
     }
 
     /// Where a body is now, and how it is turned.
-    fn pose(&self, body: &Body, number: usize) -> (Vec3, Quat) {
+    pub(super) fn pose(&self, body: &Body, number: usize) -> (Vec3, Quat) {
         let mover = self.mover_of[number];
         let way = &self.ways[mover];
         let arm = way.turn * (body.position - way.start);
@@ -110,7 +111,7 @@ impl Strings {
     fn look_around(&self, world: &World, index: &HashMap<u32, usize>, dt: f32) -> Around {
         let carriers = self.nodes.iter().map(|node| match node.held?.by {
             Holder::Body(id) => index.get(&id).copied(),
-            Holder::Solid(_) => None,
+            _ => None,
         });
         let speed = self.top_speed();
         let bounds = self.bounds();
@@ -121,7 +122,9 @@ impl Strings {
             let margin = margin + (body.velocity.length() + turning) * dt;
             if overlap(bounds, body.bounds(), margin) {
                 let near = self.near(body.bounds(), margin);
-                bodies.extend((!near.is_empty()).then_some((i, near)));
+                let limb = world.members.get(&body.id);
+                let sticks = limb.is_none_or(|limb| limb.sticks);
+                bodies.extend((!near.is_empty()).then_some((i, near, sticks)));
             }
         }
         let mut fixed = Vec::new();
@@ -140,8 +143,9 @@ impl Strings {
         for (n, pusher) in world.pushers.iter().enumerate() {
             let [a, b] = pusher.ends;
             let space = (a.min(b) - pusher.radius, a.max(b) + pusher.radius);
-            if overlap(bounds, space, margin) {
-                let near = self.near(space, margin);
+            if overlap(bounds, space, margin) || self.is_stuck_to(Holder::Pusher(pusher.id)) {
+                let mut near = self.near(space, margin);
+                self.add_stuck(Holder::Pusher(pusher.id), &mut near);
                 pushers.extend((!near.is_empty()).then_some((n, near)));
             }
         }
@@ -157,7 +161,7 @@ impl Strings {
 
     /// Whether anything that moves is near enough to wake it.
     fn is_disturbed(&self, around: &Around, ghosts: &Ghosts) -> bool {
-        let near = around.bodies.iter().map(|(i, _)| *i);
+        let near = around.bodies.iter().map(|(i, ..)| *i);
         let held = around.carriers.iter().copied().flatten();
         !around.pushers.is_empty()
             || near.chain(held).any(|i| {
@@ -226,14 +230,14 @@ impl Strings {
     }
 
     /// How easily a place on a section gives way, and how far it moved in this small step.
-    fn motion_at(&self, section: &Section, share: f32) -> (f32, Vec3) {
+    pub(super) fn motion_at(&self, section: &Section, share: f32) -> (f32, Vec3) {
         let [a, b] = section.ends.map(|n| &self.nodes[n as usize]);
         let (u, v) = (1.0 - share, share);
         let gives = u * u * a.inv_mass + v * v * b.inv_mass;
         (gives, a.moved * u + b.moved * v)
     }
 
-    fn shove(&mut self, section: &Section, share: f32, push: Vec3) {
+    pub(super) fn shove(&mut self, section: &Section, share: f32, push: Vec3) {
         for (n, weight) in section.ends.into_iter().zip([1.0 - share, share]) {
             let node = &mut self.nodes[n as usize];
             node.shift(push * (weight * node.inv_mass));
@@ -264,14 +268,21 @@ impl Strings {
     }
 
     fn push_apart(&mut self, world: &World, around: &mut Around, ghosts: &mut Ghosts, dt: f32) {
-        for (i, near) in &around.bodies {
+        for (i, near, sticks) in &around.bodies {
             let body = &world.bodies[*i];
             for &n in near {
                 let section = self.sections[n as usize];
                 if self.is_held_by(&section, Holder::Body(body.id)) {
                     continue;
                 }
-                for (_, share) in samples([Vec3::ZERO; 2]) {
+                let holder = Holder::Body(body.id);
+                for (k, (_, share)) in samples([Vec3::ZERO; 2]).enumerate() {
+                    let (middle, turn) = ghosts.pose(body, *i);
+                    if let Some(place) = section.place_on(k, holder) {
+                        let mut moving = ghosts.moving(*i, dt);
+                        around.is_moved |= moving.mover.inv_mass > 0.0;
+                        self.hold_on(&section, share, middle + turn * place, &mut moving, dt);
+                    }
                     let [a, b] = self.places(&section);
                     let p = a.lerp(b, share);
                     let (middle, turn) = ghosts.pose(body, *i);
@@ -287,6 +298,9 @@ impl Strings {
                     }
                     let depth = section.radius - far;
                     self.push_off(&section, (p, share), (depth, turn * out), &mut moving, dt);
+                    if *sticks {
+                        self.stick(n, k, holder, local + out * depth);
+                    }
                 }
             }
         }
@@ -297,7 +311,10 @@ impl Strings {
             let way = to - from;
             for &n in near {
                 let section = self.sections[n as usize];
-                for (_, share) in samples([Vec3::ZERO; 2]) {
+                for (k, (_, share)) in samples([Vec3::ZERO; 2]).enumerate() {
+                    if let Some(place) = section.place_on(k, Holder::Pusher(pusher.id)) {
+                        self.pull_at(pusher, &section, share, from + place, dt);
+                    }
                     let [a, b] = self.places(&section);
                     let p = a.lerp(b, share);
                     let along = (p - from).dot(way) / way.length_squared().max(1e-9);
@@ -311,6 +328,11 @@ impl Strings {
                     let push = answer(depth, out, moved, gives, dt).clamp_length_max(left);
                     left -= push.length();
                     self.shove(&section, share, push);
+                    if pusher.sticks > 0.0 && self.is_sticky(&section) {
+                        // Else the threads in front of them would only ever pull, and drag them along by themselves.
+                        self.note_pull(pusher.id, push, dt);
+                        self.stick(n, k, Holder::Pusher(pusher.id), p + out * depth - from);
+                    }
                 }
             }
         }
@@ -321,7 +343,14 @@ impl Strings {
                 if *s != GROUND && self.is_held_by(&section, Holder::Solid(*s as u32)) {
                     continue;
                 }
-                for (_, share) in samples([Vec3::ZERO; 2]) {
+                let holder = match *s {
+                    GROUND => Holder::Ground,
+                    s => Holder::Solid(s as u32),
+                };
+                for (k, (_, share)) in samples([Vec3::ZERO; 2]).enumerate() {
+                    if let Some(place) = section.place_on(k, holder) {
+                        self.hold_on(&section, share, place, &mut Fixed, dt);
+                    }
                     let [a, b] = self.places(&section);
                     let p = a.lerp(b, share);
                     let (far, out) = match *s {
@@ -331,6 +360,7 @@ impl Strings {
                     let depth = section.radius - far;
                     if depth > 0.0 {
                         self.push_off(&section, (p, share), (depth, out), &mut Fixed, dt);
+                        self.stick(n, k, holder, p + out * depth);
                     }
                 }
             }
@@ -385,6 +415,7 @@ impl World {
             if net.is_disturbed(&around, &ghosts) {
                 net.wake();
             }
+            net.pulls.clear();
             net.reached = self.reached_by_walker(net);
             if !net.asleep {
                 active.push((net, around));
@@ -405,6 +436,7 @@ impl World {
             }
         }
         for (net, around) in &mut active {
+            net.come_off(self, &index, &ghosts);
             net.calm(dt);
             net.still_for = if net.top_speed() > SLEEP_SPEED || around.is_moved {
                 0.0

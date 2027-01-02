@@ -127,9 +127,9 @@ To make your own:
 
 | Type | For | Ready-made |
 | --- | --- | --- |
-| Rigid | What keeps its shape until it is cut or breaks | Concrete, Stone, Glass, Wood, Iron, Straw |
+| Rigid | What keeps its shape until it is cut or breaks | Concrete, Stone, Glass, Wood, Iron, Straw, Ice |
 | Soft | What [stretches and wobbles](../../docs/blender-naming.md#elastic-objects) | Jelly, Rubber |
-| String | [Objects made of edges only](#strings) | Silk, Rope, Chain |
+| String | [Objects made of edges only](#strings) | Silk, Sticky Silk, Rope, Chain |
 
 | Property | Type | What it does |
 | --- | --- | --- |
@@ -137,10 +137,12 @@ To make your own:
 | Strength, Crumble | Rigid | How much it carries, and into how many pieces it breaks. |
 | Density | all | How many times heavier than water it is. Under 1 it floats. |
 | Flammable | Rigid | How fast it [burns](../../docs/blender-naming.md#fire), where wood has 1. At 0 it never does. |
+| Surface Friction | Rigid | How well things and feet hold on to it. [Ice](../../docs/blender-naming.md#ice) has 0.05, and most things 0.6. |
 | Loose Blocks, Friction | Rigid | Objects made of it lie on each other without being joined. |
 | Flex | Soft | How far a blow can bend it: 0 is rigid, and 1 floppy. |
 | Elastic | Soft, String | How hard it is to stretch, in kilopascals. Small things need less to wobble as much. |
 | Tears At | Soft, String | It tears where it is stretched to this many times its length. |
+| Stickiness | String | How hard something has to be pulled to come off a metre of thread, in newtons. At 0 nothing sticks to it. |
 | Diameter, Slack, Bends Every | String | See [Strings](#strings). |
 | Outside Surface | Rigid | Smooth, Flat Shaded or Faceted. |
 | Inside Surface | Rigid | These, Chiselled or Jagged, where it is cut or broken. |

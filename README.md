@@ -46,7 +46,7 @@ In the Linux app, each section can be saved with the two buttons below it:
   another name, give its `-overrides` file the same one.
 
 In the Linux app, a **right-click** on an object opens what its substance is like: what it breaks like, its strength,
-crumbliness, density and flammability, and its flex, from rigid at 0 to floppy as wet cloth at 1.
+crumbliness, density, flammability and surface friction (0.05 is ice), and its flex, from rigid at 0 to floppy as wet cloth at 1.
 
 - A change is about every object of the same kind: those with the same `substance` from Blender, or else the same
   material. Numbers at the end of names don't count, so all stones of a castle change together.
@@ -122,6 +122,7 @@ In scene 18 you can walk into a spider web (`?scene=18`).
   if they slide faster than 5 m/s they fall over. That goes for everything: legs, crates, falling walls and a floor that jerks away.
   Then they tumble as a ragdoll with tense muscles, and once they lie still
   they get up limb by limb, to their knees and then to their feet. It's in `footing.rs` and `fallen.rs` of the characters, and the panel has the numbers.
+  On [ice](docs/blender-naming.md#ice) their feet hold much less, so they hardly get going, and glide on after they stop.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - Ragdolls are the enemies. The ragdollThrower fires them in random sizes from 2 to 5 m, and the big ones run faster
@@ -239,7 +240,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
-| `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), how they are cut and snap (`cuts.rs`), and their shape (`skin.rs`). |
+| `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), what sticks to them (`glue.rs`), how they are cut and snap (`cuts.rs`), and their shape (`skin.rs`). |
 | `src/links.rs` | What belongs together without being one piece: links between bodies, and which part of what each one is. |
 | `src/props.rs` | Crates, and what small things have in common: how big the holes in them are, and what is left as scrap. |
 | `src/saber.rs` | What a blade cuts as it moves. |
@@ -402,7 +403,7 @@ Her feet don't hold on for ever. Whatever hits or pushes her is shared out among
 
 **Your own humanoids.** The `Humanoids` menu of [DungeonBuilder](tools/dungeon_builder.py) adds the same man to any level, with an armature, or only the armature for a mesh of your own. The game finds the joints by the names of the bones, so you can move them to fit another shape. The first humanoid in a level is the player, and the others go round in circles. [What they need](docs/blender-naming.md#humanoids).
 
-**18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. Nothing sticks to them yet. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
+**18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. The rings of the upright one are sticky: crates hang in them, and you get caught, until you pull hard enough or cut yourself out. Its threads from the middle outwards are dry, and so is all of the flat one. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
 
 A thread is a single line of points, about 25 cm apart, and looks round because a smooth tube is drawn around that. Where threads cross they share a point. Between two points are two springs side by side, and one of them gives way after a moment, which is what makes a web swallow a blow instead of throwing it back. A web of some 800 such sections takes about half a millisecond of a step natively while it moves, and nothing once it hangs still.
 

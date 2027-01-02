@@ -11,7 +11,7 @@ use crate::{
     elastic::Elasticity,
     flip,
     level::{Carvable, Level},
-    physics::{Body, World},
+    physics::{Body, FRICTION, World},
     props,
     substance::Substance,
 };
@@ -43,6 +43,8 @@ pub struct Behaviour {
     /// Mass of a cubic metre, where concrete has 1.
     pub density: f32,
     pub flammable: f32,
+    /// How well things and feet hold on to its surface.
+    pub surface_friction: f32,
     /// From 0 for rigid to 1 for floppy. The other two only matter if it isn't 0. See [`Elasticity`].
     pub flex: f32,
     pub stiffness: f32,
@@ -90,8 +92,9 @@ const STRENGTH: usize = 1;
 const CRUMBLE: usize = 2;
 pub const DENSITY: usize = 3;
 const FLAMMABLE: usize = 4;
-pub const FLEX: usize = 5;
-const COUNT: usize = 8;
+pub const SURFACE_FRICTION: usize = 5;
+pub const FLEX: usize = 6;
+const COUNT: usize = 9;
 
 pub const TRAITS: [Trait; COUNT] = [
     Trait {
@@ -161,6 +164,19 @@ pub const TRAITS: [Trait; COUNT] = [
         is_for_soft: false,
         get: |b| b.flammable,
         set: |b, to| b.flammable = to,
+    },
+    Trait {
+        name: "surface_friction",
+        label: "Surface friction",
+        unit: "",
+        note: "How well things and feet hold on to it. Ice has 0.05, and most things 0.6",
+        least: 0.0,
+        most: 1.0,
+        step: 0.01,
+        is_wide: false,
+        is_for_soft: false,
+        get: |b| b.surface_friction,
+        set: |b, to| b.surface_friction = to,
     },
     Trait {
         name: "flex",
@@ -324,6 +340,9 @@ impl Nature {
                 crumble: carvable.crumble.unwrap_or(substance.crumble()),
                 density: carvable.density.unwrap_or(usual_density),
                 flammable: carvable.flammable,
+                surface_friction: (carvable.friction)
+                    .or(carvable.surface_friction)
+                    .unwrap_or(FRICTION),
                 flex: elastic.map_or(0.0, |e| e.flex.max(LEAST_FLEX)),
                 stiffness: usual_elastic.stiffness,
                 tears_at: usual_elastic.tears_at,
@@ -355,6 +374,7 @@ impl Nature {
                 crumble: wood.crumble(),
                 density: props::CRATE_DENSITY,
                 flammable: wood.flammable(),
+                surface_friction: FRICTION,
                 flex: 0.0,
                 stiffness,
                 tears_at,
@@ -420,6 +440,9 @@ impl Level {
             carvable.crumble = Some(now.crumble);
             carvable.density = Some(now.density);
             carvable.flammable = now.flammable;
+            carvable.surface_friction = Some(now.surface_friction);
+            // That of a loose block is what makes it one, so it stays there.
+            carvable.friction = carvable.friction.map(|_| now.surface_friction);
             let was_soft = carvable.elastic.is_some();
             carvable.elastic = now.elastic();
             if !was_soft && carvable.elastic.is_some() {
@@ -482,6 +505,10 @@ impl Body {
         self.strength = Some(now.strength);
         self.crumble = Some(now.crumble);
         self.flammable = now.flammable;
+        if self.friction() != now.surface_friction {
+            self.surface_friction = Some(now.surface_friction);
+            self.friction = self.friction.map(|_| now.surface_friction);
+        }
         if now.flammable == 0.0 {
             // Nothing would ever put that out.
             self.put_out();

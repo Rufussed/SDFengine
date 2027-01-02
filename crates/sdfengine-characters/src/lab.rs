@@ -74,6 +74,16 @@ const BRISK: f32 = 8.0;
 const SOLE: f32 = 0.12;
 const LEANS: f32 = 0.06;
 
+/// The ids of what the walker pushes elastic things and strings with: their body, and the soles of their feet.
+const PUSHERS: [u32; 3] = [0, 1, 2];
+/// How well sticky threads hold on to somebody who walks, as a share of how well they do to other things. Clothes give
+/// way, and with this they can struggle out of a web that a crate hangs in for good.
+const CLINGS: f32 = 0.3;
+/// How fast a web drags them over the ground at most, as a share of what makes them fall over.
+const DRAGS: f32 = 0.6;
+/// How quickly somebody who hangs in a web stops swinging, as a share of their speed in each second.
+const SWINGS_OUT: f32 = 3.0;
+
 /// Below this height, in metres, somebody who fell off the level is back where they started. Low enough to see them
 /// fall for four seconds.
 const LOST: f32 = -80.0;
@@ -145,6 +155,13 @@ pub struct Walker {
     /// How fast they really go over what they stand on, and the part of that which others gave them.
     moves: Vec3,
     shove: Vec3,
+    /// How fast their own steps make them slide on something slippery: their legs go faster or slower than they do. That
+    /// never knocks them over.
+    slip: Vec3,
+    /// How fast their legs took them in the last step.
+    legs: Vec3,
+    /// How hard sticky threads pull at them, as what that does to their speed in a second.
+    tugged: Vec3,
     /// What they stand on, and how well.
     ride: Ride,
     /// The ids of light things that hit them just now, and for how much longer those don't count again, in seconds.
@@ -247,13 +264,16 @@ impl Lab {
         stack_crates(world, Vec3::new(0.0, 0.0, -4.5), 2);
     }
 
-    /// Puts a walker in front of the spider webs, drops crates into the one that lies flat, and stacks a few to push.
+    /// Puts a walker in front of the spider webs, drops crates into the one that lies flat, throws one into the upright
+    /// one, which is sticky, and stacks a few to push.
     pub fn furnish_web(&mut self, world: &mut World) {
         self.add_walker(world, Vec3::new(0.0, 0.0, 9.0));
         for (at, size) in [((6.3, 5.0, 0.2), 0.8), ((7.0, 7.5, -0.5), 0.6)] {
             let turn = Quat::from_rotation_y(0.4 + size);
             world.add_crate(at.into(), turn, Vec3::splat(size), Vec3::ZERO);
         }
+        let (at, turn) = (Vec3::new(1.6, 4.6, 4.0), Quat::from_rotation_y(0.3));
+        world.add_crate(at, turn, Vec3::splat(0.6), Vec3::new(0.0, 2.0, -8.0));
         stack_crates(world, Vec3::new(-7.0, 0.0, 3.0), 2);
     }
 
@@ -288,6 +308,9 @@ impl Lab {
             velocity: Vec3::ZERO,
             moves: Vec3::ZERO,
             shove: Vec3::ZERO,
+            slip: Vec3::ZERO,
+            legs: Vec3::ZERO,
+            tugged: Vec3::ZERO,
             ride: Ride::default(),
             struck: Vec::new(),
             finds_feet: 0.0,
@@ -511,7 +534,9 @@ impl Walker {
 
     /// Forgets how they moved.
     fn stop(&mut self) {
-        (self.velocity, self.moves, self.shove) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+        (self.velocity, self.moves) = (Vec3::ZERO, Vec3::ZERO);
+        (self.shove, self.slip, self.legs) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+        self.tugged = Vec3::ZERO;
         self.ride = Ride::default();
     }
 
@@ -563,19 +588,38 @@ impl Walker {
                 pushes.push((hit.id, hit.at, -hit.change * mass));
             }
         }
+        self.tugged = PUSHERS
+            .map(|id| world.pull_of_strings(id))
+            .iter()
+            .sum::<Vec3>()
+            / mass;
+        // A web drags them along, but by itself never so fast that they fall over.
+        let most = self.shove.length().max(DRAGS * able.trips_at);
+        self.shove = (self.shove + self.tugged.with_y(0.0) * dt).clamp_length_max(most);
+        if self.tugged != Vec3::ZERO && !self.strides.is_held() {
+            self.strides.fall += self.tugged.y * dt;
+            let slower = (-SWINGS_OUT * dt).exp();
+            self.strides.fall *= slower;
+            self.shove *= slower;
+        }
         // If the ground goes off below them, they stay behind, unless their feet hold.
         self.shove += (change - jolt).with_y(0.0);
         let mut slides = change.with_y(0.0).length();
         if self.strides.is_held() {
-            let legs = self.strides.footing();
-            let stand = legs.iter().filter(|leg| leg.stands).count();
-            let left = self.shove.length() - footing::holds(stand, able.grip) * dt;
-            self.shove = self.shove.clamp_length_max(left.max(0.0));
+            self.shove = self.brake(self.shove, able, dt);
             slides = self.shove.length();
         }
         // Something that comes down on them counts too.
         let trips = slides.hypot(change.y.min(0.0)) > able.trips_at;
         trips.then_some(change - jolt)
+    }
+
+    /// What their feet leave of a slide after this step.
+    fn brake(&self, slide: Vec3, able: &Abilities, dt: f32) -> Vec3 {
+        let legs = self.strides.footing();
+        let stand = legs.iter().filter(|leg| leg.stands).count();
+        let holds = footing::holds(stand, able.grip) * self.ride.sticks();
+        slide.clamp_length_max((slide.length() - holds * dt).max(0.0))
     }
 
     /// Loses their footing. `torn` is what did that, as how much it changed their speed.
@@ -618,22 +662,30 @@ impl Walker {
         let (shape, _) = strides::torso(1.0);
         let along = |end: Vec3| self.torso() + end;
         world.pushers.push(Pusher {
+            id: PUSHERS[0],
             ends: [along(shape.segment.a), along(shape.segment.b)],
             radius: shape.radius + LEANS,
             force: able.push / push::CONCRETE,
+            sticks: CLINGS,
         });
-        if self.strides.is_held() {
-            // Its lowest point is a little below the sole, so that it presses.
-            let balls = self
-                .strides
-                .soles()
-                .map(|sole| sole + Vec3::Y * (SOLE * 0.5));
-            world.pushers.extend(balls.map(|ball| Pusher {
-                ends: [ball; 2],
+        let is_held = self.strides.is_held();
+        if !is_held && world.strings.is_empty() {
+            return;
+        }
+        for (id, sole) in PUSHERS[1..].iter().zip(self.strides.soles()) {
+            world.pushers.push(Pusher {
+                id: *id,
+                // Its lowest point is a little below the sole, so that it presses.
+                ends: [sole + Vec3::Y * (SOLE * 0.5); 2],
                 radius: SOLE,
-                // Each presses with all of their weight.
-                force: able.weight * FALLS / push::CONCRETE,
-            }));
+                // Each presses with all of their weight. In the air they don't, but can still be stuck to something.
+                force: if is_held {
+                    able.weight * FALLS / push::CONCRETE
+                } else {
+                    0.0
+                },
+                sticks: CLINGS,
+            });
         }
     }
 
@@ -693,7 +745,10 @@ fn step_walker(
     let was_held = walker.strides.is_held();
     let ahead = Vec3::new(go.x, 0.0, go.y).clamp_length_max(able.running);
     let hurry = if was_held { able.hurry } else { able.air_hurry };
-    let missing = ahead * able.walk_speed - walker.velocity;
+    // The harder a web holds them back, the slower they get on.
+    let against = -walker.tugged.dot(ahead.normalize_or_zero()) * able.weight / able.push.max(1.0);
+    let wanted = ahead * able.walk_speed * (1.0 - against.clamp(0.0, 1.0));
+    let missing = wanted - walker.velocity;
     walker.velocity += missing.clamp_length_max(hurry * dt);
 
     let mut hits = Vec::new();
@@ -703,6 +758,7 @@ fn step_walker(
     // Their feet slide with it, or they would only sway.
     let slid = walker.shove * dt;
     (walker.strides).carry(&queries, [slid; 2], slid, 0.0);
+    let was = walker.strides.at;
     (walker.strides).go(
         &queries,
         walker.velocity,
@@ -711,6 +767,15 @@ fn step_walker(
         dt,
         &mut hits,
     );
+    // On ice their legs go as fast as they like, but the rest of them hardly does.
+    let legs = ((walker.strides.at - was) / dt - aside).with_y(0.0);
+    let faster = legs - std::mem::replace(&mut walker.legs, legs);
+    if was_held && walker.strides.is_held() {
+        walker.slip -= faster * (1.0 - walker.ride.sticks());
+        walker.slip = walker.brake(walker.slip, able, dt);
+    }
+    let slips = walker.slip * dt;
+    (walker.strides).carry(&queries, [slips; 2], slips, 0.0);
 
     let before = std::mem::replace(
         &mut walker.moves,
@@ -726,7 +791,7 @@ fn step_walker(
         walker.leave();
     } else if let Some(dir) = walker.shove.try_normalize() {
         // A wall in the air stops them too.
-        let should = (walker.shove + walker.velocity).dot(dir);
+        let should = (walker.shove + walker.slip + walker.velocity).dot(dir);
         if walker.moves.dot(dir) < 0.25 * should {
             walker.shove *= 0.5;
         }
@@ -1066,7 +1131,7 @@ mod tests {
     }
 
     /// A net of strings every 40 cm, 4 m wide, between places that are `u` and `v` along it.
-    fn net(world: &mut World, place: impl Fn(f32, f32) -> Vec3) {
+    fn net(world: &mut World, stickiness: f32, place: impl Fn(f32, f32) -> Vec3) {
         use sdfengine_core::strings::{Plan, Silk};
         let mut ends = Vec::new();
         for n in 0..=10 {
@@ -1076,7 +1141,11 @@ mod tests {
                 ends.push([place(a, row), place(b, row)]);
             }
         }
-        world.add_strings(&Plan::new(&ends, Silk::default()), 0);
+        let silk = Silk {
+            stickiness,
+            ..Silk::default()
+        };
+        world.add_strings(&Plan::new(&ends, silk), 0);
         // The blocks at the corners hold the points there, and one more each.
         assert_eq!(world.strings[0].count_held(), 8);
     }
@@ -1097,7 +1166,7 @@ mod tests {
         for (x, y) in [(-2.25, 0.25), (2.25, 0.25), (-2.25, 4.25), (2.25, 4.25)] {
             block(&mut world, Vec3::new(x, y, -2.0));
         }
-        net(&mut world, |u, v| Vec3::new(u - 2.0, v + 0.1, -2.0));
+        net(&mut world, 0.0, |u, v| Vec3::new(u - 2.0, v + 0.1, -2.0));
         let mut lab = Lab::default();
         lab.add_walker(&mut world, Vec3::ZERO);
         run(&mut world, &mut lab, Vec2::NEG_Y, 3.0);
@@ -1116,7 +1185,7 @@ mod tests {
         for (x, z) in [(-2.25, -2.0), (2.25, -2.0), (-2.25, 2.0), (2.25, 2.0)] {
             block(&mut world, Vec3::new(x, 3.0, z));
         }
-        net(&mut world, |u, v| Vec3::new(u - 2.0, 3.0, v - 2.0));
+        net(&mut world, 0.0, |u, v| Vec3::new(u - 2.0, 3.0, v - 2.0));
         let mut lab = Lab::default();
         lab.add_walker(&mut world, Vec3::new(0.1, 3.3, 0.1));
         for _ in 0..8 {
@@ -1125,6 +1194,69 @@ mod tests {
         }
         let stance = lab.stance().unwrap();
         assert!(stance.upright && stance.at.y > 2.0, "{}", stance.at);
+    }
+
+    /// How long it takes somebody to get 2 m away from a web that they ran into, in seconds, and whether they fell over.
+    fn gets_away(stickiness: f32) -> (f32, bool) {
+        let mut world = World::default();
+        for (x, y) in [(-2.25, 0.25), (2.25, 0.25), (-2.25, 4.25), (2.25, 4.25)] {
+            block(&mut world, Vec3::new(x, y, -2.0));
+        }
+        net(&mut world, stickiness, |u, v| {
+            Vec3::new(u - 2.0, v + 0.1, -2.0)
+        });
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::ZERO);
+        run(&mut world, &mut lab, Vec2::NEG_Y, 1.5);
+        let (mut time, mut fell) = (0.0, false);
+        while time < 20.0
+            && (lab.stance().unwrap().at.z < 0.0
+                || PUSHERS
+                    .iter()
+                    .any(|id| world.pull_of_strings(*id) != Vec3::ZERO))
+        {
+            lab.walk(&mut world, Vec2::Y, false, DT);
+            world.step(DT);
+            time += DT;
+            let stance = lab.stance().unwrap();
+            fell |= !stance.upright;
+        }
+        println!("{stickiness}: {time} s, fell {fell}");
+        (time, fell)
+    }
+
+    #[test]
+    fn a_sticky_web_holds_on_to_who_runs_into_it_until_they_tear_loose() {
+        let (dry, _) = gets_away(0.0);
+        let (sticky, _) = gets_away(10_000.0);
+        let (glue, _) = gets_away(100_000.0);
+        assert!(dry < 1.0 && sticky > dry + 0.3 && sticky < 10.0);
+        assert!(glue >= 20.0);
+    }
+
+    #[test]
+    fn who_jumps_into_a_sticky_web_hangs_in_it_until_they_jump_out() {
+        let mut world = World::default();
+        for (x, y) in [(-2.25, 2.25), (2.25, 2.25), (-2.25, 6.25), (2.25, 6.25)] {
+            block(&mut world, Vec3::new(x, y, -2.0));
+        }
+        net(&mut world, 10_000.0, |u, v| {
+            Vec3::new(u - 2.0, v + 2.1, -2.0)
+        });
+        let mut lab = Lab::default();
+        lab.add_walker(&mut world, Vec3::new(0.0, 3.5, -1.2));
+        run(&mut world, &mut lab, Vec2::NEG_Y, 0.3);
+        run(&mut world, &mut lab, Vec2::ZERO, 3.0);
+        let before = lab.stance().unwrap().at;
+        run(&mut world, &mut lab, Vec2::ZERO, 2.0);
+        let at = lab.stance().unwrap().at;
+        assert!(at.y > 2.5 && at.distance(before) < 0.1, "{before} {at}");
+        let is_out = (0..300).any(|n| {
+            lab.walk(&mut world, Vec2::Y, n % 30 == 0, DT);
+            world.step(DT);
+            lab.stance().unwrap().at.z > 0.0
+        });
+        assert!(is_out, "{}", lab.stance().unwrap().at);
     }
 
     /// How far somebody who walks against a box of this size gets it in three seconds.

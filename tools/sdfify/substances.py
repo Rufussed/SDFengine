@@ -130,6 +130,10 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
     flammable: FloatProperty(
         name="Flammable", default=0, min=0, max=20, precision=2, step=10, update=_changed,
         description="How fast it burns, where wood has 1. At 0 it never does")
+    surface_friction: FloatProperty(
+        name="Surface Friction", default=0.6, min=0, max=5, precision=2, step=5, update=_changed,
+        description="How well things and feet hold on to it, without making it a loose block. Ice has 0.05. Of two "
+                    "things that touch, the more slippery one counts")
     flex: FloatProperty(
         name="Flex", default=0.3, min=0, max=1, subtype="FACTOR", update=_changed,
         description="How far a blow can bend it: 0 is rigid, and 1 is as floppy as wet cloth")
@@ -151,6 +155,11 @@ class SDFIFY_PG_substance(bpy.types.PropertyGroup):
         name="Bends Every", default=ready_made.STRING["cell_size"], min=0.02, max=2, precision=3, step=5,
         unit="LENGTH", update=_changed,
         description="Distance between the points that a thread bends at. Smaller ones make rounder arcs, and more work")
+    stickiness: FloatProperty(
+        name="Stickiness", default=ready_made.STRING["stickiness"], min=0, max=1e5, precision=0, step=10000,
+        update=_changed,
+        description="How hard something has to be pulled to come off a metre of thread, in newtons. At 0 nothing "
+                    "sticks to it")
     loose: BoolProperty(
         name="Loose Blocks", update=_changed,
         description="Objects lie on others without being joined to them, like the stones of a dry wall")
@@ -228,7 +237,7 @@ def _usual_flammable(one, outside):
 
 
 # The keys that SDFify hasn't known for as long as the others.
-SINCE_2 = ("flammable", "flex", "elastic", "tears_at", "string_diameter", "string_slack")
+SINCE_2 = ("flammable", "flex", "elastic", "tears_at", "string_diameter", "string_slack", "stickiness")
 
 
 def _fill_new(one, values, outside):
@@ -257,12 +266,13 @@ def _fill(one, values, outside, inside):
     one.crumble = number("crumble", usual.crumble)
     new = _fill_new(one, values, outside)
     one.density = number("density", _starts(one.type, one.breaks_like)["density"])
+    one.surface_friction = number("surface_friction", 0.6)
     one.loose = "friction" in values
     one.friction = number("friction", 0.6)
     one.outside_surface, one.inside_surface = settings.read_styles(values)
     one.outside, one.inside = outside, inside
-    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface", "inside_surface", "material",
-             "inside_material", "inside_color", *new}
+    known = {"breaks_like", "strength", "crumble", "density", "friction", "surface_friction", "surface",
+             "inside_surface", "material", "inside_material", "inside_color", *new}
     others = {key: value for key, value in values.items() if key not in known}
     one.others = json.dumps(others) if others else ""
 
@@ -362,7 +372,7 @@ def describe(one):
         for key in ("string_diameter", "elastic"):
             made[key] = round(getattr(one, key), 5)
         _unusual(one, made, {"string_slack": "string_slack", "cell_size": "string_section", "tears_at": "tears_at",
-                             "density": "density"})
+                             "stickiness": "stickiness", "density": "density"})
         if one.outside:
             made["material"] = one.outside.name
         return made
@@ -370,6 +380,8 @@ def describe(one):
     _unusual(one, made, {key: key for key in ("strength", "crumble", "density")})
     if round(one.flammable, 5) != _usual_flammable(one, one.outside):
         made["flammable"] = round(one.flammable, 5)
+    if one.type == "rigid" and not one.loose and round(one.surface_friction, 5) != 0.6:
+        made["surface_friction"] = round(one.surface_friction, 5)
     if one.type == "soft":
         made["elastic"] = round(one.elastic, 5)
         _unusual(one, made, {"tears_at": "tears_at", "flex": "flex"})

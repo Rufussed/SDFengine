@@ -168,12 +168,14 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | `tears_at` | elastic objects, strings | Float | It tears where it is stretched to this many times its length, from 1.1 to 10. 2.2 if left out, and 3 for strings. |
 | `string_diameter` | strings | Float | How thick the threads are, in metres, from 0.002 to 1. 0.03 if left out. |
 | `string_slack` | strings | Float | How much longer a thread is than the way between its ends, as a share of that, from -0.5 to 3. Below 0 it is pulled tight. -0.06 if left out. |
+| `stickiness` | strings | Float | How hard something has to be pulled to come off a metre of thread, in newtons, from 0 to 100000. 0 if left out, which is not sticky. |
 | `flex` | elastic objects | Float | From rigid to floppy, 0 to 1: how far any part can be knocked from where it would be if the object were rigid, as a share of its longest side. 0.3 if left out. |
 | `flammable` | carvable objects, visual objects parented to them | Float | How fast it [burns](#fire), from 0 to 20. 1 for wood and 0 for everything else if left out, and 0 never burns. |
 | `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
 | `breaks_like` | carvable objects | String | What it breaks like and is made of, whatever its material is called: `concrete`, `stone` (the same), `glass`, `wood` or `iron`. |
 | `substance` | carvable objects, strings | String | The name of a [substance](#substances), which has all of these at once. |
 | `friction` | carvable objects | Float | Makes it a loose block of a [dry-stacked wall](#dry-stacked-walls), from 0 to 5: the push it takes to slide it, as a share of the weight on it. 0.6 is rough stone and 0.2 is slippery. If left out, it is joined to what it touches. |
+| `surface_friction` | carvable objects | Float | How well things and feet hold on to its surface, from 0 to 5. 0.6 if left out, and 0.05 for [ice](#ice). It doesn't make it a loose block. Loose blocks have `friction` instead. |
 | `hinge` | carvable objects, colliders | String | Makes it a [door](#doors) that hangs by its `left` or `right` side. |
 | `hinge_friction` | doors | Float | How hard it is to turn, from 0 to 1000. 0.02 if left out. See [Doors](#doors). |
 | `surface` | carvable objects | String | [How smooth or faceted](#smooth-or-faceted) it looks: `smooth`, `flat` or `faceted`. `smooth` if left out. |
@@ -218,8 +220,9 @@ An object whose name ends in `-string` is made of stretchy threads: each of its 
 - **What holds them:** whatever a vertex touches or is inside of, within 5 cm: `-col`, `-colvis`, the ground, or something carvable. If that breaks off, falls or is shot away there, the thread goes along or comes loose.
 - **How they hang:** with a `string_slack` of 0.1 a thread is a tenth longer than it needs to be and sags like a clothesline. At -0.06 it is tight, and springs back when it is cut.
 - **How strong they are:** `elastic` is how hard they are to stretch, in kilopascals, up to 5000. 4000 if left out. They snap at `tears_at`, thread by thread. Thicker ones carry more.
+- **Stickiness:** with a `stickiness` above 0, whatever touches a thread hangs on to it: crates, debris, ragdolls, the ground, and whoever walks. It is the force that pulls something off a metre of thread, in newtons. Only the edge of what sticks holds at any time, so it has to be far more than what hangs there weighs: at 10000 a web catches a crate of 0.8 m, which weighs 2400 N, and at 4000 that peels off again. People who walk come off at 0.3 of that, so they can struggle out, and spiders never stick. Real webs are sticky around and dry from the middle outwards, for which those have to be two objects.
 - **Cutting:** blades and shots cut them in two, and what takes a wide bite out of something takes that much of the thread. What holds on to nothing any more falls.
-- **Not yet:** they don't stick to anything, and threads don't bump into each other. Water, fire, the fireball and the patchGun do nothing to them, and the gingerbread men walk through them.
+- **Not yet:** threads don't bump into each other. Water, fire, the fireball and the patchGun do nothing to them, and the gingerbread men walk through them.
 
 ### Fire
 
@@ -230,6 +233,16 @@ Fireballs set fire to anything with a `flammable` above 0, and only blacken ever
 - **On a substance** it works like the other properties: `{"straw": {"breaks_like": "wood", "flammable": 4}}`.
 - **Unbreakable things** never burn.
 - **Smaller cells** each burn away sooner, but there are more of them, so the whole object takes longer.
+
+### Ice
+
+Give a carvable object the custom property `surface_friction` with a low number, and things slide on it. SDFify has a ready-made substance Ice with 0.05.
+
+- **Of two things that touch, the more slippery one counts.** So a crate slides on ice, and so does a block of ice on concrete. At 0 there is no friction at all.
+- **Feet** lose both their friction and their grip there, by the same share. Somebody who starts to run on ice hardly gets anywhere at first, and glides on for a long way after they stop. A push sends them further too.
+- **On a substance** it works like the other properties: `{"ice": {"breaks_like": "glass", "density": 0.92, "surface_friction": 0.05}}`.
+- **More than 0.6** makes no difference to feet, and only to things that touch something else with as much.
+- **Not yet:** the spiderCreature and the enemies walk on it as on anything else. Colliders (`-col`) and elastic things have no `surface_friction`.
 
 ### Which cell size counts
 
@@ -254,7 +267,7 @@ You can define as many as you like, and many objects can share one. [SDFify](../
                   "inside_surface": "jagged", "inside_material": "caramel", "inside_color": [0.5, 0.2, 0.05]}}
 
 - **An object** has a custom property `substance` with one of those names. Capitals don't matter.
-- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `flammable`, `friction`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
+- **Any custom property of carvable objects** can be in a substance. The usual ones are `breaks_like`, `strength`, `crumble`, `density`, `flammable`, `friction`, `surface_friction`, `cell_size`, `surface`, `inside_surface`, `inside_material` and `inside_color`.
 - **What an object says itself** counts for more than its substance.
 - **`breaks_like` decides what no number does:** the shape of cuts, and whether it can carry a building. Glass can't, unless it is very thick. It also fills in the numbers you leave out. If it is left out, the name of the material decides.
 - **`material`** is the name of the material outside. The game takes that from the object's faces, so this is only a note for SDFify.

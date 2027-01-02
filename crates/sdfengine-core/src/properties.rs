@@ -36,6 +36,8 @@ const STRETCHES: std::ops::RangeInclusive<f64> = 1.1..=10.0;
 const DIAMETERS: std::ops::RangeInclusive<f64> = 0.002..=1.0;
 /// How much longer, or shorter, than the way between their ends they can be, as a share of that.
 const SLACKS: std::ops::RangeInclusive<f64> = -0.5..=3.0;
+/// How sticky strings can be, in newtons for each metre.
+const STICKINESSES: std::ops::RangeInclusive<f64> = 0.0..=100_000.0;
 const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
@@ -71,9 +73,14 @@ pub struct Properties {
     pub string_diameter: Option<f32>,
     /// `string_slack`: how much longer they are than the way between their ends, as a share of that.
     pub string_slack: Option<f32>,
+    /// `stickiness`: how hard something has to be pulled to come off a metre of string, in newtons.
+    pub stickiness: Option<f32>,
     /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
     /// slide it, as a share of what presses on it. See `masonry.rs`.
     pub friction: Option<f32>,
+    /// `surface_friction`: how well things and feet hold on to its surface, without making it such a block. 0.6 is as
+    /// usual, and ice has 0.05. Of two things that touch, the more slippery one counts.
+    pub surface_friction: Option<f32>,
     /// `hinge`: makes it a door that hangs by its `left` or `right` side. `hinge_friction` says how hard it
     /// is to turn. See `hinges.rs`.
     pub hinge: Option<Hanging>,
@@ -161,10 +168,21 @@ impl Properties {
             let slack = slack.ok_or("needs a string_slack between -0.5 and 3")?;
             properties.string_slack = Some(slack as f32);
         }
+        if let Some(sticky) = all.get("stickiness") {
+            let sticky = sticky.as_f64().filter(|s| STICKINESSES.contains(s));
+            let sticky =
+                sticky.ok_or("needs a stickiness between 0 and 100000 newtons per metre")?;
+            properties.stickiness = Some(sticky as f32);
+        }
         if let Some(friction) = all.get("friction") {
             let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));
             let friction = friction.ok_or("needs a friction between 0 and 5")?;
             properties.friction = Some(friction as f32);
+        }
+        if let Some(friction) = all.get("surface_friction") {
+            let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));
+            let friction = friction.ok_or("needs a surface_friction between 0 and 5")?;
+            properties.surface_friction = Some(friction as f32);
         }
         if let Some(size) = all.get("texture_size") {
             let size = size.as_f64().filter(|size| TEXTURE_SIZES.contains(size));
@@ -436,6 +454,9 @@ mod tests {
         assert!(read(r#"{"flammable": -1}"#).is_err());
         assert_eq!(read(r#"{"friction": 0.6}"#).unwrap().friction, Some(0.6));
         assert!(read(r#"{"friction": -1}"#).is_err());
+        let ice = read(r#"{"surface_friction": 0.05}"#).unwrap();
+        assert_eq!((ice.friction, ice.surface_friction), (None, Some(0.05)));
+        assert!(read(r#"{"surface_friction": "ice"}"#).is_err());
         let style = |text| read(text).map(|p| p.style);
         let both = |outside, inside| Ok(SurfaceStyles { outside, inside });
         use SurfaceStyle::{Faceted, FlatShaded, Jagged, Smooth};
