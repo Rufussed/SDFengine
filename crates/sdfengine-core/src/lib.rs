@@ -35,6 +35,9 @@ pub mod piece;
 pub mod substance;
 pub mod surface_style;
 
+// Ropes, nets and webs.
+pub mod strings;
+
 // Physics, and buildings that collapse.
 mod blocks;
 mod bonds;

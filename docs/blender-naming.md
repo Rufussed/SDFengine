@@ -14,6 +14,7 @@ An object's name says what the game does with it. Put one of these endings in th
 | `-water-remover` | `pit-water-remover` | no | no | no |
 | `-fluid-simple`, `-fluid-complex` | `honey-fluid-complex` | as water, for now | no | no |
 | `-snow` | `garden-snow` | as snow | no | by feet and bodies |
+| `-string` | `web-spokes-string` | as threads | as threads | yes |
 | `<shape>-sdf-col` | `tip-cone-sdf-col` | no | yes | yes |
 
 `-colvis` and `-col` objects never move, except for [doors](#doors) and `-colvis` objects that are [parented to something carvable](#parented-objects), and can't be destroyed. Balls shatter on them. An `-sdf` object is always solid. Add `-col` to make it invisible. `-colvis` changes nothing, because it is seen anyway. It falls if nothing holds it up.
@@ -158,12 +159,15 @@ Names say what an object is. Custom properties say how it behaves. Add them in B
 | Property | On | Type | Means |
 | --- | --- | --- | --- |
 | `cell_size` | carvable objects | Float | Distance between the points of its carving grid, in metres. If left out, see [the order below](#which-cell-size-counts). |
+| `cell_size` | strings | Float | Distance between the points that a thread bends at, in metres. 0.25 if left out. |
 | `cell_size` | snow | Float | Distance between the points of its grid, in metres. 0.025 if left out. |
 | `cell_size` | complex water | Float | Size of the cells it is simulated in, in metres. 1 if left out. |
 | `strength` | carvable objects | Float | How much it can carry before it breaks, in any direction, as the height in metres of a pillar that would crush its own base. 14000 for concrete and 350 for glass if left out. Small things need much less to break nicely, such as 300. |
 | `crumble` | carvable objects | Float | How it breaks, from 0 to 1. At 0 it is one clean break into big pieces, and at 1 it falls apart into many small ones. 0.4 for concrete and 0.7 for glass if left out. More pieces take more time to compute. |
 | `elastic` | carvable objects | Float | Makes it stretch and wobble like jelly, and says how hard that is, in kilopascals, from 5 to 5000. See [Elastic objects](#elastic-objects). |
-| `tears_at` | elastic objects | Float | It tears where it is stretched to this many times its length, from 1.1 to 10. 2.2 if left out. |
+| `tears_at` | elastic objects, strings | Float | It tears where it is stretched to this many times its length, from 1.1 to 10. 2.2 if left out, and 3 for strings. |
+| `string_diameter` | strings | Float | How thick the threads are, in metres, from 0.002 to 1. 0.03 if left out. |
+| `string_slack` | strings | Float | How much longer a thread is than the way between its ends, as a share of that, from -0.5 to 3. Below 0 it is pulled tight. -0.06 if left out. |
 | `flex` | elastic objects | Float | From rigid to floppy, 0 to 1: how far any part can be knocked from where it would be if the object were rigid, as a share of its longest side. 0.3 if left out. |
 | `flammable` | carvable objects, visual objects parented to them | Float | How fast it [burns](#fire), from 0 to 20. 1 for wood and 0 for everything else if left out, and 0 never burns. |
 | `density` | carvable objects | Float | How many times heavier than water it is. 2.38 for concrete and glass, 0.71 for wood and 7.62 for iron if left out. |
@@ -203,6 +207,18 @@ With an `elastic` above 0, an object is not rigid: it sags, wobbles, bulges unde
 - **Carvable leaves** burn as a whole too, if their material has one of those names for leaves and they are at most 2 cells thick. That is much faster than cell by cell. As long as they hang on something, nothing bumps into them.
 - **On a substance** it works like the other properties: `{"jelly": {"elastic": 60, "tears_at": 2.2, "cell_size": 0.05}}`.
 - **Not yet:** water, snow, fire and the patchGun do nothing to it, and `strength`, `crumble`, `friction` and `hinge` have no effect. It looks like jelly in the Base Color of its material, whatever else that has. Each one of 1,000 lattice cells takes about 2 ms of a step while it moves, so about four can wobble at a time. Those that lie still cost nothing.
+
+### Strings and webs
+
+An object whose name ends in `-string` is made of stretchy threads: each of its edges is one. Model it from vertices and edges, without faces. The game puts more points into each edge, so two vertices are enough for a thread that hangs in an arc.
+
+- **Exporting:** tick Loose Edges under Data > Mesh in Blender's own glTF export, or the edges are left out. SDFify's export doesn't include them yet.
+- **Where threads meet** at a vertex, they are bound together. That goes for two objects as well, if their vertices are in the same place. So a web can have thick threads outwards in one object, and thin ones around in another. Threads that just cross go past each other.
+- **What holds them:** whatever a vertex touches or is inside of, within 5 cm: `-col`, `-colvis`, the ground, or something carvable. If that breaks off, falls or is shot away there, the thread goes along or comes loose.
+- **How they hang:** with a `string_slack` of 0.1 a thread is a tenth longer than it needs to be and sags like a clothesline. At -0.06 it is tight, and springs back when it is cut.
+- **How strong they are:** `elastic` is how hard they are to stretch, in kilopascals, up to 5000. 4000 if left out. They snap at `tears_at`, thread by thread. Thicker ones carry more.
+- **Cutting:** blades and shots cut them in two, and what takes a wide bite out of something takes that much of the thread. What holds on to nothing any more falls.
+- **Not yet:** they don't stick to anything, and threads don't bump into each other. Water, fire, the fireball and the patchGun do nothing to them, and the gingerbread men walk through them.
 
 ### Fire
 

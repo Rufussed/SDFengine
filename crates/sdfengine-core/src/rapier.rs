@@ -19,6 +19,7 @@ use crate::{
     movers::{self, Mover},
     physics::{Body, Contact, GRAVITY, World},
     solid::Solid,
+    strings::Strings,
 };
 use dispatch::FieldDispatcher;
 use glam::{Mat3, Quat, Vec3};
@@ -91,6 +92,8 @@ pub struct Engine {
     joints: Joints,
     /// The hulls of elastic things, by their ids. See [`Engine::follow_elastics`].
     hulls: HashMap<u32, ColliderHandle>,
+    /// The threads of nets near whoever walks, by the ids of the nets. See [`Engine::follow_strings`].
+    threads: HashMap<u32, ColliderHandle>,
     solids: usize,
     /// Where the time of the last step went, in milliseconds: copying, finding contacts, and solving.
     pub times: [f32; 3],
@@ -128,6 +131,7 @@ impl Default for Engine {
             groups: HashMap::default(),
             joints: Joints::default(),
             hulls: HashMap::default(),
+            threads: HashMap::default(),
             solids: 0,
             times: [0.0; 3],
         }
@@ -227,15 +231,41 @@ impl Engine {
                 collider.set_shape(shape);
                 continue;
             }
-            let groups = InteractionGroups::new(
-                HULLS,
-                rapier3d::geometry::Group::ALL,
-                InteractionTestMode::And,
-            );
-            let collider = ColliderBuilder::new(shape).collision_groups(groups);
+            let collider = ColliderBuilder::new(shape).collision_groups(hull_groups());
             let handle = self.rapier.colliders.insert(collider);
             self.hulls.insert(elastic.id, handle);
         }
+    }
+
+    /// The same for the threads of nets, but only for those that somebody who walks is near.
+    pub(crate) fn follow_strings(&mut self, nets: &[Strings]) {
+        let gone: Vec<u32> = (self.threads.keys().copied())
+            .filter(|id| !nets.iter().any(|net| net.id == *id && net.is_reached()))
+            .collect();
+        for id in gone {
+            if let Some(handle) = self.threads.remove(&id) {
+                self.rapier.remove_collider(handle);
+            }
+        }
+        for net in nets.iter().filter(|net| net.is_reached()) {
+            let (corners, triangles) = net.hull();
+            let Ok(shape) = SharedShape::trimesh(corners, triangles) else {
+                continue;
+            };
+            let known = self.threads.get(&net.id).copied();
+            if let Some(collider) = known.and_then(|c| self.rapier.colliders.get_mut(c)) {
+                collider.set_shape(shape);
+                continue;
+            }
+            let collider = ColliderBuilder::new(shape).collision_groups(hull_groups());
+            let handle = self.rapier.colliders.insert(collider);
+            self.threads.insert(net.id, handle);
+        }
+    }
+
+    /// Whether a collider is a net of threads, which nobody would take for a wall.
+    pub fn is_thread(&self, collider: ColliderHandle) -> bool {
+        self.threads.values().any(|known| *known == collider)
     }
 
     fn add_solids(&mut self, solids: &[Solid], ground: bool) {
@@ -568,6 +598,11 @@ impl Engine {
 /// The group of the hulls of elastic things, and what goes for everything that doesn't touch those.
 const HULLS: rapier3d::geometry::Group = rapier3d::geometry::Group::GROUP_6;
 
+fn hull_groups() -> InteractionGroups {
+    let all = rapier3d::geometry::Group::ALL;
+    InteractionGroups::new(HULLS, all, InteractionTestMode::And)
+}
+
 /// Creatures that hold themselves up only touch what is in the first of these, and are in the other one themselves.
 /// So the limbs of one don't get in each other's way, and don't push against what she stands on.
 const MOVABLE: rapier3d::geometry::Group = rapier3d::geometry::Group::GROUP_7;
@@ -711,6 +746,7 @@ impl World {
         engine.follow(&self.bodies, &self.held, &self.solids, self.ground, dt);
         engine.follow_joints(&self.bodies, &self.hinges, &self.links);
         engine.follow_elastics(&self.elastics);
+        engine.follow_strings(&self.strings);
         let followed = clock();
         // A step that takes no time only finds the contacts.
         engine.rapier.integration_parameters.dt = 0.0;
@@ -734,6 +770,7 @@ impl World {
         engine.follow(&self.bodies, &self.held, &self.solids, self.ground, dt);
         engine.follow_joints(&self.bodies, &self.hinges, &self.links);
         engine.follow_elastics(&self.elastics);
+        engine.follow_strings(&self.strings);
         let followed = clock();
         engine.rapier.integration_parameters.dt = dt;
         engine.rapier.step();

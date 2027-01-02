@@ -67,6 +67,7 @@ pub fn build_level(
             coded_color(inside.color, finish)
         }));
     }
+    look.strings = level.strings.iter().map(|(_, surface)| *surface).collect();
     look.images = images.add(stack.image());
     let ground = ground::ground_among(&level.visuals);
     for (n, visual) in level.visuals.iter().enumerate() {

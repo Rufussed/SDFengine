@@ -85,6 +85,7 @@ skyscraper scene (2) starts out with them, and has crates and ragdolls to play w
 snow (add `?scene=9` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape. Scene 11 has three
 flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=11`). `tools/make_stairs.py` made it.
 Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`), and in scene 17 you are a gingerbread man made of it.
+In scene 18 you can walk into a spider web (`?scene=18`).
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
@@ -228,6 +229,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
+| `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), how they are cut and snap (`cuts.rs`), and their shape (`skin.rs`). |
 | `src/links.rs` | What belongs together without being one piece: links between bodies, and which part of what each one is. |
 | `src/props.rs` | Crates, and what small things have in common: how big the holes in them are, and what is left as scrap. |
 | `src/saber.rs` | What a blade cuts as it moves. |
@@ -264,6 +266,7 @@ The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
 | `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |
 | `src/jelly.rs`, `src/jelly.wesl` | Drawing what is elastic. |
+| `src/strings.rs` | Drawing the threads of webs. |
 | `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
 | `src/soot.rs`, `src/soot.wesl` | Draws the soot of fireballs on what can't be carved. |
 | `src/noise.wesl` | Random patterns that several shaders use. |
@@ -384,6 +387,10 @@ Nothing about her walk is an animation. She steps like real spiders do, on two s
 Her feet don't hold on for ever. Whatever hits or pushes her is shared out among those that stand on something, together with her weight, and a foot that has to bear too much is torn off, which leaves more to the others. So a hit works best in the middle of a step, or when she has lost legs. One thrown crate can be enough. Her own weight alone never tears a foot off. Then she falls and tumbles like any loose thing, and can be hit, pushed and rolled about, while her legs wave in search of a hold. As soon as three feet have found one, she pulls herself up. On her back they find nothing, so she rocks from side to side, more and more, until she tips over. `grip` and `gets_up` of `SPIDER` in `src/enemies.rs` say how much a foot holds and how long she lies there. Unhurt parts of her survive any fall, and those that were shot or cut may break.
 
 **17, gingerbread.** Two gingerbread men of jelly. You walk with one, and the other goes round in a circle by himself, walking, running and jumping at random. Each is a single mesh, like a big cutout, and elastic like the jelly in scene 15. Inside are the 13 bones of a human, which go wherever those of the usual walker go. What a bone runs through follows it exactly, and everything else hangs on that and wobbles (`elastic/bones.rs`). Bones stop short of the joints, so the jelly between them bends into a knee or an elbow. `flex` is measured from the nearest bones here, and not from the shape of the whole thing. Cut a hand off the other one and it lies there as a lump of jelly while he walks on. Without a leg or his head, he collapses. Your own weapons go past your own body. How thick the bones are and how he goes round is at the top of `src/gingerbread.rs`, and how soft the jelly is, in the scene: `elastic` and `flex`. `tools/make_gingerbread.py` made it. `cargo run --release -p sdfengine-characters --example gingerbread` measures both: about 4 ms a step together. In a file that is opened by its path they just lie there, as for now only the scene of that name puts bones in.
+
+**18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. Nothing sticks to them yet. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
+
+A thread is a single line of points, about 25 cm apart, and looks round because a smooth tube is drawn around that. Where threads cross they share a point. Between two points are two springs side by side, and one of them gives way after a moment, which is what makes a web swallow a blow instead of throwing it back. A web of some 800 such sections takes about half a millisecond of a step natively while it moves, and nothing once it hangs still.
 
 **The spiderCreature.** The first enemy, a black widow with a long human neck, a face with eight eyes, red lips and white fangs. The `Enemies` menu of [DungeonBuilder](tools/dungeon_builder.py) generates it, in a level or on its own, and exports it as a GLB file. It has 61 rigid parts with balls in sockets between the sections of its legs and neck, each with a grid of its own. `assets/blender/spider creature.blend` has it, and `assets/blender/spiderCreature.glb` is an export. It comes with an armature: 47 bones that follow the sliders, one for each part that turns at a joint, while eyes, lips and teeth sit on the head's. Nothing is skinned, so the parts stay rigid and carvable. Their names end in `.L` and `.R`, so Blender can mirror a pose. The .blend file is from before there were bones: `Add Armature` in the panel gives it some. `Export as GLB` saves the pose it is in, and any animation. In the game she walks by herself, see scene 16, and animations aren't played yet.
 

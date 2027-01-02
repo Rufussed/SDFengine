@@ -263,6 +263,10 @@ impl World {
         };
         let blocks: Vec<Block> = level.carvables.iter().map(block).collect();
         world.build(&blocks, &level.cuts);
+        // Once everything is there that they can hang from.
+        for (n, (plan, _)) in level.strings.iter().enumerate() {
+            world.add_strings(plan, n as u32);
+        }
         world
     }
 

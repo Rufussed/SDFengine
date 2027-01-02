@@ -18,7 +18,7 @@
 //! - `elastic/cuts.rs` is what weapons do to it, and tearing.
 
 mod bones;
-mod contact;
+pub(crate) mod contact;
 mod cuts;
 mod lattice;
 mod limits;
@@ -326,12 +326,10 @@ impl World {
     pub(crate) fn step_elastics(&mut self, dt: f32) {
         self.elastics.retain(|e| e.bounds().1.y > ABYSS);
         if self.elastics.is_empty() {
-            self.pushers.clear();
             return;
         }
         self.tear_elastics();
         self.mend_elastics();
         self.move_elastics(dt);
-        self.pushers.clear();
     }
 }

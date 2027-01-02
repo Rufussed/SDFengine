@@ -23,6 +23,7 @@ use crate::{
     solid::{PLANTED, Solid},
     soot::Soot,
     strain::Break,
+    strings::Strings,
     structure::{Part, Weld},
     substance::{MAX_ROUGHNESS, Substance},
     touch::Touch,
@@ -503,6 +504,8 @@ pub struct World {
     pub solids: Vec<Solid>,
     /// What stretches and wobbles. See `elastic.rs`.
     pub elastics: Vec<Elastic>,
+    /// Nets of stretchy threads. See `strings.rs`.
+    pub strings: Vec<Strings>,
     /// What pushes that in the next step, besides the bodies.
     pub pushers: Vec<Pusher>,
     /// Whether there is endless ground at height zero.
@@ -553,7 +556,7 @@ pub struct World {
     pub patch_limits: PatchLimits,
     /// What sets things on fire. See `fire.rs`.
     pub fires: Fires,
-    next_id: u32,
+    pub(crate) next_id: u32,
     /// Moves the bodies. Always there, except while it is at work. See `rapier.rs`.
     pub engine: Option<Box<crate::rapier::Engine>>,
 }
@@ -564,6 +567,7 @@ impl Default for World {
             bodies: Vec::new(),
             solids: Vec::new(),
             elastics: Vec::new(),
+            strings: Vec::new(),
             pushers: Vec::new(),
             ground: true,
             effects: Vec::new(),
@@ -782,6 +786,7 @@ impl World {
             let along = (p - from).dot(dir).clamp(0.0, from.distance(to));
             p.distance(from + dir * along) - radius
         };
+        self.cut_strings(area, tube);
         self.carve_elastics(area, tube, |elastic| {
             // It drags the rim of the hole along.
             elastic.shake(to, radius * 1.5 + distance * 0.5, dir * SHOT_DRAGS);
@@ -967,6 +972,7 @@ impl World {
         self.pass_on_overlaps(old.id, &placed);
         self.pass_on_hinges(old.id, &placed);
         self.pass_on_links(old.id, &placed);
+        self.pass_on_strings(old.id, &placed);
         self.pass_on_members(old.id, &placed);
         if old.part.is_some() || self.welds.iter().any(|w| w.ids.contains(&old.id)) {
             let cut_from = (old.part == Some(Part::Cladding) && old.anchored && placed.len() > 1)
@@ -1070,6 +1076,8 @@ impl World {
         self.wake_hanging();
         self.tend_links();
         self.step_elastics(dt);
+        self.step_strings(dt);
+        self.pushers.clear();
         for body in &mut self.bodies {
             // For those that stand still as well, or they could only be broken once.
             body.crack_pause = (body.crack_pause - dt).max(0.0);

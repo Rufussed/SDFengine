@@ -92,6 +92,7 @@ impl World {
                     || self.is_door(body.id)
                     || self.is_grounded(body)
                     || self.leans_on_elastic(body)
+                    || self.leans_on_strings(body)
                 {
                     return Vec::new();
                 }
@@ -118,7 +119,7 @@ impl World {
     /// The directions in which everything outside its own cluster pushes a body.
     fn pushes_on(&self, a: usize) -> Vec<Vec3> {
         let body = &self.bodies[a];
-        if self.is_grounded(body) || self.leans_on_elastic(body) {
+        if self.is_grounded(body) || self.leans_on_elastic(body) || self.leans_on_strings(body) {
             return vec![Vec3::Y];
         }
         let mut found = Vec::new();

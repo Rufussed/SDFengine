@@ -36,6 +36,8 @@ pub enum Role {
     Source,
     /// `-snow`: a layer of soft snow that everything sinks into. See `snow.rs`.
     Snow,
+    /// `-string`: its edges are stretchy threads. See `strings.rs`.
+    Strings,
     /// `-water-remover`: complex water that touches it is gone. It isn't drawn either.
     Remover,
 }
@@ -92,6 +94,8 @@ pub fn role(name: &str) -> Result<Role, String> {
         }
     } else if has("snow") {
         Role::Snow
+    } else if has("string") {
+        Role::Strings
     } else if has("colvis") {
         Role::Collider { visible: true }
     } else if has("col") {
@@ -133,6 +137,8 @@ mod tests {
         assert!(role("water-source-remover").is_err());
         assert_eq!(role("garden-snow.002"), Ok(Role::Snow));
         assert_eq!(role("snowman"), Ok(Role::Visual));
+        assert_eq!(role("spider-web-string.001"), Ok(Role::Strings));
+        assert_eq!(role("stringy"), Ok(Role::Visual));
         // Without water, those are ordinary words.
         assert_eq!(role("light-source"), Ok(Role::Visual));
         assert_eq!(role("ground-colvis"), Ok(Role::Collider { visible: true }));

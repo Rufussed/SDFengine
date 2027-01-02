@@ -32,6 +32,10 @@ const PATCH_SIZES: std::ops::RangeInclusive<f64> = 0.5..=20.0;
 /// How hard elastic things are to stretch, in kilopascals, and how far they go before they tear.
 const STIFFNESSES: std::ops::RangeInclusive<f64> = 5.0..=5000.0;
 const STRETCHES: std::ops::RangeInclusive<f64> = 1.1..=10.0;
+/// How thick strings can be, in metres.
+const DIAMETERS: std::ops::RangeInclusive<f64> = 0.002..=1.0;
+/// How much longer, or shorter, than the way between their ends they can be, as a share of that.
+const SLACKS: std::ops::RangeInclusive<f64> = -0.5..=3.0;
 const HINGE_FRICTIONS: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
 /// Fluids can't be thinner or thicker, or lighter or heavier than this. Both are relative to water.
 const VISCOSITIES: std::ops::RangeInclusive<f64> = 0.01..=1e9;
@@ -63,6 +67,10 @@ pub struct Properties {
     /// `elastic`: makes it stretch and wobble, and says how hard that is, in kilopascals. `tears_at` is how many times
     /// its length it can be stretched to. See `elastic.rs`.
     pub elastic: Option<Elasticity>,
+    /// `string_diameter`: how thick strings are, in metres. See `strings.rs`.
+    pub string_diameter: Option<f32>,
+    /// `string_slack`: how much longer they are than the way between their ends, as a share of that.
+    pub string_slack: Option<f32>,
     /// `friction`: makes it a block that is laid on others, and not fused to them. What it takes to
     /// slide it, as a share of what presses on it. See `masonry.rs`.
     pub friction: Option<f32>,
@@ -142,6 +150,16 @@ impl Properties {
                 elastic.flex = flex.ok_or("needs a flex between 0 and 1")? as f32;
             }
             properties.elastic = Some(elastic);
+        }
+        if let Some(thread) = all.get("string_diameter") {
+            let thread = thread.as_f64().filter(|t| DIAMETERS.contains(t));
+            let thread = thread.ok_or("needs a string_diameter between 0.002 and 1 metres")?;
+            properties.string_diameter = Some(thread as f32);
+        }
+        if let Some(slack) = all.get("string_slack") {
+            let slack = slack.as_f64().filter(|s| SLACKS.contains(s));
+            let slack = slack.ok_or("needs a string_slack between -0.5 and 3")?;
+            properties.string_slack = Some(slack as f32);
         }
         if let Some(friction) = all.get("friction") {
             let friction = friction.as_f64().filter(|f| FRICTIONS.contains(f));

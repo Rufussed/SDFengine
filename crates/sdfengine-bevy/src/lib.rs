@@ -35,6 +35,7 @@ pub mod ground;
 pub mod jelly;
 pub mod snow;
 pub mod soot;
+pub mod strings;
 pub mod water_view;
 
 // Light.
@@ -65,7 +66,12 @@ impl Plugin for DrawingPlugin {
             debris::DebrisPlugin,
             rehearsal::RehearsalPlugin,
             water_view::WaterPlugin,
-            (snow::SnowPlugin, jelly::JellyPlugin, soot::SootPlugin),
+            (
+                snow::SnowPlugin,
+                jelly::JellyPlugin,
+                soot::SootPlugin,
+                strings::StringsPlugin,
+            ),
         ));
     }
 }
