@@ -146,6 +146,11 @@ pub struct Body {
     pub water_load: f32,
     /// How much of its size is left. Less than 1 once it fades, see `fade.rs`.
     pub scale: f32,
+    /// The number of the thing that it is a part of or broke off, if that was thrown into the world during play. Later
+    /// ones have higher numbers. See `spawned.rs`.
+    pub(crate) spawned: Option<u32>,
+    /// Whether it fades now, whatever it is and however big.
+    pub(crate) discarded: bool,
     still_for: f32,
     /// Where it was a while ago, and the seconds since then. See `World::settle`.
     was_at: (Vec3, Quat),
@@ -647,6 +652,8 @@ impl World {
             has_opening: false,
             water_load: 0.0,
             scale: 1.0,
+            spawned: None,
+            discarded: false,
             still_for: 0.0,
             was_at: (position, rotation),
             drifted_for: 0.0,
@@ -940,6 +947,8 @@ impl World {
                 // Until the water has found out what is left to rest on.
                 water_load: if n == 0 { old.water_load } else { 0.0 },
                 scale: 1.0,
+                spawned: old.spawned,
+                discarded: old.discarded,
                 still_for: 0.0,
                 was_at: (old.position + offset, old.rotation),
                 drifted_for: 0.0,

@@ -132,7 +132,8 @@ pub fn fire(physics: &mut Physics, random: &mut Random, density: f32, from: Vec3
     let (feet, height) = fit(physics, from, height, least);
     let turn = Quat::from_rotation_y(maths::atan2(-velocity.x, -velocity.z));
     let build = Build { height, density };
-    physics.add_doll_of(build, feet, turn, DOLL, velocity);
+    let limbs = physics.add_doll_of(build, feet, turn, DOLL, velocity);
+    physics.note_spawned(&limbs);
 }
 
 /// Where the feet of somebody are whose middle should be here, so that they are above the floor, and how tall they

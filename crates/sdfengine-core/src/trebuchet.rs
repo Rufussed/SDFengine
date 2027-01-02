@@ -150,6 +150,7 @@ impl World {
         self.bodies[i].tower = TOWER;
         self.bodies[i].radius = ball.radius;
         self.bodies[i].velocity = velocity;
+        self.bodies[i].spawned = Some(self.bodies[i].id);
         self.changed.push(self.bodies[i].bounds());
     }
 }

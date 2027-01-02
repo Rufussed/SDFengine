@@ -4,6 +4,7 @@
 use crate::{
     camera::{self, Eyes, Pov},
     cast::{Fire, Launched, Shooters},
+    ripples::Ripples,
     settings::Settings,
     weapons::Weapon,
 };
@@ -96,6 +97,7 @@ pub fn fire(
 /// Moves the scoops. One that has stuck to something is drawn by the engine from then on.
 pub fn advance(
     mut simulation: ResMut<Simulation>,
+    mut ripples: ResMut<Ripples>,
     mut scoops: Query<(Entity, &mut Flying, &Launched)>,
     mut shooters: Shooters,
     settings: Res<Settings>,
@@ -111,7 +113,8 @@ pub fn advance(
         // It goes through somebody like through soft snow, and takes them along.
         let now = (scoop.0.position, now.1);
         shooters.land(launched, now, velocity, mass);
-        if scoop.0.finished() {
+        let scoop = &scoop.0;
+        if scoop.finished() || ripples.swallow_ball(scoop.position, scoop.ball.radius) {
             commands.entity(entity).despawn();
         }
     }
