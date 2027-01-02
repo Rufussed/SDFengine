@@ -10,6 +10,7 @@ use super::{
     shape::{FAR, Shapes},
 };
 use glam::{Quat, Vec3};
+use sdfengine_core::maths;
 use sdfengine_core::random::Random;
 
 /// Parts stay this far apart, in metres. They follow their places with a little delay, so this can't be much less.
@@ -332,7 +333,7 @@ impl Limbs {
         // What counts is where the head will be once it looks where she wants to.
         neck.start_over();
         let held = Self::held(&mut neck, rig, turn, 0.0);
-        let mut cost = USUAL * bend.unlike(Bend::default()) + WOUND_UP * neck.twist.powi(2);
+        let mut cost = USUAL * bend.unlike(Bend::default()) + WOUND_UP * maths::powi(neck.twist, 2);
         self.each_gap(&held, |(a, b), gap| {
             let airy = AIRY.min(5.0 * self.margin(a, b));
             cost += (airy - gap).max(0.0) * AIRY / airy;

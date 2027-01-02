@@ -374,7 +374,7 @@ mod tests {
         let turn = Quat::from_rotation_z(tilt);
         let blade = |n: usize| {
             let angle = (n as f32 * 10.0 - 90.0).to_radians();
-            let dir = turn * Vec3::new(angle.sin(), 0.0, -angle.cos());
+            let dir = turn * Vec3::new(crate::maths::sin(angle), 0.0, -crate::maths::cos(angle));
             let hilt = at + dir * 0.6;
             saber(hilt, dir)
         };
@@ -544,7 +544,7 @@ mod tests {
                     length: 20.0,
                     ..saber(
                         at + Vec3::Z * 5.0,
-                        turn * Vec3::new(angle.sin(), 0.0, -angle.cos()),
+                        turn * Vec3::new(crate::maths::sin(angle), 0.0, -crate::maths::cos(angle)),
                     )
                 }
             };

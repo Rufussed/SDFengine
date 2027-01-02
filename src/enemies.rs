@@ -4,7 +4,7 @@
 //! changed during play, in the panel that C opens. How they move is in the crate of the characters, in `enemies.rs` and `pose.rs`, and how much they bleed
 //! is in `BloodRule` in its `blood.rs`.
 
-use crate::{camera::Pov, lab::LabState, settings::Settings};
+use crate::{input::PlayerInput, lab::LabState, settings::Settings};
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
@@ -12,7 +12,7 @@ use sdfengine_characters::{
     ragdoll::{Build, DOLL, Ragdolls},
     spider::SpiderRules,
 };
-use sdfengine_core::{physics::World as Physics, random::Random};
+use sdfengine_core::{maths, physics::World as Physics, random::Random};
 
 /// How tall the ones are that the ragdollThrower fires, from the smallest to the biggest, in metres. All sizes
 /// in between are as likely, in steps of 25 cm. Everything about them grows along: a giant of 5 m
@@ -74,30 +74,16 @@ pub const SPIDER: SpiderRules = SpiderRules {
     gets_up: 3.0,
 };
 
-pub struct EnemiesPlugin;
-
-impl Plugin for EnemiesPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(
-            FixedUpdate,
-            (flee, walk_spiders)
-                .chain()
-                .after(crate::lab::walk)
-                .before(sdfengine_bevy::simulation::step),
-        );
-    }
-}
-
 /// Lets them run away from the player, or from the camera while that flies.
-fn flee(
+pub fn flee(
     settings: Res<Settings>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
-    pov: Single<&Pov>,
+    input: Res<PlayerInput>,
     time: Res<Time>,
 ) {
     let walker = state.stance().filter(|_| state.is_walking());
-    let player = walker.map_or(pov.transform().translation, |stance| stance.at);
+    let player = walker.map_or(input.pov.transform().translation, |stance| stance.at);
     let rules = EnemyRules {
         walk_speed: settings.player.walk_speed,
         jump: settings.player.jump,
@@ -111,15 +97,15 @@ fn flee(
 const FACE: f32 = 0.65;
 
 /// Lets them walk about, and look at the player, or at the camera while that flies.
-fn walk_spiders(
+pub fn walk_spiders(
     settings: Res<Settings>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
-    pov: Single<&Pov>,
+    input: Res<PlayerInput>,
     time: Res<Time>,
 ) {
     let walker = state.stance().filter(|_| state.is_walking());
-    let face = walker.map_or(pov.transform().translation, |stance| {
+    let face = walker.map_or(input.pov.transform().translation, |stance| {
         stance.at + Vec3::Y * FACE
     });
     let rules = SpiderRules {
@@ -135,7 +121,7 @@ pub fn fire(physics: &mut Physics, random: &mut Random, density: f32, from: Vec3
     let [least, most] = HEIGHTS;
     let height = random.range(least, most);
     let (feet, height) = fit(physics, from, height, least);
-    let turn = Quat::from_rotation_y((-velocity.x).atan2(-velocity.z));
+    let turn = Quat::from_rotation_y(maths::atan2(-velocity.x, -velocity.z));
     let build = Build { height, density };
     physics.add_doll_of(build, feet, turn, DOLL, velocity);
 }

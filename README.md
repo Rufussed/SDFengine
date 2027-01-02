@@ -199,6 +199,14 @@ Flames stop at whatever is above them, except for leaves, and lick around its ed
 
 The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.rs`.
 
+## Playing it again
+
+The same input, step by step, gives the same game on every computer, to the last bit. To see that, press O: the scene starts again and records what you do. Press O once more, and it plays that back and tells whether the same happened. Leave the panel alone in between, as that isn't recorded.
+
+To compare computers, add `?check` to the address, or start the Linux app with `cargo run --release -- --check`. Then all scenes play by themselves, and each gets a code. Computers with the same version of the game have to show the same codes. In a local copy, changed scenes and saved settings count too.
+
+While it records, plays back or checks, the processor moves all water. On the graphics chip, water goes a little differently each time.
+
 ## If it is slow
 
 Adding `?timings` to the address, or `&timings` after `?scene=2`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water. The last line counts what the game asks of the browser per frame. New buffers and bind groups should stay low however much breaks, as they can take the browser longer than the drawing itself, and no other line shows that.
@@ -265,7 +273,9 @@ The engine, in `crates/sdfengine-core`:
 | `src/nets.rs` | Turns distances on a grid into a mesh, for the snow and the boots. |
 | `src/particles.rs` | How dust, spray and sparks move. |
 | `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
-| `src/collections.rs` | Hash maps that keep the simulation repeatable. |
+| `src/collections.rs` | Hash maps that keep the simulation repeatable, on every computer. |
+| `src/maths.rs` | Sines, powers and the like that come out the same on every computer. |
+| `src/fingerprint.rs` | A short number for the whole state of a world, to compare two of them. |
 
 Everything alive, in `crates/sdfengine-characters`:
 
@@ -283,6 +293,9 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/hanging.rs` | How the player swings in a web that they are stuck in, to get out of it. |
 | `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). How she hangs on a web (`web.rs`). |
+| `examples/same_everywhere.rs` | Plays levels with made-up input and prints the state, to compare computers. `tools/run_wasi.mjs` runs it in WebAssembly. |
+
+`vendor/glamx` is a library that Rapier uses, with one mistake put right. `Cargo.toml` says which.
 
 The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
 
@@ -330,6 +343,9 @@ The game, at the top of the repository:
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
 | `src/chase.rs` | The camera behind somebody, whoever that is: it rests while they wobble about near it, glides after them once they go further, and stays out of walls. |
 | `src/camera.rs` | The flying camera, and the touches, keys, mouse and game controller that steer it. |
+| `src/input.rs` | What the player does in each step, gathered from all of those. Everything that decides what happens reads only this. |
+| `src/turns.rs` | Everything that decides what happens, in the order of its turns in each step. |
+| `src/replay.rs` | Records that input and plays it again, and the check with `?check`. See [Playing it again](#playing-it-again). |
 | `src/aim.rs` | Where the player aims, by their own eyes and not by where the picture is taken from. |
 | `src/gamepad.rs` | What each stick and button of a game controller does. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |

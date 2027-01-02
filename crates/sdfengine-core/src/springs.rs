@@ -7,6 +7,7 @@
 
 use crate::{
     collections::HashMap,
+    maths,
     physics::{Body, World},
     random::Random,
 };
@@ -216,10 +217,10 @@ fn places_all_over(triangles: &[[Vec3; 3]], cell: f32) -> (Vec<(Vec3, Vec3)>, f3
     // A closed mesh that was modelled inside out has a negative volume. A flat one has next to none.
     let start = triangles[0][0];
     let volume = |[a, b, c]: &[Vec3; 3]| (a - start).dot((b - start).cross(c - start)) / 6.0;
-    let inside_out = triangles.iter().map(volume).sum::<f32>() < -1e-3 * area.powf(1.5);
+    let inside_out = triangles.iter().map(volume).sum::<f32>() < -1e-3 * maths::powf(area, 1.5);
     let outwards = if inside_out { -1.0 } else { 1.0 };
 
-    let count = (area / (SPACING * cell).powi(2)).clamp(1.0, MAX_OUTLETS) as usize;
+    let count = (area / maths::powi(SPACING * cell, 2)).clamp(1.0, MAX_OUTLETS) as usize;
     let mut places = Vec::with_capacity(count);
     // Each place stands for the same area, so triangles get as many as they are big.
     let (mut n, mut passed) = (0, 0.0);
@@ -339,7 +340,8 @@ mod tests {
 
     #[test]
     fn a_flat_ring_lets_water_out_where_it_is() {
-        let at = |angle: f32, radius: f32| Vec3::new(angle.cos(), 0.0, angle.sin()) * radius;
+        let at =
+            |angle: f32, radius: f32| Vec3::new(maths::cos(angle), 0.0, maths::sin(angle)) * radius;
         let mut triangles = Vec::new();
         for k in 0..32 {
             let [a, b] = [k, k + 1].map(|k| k as f32 / 32.0 * std::f32::consts::TAU);

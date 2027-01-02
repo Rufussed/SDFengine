@@ -3,13 +3,14 @@
 //! drawn as ordinary meshes, in the air as well as after they hit something.
 
 use crate::{
-    camera::Pov,
-    cast::{self, Fire},
+    camera::{self, Pov},
+    cast::{Fire, Launched},
+    input::PlayerInput,
     settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, SceneObject, Simulation};
+use sdfengine_bevy::simulation::{SceneObject, Simulation};
 use sdfengine_core::trebuchet::Stone;
 use std::collections::HashMap;
 
@@ -25,20 +26,19 @@ impl Plugin for TrebuchetPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Landed>()
             .add_systems(Startup, make_look)
-            .add_systems(FixedUpdate, advance.before(simulation::step))
             .add_systems(
                 Update,
-                (fire, draw_flying, draw_landed).chain().after(cast::cast),
+                (draw_flying, draw_landed).chain().after(camera::fly),
             );
     }
 }
 
 #[derive(Component)]
-struct Thrown(Stone);
+pub struct Thrown(Stone);
 
 /// The mesh and material of all stones. The mesh has a radius of 1.
 #[derive(Resource)]
-struct StoneLook(Handle<Mesh>, Handle<StandardMaterial>);
+pub struct StoneLook(Handle<Mesh>, Handle<StandardMaterial>);
 
 /// What is on screen for each stone that has hit something, by the id of its body.
 #[derive(Resource, Default)]
@@ -60,19 +60,19 @@ fn make_look(
 }
 
 /// Throws a stone from the camera towards the tapped point. It falls short of anything far away.
-fn fire(
+pub fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<StoneLook>,
-    weapon: Res<Weapon>,
+    input: Res<PlayerInput>,
     settings: Res<Settings>,
 ) {
-    if *weapon != Weapon::Trebuchet {
+    if input.weapon != Weapon::Trebuchet {
         fires.clear();
         return;
     }
     let ball = settings.stone;
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, number } in fires.read() {
         commands.spawn((
             Mesh3d(look.0.clone()),
             MeshMaterial3d(look.1.clone()),
@@ -80,18 +80,19 @@ fn fire(
             Visibility::Hidden,
             Thrown(Stone::launch(ball, *from, **dir)),
             SceneObject,
+            Launched(*number),
         ));
     }
 }
 
 /// Moves the stones. One that has hit something is a body from then on, see [`draw_landed`].
-fn advance(
+pub fn advance(
     mut simulation: ResMut<Simulation>,
-    mut stones: Query<(Entity, &mut Thrown)>,
+    mut stones: Query<(Entity, &mut Thrown, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut stone) in &mut stones {
+    for (entity, mut stone, _) in stones.iter_mut().sort::<&Launched>() {
         simulation.0.advance_stone(&mut stone.0, time.delta_secs());
         if stone.0.finished() {
             commands.entity(entity).despawn();

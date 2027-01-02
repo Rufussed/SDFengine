@@ -3,16 +3,16 @@
 
 use crate::{
     camera::{self, Pov},
-    cast::{self, Fire},
+    cast::Fire,
     chase::{Chase, Followed, View},
-    controls, enemies,
-    gamepad::Pad,
+    enemies,
     gingerbread::Gingerbread,
+    input::PlayerInput,
     settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, Simulation, StepTimes};
+use sdfengine_bevy::simulation::{Simulation, StepTimes};
 use sdfengine_characters::{
     arms::Arm,
     enemies::Enemies,
@@ -20,6 +20,7 @@ use sdfengine_characters::{
     spider::Spiders,
 };
 use sdfengine_core::{
+    maths,
     physics::World as Physics,
     random::Random,
     rig::{Creature, RigPart},
@@ -54,15 +55,7 @@ pub struct LabPlugin;
 impl Plugin for LabPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LabState>()
-            .add_systems(FixedUpdate, walk.before(simulation::step))
-            .add_systems(
-                Update,
-                (
-                    (choose_view, follow_walker).chain().before(camera::fly),
-                    throw.after(cast::cast),
-                    show_speed,
-                ),
-            );
+            .add_systems(Update, (follow_walker.before(camera::fly), show_speed));
     }
 }
 
@@ -75,13 +68,16 @@ pub struct LabState {
     /// How the walker stood one step ago.
     was: Option<Stance>,
     walks: bool,
-    jumps: bool,
     /// Whether the walker crouches.
     crouches: bool,
     /// Where the camera flew before it went behind the walker.
     flew_at: Option<Pov>,
     /// How many shots at the foot of the building are still to come, and in how many seconds the next.
     blasts: (usize, f32),
+    /// Counts what was launched, so that it moves in that order.
+    launched: u32,
+    /// For whatever has a say in what happens. It starts afresh with each scene.
+    pub random: Random,
     /// Counts the scenes that were opened, so that the old things go.
     scene: u32,
 }
@@ -130,8 +126,9 @@ impl LabState {
 
     /// The shots that are due now: where they start, and which way they fly. They are the same each time,
     /// so that a collapse can be compared before and after a change.
-    pub fn blasts(&mut self) -> Vec<(Vec3, Vec3)> {
+    pub fn blasts(&mut self, dt: f32) -> Vec<(Vec3, Vec3)> {
         let (left, wait) = &mut self.blasts;
+        *wait -= dt;
         let mut due = Vec::new();
         while *left > 0 && *wait <= 0.0 {
             let across = (BLASTS - *left) as f32 - (BLASTS - 1) as f32 / 2.0;
@@ -140,6 +137,12 @@ impl LabState {
             *wait += BLAST_PAUSE;
         }
         due
+    }
+
+    /// The number of something that is launched now.
+    pub fn launch(&mut self) -> u32 {
+        self.launched += 1;
+        self.launched
     }
 
     /// Changes with every scene that is opened.
@@ -206,60 +209,49 @@ impl LabState {
 /// Whoever moves this far in one step, in metres, was put there.
 const JUMPED: f32 = 2.0;
 
-/// P or V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is, or from
+/// Goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is, or from
 /// the edge of the level if it is past that.
-/// On a controller, Y does that. X crouches and stands up again, as the d-pad does down and up. Space or A jumps, and B on
-/// the keyboard shoots at the foot of the building.
-fn choose_view(
-    time: Res<Time>,
-    (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
+pub fn swap_view(
+    input: Res<PlayerInput>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     mut pov: Single<&mut Pov>,
 ) {
-    let asked = controls::take_walk_button() || pad.swapped_view;
-    if asked || keys.any_just_pressed([KeyCode::KeyP, KeyCode::KeyV]) {
-        state.walks = !state.walks;
-        if state.walks && state.lab.walker.is_none() {
-            let at = pov.transform().translation;
-            let feet = Lab::above_floor(&simulation.0, at - Vec3::Y);
-            state.lab.add_walker(&mut simulation.0, feet);
-        }
-        if let Some(before) = state.flew_at.take() {
-            **pov = before;
-        }
-    }
-    if keys.just_pressed(KeyCode::KeyB) | controls::take_blast_button() {
+    if input.blasts {
         state.blasts = (BLASTS, 0.0);
     }
-    state.blasts.1 -= time.delta_secs();
     if state.is_walking() {
-        if keys.just_pressed(KeyCode::KeyX) {
-            state.crouches = !state.crouches;
-        }
-        state.crouches = pad.crouches.unwrap_or(state.crouches);
+        state.crouches = input.crouches.unwrap_or(state.crouches ^ input.ducks);
     }
-    state.jumps |= keys.just_pressed(KeyCode::Space) | controls::take_jump_button() | pad.jumped;
+    if !input.swaps_view {
+        return;
+    }
+    state.walks = !state.walks;
+    if state.walks && state.lab.walker.is_none() {
+        let at = input.pov.transform().translation;
+        let feet = Lab::above_floor(&simulation.0, at - Vec3::Y);
+        state.lab.add_walker(&mut simulation.0, feet);
+    }
+    if let Some(before) = state.flew_at.take() {
+        **pov = before;
+    }
 }
 
-/// Moves the walker where the keys, the buttons or the controller's stick point, as seen by the camera. They run while Shift is held.
+/// Moves the walker where the player wants to go, as seen by the camera.
 pub fn walk(
-    (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
+    input: Res<PlayerInput>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     settings: Res<Settings>,
-    pov: Single<&Pov>,
     time: Res<Time>,
 ) {
-    let jumps = std::mem::take(&mut state.jumps);
     let mut go = Vec2::ZERO;
     if state.is_walking() {
-        let held = camera::key_direction(&keys);
-        let held = Vec2::new(held.x, held.z) + controls::direction() + pad.go;
-        let ahead = pov.ahead();
+        let held = input.go;
+        let ahead = input.pov.ahead();
         let ahead = Vec2::new(ahead.x, ahead.z).normalize_or(Vec2::NEG_Y);
         go = (ahead * held.y - ahead.perp() * -held.x).clamp_length_max(1.0);
-        if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+        if input.runs {
             go *= settings.player.running;
         }
     }
@@ -267,7 +259,7 @@ pub fn walk(
     state.lab.abilities = settings.player;
     let crouches = state.crouches;
     state.lab.crouch(crouches);
-    (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
+    (state.lab).walk(&mut simulation.0, go, input.jumps, time.delta_secs());
 }
 
 /// Keeps the camera behind the walker. How is in `chase.rs`.
@@ -308,15 +300,14 @@ fn follow_walker(
 }
 
 /// Throws a crate or a ragdoll towards what was aimed at.
-fn throw(
+pub fn throw(
     mut fires: MessageReader<Fire>,
-    weapon: Res<Weapon>,
-    state: Res<LabState>,
+    input: Res<PlayerInput>,
+    mut state: ResMut<LabState>,
     settings: Res<Settings>,
     mut simulation: ResMut<Simulation>,
-    mut random: Local<Random>,
 ) {
-    let throws = matches!(*weapon, Weapon::CrateThrower | Weapon::RagdollThrower);
+    let throws = matches!(input.weapon, Weapon::CrateThrower | Weapon::RagdollThrower);
     let physics = &mut simulation.0;
     if !throws {
         fires.clear();
@@ -324,16 +315,16 @@ fn throw(
     }
     // Not into the camera, if it comes from there.
     let ahead = if state.is_walking() { 0.0 } else { THROW_FROM };
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, .. } in fires.read() {
         let from = *from + **dir * ahead;
-        let turn = Quat::from_rotation_y((-dir.x).atan2(-dir.z));
-        if *weapon == Weapon::CrateThrower {
+        let turn = Quat::from_rotation_y(maths::atan2(-dir.x, -dir.z));
+        if input.weapon == Weapon::CrateThrower {
             let velocity = **dir * settings.cube_speed;
             physics.add_cube(from, turn, settings.cube, velocity);
         } else {
             let velocity = **dir * settings.doll_speed;
             let density = settings.doll_density;
-            enemies::fire(physics, &mut random, density, from, velocity);
+            enemies::fire(physics, &mut state.random, density, from, velocity);
         }
     }
 }
@@ -366,7 +357,7 @@ fn show_speed(
     (*last, *frames) = (time.elapsed_secs(), 0);
     times.0.clear();
     #[cfg(target_arch = "wasm32")]
-    controls::show_stats(&text);
+    crate::controls::show_stats(&text);
     #[cfg(not(target_arch = "wasm32"))]
     {
         window.title = format!("SDFengine, {text}");

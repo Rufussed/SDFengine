@@ -9,7 +9,7 @@
 //! - What is cut off from the first bone goes limp, as nothing moves its bones any more.
 
 use super::{Elastic, NONE, Node, lattice::weights, skin::Anchor};
-use crate::{physics::World, piece::Bounds};
+use crate::{maths, physics::World, piece::Bounds};
 use glam::{Quat, Vec3};
 use std::{array, f32::consts::TAU};
 
@@ -122,7 +122,7 @@ impl Skeleton {
                 }
             }
             let [(one, a), (two, b)] = found;
-            let (one, two) = (one.max(1e-3).powi(4), two.max(1e-3).powi(4));
+            let (one, two) = (maths::powi(one.max(1e-3), 4), maths::powi(two.max(1e-3), 4));
             // The closer one counts for much more, and for just half in the middle between both.
             let second = if two.is_finite() {
                 one / (one + two)
@@ -159,7 +159,7 @@ impl Elastic {
             for step in 0..=steps as usize {
                 let middle = a.lerp(b, step as f32 / steps);
                 let rim = (0..around).map(|k| {
-                    let (sin, cos) = (TAU * k as f32 / AROUND as f32).sin_cos();
+                    let (sin, cos) = maths::sin_cos(TAU * k as f32 / AROUND as f32);
                     middle + (u * cos + v * sin) * bone.radius
                 });
                 points.extend(rim.chain([middle]).map(|rest| (n, rest)));

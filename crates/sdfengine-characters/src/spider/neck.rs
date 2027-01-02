@@ -4,6 +4,7 @@
 
 use super::{Place, rig::Rig};
 use glam::{Quat, Vec3};
+use sdfengine_core::maths;
 use sdfengine_core::random::Random;
 use std::f32::consts::{PI, TAU};
 
@@ -67,8 +68,8 @@ impl Bend {
     /// How different two of them are.
     pub fn unlike(self, other: Self) -> f32 {
         self.leans.distance_squared(other.leans)
-            + 4.0 * (self.late - other.late).powi(2)
-            + (self.stays - other.stays).powi(2)
+            + 4.0 * maths::powi(self.late - other.late, 2)
+            + maths::powi(self.stays - other.stays, 2)
     }
 
     pub fn towards(self, to: Self, share: f32) -> Self {
@@ -124,7 +125,7 @@ fn smooth(x: f32) -> f32 {
 }
 
 fn yaw_of(way: Vec3) -> f32 {
-    way.x.atan2(way.z)
+    maths::atan2(way.x, way.z)
 }
 
 /// To between -PI and PI.
@@ -209,7 +210,7 @@ impl Neck {
         let level = Quat::from_rotation_y(faces);
         let look = Quat::from_rotation_y(faces + self.twist);
         let sideways = look * Vec3::X;
-        let sways = SWAY * (self.time * TAU / SWAYS_IN).sin();
+        let sways = SWAY * maths::sin(self.time * TAU / SWAYS_IN);
         let joint = |n: usize| rig.rest[rig.neck.get(n).copied().unwrap_or(head)].translation;
         let count = rig.neck.len();
         // How its end is turned, and how it would be without being stretched out.
@@ -222,15 +223,15 @@ impl Neck {
             let along = (n as f32 + 0.5) / count as f32;
             let (from, to) = (turn * rest, level * rest);
             let middle = through(from, to);
-            let bent = 2.0 * along.powf(self.bend.late) - 1.0;
-            let bent = 1.0 + bent.signum() * bent.abs().powf(self.bend.stays);
+            let bent = 2.0 * maths::powf(along, self.bend.late) - 1.0;
+            let bent = 1.0 + bent.signum() * maths::powf(bent.abs(), self.bend.stays);
             let way = if bent < 1.0 {
                 between(from, middle, bent)
             } else {
                 between(middle, to, bent - 1.0)
             };
             // Both ends of the neck stay as they are, so the head only slides.
-            let aside = Quat::from_axis_angle(look * Vec3::Z, sways * (along * PI).sin());
+            let aside = Quat::from_axis_angle(look * Vec3::Z, sways * maths::sin(along * PI));
             // It does a part of looking up or down.
             let tilts = -self.tilt * NECK_TILTS * along;
             let bends_to = Quat::from_axis_angle(sideways, tilts) * aside * way;
@@ -256,8 +257,8 @@ impl Neck {
     fn looks(&self, ahead: f32) -> (f32, f32, f32) {
         // To one side, wait, to the other, and wait.
         let aside = |turns: f32| {
-            let looks = (DWELLS * (turns * TAU).sin()).clamp(-1.0, 1.0);
-            (looks * PI / 2.0).sin()
+            let looks = (DWELLS * maths::sin(turns * TAU)).clamp(-1.0, 1.0);
+            maths::sin(looks * PI / 2.0)
         };
         let (Some(watches), Some(head)) = (self.watches, self.head) else {
             return (ahead, LOOKS * aside(self.time / LOOKS_IN), 0.0);
@@ -266,7 +267,7 @@ impl Neck {
         let flat = way.with_y(0.0).length();
         // Right above or below her, any way is as good.
         let ahead = if flat > 0.2 { yaw_of(way) } else { ahead };
-        let tilt = way.y.atan2(flat).clamp(-TILTS, TILTS);
+        let tilt = maths::atan2(way.y, flat).clamp(-TILTS, TILTS);
         let glance =
             (self.time.rem_euclid(GLANCES_EVERY) - (GLANCES_EVERY - GLANCES_FOR)) / GLANCES_FOR;
         let level = if self.may_tilt {

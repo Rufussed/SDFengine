@@ -14,7 +14,7 @@
 //! are checked together, because those nearby may have leaned on some further away.
 
 use crate::{
-    chunks,
+    chunks, maths,
     physics::{Body, Contact, Effect, World, friction_between},
     piece::{Bounds, Piece},
 };
@@ -427,7 +427,7 @@ impl World {
                     let angle = (n as f32 + 0.5) / count as f32 * TAU;
                     let p = strike.point
                         + strike.dir * depth
-                        + (u * angle.cos() + v * angle.sin()) * radius;
+                        + (u * maths::cos(angle) + v * maths::sin(angle)) * radius;
                     let here = |b: &Body| b.piece.distance(b.to_local(p)) < 0.0;
                     let Some((body, _)) = bounds.iter().find(|(b, _)| here(b)) else {
                         continue;
@@ -455,14 +455,14 @@ impl World {
         self.effects.push(Effect::Crack {
             tower: old.tower,
             point,
-            normal: u * roll.cos() + v * roll.sin(),
+            normal: u * maths::cos(roll) + v * maths::sin(roll),
             reach: old.piece.size().min_element() * 0.5,
             // Two planes with two sides each.
-            chunks: chunks::count_for(4.0 * old.piece.size().min_element().powi(2)),
+            chunks: chunks::count_for(4.0 * maths::powi(old.piece.size().min_element(), 2)),
         });
         let mut chunks = vec![(old.piece.clone(), Vec3::ZERO)];
         for angle in [roll, roll + between] {
-            let normal = u * angle.cos() + v * angle.sin();
+            let normal = u * maths::cos(angle) + v * maths::sin(angle);
             let halve = |(piece, com): (Piece, Vec3)| {
                 let halves = piece
                     .crack_along(at - com, back * normal, grain)
@@ -870,13 +870,13 @@ fn notch_joints(a: &Body, b: &Body) -> Vec<Joint> {
     // are looked at more closely.
     let is_mesh = a.piece.skin.is_some() || b.piece.skin.is_some();
     if is_mesh {
-        let share = |body: &Body| 0.5 * body.piece.cell.powi(2);
+        let share = |body: &Body| 0.5 * maths::powi(body.piece.cell, 2);
         return sides_that_touch(a, b, share, |piece, near| {
             piece.surface_points(near).collect()
         });
     }
     // As in `crack_joint`.
-    let share = |_: &Body| 0.5 * a.piece.shell_spacing().powi(2);
+    let share = |_: &Body| 0.5 * maths::powi(a.piece.shell_spacing(), 2);
     sides_that_touch(a, b, share, |piece, _| piece.shell.to_vec())
 }
 
@@ -993,7 +993,7 @@ fn crack_joint(a: &Body, b: &Body) -> Option<Joint> {
         return None;
     }
     // Each point on either side stands for a square between the nodes that they were picked from.
-    let area = count * 0.5 * a.piece.shell_spacing().powi(2);
+    let area = count * 0.5 * maths::powi(a.piece.shell_spacing(), 2);
     let ids = [a.id, b.id];
     Some(Joint::new(
         ids,
@@ -1283,7 +1283,7 @@ mod tests {
         let mut world = World::from_level(&mut level);
         // Copies of a block share its grid, whichever way they are turned.
         let grids = world.bodies.iter().map(|b| Arc::as_ptr(&b.piece.grid));
-        let grids: std::collections::HashSet<_> = grids.collect();
+        let grids: crate::collections::HashSet<_> = grids.collect();
         assert!(grids.len() * 5 < world.bodies.len(), "{}", grids.len());
         run(&mut world, 2.0);
         let is_door = |b: &&Body| b.unbreakable;
@@ -1303,7 +1303,7 @@ mod tests {
             let doors = doors
                 .iter()
                 .map(|id| world.bodies.iter().find(|b| b.id == *id).unwrap());
-            let turned = |b: &Body| (b.rotation * Vec3::Z).z.acos().to_degrees();
+            let turned = |b: &Body| maths::acos((b.rotation * Vec3::Z).z).to_degrees();
             doors.map(turned).collect()
         };
         let hit = |world: &mut World| {

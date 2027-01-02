@@ -3,6 +3,7 @@
 
 use super::Place;
 use glam::{Mat3, Quat, Vec3};
+use sdfengine_core::maths;
 use sdfengine_core::rig::RigPart;
 
 /// Which ones there are, in a ring around her body: along her left side from the front, and back along the right one.
@@ -88,7 +89,7 @@ fn bends(way: Vec3, dir: Vec3) -> (Vec3, Vec3) {
 
 /// The angle from one direction to another around an axis, in radians.
 fn angle(from: Vec3, to: Vec3, axis: Vec3) -> f32 {
-    from.cross(to).dot(axis).atan2(from.dot(to))
+    maths::atan2(from.cross(to).dot(axis), from.dot(to))
 }
 
 impl Rig {
@@ -207,8 +208,8 @@ impl Leg {
     fn lower(&self, curl: f32) -> (f32, f32) {
         let [_, _, two, three, tip] = self.joints;
         let (shin, foot) = (two.distance(three), three.distance(tip));
-        let (along, aside) = (shin + foot * curl.cos(), foot * curl.sin());
-        (along.hypot(aside), aside.atan2(along))
+        let (along, aside) = (shin + foot * maths::cos(curl), foot * maths::sin(curl));
+        (maths::hypot(along, aside), maths::atan2(aside, along))
     }
 
     /// Moves the tip out to where the leg can bend that much, if it is too close to the hip. A foot goes around the hip
@@ -236,7 +237,7 @@ impl Leg {
         let dir = (level + self.out * inward).normalize_or(self.out);
         // It also swings less and less the further it has to, or it would run into the next one.
         let angle = angle(self.out, dir, Vec3::Y);
-        let dir = Quat::from_rotation_y(SWINGS * (angle / SWINGS).tanh()) * self.out;
+        let dir = Quat::from_rotation_y(SWINGS * maths::tanh(angle / SWINGS)) * self.out;
         // The hip swings from side to side, and the knee does the rest.
         let first = one - hip;
         let at = hip + dir * first.with_y(0.0).length() + Vec3::Y * first.y;
@@ -260,7 +261,7 @@ impl Leg {
         let new_two = new_one + along * share + up * high;
         let new_tip = new_one + along * far;
         let lower = (new_tip - new_two).normalize_or(-up);
-        let shin = lower * aside.cos() + axis.cross(lower) * aside.sin();
+        let shin = lower * maths::cos(aside) + axis.cross(lower) * maths::sin(aside);
         let new_three = new_two + shin * two.distance(three);
         ([hip, new_one, new_two, new_three, new_tip], axis)
     }
@@ -294,7 +295,7 @@ impl Leg {
             let (joints, _) = self.bend(foot, curl);
             let off = (joints[4] - joints[3]).angle_between(points);
             let misses = joints[4].distance(foot);
-            off * off + EASE * (curl - self.curl).powi(2) + 50.0 * misses
+            off * off + EASE * maths::powi(curl - self.curl, 2) + 50.0 * misses
         };
         let [least, most] = CURLS;
         (0..=TRIES)
@@ -377,7 +378,7 @@ pub(super) mod tests {
         // Up in front of it, from below the body to far above.
         for step in 0..=100 {
             let angle = -1.4 + 2.8 * step as f32 / 100.0;
-            let foot = leg.joints[1] + 2.0 * Vec3::new(angle.cos(), angle.sin(), 0.3);
+            let foot = leg.joints[1] + 2.0 * Vec3::new(maths::cos(angle), maths::sin(angle), 0.3);
             let places = leg.solve(foot, 0.3 + 1.5 * step as f32 / 100.0);
             for n in 0..4 {
                 let long = leg.joints[n + 1] - leg.joints[n];
@@ -406,7 +407,7 @@ pub(super) mod tests {
         let leg = leg();
         assert!(leg.curl < 0.0 && leg.leans < -0.2, "{leg:?}");
         let tip = leg.joints[4];
-        let points = |leans: f32| Vec3::new(-leans.sin(), -leans.cos(), 0.0);
+        let points = |leans: f32| Vec3::new(-maths::sin(leans), -maths::cos(leans), 0.0);
         let stands = leg.curl_for(tip, points(leg.leans));
         assert!((stands - leg.curl).abs() < 0.05, "{stands}");
         let grips = leg.curl_for(tip, points(1.4));

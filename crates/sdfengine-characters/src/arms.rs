@@ -17,6 +17,7 @@ use crate::{
 use glam::{Quat, Vec3};
 use sdfengine_core::rapier::rapier3d::prelude::*;
 use sdfengine_core::{
+    maths,
     physics::{Body, World},
     piece::{Bounds, Piece},
     rapier::{
@@ -289,7 +290,7 @@ impl Obstacles<'_> {
                 let Some((missing, out)) = lacks else { break };
                 // It turns away just as far as it takes.
                 let leaves = way.dot(out);
-                let bias = back * BACKWARDS * (-leaves).max(0.0).powi(2);
+                let bias = back * BACKWARDS * maths::powi((-leaves).max(0.0), 2);
                 let aside = (way + bias).reject_from(out).normalize_or(back);
                 let leaves = (leaves + missing).clamp(-1.0, 1.0);
                 let bent = out * leaves + aside * (1.0 - leaves * leaves).sqrt();

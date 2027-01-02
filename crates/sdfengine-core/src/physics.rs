@@ -14,6 +14,7 @@ use crate::{
     hinges::Hinge,
     links::{Link, Member},
     masonry::Masonry,
+    maths,
     movers::{self, Mover},
     overlaps::Overlap,
     patch_gun::{self, PatchLimits},
@@ -1594,7 +1595,7 @@ fn keep_representative(found: &mut Vec<Contact>, kept: &mut Vec<Contact>) {
         let mut picks: Vec<usize> = (0..8)
             .filter_map(|k| {
                 let angle = k as f32 * std::f32::consts::FRAC_PI_4 + 0.3;
-                outermost(t1 * angle.cos() + t2 * angle.sin())
+                outermost(t1 * maths::cos(angle) + t2 * maths::sin(angle))
             })
             .chain((0..found.len()).max_by(|&i, &j| found[i].depth.total_cmp(&found[j].depth)))
             .collect();

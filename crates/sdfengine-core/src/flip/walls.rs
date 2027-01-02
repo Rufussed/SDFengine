@@ -142,7 +142,7 @@ impl Walls {
         let mut bodies = HashMap::default();
         for body in &world.bodies {
             let now = body.bounds();
-            let before = self.bodies.remove(&body.id);
+            let before = self.bodies.swap_remove(&body.id);
             let moved =
                 |b: (Vec3, Vec3)| (now.0 - b.0).abs().max((now.1 - b.1).abs()).max_element();
             let kept = match before {

@@ -7,6 +7,7 @@ use crate::{
     files::{self, OwnScene},
     gamepad::Pad,
     lab,
+    replay::{self, Tape},
     saved::{self, Saved},
     settings::{SceneSettings, Settings},
     sky::{SkyShine, SkySun},
@@ -69,7 +70,7 @@ impl Plugin for ScenesPlugin {
                 Update,
                 (
                     report_water,
-                    choose_scene,
+                    choose_scene.after(replay::press),
                     change_cells,
                     change_substances,
                     change_scene,
@@ -81,8 +82,10 @@ impl Plugin for ScenesPlugin {
         #[cfg(not(target_arch = "wasm32"))]
         {
             // A file can be named when the game is started.
-            if let Some(path) = std::env::args_os().nth(1) {
-                files::open(path.as_ref());
+            match std::env::args_os().nth(1) {
+                Some(check) if check == "--check" => controls::check(),
+                Some(path) => files::open(path.as_ref()),
+                None => {}
             }
             app.add_systems(Update, open_dropped.before(choose_scene))
                 .add_systems(
@@ -241,6 +244,7 @@ fn choose_scene(
     (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
     mut presses: MessageReader<KeyboardInput>,
     mut showing: ResMut<Showing>,
+    mut tape: ResMut<Tape>,
 ) {
     // Keys and addresses without a scene do nothing.
     let chosen = chosen_scene(&keys)
@@ -251,7 +255,8 @@ fn choose_scene(
     if controls::take_next_scene() {
         step += 1;
     }
-    let restart = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    let restart =
+        tape.take_restart() | keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
     let next = match (files::take_opened(), chosen, &showing.scene) {
         (Some(path), ..) => Choice::Opened(path),
         (None, Some(scene), _) => Choice::Listed(scene),

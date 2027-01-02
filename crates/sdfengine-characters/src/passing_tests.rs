@@ -10,6 +10,7 @@ use crate::{
 };
 use glam::{Quat, Vec2, Vec3};
 use sdfengine_core::{
+    maths,
     physics::{Body, World},
     piece::Piece,
 };
@@ -173,7 +174,11 @@ fn ragdolls_lie_on_each_other() {
     let mut world = world();
     for n in 0..5 {
         let a = n as f32;
-        let at = Vec3::new((a * 2.0).sin() * 0.3, 1.2 + a * 2.2, (a * 3.0).cos() * 0.3);
+        let at = Vec3::new(
+            maths::sin(a * 2.0) * 0.3,
+            1.2 + a * 2.2,
+            maths::cos(a * 3.0) * 0.3,
+        );
         let turn = Quat::from_rotation_x(a) * Quat::from_rotation_y(a * 2.0);
         world.add_doll(at, turn, DOLL, Vec3::ZERO);
     }
@@ -223,14 +228,14 @@ fn hands(way: usize, time: f32) -> [Vec3; 2] {
         let angle = time * 3.0;
         match way {
             0 => {
-                let swing = (angle * 2.0 + side).sin() * 0.6;
-                let down = Vec3::new(0.0, -swing.cos(), -swing.sin());
+                let swing = maths::sin(angle * 2.0 + side) * 0.6;
+                let down = Vec3::new(0.0, -maths::cos(swing), -maths::sin(swing));
                 Vec3::new(side * 0.28, 1.55, 0.0) + down * 0.62
             }
             1 => Vec3::new(side * 0.12, 1.45, -1.2),
             _ => {
-                let up = (angle * 0.37).sin() * 0.7;
-                let way = Vec3::new(angle.sin(), up, -angle.cos().abs());
+                let up = maths::sin(angle * 0.37) * 0.7;
+                let way = Vec3::new(maths::sin(angle), up, -maths::cos(angle).abs());
                 Vec3::new(0.12, 1.3, -0.05) + way.normalize() * 0.55
             }
         }
@@ -304,8 +309,8 @@ fn walk(
 /// Mostly straight ahead, sometimes slowly.
 fn ahead(time: f32) -> (Vec2, f32) {
     let speed = if time % 4.0 < 2.0 { 1.0 } else { 0.4 };
-    let way = Vec2::new(0.2 * time.sin(), -1.0).normalize();
-    (way * speed, 0.3 * (time * 1.3).sin())
+    let way = Vec2::new(0.2 * maths::sin(time), -1.0).normalize();
+    (way * speed, 0.3 * maths::sin(time * 1.3))
 }
 
 #[test]
@@ -319,7 +324,7 @@ fn the_player_stays_out_of_ragdolls_and_enemies() {
             };
             for n in 0..3 {
                 let at = Vec3::new(
-                    0.3 * (n as f32).sin(),
+                    0.3 * maths::sin(n as f32),
                     0.3,
                     -2.5 - (n as f32 + 1.0) * height,
                 );
@@ -348,7 +353,7 @@ fn the_player_stays_out_of_crates_and_walls() {
         let (at, size) = (Vec3::new(0.0, 2.0, -3.0), Vec3::new(40.0, 4.0, 2.0));
         wall(&mut walled, at, size, 0.5);
         let [own, others] = walk(&mut walled, 30, way, false, |time| {
-            (Vec2::new((time * 0.9).sin(), -0.6), time * 0.7)
+            (Vec2::new(maths::sin(time * 0.9), -0.6), time * 0.7)
         });
         // Where there isn't enough room for both legs, it is the wall that counts.
         own.assert(0.07, 8, "a wall");
@@ -359,17 +364,20 @@ fn the_player_stays_out_of_crates_and_walls() {
 #[test]
 fn the_player_stays_out_of_everything_while_they_crouch() {
     for way in 0..3 {
-        let mut crates = world();
-        lab::stack_crates(&mut crates, Vec3::NEG_Z * 2.0, 3);
-        let [own, others] = walk(&mut crates, 30, way, true, ahead);
-        own.assert(0.06, 3, "crouched, crates");
-        others.assert(0.06, 3, "crouched, crates");
+        // One walk proves nothing, as a little further off everything happens differently.
+        for off in [0.0, 0.003, 0.009, 0.012] {
+            let mut crates = world();
+            lab::stack_crates(&mut crates, Vec3::NEG_Z * (2.0 + off), 3);
+            let [own, others] = walk(&mut crates, 30, way, true, ahead);
+            own.assert(0.06, 3, "crouched, crates");
+            others.assert(0.06, 3, "crouched, crates");
+        }
 
         let mut walled = world();
         let (at, size) = (Vec3::new(0.0, 2.0, -2.0), Vec3::new(40.0, 4.0, 2.0));
         wall(&mut walled, at, size, 0.5);
         let [own, others] = walk(&mut walled, 30, way, true, |time| {
-            (Vec2::new((time * 0.9).sin(), -0.6), time * 0.7)
+            (Vec2::new(maths::sin(time * 0.9), -0.6), time * 0.7)
         });
         own.assert(0.07, 8, "crouched, a wall");
         others.assert(0.05, 1, "crouched, a wall");

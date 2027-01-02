@@ -8,6 +8,7 @@ use super::{
     lattice::{Element, corner},
     limits::keep_open,
 };
+use crate::maths;
 use crate::physics::{GRAVITY, World};
 use glam::{Mat3, Quat, Vec3};
 
@@ -128,7 +129,7 @@ impl Elastic {
             if !turning.is_finite() {
                 continue;
             }
-            let calmed = 1.0 - (-8.0 * element.pull / mass * DAMPING * dt).exp();
+            let calmed = 1.0 - maths::exp(-8.0 * element.pull / mass * DAMPING * dt);
             for (k, n) in corners.into_iter().enumerate() {
                 let node = &mut self.nodes[n as usize];
                 if node.inv_mass > 0.0 {

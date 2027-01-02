@@ -7,6 +7,7 @@
 //!
 //! A level can define more of them, which start from one of these. See `own_substances.rs`.
 
+use crate::maths;
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
@@ -192,7 +193,7 @@ fn teeth(p: Vec3, centre: Vec3, axis: Vec3, radius: f32) -> f32 {
     let (across, along) = axis.any_orthonormal_pair();
     let depth = p.dot(axis);
     let p = p - centre;
-    let angle = p.dot(along).atan2(p.dot(across)) / TAU + 0.5;
+    let angle = maths::atan2(p.dot(along), p.dot(across)) / TAU + 0.5;
     let count = (TAU * radius / (TEETH * scale_of(radius))).round().max(3.0);
     // Each hole gets its own teeth. They lean this way and that on the way through thick glass.
     let place = ((centre - axis * centre.dot(axis)) / scale_of(radius))

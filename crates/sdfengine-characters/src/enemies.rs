@@ -27,6 +27,7 @@ use sdfengine_core::rapier::rapier3d::{parry::query::ShapeCastOptions, prelude::
 use sdfengine_core::{
     collections::{HashMap, HashSet},
     links::Member,
+    maths,
     physics::{Body, GRAVITY, World},
     random::Random,
     rapier::{BODY, Engine, push, rapier3d::prelude::Pose as Place},
@@ -383,7 +384,7 @@ fn look_over(world: &World, index: &HashMap<u32, usize>, belly: u32) -> Health {
     let mut left = [0.0; LIMBS.len()];
     for &(i, part) in &held {
         let limb = &LIMBS[part.part];
-        let volume = limb.volume() * part.size.powi(3);
+        let volume = limb.volume() * maths::powi(part.size, 3);
         left[part.part] += world.bodies[i].piece.mass / (volume * world.bodies[i].piece.density);
     }
     let is_cut =
@@ -478,7 +479,7 @@ pub(crate) fn find_room(queries: &QueryPipeline, belly: Vec3, size: f32) -> Opti
     for (aside, lift) in ASIDE.iter().flat_map(|a| LIFTS.map(|lift| (*a, lift))) {
         for way in 0..if aside == 0.0 { 1 } else { WAYS } {
             let angle = way as f32 / WAYS as f32 * std::f32::consts::TAU;
-            let step = Vec3::new(angle.sin() * aside, lift, angle.cos() * aside) * size;
+            let step = Vec3::new(maths::sin(angle) * aside, lift, maths::cos(angle) * aside) * size;
             let at = belly + step;
             // Not on the other side of something.
             let free = queries
@@ -499,7 +500,7 @@ pub(crate) fn find_room(queries: &QueryPipeline, belly: Vec3, size: f32) -> Opti
 pub(crate) fn gets_up_to(chest: Quat) -> f32 {
     let (front, up) = (chest * Vec3::Z, chest * Vec3::Y);
     let faces = if front.y > 0.5 { -up } else { front + up };
-    faces.x.atan2(faces.z)
+    maths::atan2(faces.x, faces.z)
 }
 
 impl Runner {
@@ -599,7 +600,7 @@ impl Runner {
             return true;
         }
         if !self.rises() {
-            let ahead = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos());
+            let ahead = Vec3::new(maths::sin(self.yaw), 0.0, maths::cos(self.yaw));
             let away = threat.map_or(Vec3::ZERO, |threat| (at - threat).with_y(0.0));
             let fastest = rules.run_factor * rules.walk_speed * size;
             self.try_something_else(around, &world.bodies, fastest, random, dt);
@@ -628,8 +629,8 @@ impl Runner {
         // What follows sees them as if they had the usual size.
         let speed = self.strides.way().length() / size;
         if speed > 0.5 {
-            let to = self.velocity.x.atan2(self.velocity.z) - self.yaw;
-            let to = to.sin().atan2(to.cos());
+            let to = maths::atan2(self.velocity.x, self.velocity.z) - self.yaw;
+            let to = maths::atan2(maths::sin(to), maths::cos(to));
             self.yaw += to.clamp(-TURNS * dt, TURNS * dt);
         }
         // The right leg is furthest ahead when it comes down, which is a quarter through its swing.
@@ -670,7 +671,7 @@ impl Runner {
         let feet = self.strides.at;
         self.pose = if let Some(time) = &mut self.kneels {
             *time += dt;
-            let sway = SWAYS.map(|speed| rules.sway.min(0.25) * (speed * *time).sin());
+            let sway = SWAYS.map(|speed| rules.sway.min(0.25) * maths::sin(speed * *time));
             Pose::kneeling(feet, self.size, self.yaw, sway)
         } else {
             Pose::running(&self.strides, self.yaw, self.gait)
@@ -701,7 +702,7 @@ impl Runner {
             self.ran_for += dt;
         }
         if self.ran_for >= starts && !looks {
-            let left = Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
+            let left = Vec3::new(maths::cos(self.yaw), 0.0, -maths::sin(self.yaw));
             let side = threat.map_or(0.0, |threat| {
                 (threat - self.strides.at)
                     .with_y(0.0)
@@ -758,7 +759,7 @@ impl Runner {
             let mut way = Vec3::ZERO;
             for _ in 0..DASH_TRIES {
                 let angle = random.range(0.0, std::f32::consts::TAU);
-                way = Vec3::new(angle.sin(), 0.0, angle.cos());
+                way = Vec3::new(maths::sin(angle), 0.0, maths::cos(angle));
                 let options = ShapeCastOptions::with_max_time_of_impact(DASH_ROOM * self.size);
                 if queries.cast_shape(&place, way, &shape, options).is_none() {
                     break;

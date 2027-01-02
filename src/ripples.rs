@@ -47,11 +47,15 @@ impl Ripples {
     }
 }
 
-/// Lets ripples grow, and starts new ones.
-pub fn grow(mut ripples: ResMut<Ripples>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+/// Lets ripples grow. This is only looks, so it goes by the time of the frames.
+pub fn grow(mut ripples: ResMut<Ripples>, time: Res<Time>) {
     for ripple in &mut ripples.0 {
         ripple.z = (ripple.z + time.delta_secs()).min(LAST);
     }
+}
+
+/// Takes out of the world what fell in during this step, and starts its ripples.
+pub fn swallow(mut ripples: ResMut<Ripples>, mut simulation: ResMut<Simulation>) {
     let world = &simulation.0;
     let is_any_in = world.bodies.iter().any(|body| is_in(body.bounds()))
         || world.elastics.iter().any(|elastic| is_in(elastic.bounds()));

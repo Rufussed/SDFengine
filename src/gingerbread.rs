@@ -6,15 +6,15 @@
 
 use crate::{
     arms::{self, Arms},
-    camera::Pov,
     figure::BRISK,
-    lab::{self, LabState},
+    input::PlayerInput,
+    lab::LabState,
     settings::Settings,
 };
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use sdfengine_bevy::{
     pieces::{self},
-    simulation::{self, SceneObject, Simulation},
+    simulation::{SceneObject, Simulation},
 };
 use sdfengine_characters::{
     arms::{Arm, SHOULDER},
@@ -22,7 +22,7 @@ use sdfengine_characters::{
     lab::Lab,
     strides::Strides,
 };
-use sdfengine_core::{physics::World as Physics, random::Random, rig::Creature};
+use sdfengine_core::{maths, physics::World as Physics, random::Random, rig::Creature};
 use std::f32::consts::PI;
 
 /// How thick their bones are, as a radius in metres for somebody who is 2 m tall. Thicker ones make a firmer body.
@@ -48,14 +48,7 @@ pub struct GingerbreadPlugin;
 
 impl Plugin for GingerbreadPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            FixedUpdate,
-            (follow_player, go_round)
-                .after(arms::hold)
-                .after(lab::walk)
-                .before(simulation::step),
-        )
-        .add_systems(Update, decorate.after(pieces::draw_pieces));
+        app.add_systems(Update, decorate.after(pieces::draw_pieces));
     }
 }
 
@@ -171,16 +164,16 @@ fn joints(arm: Arm) -> [Vec3; 3] {
 }
 
 /// Moves the player's body to where their legs and arms are.
-fn follow_player(
+pub fn follow_player(
     state: Res<LabState>,
     mut simulation: ResMut<Simulation>,
     arms: Res<Arms>,
-    pov: Single<&Pov>,
+    input: Res<PlayerInput>,
 ) {
     let (Some(man), Some(stance)) = (&state.gingerbread.player, state.stance()) else {
         return;
     };
-    let (Some((feet, turn)), Some(held)) = (arms::stand(&state, &pov), arms.now) else {
+    let (Some((feet, turn)), Some(held)) = (arms::stand(&state, &input.pov), arms.now) else {
         return;
     };
     // The arms are as the player sees them, with the left one first.
@@ -250,7 +243,7 @@ impl Circler {
 }
 
 /// Lets the other ones go on.
-fn go_round(
+pub fn go_round(
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     settings: Res<Settings>,
@@ -295,8 +288,8 @@ fn ice(physics: &Physics, man: &JellyMan) -> Vec<(u32, Vec3, f32, Icing)> {
         // A smile, from one corner to the other.
         let angle = (n as f32 - 4.0) * 0.27;
         spots.push((
-            0.12 * angle.sin(),
-            1.79 - 0.12 * angle.cos(),
+            0.12 * maths::sin(angle),
+            1.79 - 0.12 * maths::cos(angle),
             0.014,
             Icing::White,
         ));
@@ -432,7 +425,7 @@ mod tests {
                 let far = out.length();
                 assert!((far - CIRCLE).abs() < 1.0, "{far} m from the middle");
             }
-            round += out.normalize().cross(last).y.asin().abs();
+            round += maths::asin(out.normalize().cross(last).y).abs();
             (last, highest) = (out.normalize(), highest.max(at.y));
         }
         assert!(round > 2.0 * TAU, "only {round} radians");

@@ -20,6 +20,7 @@ use bevy::{
     shader::ShaderRef,
 };
 use sdfengine_core::{
+    fingerprint::Print,
     flip::{self, Chip, Flip},
     physics::World,
     splashes::{Flight, Spill, Splashes},
@@ -37,6 +38,7 @@ impl Plugin for WaterPlugin {
         embedded_asset!(app, "water.wesl");
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .init_resource::<Flood>()
+            .init_resource::<SteadyWater>()
             .init_resource::<ChipName>()
             .add_message::<WaterReport>()
             .add_systems(Startup, (prepare_look, prepare_chip))
@@ -54,6 +56,11 @@ impl Plugin for WaterPlugin {
             .add_systems(PostUpdate, show_haze);
     }
 }
+
+/// Has the processor move all water, at the same steps every time, however long that takes. Otherwise it depends on how
+/// fast the computer is. Only counts for scenes that are opened after it was switched on.
+#[derive(Resource, Default)]
+pub struct SteadyWater(pub bool);
 
 /// When the water moves.
 #[derive(SystemSet, Clone, Debug, Hash, PartialEq, Eq)]
@@ -101,6 +108,18 @@ struct SplashPicture {
 }
 
 impl Flood {
+    /// A number for the state of all water, as in the engine's `fingerprint.rs`.
+    pub fn print(&self) -> u32 {
+        let mut print = Print::default();
+        let pools = self.splashes.pools.iter().map(|(_, pool)| &pool.flip);
+        let simple = self.simple.iter().map(Water::print);
+        let complex = self.complex.iter().chain(pools).map(Flip::print);
+        simple
+            .chain(complex)
+            .for_each(|own| print.whole(own.short()));
+        print.short()
+    }
+
     /// Whether there is any water at all.
     pub fn is_wet(&self) -> bool {
         self.simple.is_some() || self.complex.is_some() || !self.splashes.is_empty()
@@ -409,7 +428,7 @@ fn draw_simple(
 fn flow_complex(
     mut flood: ResMut<Flood>,
     mut simulation: ResMut<Simulation>,
-    chip: Res<WaterChip>,
+    (chip, steady): (Res<WaterChip>, Res<SteadyWater>),
     mut reports: MessageWriter<WaterReport>,
     time: Res<Time>,
 ) {
@@ -417,7 +436,7 @@ fn flow_complex(
     let Some(water) = &mut flood.complex else {
         return;
     };
-    if !flood.handed_over {
+    if !flood.handed_over && !steady.0 {
         flood.handed_over = true;
         water.move_to_gpu(&chip.chip);
     }
@@ -432,7 +451,7 @@ fn flow_complex(
         false
     });
     let resting = flood.rested.is_some_and(|end| Instant::now() < end);
-    if busy || resting && !water.is_on_gpu() {
+    if busy || resting && !water.is_on_gpu() && !steady.0 {
         return;
     }
     // What is left counts for the next step, or it would come too late.
@@ -560,7 +579,12 @@ fn loose_drops(water: &Flip) -> Vec<Drop> {
 }
 
 /// Moves the water of balls that burst. This goes before the water of the scene, which takes in what was cut.
-fn flow_splashes(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+fn flow_splashes(
+    mut flood: ResMut<Flood>,
+    mut simulation: ResMut<Simulation>,
+    steady: Res<SteadyWater>,
+    time: Res<Time>,
+) {
     let flood = &mut *flood;
     let world = &mut simulation.0;
     if flood.simple.is_none() && flood.complex.is_none() {
@@ -577,7 +601,7 @@ fn flow_splashes(mut flood: ResMut<Flood>, mut simulation: ResMut<Simulation>, t
     let step = 1.0 / flip::RATE;
     flood.splash.waited += time.delta_secs();
     let resting = (flood.splash.rested).is_some_and(|end| Instant::now() < end);
-    if flood.splash.waited < step - 1e-3 || resting {
+    if flood.splash.waited < step - 1e-3 || resting && !steady.0 {
         return;
     }
     flood.splash.waited = (flood.splash.waited - step).clamp(0.0, step);

@@ -16,6 +16,7 @@ use crate::{
     blocks::Patch,
     chunks,
     collections::HashMap,
+    maths,
     movers::Mover,
     physics::{Body, CRACK_PAUSE, Contact, Effect, GRAVITY, World},
     piece::{Bounds, Piece},
@@ -691,7 +692,7 @@ impl World {
         };
         let least = 2.0 * body.piece.least_volume() * body.piece.density;
         // The bits are about as big as the break is wide, and too small to keep if that is narrow.
-        let bit = width.powi(3) * body.piece.density;
+        let bit = maths::powi(width, 3) * body.piece.density;
         if body.piece.mass < 2.0 * least || bit < least {
             return;
         }
@@ -1050,7 +1051,7 @@ impl Lattice {
                     .map(|&(_, n)| self.links[n as usize].area)
                     .sum();
                 let volume = smaller / self.density;
-                if smaller < least || volume < NARROW * area.powf(1.5) {
+                if smaller < least || volume < NARROW * maths::powf(area, 1.5) {
                     continue;
                 }
                 let patches = links.iter().map(|&(_, n)| {
@@ -1237,7 +1238,7 @@ mod tests {
     fn leverage_is_worked_out_as_for_a_beam() {
         let world = with_arm(4.0);
         let moment = 8000.0 * 16.0 + 96.0 * 3.0;
-        let expected = moment * 6.0 / 4.0f32.powi(3) / (14_000.0 * 0.4);
+        let expected = moment * 6.0 / maths::powi(4.0f32, 3) / (14_000.0 * 0.4);
         let found = overload(&world, 0);
         assert!((found / expected - 1.0).abs() < 0.15, "{found} {expected}");
     }
@@ -1321,8 +1322,8 @@ mod tests {
         for (notch, angle) in [(0.0, 0.6f32), (3.0, 0.6), (3.0, 0.9)] {
             let mut world = World::default();
             // It leans on the top edge of this.
-            let height = 34.0 * angle.sin();
-            let x = 34.0 * angle.cos();
+            let height = 34.0 * maths::sin(angle);
+            let x = 34.0 * maths::cos(angle);
             world.add_tower(x + 3.0, 0.0, Vec3::new(6.0, height, 16.0), 0.0);
             let mut beam = Piece::cuboid(Vec3::new(40.0, 4.0, 8.0));
             for z in [-4.0, 4.0] {

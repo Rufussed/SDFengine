@@ -1,12 +1,14 @@
 //! The autoRifle: each tap fires one round. How it bores into things is in `bullets.rs`.
 
 use crate::{
-    cast::{self, Fire},
+    camera,
+    cast::{Fire, Launched},
+    input::PlayerInput,
     settings::Settings,
     weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, SceneObject, Simulation};
+use sdfengine_bevy::simulation::{SceneObject, Simulation};
 use sdfengine_core::bullets::{Bullet, Hole};
 
 /// How far a round flies if it hits nothing, in metres.
@@ -20,19 +22,17 @@ pub struct RiflePlugin;
 impl Plugin for RiflePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, prepare_look)
-            .add_systems(FixedUpdate, advance.before(simulation::step))
-            .add_systems(Update, (fire, draw_rounds).chain().after(cast::cast));
+            .add_systems(Update, draw_rounds.after(camera::fly));
     }
 }
 
 #[derive(Component)]
-struct Round {
+pub struct Round {
     bullet: Bullet,
     /// In metres per second.
     speed: f32,
-    /// How long after the last step of the physics it was fired, in seconds. It is drawn that much later, or it
-    /// would be metres away the first time it shows.
-    late: f32,
+    /// Whether it was launched in the last step, and hasn't moved yet.
+    is_new: bool,
 }
 
 /// The radius of the visible part of a round that leaves such a hole.
@@ -42,7 +42,7 @@ pub fn bullet_radius(hole: Hole) -> f32 {
 
 /// The mesh and material that all rounds share. The mesh has a radius of 1.
 #[derive(Resource)]
-struct RoundLook(Handle<Mesh>, Handle<StandardMaterial>);
+pub struct RoundLook(Handle<Mesh>, Handle<StandardMaterial>);
 
 fn prepare_look(
     mut commands: Commands,
@@ -61,21 +61,20 @@ fn prepare_look(
 }
 
 /// Launches one round straight at whatever is under the tapped point.
-fn fire(
+pub fn fire(
     mut fires: MessageReader<Fire>,
     mut commands: Commands,
     look: Res<RoundLook>,
-    weapon: Res<Weapon>,
+    input: Res<PlayerInput>,
     simulation: Res<Simulation>,
     settings: Res<Settings>,
-    time: Res<Time<Fixed>>,
 ) {
-    if *weapon != Weapon::AutoRifle {
+    if input.weapon != Weapon::AutoRifle {
         fires.clear();
         return;
     }
     let wide = bullet_radius(settings.hole);
-    for Fire { from, dir } in fires.read() {
+    for Fire { from, dir, number } in fires.read() {
         let bullet = (simulation.0).launch_bullet(*from, **dir, BULLET_RANGE, settings.hole);
         commands.spawn((
             Mesh3d(look.0.clone()),
@@ -86,21 +85,23 @@ fn fire(
             Round {
                 bullet,
                 speed: settings.bullet_speed,
-                late: time.overstep().as_secs_f32(),
+                is_new: true,
             },
             SceneObject,
+            Launched(*number),
         ));
     }
 }
 
 /// Moves the rounds. Each disappears once it is embedded and has cut its hole.
-fn advance(
+pub fn advance(
     mut simulation: ResMut<Simulation>,
-    mut rounds: Query<(Entity, &mut Round)>,
+    mut rounds: Query<(Entity, &mut Round, &Launched)>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut round) in &mut rounds {
+    for (entity, mut round, _) in rounds.iter_mut().sort::<&Launched>() {
+        round.is_new = false;
         let distance = round.speed * time.delta_secs();
         simulation.0.advance_bullet(&mut round.bullet, distance);
         if round.bullet.finished() {
@@ -109,15 +110,16 @@ fn advance(
     }
 }
 
-/// Places the rounds, a little ahead of the simulation so that they move smoothly.
+/// Places the rounds between their last two steps, as the player is. So they first show where they start.
 fn draw_rounds(mut rounds: Query<(&Round, &mut Transform)>, time: Res<Time<Fixed>>) {
+    let late = (time.timestep() - time.overstep()).as_secs_f32();
     for (round, mut transform) in &mut rounds {
-        let Round {
-            bullet,
-            speed,
-            late,
-        } = round;
-        let ahead = speed * (time.overstep().as_secs_f32() - late);
-        transform.translation = bullet.nose() + bullet.dir * (ahead - BULLET_LENGTH * 0.5);
+        let behind = if round.is_new {
+            0.0
+        } else {
+            round.speed * late
+        };
+        let bullet = &round.bullet;
+        transform.translation = bullet.nose() - bullet.dir * (behind + BULLET_LENGTH * 0.5);
     }
 }

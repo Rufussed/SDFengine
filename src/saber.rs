@@ -5,13 +5,16 @@
 
 use crate::{
     arms::{self, Arms},
-    camera::{Pov, Tap},
-    lab::{self, LabState},
-    weapons::{self, Weapon},
+    input::PlayerInput,
+    lab::LabState,
+    weapons::Weapon,
 };
 use bevy::prelude::*;
-use sdfengine_bevy::simulation::{self, Simulation};
-use sdfengine_core::saber::{Blade, Slash};
+use sdfengine_bevy::simulation::Simulation;
+use sdfengine_core::{
+    maths,
+    saber::{Blade, Slash},
+};
 use std::f32::consts::{FRAC_PI_4, PI};
 
 /// How long it takes to get to where a swing starts, to swing, and to come back, in seconds.
@@ -42,15 +45,7 @@ impl Plugin for SaberPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Saber>()
             .init_resource::<SaberSize>()
-            .init_resource::<Arms>()
-            .add_systems(Update, start.after(weapons::swap))
-            .add_systems(
-                FixedUpdate,
-                (move_on, arms::hold, cut)
-                    .chain()
-                    .after(lab::walk)
-                    .before(simulation::step),
-            );
+            .init_resource::<Arms>();
     }
 }
 
@@ -75,7 +70,7 @@ impl Default for SaberSize {
 
 /// The four ways to swing it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Way {
+pub enum Way {
     Up,
     Down,
     Right,
@@ -84,17 +79,24 @@ enum Way {
 
 impl Way {
     const ALL: [Self; 4] = [Self::Right, Self::Left, Self::Up, Self::Down];
+    pub const KEYS: [(KeyCode, Self); 4] = [
+        (KeyCode::KeyI, Self::Up),
+        (KeyCode::KeyK, Self::Down),
+        (KeyCode::KeyL, Self::Right),
+        (KeyCode::KeyJ, Self::Left),
+    ];
 
     /// Where the blade points, from 0 at the start to 1 at the end. `pitch` is how far up the player
     /// looks, and tilts the swings to the side.
     fn dir(self, share: f32, pitch: f32) -> Vec3 {
         let angle = (share - 0.5) * PI;
         match self {
-            Self::Up => Vec3::new(0.0, angle.sin(), -angle.cos()),
-            Self::Down => Vec3::new(0.0, -angle.sin(), -angle.cos()),
+            Self::Up => Vec3::new(0.0, maths::sin(angle), -maths::cos(angle)),
+            Self::Down => Vec3::new(0.0, -maths::sin(angle), -maths::cos(angle)),
             Self::Right | Self::Left => {
                 let side = if self == Self::Right { 1.0 } else { -1.0 };
-                Quat::from_rotation_x(pitch) * Vec3::new(side * angle.sin(), 0.0, -angle.cos())
+                Quat::from_rotation_x(pitch)
+                    * Vec3::new(side * maths::sin(angle), 0.0, -maths::cos(angle))
             }
         }
     }
@@ -177,30 +179,16 @@ impl Saber {
 }
 
 /// Starts a swing, unless one is still going on, or holds it straight ahead.
-fn start(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut taps: MessageReader<Tap>,
-    weapon: Res<Weapon>,
-    lab: Res<LabState>,
-    mut saber: ResMut<Saber>,
-) {
-    let tapped = taps.read().count() > 0;
-    if *weapon != Weapon::Lightsaber || lab.stance().is_none_or(|stance| !stance.upright) {
+pub fn start(input: Res<PlayerInput>, lab: Res<LabState>, mut saber: ResMut<Saber>) {
+    if input.weapon != Weapon::Lightsaber || lab.stance().is_none_or(|stance| !stance.upright) {
         saber.swing = None;
         return;
     }
-    if keys.just_pressed(KeyCode::KeyH) {
+    if input.levels {
         saber.is_level = !saber.is_level;
     }
-    let ways = [
-        (KeyCode::KeyI, Way::Up),
-        (KeyCode::KeyK, Way::Down),
-        (KeyCode::KeyL, Way::Right),
-        (KeyCode::KeyJ, Way::Left),
-    ];
-    let pressed = ways.iter().find(|(key, _)| keys.just_pressed(*key));
-    let mut way = pressed.map(|&(_, way)| way);
-    if way.is_none() && tapped {
+    let mut way = input.swings;
+    if way.is_none() && !input.taps.is_empty() {
         way = Some(Way::ALL[saber.taps % Way::ALL.len()]);
         saber.taps += 1;
     }
@@ -211,7 +199,7 @@ fn start(
 }
 
 /// Moves the swing on.
-fn move_on(mut saber: ResMut<Saber>, time: Res<Time>) {
+pub fn move_on(mut saber: ResMut<Saber>, time: Res<Time>) {
     let dt = time.delta_secs();
     let towards = if saber.is_level { dt } else { -dt };
     saber.level = (saber.level + towards / LEVEL).clamp(0.0, 1.0);
@@ -225,24 +213,24 @@ fn move_on(mut saber: ResMut<Saber>, time: Res<Time>) {
 
 /// Cuts what the blade went through since the last time. It starts from where the hand really is.
 #[allow(clippy::too_many_arguments)]
-fn cut(
+pub fn cut(
     mut saber: ResMut<Saber>,
     mut simulation: ResMut<Simulation>,
-    weapon: Res<Weapon>,
+    input: Res<PlayerInput>,
     lab: Res<LabState>,
     arms: Res<Arms>,
     size: Res<SaberSize>,
-    pov: Single<&Pov>,
 ) {
-    let holds = *weapon == Weapon::Lightsaber;
-    let (Some((feet, turn)), Some([_, arm]), true) = (arms::stand(&lab, &pov), arms.now, holds)
+    let holds = input.weapon == Weapon::Lightsaber;
+    let (Some((feet, turn)), Some([_, arm]), true) =
+        (arms::stand(&lab, &input.pov), arms.now, holds)
     else {
         saber.last = None;
         return;
     };
     let blade = Blade {
         hilt: feet + turn * arm.palm,
-        dir: turn * saber.grip(pov.ahead().y.asin()).dir,
+        dir: turn * saber.grip(maths::asin(input.pov.ahead().y)).dir,
         length: size.length,
         thickness: size.thickness,
         in_limbs: size.in_limbs,
@@ -282,7 +270,7 @@ mod tests {
         for way in Way::ALL {
             assert!(way.dir(0.5, 0.0).distance(Vec3::NEG_Z) < 1e-5);
         }
-        let half_up = Vec3::new(0.0, FRAC_PI_4.sin(), -FRAC_PI_4.cos());
+        let half_up = Vec3::new(0.0, maths::sin(FRAC_PI_4), -maths::cos(FRAC_PI_4));
         assert!(Saber::default().grip(0.0).dir.distance(half_up) < 1e-5);
         let level = Saber {
             level: 1.0,

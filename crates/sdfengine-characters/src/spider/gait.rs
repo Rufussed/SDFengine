@@ -10,7 +10,7 @@ use super::{
     rig::{Leg, Rig},
 };
 use glam::{Quat, Vec3};
-use sdfengine_core::{random::Random, strings::Grasp};
+use sdfengine_core::{maths, random::Random, strings::Grasp};
 use std::f32::consts::PI;
 
 /// These lengths and speeds are for a body that is this high above the ground, in metres, and grow with it.
@@ -298,7 +298,7 @@ fn straightens(share: f32) -> f32 {
 /// How far to the side something is from where a leg points when she stands, as an angle about y.
 fn angle_from(rig: &Rig, n: usize, way: Vec3) -> f32 {
     let out = rig.legs[n].out;
-    out.cross(way).y.atan2(out.dot(way))
+    maths::atan2(out.cross(way).y, out.dot(way))
 }
 
 /// How far a foot can go to both sides, as such an angle: this share of the way to where the next leg points.
@@ -755,7 +755,7 @@ impl Gait {
         let seen = self.body.inverse_transform_point(next);
         let short = PASSES * self.size - (seen - leg.joints[0]).dot(leg.out);
         // Not at either end of the step, where it is wherever there is something to stand on.
-        let aside = short.max(0.0) * (std::f32::consts::PI * share).sin().max(0.0);
+        let aside = short.max(0.0) * maths::sin(std::f32::consts::PI * share).max(0.0);
         let next = next + self.body.rotation * leg.out * aside;
         tip + (next - tip).clamp_length_max(FASTEST * self.size * dt)
     }
@@ -846,7 +846,7 @@ impl Gait {
             .normalize_or(-leg.out);
         let around = (1.0 - normal.y).clamp(0.0, 1.0);
         let leans = leg.leans + (GRIPS - leg.leans).max(0.0) * around;
-        leg.curl_for(tip, inward * leans.sin() - normal * leans.cos())
+        leg.curl_for(tip, inward * maths::sin(leans) - normal * maths::cos(leans))
     }
 
     /// How far the foot joint is to curl in for a tip that is there as her body sees it. On something, a foot leans as it
@@ -998,11 +998,11 @@ impl Gait {
         let leg = &rig.legs[n];
         let [slow, quick] = PANIC.map(|pace| pace * self.waved + 2.4 * n as f32 * pace);
         // In bursts, and never all of them alike.
-        let burst = 0.6 + 0.4 * (0.23 * slow + n as f32).sin();
+        let burst = 0.6 + 0.4 * maths::sin(0.23 * slow + n as f32);
         let sways = [
-            (0.7 * slow).sin(),
-            0.6 * slow.cos() + 0.4 * quick.sin(),
-            (0.5 * quick).cos(),
+            maths::sin(0.7 * slow),
+            0.6 * maths::cos(slow) + 0.4 * maths::sin(quick),
+            maths::cos(0.5 * quick),
         ];
         let [out, high, aside] = std::array::from_fn(|i| sways[i] * WAVES_BY[i] * burst);
         let way = leg.out * (WAVES_AT.0 + out)

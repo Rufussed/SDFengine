@@ -1,4 +1,5 @@
 use super::*;
+use crate::maths;
 
 const DEPTH: f32 = 0.2;
 const DT: f32 = 1.0 / 60.0;
@@ -128,7 +129,7 @@ fn each_step_leaves_one_print() {
         let (nth, share) = (step / 60, (step % 60) as f32 / 60.0);
         let swing = ((share - 0.5) * 2.0).max(0.0);
         let along = 0.8 * (nth as f32 + swing);
-        let up = 0.3 * (swing * std::f32::consts::PI).sin();
+        let up = 0.3 * maths::sin(swing * std::f32::consts::PI);
         let boot = standing(Vec3::new(0.0, 0.01 + up, along - 1.0));
         snow.tread(Foot::Walker(0), boot);
         if !std::mem::take(&mut snow.changed).is_empty() {

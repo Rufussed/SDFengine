@@ -10,6 +10,7 @@ use super::{Drop, HOVER, REACH, spread_squared};
 use glam::{IVec3, Vec3};
 use sdfengine_core::{
     collections::{HashMap, HashSet},
+    maths,
     water_surface::{self, CHUNK, RIM, SIDE, Sample, Surface},
 };
 use std::collections::VecDeque;
@@ -78,7 +79,7 @@ impl Queue {
         let count = self.order.len().min(most);
         let Self { order, known } = self;
         order.drain(..count).inspect(|block| {
-            known.remove(block);
+            known.swap_remove(block);
         })
     }
 }
@@ -147,7 +148,7 @@ impl Film {
     }
 
     pub fn take_changes(&mut self) -> Vec<(BlockId, Surface)> {
-        self.changes.drain().collect()
+        self.changes.drain(..).collect()
     }
 
     /// Works out the blocks whose turn it is, and clears those with nothing left in them.
@@ -189,7 +190,7 @@ impl Film {
     /// Replaces the mesh of a block.
     fn show(&mut self, block: BlockId, surface: Surface) {
         let was_filled = if surface.positions.is_empty() {
-            self.filled.remove(&block)
+            self.filled.swap_remove(&block)
         } else {
             self.filled.insert(block);
             true
@@ -255,7 +256,7 @@ fn samples<'a>(block: BlockId, drops: impl Iterator<Item = &'a Drop>) -> Vec<Sam
                 let share = ((p - tail).dot(way) / square).clamp(0.0, 1.0);
                 let distance = p.distance(tail + way * share) - RADIUS;
                 if distance < MELT_REACH {
-                    flying[i] += (-distance / MELT).exp();
+                    flying[i] += maths::exp(-distance / MELT);
                 }
             });
         }
@@ -264,7 +265,7 @@ fn samples<'a>(block: BlockId, drops: impl Iterator<Item = &'a Drop>) -> Vec<Sam
     let distance = |i: usize| {
         let mut nearest = flying.as_ref().map_or(BAND, |sum| {
             if sum[i] > 0.0 {
-                -MELT * sum[i].ln()
+                -MELT * maths::ln(sum[i])
             } else {
                 BAND
             }

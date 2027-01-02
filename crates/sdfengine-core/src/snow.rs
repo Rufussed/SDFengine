@@ -18,6 +18,7 @@
 use crate::{
     collections::HashMap,
     level::BoxShape,
+    maths,
     nets::{self, Net},
     physics::{Body, World},
     substance::noise,
@@ -468,7 +469,7 @@ impl Snow {
         if let Some(print) = now.printed {
             let lifted = boot.lowest().y - print.lowest().y > LIFTED * size;
             let shuffled = boot.ankle.distance(print.ankle) > SHUFFLED * size;
-            let turned = (boot.turn * Vec3::Z).dot(print.turn * Vec3::Z) < TURNED.cos();
+            let turned = (boot.turn * Vec3::Z).dot(print.turn * Vec3::Z) < maths::cos(TURNED);
             if lifted || shuffled || turned {
                 now.printed = None;
                 (now.falls, now.slides) = (!lifted, !lifted);

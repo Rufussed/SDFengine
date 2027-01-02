@@ -6,6 +6,7 @@
 use crate::{
     chisel::CutShape,
     impact::{DEPTH, Pattern, REACH, RING},
+    maths,
     substance::Substance,
     surface_style::SurfaceStyles,
 };
@@ -388,7 +389,7 @@ impl Piece {
 
     /// Severed bits smaller than this are discarded as dust, in cubic metres.
     pub fn least_volume(&self) -> f32 {
-        LEAST_CELLS * self.cell.powi(3)
+        LEAST_CELLS * maths::powi(self.cell, 3)
     }
 
     pub fn size(&self) -> Vec3 {
@@ -417,7 +418,7 @@ impl Piece {
     /// Volume a node stands for: nodes on the box faces own only the half of their cell inside it.
     fn node_volume(&self, n: UVec3) -> f32 {
         let d = self.dims;
-        self.cell.powi(3) * share(n.x, d.x) * share(n.y, d.y) * share(n.z, d.z)
+        maths::powi(self.cell, 3) * share(n.x, d.x) * share(n.y, d.y) * share(n.z, d.z)
     }
 
     fn neighbours(&self, n: UVec3) -> impl Iterator<Item = UVec3> + use<> {
@@ -1002,7 +1003,7 @@ impl Piece {
                 visit(Run {
                     ends: [from, from + Vec3::X * last * self.cell],
                     middle: from + Vec3::X * mean * self.cell,
-                    area: self.cell.powi(2) * count * share(z, self.dims.z),
+                    area: maths::powi(self.cell, 2) * count * share(z, self.dims.z),
                     spread: (squares / count - mean * mean).max(0.0).sqrt() * self.cell,
                 });
             }
@@ -1487,7 +1488,7 @@ impl Piece {
             if count == 0.0 {
                 continue;
             }
-            let volume = self.cell.powi(3) * share(y, self.dims.y) * share(z, self.dims.z);
+            let volume = maths::powi(self.cell, 3) * share(y, self.dims.y) * share(z, self.dims.z);
             let start = self.position(UVec3::new(0, y, z)) - middle;
             let weight = volume * self.density;
             let (m, mx) = (weight * count, weight * (sum_x + start.x * count));
@@ -1626,7 +1627,7 @@ mod tests {
                 carved
             );
             let other = Piece::cuboid(Vec3::new(12.0, 2.0, 12.0));
-            let reach = 6.0 + 6.0 * (0.5f32.cos() + 0.5f32.sin());
+            let reach = 6.0 + 6.0 * (maths::cos(0.5f32) + maths::sin(0.5f32));
             let away = reach + if carved { -1.5 } else { 0.5 };
             assert_eq!(turned.carve_piece(Vec3::X * away, turn, &other), carved);
         }
@@ -1642,7 +1643,7 @@ mod tests {
         let piece = tower();
         let mass = 12.0 * 40.0 * 12.0;
         assert!((piece.mass - mass).abs() / mass < 1e-3);
-        let expected = mass / 12.0 * (40.0f32.powi(2) + 12.0f32.powi(2));
+        let expected = mass / 12.0 * (maths::powi(40.0f32, 2) + maths::powi(12.0f32, 2));
         assert!((1.0 / piece.inv_inertia.x_axis.x / expected - 1.0).abs() < 0.02);
         assert!((piece.box_centre()).length() < 1e-3);
     }

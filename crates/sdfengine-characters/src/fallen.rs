@@ -12,6 +12,7 @@ use crate::{
 use glam::{Mat3, Quat, Vec3};
 use sdfengine_core::{
     links::Member,
+    maths,
     physics::{Body, World},
     rapier::{Engine, push, rapier3d::prelude::Ray},
 };
@@ -245,7 +246,7 @@ impl GetsUp {
         // They look ahead again by the time they stand, and turn there once their hands are off the ground.
         if self.time > self.rising.turns_from() * lasts {
             let turn = faces - self.rising.yaw;
-            let turn = turn.sin().atan2(turn.cos());
+            let turn = maths::atan2(maths::sin(turn), maths::cos(turn));
             let left = (lasts - self.time).max(dt);
             self.rising.yaw += turn * (dt / left).min(1.0);
         }

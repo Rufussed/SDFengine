@@ -449,7 +449,11 @@ mod tests {
     fn swing(world: &mut World, at: Vec3) {
         let blade = |n: usize| {
             let angle = (n as f32 * 10.0 - 90.0).to_radians();
-            let dir = Vec3::new(angle.sin(), 0.0, -angle.cos());
+            let dir = Vec3::new(
+                sdfengine_core::maths::sin(angle),
+                0.0,
+                -sdfengine_core::maths::cos(angle),
+            );
             Blade {
                 hilt: at + dir * 0.6,
                 dir,

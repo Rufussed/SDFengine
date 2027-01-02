@@ -2,6 +2,7 @@
 
 use super::{Elastic, NONE, Node};
 use crate::collections::HashMap;
+use crate::maths;
 use glam::{Quat, UVec3, Vec3};
 
 /// No corner of the lattice is lighter than this share of a full cell, or it would be flung about.
@@ -162,7 +163,7 @@ impl Elastic {
                     }
                 }
             }
-            let volume = count as f32 * self.cell.powi(3);
+            let volume = count as f32 * maths::powi(self.cell, 3);
             let known = old_of.get(i).filter(|&&e| e != NONE);
             self.elements.push(match known {
                 Some(&e) => Element {
@@ -185,7 +186,7 @@ impl Elastic {
     pub(super) fn weigh(&mut self) {
         let length = self.length();
         for node in &mut self.nodes {
-            node.mass = LEAST_MASS * self.density * length.powi(3);
+            node.mass = LEAST_MASS * self.density * maths::powi(length, 3);
         }
         for element in &self.elements {
             for &n in &element.corners {
@@ -201,7 +202,7 @@ impl Elastic {
             let masses = element.corners.map(|n| self.nodes[n as usize].mass);
             let total: f32 = masses.iter().sum();
             element.share = masses.map(|m| m / total);
-            element.pull = shear * element.volume / length.powi(2);
+            element.pull = shear * element.volume / maths::powi(length, 2);
         }
     }
 
@@ -209,7 +210,7 @@ impl Elastic {
     fn find_faces(&mut self, joined: &[u8]) {
         self.faces.clear();
         for (element, joined) in self.elements.iter().zip(joined) {
-            if element.volume < 0.25 * self.length().powi(3) {
+            if element.volume < 0.25 * maths::powi(self.length(), 3) {
                 continue;
             }
             for side in (0..6).filter(|side| joined >> side & 1 == 0) {

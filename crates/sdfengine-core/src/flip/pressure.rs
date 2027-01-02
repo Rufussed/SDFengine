@@ -1,6 +1,7 @@
 //! The pressure that keeps as much water flowing out of every cell as into it.
 
 use super::{Cell, Flip};
+use crate::maths;
 use glam::Vec3;
 
 /// Rounds of evening out the pressure per step. It starts from the last step's, which is close.
@@ -119,7 +120,7 @@ impl Flip {
     pub(super) fn press_on_walls(&mut self) {
         self.pushes.clear();
         // The pressure is a change in speed, in cells per second, of the water in one cell.
-        let unit = super::DENSITY * self.cell.powi(4);
+        let unit = super::DENSITY * maths::powi(self.cell, 4);
         for i in self.busy.cells() {
             // A few drops that hit a wall don't weigh as much as a full cell.
             let pressure = self.pressure[i] * self.density[i].min(1.0) * unit;

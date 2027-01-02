@@ -9,6 +9,7 @@ use crate::{
     fluid::Fluid,
     hinges::Hanging,
     lights::{self, Light, LightKind},
+    maths,
     mesh::{self, Copies},
     names::{Role, Shape, role},
     own_substances::OwnSubstances,
@@ -604,8 +605,8 @@ impl Level {
     fn add_snow(&mut self, name: &str, shape: BoxShape, color: Vec3, properties: &Properties) {
         let asked = properties.cell_size.unwrap_or(snow::USUAL_CELL);
         // All of it could be trodden on.
-        let nodes = |cell: f32| shape.size.element_product() / cell.powi(3);
-        let finest = (shape.size.element_product() / MAX_SNOW_NODES).cbrt();
+        let nodes = |cell: f32| shape.size.element_product() / maths::powi(cell, 3);
+        let finest = maths::cbrt(shape.size.element_product() / MAX_SNOW_NODES);
         if nodes(asked) > MAX_SNOW_NODES {
             self.report(
                 name,
@@ -688,7 +689,7 @@ impl Level {
         let asked = properties.cell_size.unwrap_or(self.cell);
         self.asked_cells.push(asked);
         let cell = (asked * self.cell_factor).clamp(0.01, 2.0);
-        let finest = (volume / MAX_NODES).cbrt();
+        let finest = maths::cbrt(volume / MAX_NODES);
         if cell >= finest.min(CELL) {
             return cell;
         }
@@ -1069,7 +1070,7 @@ fn collider_cell(local: &[Vec3], matrix: Mat4, usual: f32) -> f32 {
         (lo.min(p), hi.max(p))
     });
     let size = (hi - lo) * scale.abs();
-    let finest = (size.element_product() / MAX_NODES).cbrt().max(0.01);
+    let finest = maths::cbrt(size.element_product() / MAX_NODES).max(0.01);
     (size.min_element() / 4.0).min(usual).max(finest)
 }
 

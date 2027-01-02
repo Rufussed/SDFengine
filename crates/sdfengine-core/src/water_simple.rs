@@ -807,6 +807,11 @@ impl Water {
         true
     }
 
+    /// The water in each cell, in cubic metres.
+    pub(crate) fn amounts(&self) -> impl Iterator<Item = f32> {
+        self.amount.iter().copied()
+    }
+
     #[cfg(test)]
     pub fn volume(&self) -> f32 {
         let flying = self.drops.iter().map(|d| &d.volume);

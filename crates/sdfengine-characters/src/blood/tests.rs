@@ -310,7 +310,7 @@ fn none_of_it_is_left_hanging_in_the_air() {
             let mut corners = surface.positions.iter().map(|p| Vec3::from(*p));
             highest = corners.clone().map(|p| p.y).fold(highest, f32::max);
             if corners.all(|p| near.contains(&key(p))) {
-                hangs.remove(block);
+                hangs.swap_remove(block);
                 continue;
             }
             let since = *hangs.entry(*block).or_insert(step);
