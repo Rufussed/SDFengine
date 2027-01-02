@@ -1058,6 +1058,7 @@ mod tests {
             is_leafy: false,
             friction: Some(friction),
             surface_friction: None,
+            imprint: None,
             bonds: Bonds::default(),
             inset: false,
         };

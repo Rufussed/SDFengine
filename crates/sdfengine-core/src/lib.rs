@@ -73,7 +73,8 @@ pub mod scoops;
 mod touch;
 pub mod trebuchet;
 
-// Snow that is trodden on, and the mesh to draw it with.
+// Prints in snow and sand, and the mesh to draw it with.
+pub mod imprint;
 pub mod nets;
 pub mod snow;
 

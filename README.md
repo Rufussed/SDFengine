@@ -149,6 +149,12 @@ The camera rests while they stay within a metre of where they were, so that they
   Then they tumble as a ragdoll with tense muscles, and once they lie still
   they get up with their arms: they roll onto their belly, fold in the elbows, push up the chest, put one foot in front and stand up from that knee. It's in `footing.rs`, `fallen.rs` and `rising.rs` of the characters, and the panel has the numbers.
   On [ice](docs/blender-naming.md#ice) their feet hold much less, so they hardly get going, and glide on after they stop.
+- Players have ten hit points, which a bar over each head shows. An impact costs one, and so does being knocked over, and a cut. A cut
+  in the head or the chest brings them to their knees, and they die like the enemies, and so they do without any hit points
+  left. An arm that is cut off is gone, and without the right one there is no lightsaber and no laserBeam. Without a leg they lie there
+  and die a little later. The dead are back after 5 seconds, or sooner with a jump. Whoever falls off the level dies in the sea: the camera
+  stays 50 m above that, and 2 seconds later they start again. Nobody is hurt by their own blade, nor by their own
+  shots close to where those start. The numbers are in the panel, group Player.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - Ragdolls are the enemies. The ragdollThrower fires them in random sizes from 2 to 5 m, and the big ones run faster
@@ -213,7 +219,7 @@ The numbers are at the top of `crates/sdfengine-core/src/fire.rs` and `foliage.r
 
 The same input, step by step, gives the same game on every computer, to the last bit. To see that, press O: the scene starts again and records what you do. Press O once more, and it plays that back and tells whether the same happened. Leave the panel alone in between, as that isn't recorded.
 
-To compare computers, add `?check` to the address, or start the Linux app with `cargo run --release -- --check`. Then all scenes play by themselves, and each gets a code. Computers with the same version of the game have to show the same codes. In a local copy, changed scenes and saved settings count too.
+To compare computers, add `?check` to the address, or start the Linux app with `cargo run --release -- --check`. Then all scenes play by themselves, and each gets a code, and how long its steps took. Computers with the same version of the game have to show the same codes. In a local copy, changed scenes and saved settings count too.
 
 While it records, plays back or checks, the processor moves all water. On the graphics chip, water goes a little differently each time.
 
@@ -222,6 +228,8 @@ While it records, plays back or checks, the processor moves all water. On the gr
 Adding `?timings` to the address, or `&timings` after `?scene=2`, shows how long each part of a frame takes: the processor's work, and what the graphics chip does for solid things, glass and water, shadows and the movement of the water. The last line counts what the game asks of the browser per frame. New buffers and bind groups should stay low however much breaks, as they can take the browser longer than the drawing itself, and no other line shows that.
 
 On the web, the game draws fewer pixels when the graphics chip can't keep up, and more again when it can. On very sharp screens it goes down to 60% along each side, and on others to 75%. `?sharpness=1` always draws all of them, and `?sharpness=0.7` always 70%. The limits are in `src/sharpness.rs`.
+
+To see what costs the time when much is going on, start the Linux app with `cargo run --release -- --busy`, or add `?busy` to the address. Made-up players then fight their way through scenes 2, 4 and 8, first one alone and then two, and set fire to what burns. In the end a table tells how long each part of the game took, per frame and in the slowest frames, and how much there was of everything second by second. The Linux app also times the graphics chip, writes it all to `target/busy.txt` and quits. `--busy 8,10 15`, or `?busy=8,10+15`, plays scenes 8 and 10 for 15 seconds each. To measure something new, open a `timing::span` in it.
 
 ## How it works
 
@@ -274,7 +282,9 @@ The engine, in `crates/sdfengine-core`:
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
-| `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
+| `src/snow.rs` | Soft layers of snow and sand, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
+| `src/snow/slump.rs` | How prints round out in a layer of sand. |
+| `src/imprint.rs` | Prints of feet and dents in solid things that take them, such as blocks of snow and sand. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
 | `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), what sticks to them (`glue.rs`), how they are cut and snap (`cuts.rs`), whoever climbs on them (`climbers.rs`), and their shape (`skin.rs`). |
 | `src/links.rs` | What belongs together without being one piece: links between bodies, and which part of what each one is. |
@@ -285,6 +295,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/nets.rs` | Turns distances on a grid into a mesh, for the snow and the boots. |
 | `src/particles.rs` | How dust, spray and sparks move. |
 | `src/chunks.rs` | Loose chunks that fly off what breaks: how many, their shape and how they move. |
+| `src/timing.rs` | Notes what takes how long while somebody measures, see `src/busy.rs` of the game. |
 | `src/collections.rs` | Hash maps that keep the simulation repeatable, on every computer. |
 | `src/maths.rs` | Sines, powers and the like that come out the same on every computer. |
 | `src/fingerprint.rs` | A short number for the whole state of a world, to compare two of them. |
@@ -300,6 +311,7 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/crouch.rs`, `src/leap.rs` | What a crouch and a jump do to that: how low and how far bent, and the dip before a jump. They know no keys. |
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
+| `src/flesh.rs`, `src/lab/life.rs` | The player's limbs, which weapons can find and cut, and how much they can take: hit points, and how they die and come back. |
 | `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and lie there. |
 | `src/rising.rs` | How somebody gets up with the help of their arms, as poses and nothing else. |
 | `src/thud.rs` | How hard the player presses on what is below when they land or jump off. |
@@ -322,7 +334,7 @@ The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
 | `src/facades.rs` | Which side of a pane faces out of its building. |
 | `src/attached.rs` | Drawing what is parented to something carvable. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
-| `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |
+| `src/snow.rs`, `src/snow.wesl` | Drawing layers of snow and sand. |
 | `src/jelly.rs`, `src/jelly.wesl` | Drawing what is elastic. |
 | `src/strings.rs` | Drawing the threads of webs. |
 | `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
@@ -359,6 +371,7 @@ The game, at the top of the repository:
 | `src/camera.rs` | The flying camera, and the touches, keys, mouse and game controller that steer it. |
 | `src/input.rs` | What each player does in each step, gathered from all of those. Everything that decides what happens reads only this. |
 | `src/turns.rs` | Everything that decides what happens, in the order of its turns in each step. |
+| `src/busy.rs` | Measures what takes how long while one or two made-up players are busy, for `--busy` and `?busy`. |
 | `src/replay.rs` | Records that input and plays it again, and the check with `?check`. See [Playing it again](#playing-it-again). |
 | `src/aim.rs` | Where the player aims, by their own eyes and not by where the picture is taken from. |
 | `src/players.rs` | Who plays. Each player is one entity, which is also their camera. Everything that is theirs is a component on it. |
@@ -371,7 +384,9 @@ The game, at the top of the repository:
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and halos of the sky, the wind, and the shader that draws it and the ocean. |
-| `src/spawned.rs` | How many crates, ragdolls, stones and scoops that were thrown can stay: 20 altogether. |
+| `src/respawn.rs` | When weapons can find the players, and when the dead come back. |
+| `src/health_bar.rs` | The bar over each player's head. |
+| `src/spawned.rs` | How many crates, ragdolls, stones and scoops that were thrown can stay: 20 altogether, unless the panel says otherwise. |
 | `src/ripples.rs` | What falls into the sea vanishes there and leaves ripples. |
 | `src/sky_settings.rs` | What can be changed about the sky: each orbit, the clock and the clouds, with their usual numbers. |
 | `src/clouds.wesl`, `src/now.wesl` | The painted clouds, and what the shaders of the sky know about the moment. |
@@ -411,7 +426,7 @@ Two numbers decide how things break, and objects can have their own (see [custom
 
 The first two are `SKYSCRAPERS` and `CASTLES` in `src/scenes.rs`, and the last is `FadeRule::USUAL` in `crates/sdfengine-core/src/fade.rs`. A scene from Blender can have [its own limit](docs/blender-naming.md#settings-of-the-whole-scene), which counts for more. To try others without building anything, add them to the address of the page: `?scene=3&fade=4,6` makes debris under 4 cubic metres fade in 6 seconds, and `?scene=3&fade=2,4,6` debris under 2 x 2 x 4 m.
 
-**Thrown things** have a limit: 20 crates, ragdolls, trebuchet stones and scoops altogether, from all players. With one more, the oldest fades as debris does, with everything that broke off it, even if it is an enemy who still runs about. A soft crate just goes, as elastic things can't shrink. What a scene came with doesn't count, and patches don't either. The number is `MOST` in `src/spawned.rs`.
+**Thrown things** have a limit: 20 crates, ragdolls, trebuchet stones and scoops altogether, from all players. With one more, the oldest fades as debris does, with everything that broke off it, even if it is an enemy who still runs about. A soft crate just goes, as elastic things can't shrink. What a scene came with doesn't count, and patches don't either. The panel (C) has a slider for the number, under Scene, and `MOST` in `src/spawned.rs` is where it starts.
 
 Every scene is a GLB file in `assets/scenes`, and the game shows those as they are. Each is called `scene`, its number and a name, such as `scene02-skyscraper.glb`. The number decides the order, and a new one with the next number joins in by itself. The name is optional, and what the code does specially for a scene goes by it, so scenes can get other numbers without a change to the code. To change one, open it in Blender with [SDFify](tools/sdfify/README.md) and export it to the same file. `tools` has the scripts that first made them. Nothing runs those by itself, and they only replace a scene when told to with `--replace`.
 
@@ -472,6 +487,8 @@ A thread is a single line of points, about 25 cm apart, and looks round because 
 **19, hoop web.** A black hoop stands in the ground, 30 m wide and 2 m thick, with a web stretched across it, and the spiderCreature walks about on that. It is built like the webs of garden spiders: its middle is above that of the hoop, the threads outwards are closer together below, and the thread that goes around is one long spiral. Above, its gaps grow towards the edge, from half a metre to 1.2 m, and below they are all alike. The hoop can be carved, shot and brought down. `tools/make_hoop_web.py` made it, with Blender's Python module.
 
 On a web, each of her feet holds on to a single thread. It reaches over in the same arc as for a wall, and takes the thread that the arc passes closest to, if that is less than 75 cm off. So gaps can be about one and a half metres wide. From then on the foot stays on the thread wherever that goes. Her weight of about two tonnes hangs on those threads, shared out over her feet, and as her body is above the web, the upper feet pull at it and the lower ones push. So it sags and sways under her, and she goes along with it. Cut the threads and she falls. She climbs onto a web from the ground by herself, like up a wall. While she holds on to one, her legs don't bump into its threads. Once she has come loose, they catch her like anything else. That is in `spider/web.rs` and the engine's `strings/climbers.rs`.
+
+**20, snow and sand.** A field of snow on one side and a strip of beach on the other, with solid blocks of both behind them, and a sandcastle. Footprints stay crisp in the snow and round out in the sand. How well anything takes prints is its *imprintability*, from 0 to 1, which you can change with a right click in the Linux app, or [in Blender](docs/blender-naming.md#prints). `tools/make_snow_and_sand.py` made it.
 
 **The spiderCreature.** The first enemy, a black widow with a long human neck, a face with eight eyes, red lips and white fangs. The `Enemies` menu of [DungeonBuilder](tools/dungeon_builder.py) generates it, in a level or on its own, and exports it as a GLB file. It has 61 rigid parts with balls in sockets between the sections of its legs and neck, each with a grid of its own. `assets/blender/spider creature.blend` has it, and `assets/blender/spiderCreature.glb` is an export. It comes with an armature: 47 bones that follow the sliders, one for each part that turns at a joint, while eyes, lips and teeth sit on the head's. Nothing is skinned, so the parts stay rigid and carvable. Their names end in `.L` and `.R`, so Blender can mirror a pose. The .blend file is from before there were bones: `Add Armature` in the panel gives it some. `Export as GLB` saves the pose it is in, and any animation. In the game she walks by herself, see scene 16, and animations aren't played yet.
 

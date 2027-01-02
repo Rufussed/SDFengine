@@ -1,7 +1,7 @@
 //! Measures what takes how long while everybody is busy. `--busy` for the Linux app, or `?busy` at the end of the page's
 //! address, has made-up players fight their way through a few scenes, first one alone and then two. What they do is in
 //! `replay.rs`. In the end there is a report, which the Linux app also writes to `target/busy.txt` before it quits.
-//! `--busy 2,8` or `?busy=2,8` takes other scenes.
+//! `--busy 2,8` or `?busy=2,8` takes other scenes, and `--busy 2,8 10` or `?busy=2,8+10` only plays each for 10 seconds.
 //!
 //! It plays at the usual speed with everything on the screen, unlike the check, so that it is like a real game. The names of
 //! what is measured come from the `timing::span`s all over the code, and from the phases of a frame below. Nothing of this
@@ -35,9 +35,9 @@ use std::{
 
 /// The scenes that are played if nobody says which: the skyscraper, the castle and the quiver tree.
 const USUAL: [usize; 3] = [2, 4, 8];
-/// How long each is played, in steps of which 60 are a second, and how many of those at the start don't count, as the
-/// graphics card is still getting ready.
-const LASTS: usize = 1500;
+/// How long each is played, in seconds.
+const LASTS: usize = 25;
+/// How many steps at the start don't count, as the graphics card is still getting ready. 60 are a second.
 const SETTLES: usize = 60;
 /// The share of the frames that count as the slowest ones.
 const SLOWEST: f32 = 0.05;
@@ -97,7 +97,7 @@ impl Plugin for BusyPlugin {
         // The times of the graphics chip cost a little themselves, so they are only there if they were asked for.
         #[cfg(not(target_arch = "wasm32"))]
         if std::env::args().nth(1).as_deref() == Some("--busy") {
-            controls::busy(std::env::args().nth(2).unwrap_or_default());
+            controls::busy(std::env::args().skip(2).collect::<Vec<_>>().join(" "));
             app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
         }
         app.init_resource::<Busy>()
@@ -175,6 +175,8 @@ struct Busy {
     /// The first one is playing.
     left: VecDeque<Run>,
     done: Vec<Run>,
+    /// Of each run, in steps.
+    lasts: usize,
     /// The step in which the time was last taken, once it counts.
     last_step: Option<usize>,
     /// Up to when the times of the graphics chip were taken.
@@ -182,8 +184,12 @@ struct Busy {
 }
 
 impl Busy {
+    /// Takes the numbers of scenes, and after them how many seconds to play each, as in "2,8 10". Both can be missing.
     fn plan(&mut self, wanted: &str) {
-        let numbers: Vec<usize> = (wanted.split(','))
+        let (scenes, seconds) = wanted.trim().split_once(' ').unwrap_or((wanted, ""));
+        let seconds = seconds.trim().parse().unwrap_or(LASTS);
+        self.lasts = seconds.clamp(3, 600) * 60;
+        let numbers: Vec<usize> = (scenes.split(','))
             .filter_map(|number| number.trim().parse().ok())
             .collect();
         let numbers = if numbers.is_empty() {
@@ -233,7 +239,8 @@ fn measure(
         (_, None) => busy.doing = Doing::Nothing,
         (Doing::Gathering, Some(run)) => {
             second.is_wanted = run.players > 1;
-            if players.iter().count() == run.players {
+            // Before that, the scene that opens first is still on its way, and would be taken for the one to play.
+            if tape.has_scene() && players.iter().count() == run.players {
                 controls::show_problems(&format!(
                     "Measuring scene {} with {}. Leave everything alone until this is over.",
                     run.scene.number,
@@ -260,7 +267,8 @@ fn measure(
                         awake: bodies.iter().filter(|body| !body.asleep).count(),
                         burning: bodies.iter().filter(|body| body.is_burning()).count(),
                         meshes: meshes.iter().count(),
-                        litres: spilt.litres(),
+                        // Nothing at all comes as -0.
+                        litres: spilt.litres() + 0.0,
                         frames: run.frames.len(),
                     });
                 }
@@ -270,7 +278,7 @@ fn measure(
                 busy.chip_seen = Some(Instant::now());
             }
             // Somebody may have stopped it.
-            if step.is_none_or(|step| step >= LASTS) && !tape.is_waiting() {
+            if step.is_none_or(|step| step >= busy.lasts) && !tape.is_waiting() {
                 tape.stop();
                 timing::stop();
                 busy.done.extend(busy.left.pop_front());
@@ -503,7 +511,8 @@ mod tests {
         let mut busy = Busy::default();
         busy.plan("");
         assert_eq!(busy.left.len(), 2 * USUAL.len());
-        busy.plan("1, 3,999");
+        busy.plan("1,3,999 10");
+        assert_eq!(busy.lasts, 600);
         let numbers: Vec<_> = busy.left.iter().map(|run| run.scene.number).collect();
         assert_eq!(numbers, [1, 1, 3, 3]);
     }

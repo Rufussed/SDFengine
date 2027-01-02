@@ -2,8 +2,14 @@
 //! enemies and the gingerbread men. What the players do is in `on_foot.rs`.
 
 use crate::{
-    cast::Fire, enemies, gingerbread::Gingerbread, input::PlayerInput, on_foot::OnFoot,
-    settings::Settings, substances::Substances, weapons::Weapon,
+    cast::{Fire, Launched},
+    enemies,
+    gingerbread::Gingerbread,
+    input::PlayerInput,
+    on_foot::OnFoot,
+    settings::Settings,
+    substances::Substances,
+    weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::{Simulation, StepTimes};
@@ -19,6 +25,8 @@ use sdfengine_core::{
 const SKYSCRAPER: &str = "skyscraper";
 /// The one with the snow, where the player starts on foot too.
 const GARDEN: &str = "snow-garden";
+/// The one with snow on one side and sand on the other.
+const BEACH: &str = "snow-and-sand";
 /// The one with flights of stairs to walk on.
 const STAIRS: &str = "stairs";
 /// The one with elastic things.
@@ -85,6 +93,7 @@ impl LabState {
         match name {
             SKYSCRAPER => lab.furnish_skyscraper(physics),
             GARDEN => lab.furnish_garden(physics),
+            BEACH => lab.furnish_beach(physics),
             STAIRS => lab.furnish_stairs(physics),
             WEB => lab.furnish_web(physics),
             HOOP => lab.furnish_hoop(physics),
@@ -116,10 +125,11 @@ impl LabState {
         due
     }
 
-    /// The number of something that is launched now.
-    pub fn launch(&mut self) -> u32 {
+    /// Counts something that is launched now, `by` this player if it was one.
+    pub fn launch(&mut self, by: Option<Entity>) -> Launched {
         self.launched += 1;
-        self.launched
+        let number = self.launched;
+        Launched { number, by }
     }
 
     /// Changes with every scene that is opened.

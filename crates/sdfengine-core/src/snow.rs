@@ -1,4 +1,4 @@
-//! Layers of soft snow. Nothing stands on it: feet and bodies go right through to the ground below, and what they
+//! Layers of soft snow, or of loose sand. Nothing stands on it: feet and bodies go right through to the ground below, and what they
 //! take up is subtracted from the snow.
 //!
 //! A layer is a box, on a grid of distances to its surface like everything else that is carved. All of that would
@@ -14,17 +14,22 @@
 //!
 //! Both also take away the snow above them, since they came from there, and leave a thin layer of packed snow at the
 //! bottom.
+//!
+//! How well a layer takes prints is its `imprint`. In snow, which has 1, they stay as they are. In sand they round out, see
+//! `slump.rs`. Solid blocks of either are in `imprint.rs`.
 
 use crate::{
     collections::HashMap,
+    imprint,
     level::BoxShape,
     maths,
     nets::{self, Net},
     physics::{Body, World},
-    substance::noise,
+    substance::{Substance, noise},
     timing,
 };
 use glam::{IVec3, Quat, UVec2, UVec3, Vec3, Vec3Swizzles, Vec4};
+use slump::Slump;
 use std::collections::VecDeque;
 
 /// Distance between the nodes, in metres, if a layer doesn't say.
@@ -57,6 +62,22 @@ const RESTS: f32 = 0.01;
 const PRESSED_AREA: f32 = 1.5;
 /// At most so many tiles get a new mesh each time that somebody asks.
 const MOST_MESHES: usize = 8;
+/// There can't be more layers than this.
+const MOST_LAYERS: usize = 1_000_000;
+
+/// The first of the numbers that stand for layers, where bodies have that of their tower.
+const FIRST_TOWER: u32 = u32::MAX / 2;
+
+/// The number that stands for a layer, as if it was a tower.
+pub fn tower_of(layer: usize) -> u32 {
+    FIRST_TOWER + layer as u32
+}
+
+/// The layer that such a number stands for.
+pub fn layer_of(tower: u32) -> Option<usize> {
+    let layer = tower.checked_sub(FIRST_TOWER)? as usize;
+    (layer < MOST_LAYERS).then_some(layer)
+}
 
 /// The shape of a boot, or of anything else that leaves prints. All of this is in metres, for the usual size, with the toes
 /// towards +z and the sole at height zero.
@@ -136,6 +157,36 @@ struct Tread {
     slides: bool,
 }
 
+/// A layer as it is at first.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    /// What layers that are changed together have in common. See `behaviour.rs`.
+    pub kind: String,
+    pub shape: BoxShape,
+    /// Distance between the nodes, in metres.
+    pub cell: f32,
+    /// Linear red, green and blue.
+    pub color: Vec3,
+    /// What it is a layer of, which decides how it looks besides the colour.
+    pub substance: Substance,
+    /// How well it takes prints, from 0 for not at all to 1 for crisp ones that stay as they are.
+    pub imprint: f32,
+}
+
+impl Plan {
+    /// A white one that is as usual for its substance.
+    pub fn new(shape: BoxShape, cell: f32, substance: Substance) -> Self {
+        Self {
+            kind: String::new(),
+            shape,
+            cell,
+            color: Vec3::ONE,
+            substance,
+            imprint: substance.imprint(),
+        }
+    }
+}
+
 /// Which mesh of the snow it is: the number of the layer, and that of the tile, or `None` for all flat ones.
 pub type PatchId = (usize, Option<usize>);
 
@@ -158,6 +209,9 @@ struct Layer {
     cell: f32,
     /// Linear red, green and blue.
     color: Vec3,
+    substance: Substance,
+    imprint: f32,
+    slump: Slump,
     /// How many tiles there are along x and z, and how many nodes a grid has.
     count: UVec2,
     dims: UVec3,
@@ -169,7 +223,8 @@ struct Layer {
 }
 
 impl Layer {
-    fn new(shape: &BoxShape, cell: f32, color: Vec3) -> Self {
+    fn new(plan: &Plan) -> Self {
+        let (shape, cell) = (&plan.shape, plan.cell);
         let size = shape.size;
         let cells = (size / cell).ceil().max(Vec3::ONE).as_uvec3();
         let count = UVec2::new(cells.x, cells.z).map(|n| n.div_ceil(TILE));
@@ -181,7 +236,10 @@ impl Layer {
             turn: shape.rotation,
             size,
             cell,
-            color,
+            color: plan.color,
+            substance: plan.substance,
+            imprint: plan.imprint,
+            slump: Slump::default(),
             count,
             dims,
             tiles: vec![None; count.element_product() as usize],
@@ -284,16 +342,20 @@ impl Layer {
         any
     }
 
-    /// How high packed snow is.
+    /// How high it is where it was pressed down. What takes prints less well is left higher.
     fn packed(&self) -> f32 {
-        PACKED.min(PACKED_SHARE * self.size.y)
+        let least = PACKED.min(PACKED_SHARE * self.size.y);
+        self.size.y - (self.size.y - least) * imprint::depth_share(self.imprint)
     }
 
     /// Subtracts a shape between two corners, and everything above it. `distance` is that to the shape, and `rim` what is
     /// pushed up around it.
     fn press(&mut self, bounds: (Vec3, Vec3), distance: impl Fn(Vec3) -> f32, rim: f32) -> bool {
+        if self.imprint < imprint::LEAST {
+            return false;
+        }
         let (cell, packed, depth) = (self.cell, self.packed(), self.size.y);
-        self.change(bounds, |foot, column| {
+        let pressed = self.change(bounds, |foot, column| {
             let mut nearest = f32::INFINITY;
             let mut changed = false;
             for (y, d) in column.iter_mut().enumerate() {
@@ -318,7 +380,11 @@ impl Layer {
                 }
             }
             changed
-        })
+        });
+        if pressed {
+            self.unsettle(bounds);
+        }
+        pressed
     }
 
     /// Whether a box in the world could touch the snow, as a box in the axes of the layer.
@@ -405,13 +471,43 @@ impl Layer {
 }
 
 impl Snow {
-    /// Covers a box with snow.
-    pub fn add_layer(&mut self, shape: &BoxShape, cell: f32, color: Vec3) {
-        self.layers.push(Layer::new(shape, cell, color));
+    /// Covers a box with snow, or whatever the plan says.
+    pub fn add_layer(&mut self, plan: &Plan) {
+        self.layers.push(Layer::new(plan));
     }
 
     pub fn is_empty(&self) -> bool {
         self.layers.is_empty()
+    }
+
+    /// Changes how well layers take prints, where `of` says so. It makes no difference to the prints that are there.
+    pub(crate) fn change_imprints(&mut self, of: impl Fn(usize) -> Option<f32>) {
+        for (n, layer) in self.layers.iter_mut().enumerate() {
+            if let Some(imprint) = of(n) {
+                layer.imprint = imprint;
+            }
+        }
+    }
+
+    /// How far a line goes before it meets a layer, if that is within `range`, and which that is.
+    pub(crate) fn first_hit(&self, origin: Vec3, dir: Vec3, range: f32) -> Option<(f32, usize)> {
+        let hits = self.layers.iter().enumerate().filter_map(|(n, layer)| {
+            let (from, way) = (layer.to_local(origin), layer.turn.inverse() * dir);
+            // Where it is in the box.
+            let (a, b) = (-from / way, (layer.size - from) / way);
+            let enter = a.min(b).max_element().max(0.0);
+            let leave = a.max(b).min_element().min(range);
+            let steps = ((leave - enter) / layer.cell).ceil().max(0.0) as usize;
+            let mut along = (0..=steps).map(|n| (enter + n as f32 * layer.cell).min(leave));
+            let hit = along.find(|far| *far >= enter && layer.distance(from + way * far) < 1e-3);
+            hit.filter(|_| enter <= leave).map(|far| (far, n))
+        });
+        hits.min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// What a layer is made of.
+    pub fn substance(&self, layer: usize) -> Substance {
+        self.layers[layer].substance
     }
 
     /// The colour of a layer, in linear red, green and blue, the plane of its surface, as the way up and how far that is
@@ -442,13 +538,22 @@ impl Snow {
         changes
     }
 
-    /// Tells where a boot of somebody on their feet is now. This has to be called again and again while they walk. It leaves
-    /// a print each time the boot comes down, and returns whether it did so now.
+    /// The same as [`World::tread`] if there is nothing but snow.
     pub fn tread(&mut self, foot: Foot, boot: Boot) -> bool {
-        if self.layers.is_empty() {
-            return false;
-        }
-        let mut prints = false;
+        let print = self.follow(foot, boot, |_| false);
+        print.iter().for_each(|print| self.print(print));
+        print.is_some()
+    }
+
+    /// Tells where a boot of somebody on their feet is now. Returns where it leaves a print, each time that it comes down on
+    /// what is under the snow, or on something else that takes prints, which is up to `stands`. See [`World::tread`].
+    pub(crate) fn follow(
+        &mut self,
+        foot: Foot,
+        boot: Boot,
+        stands: impl Fn(&Boot) -> bool,
+    ) -> Option<Boot> {
+        let mut prints = None;
         let size = boot.size;
         let old = self.treads.get(&foot).copied();
         // Nobody knows where a new one was before, so it leaves a print where it is.
@@ -486,9 +591,8 @@ impl Snow {
         now.slides &= old.boot.ankle.distance(boot.ankle) > RESTS * size;
         if now.printed.is_none() && now.falls && !sinks && !now.slides {
             now.falls = false;
-            if self.has_landed(&lowest) {
-                self.print(&lowest);
-                prints = true;
+            if self.has_landed(&lowest) || stands(&lowest) {
+                prints = Some(lowest);
                 now.printed = Some(lowest);
             }
         }
@@ -553,6 +657,21 @@ impl Snow {
         any
     }
 
+    /// Lets what is too steep slide.
+    fn slump(&mut self) {
+        for layer in &mut self.layers {
+            for (lo, hi) in layer.slump(self.steps) {
+                let corners = (0..8).map(|n| {
+                    let pick = |axis: usize| if n >> axis & 1 == 0 { lo } else { hi }[axis];
+                    layer.to_world(Vec3::new(pick(0), pick(1), pick(2)))
+                });
+                let bounds =
+                    corners.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+                self.changed.push(bounds);
+            }
+        }
+    }
+
     /// The distance from a point to the nearest snow, negative inside, and the way out of it, if it is within `reach`.
     pub fn surface(&self, p: Vec3, reach: f32) -> Option<(f32, Vec3)> {
         let layers = self.layers.iter().filter_map(|layer| {
@@ -575,12 +694,11 @@ impl Snow {
 }
 
 impl World {
-    /// Presses everything that moves into the snow, and has the feet of those who walk leave prints.
+    /// Presses everything that moves into the snow, has the feet of those who walk leave prints, and lets sand slide.
     pub(crate) fn press_snow(&mut self) {
         let _time = timing::span("snow");
-        if self.snow.is_empty() {
-            return;
-        }
+        let has_layers = !self.snow.is_empty();
+        let mut boots = Vec::new();
         let snow = &mut self.snow;
         snow.steps = snow.steps.wrapping_add(1);
         snow.treads.retain(|foot, _| match foot {
@@ -599,8 +717,11 @@ impl World {
                         turn: body.rotation,
                         size: part.size,
                     };
-                    snow.tread(Foot::Body(body.id), boot);
+                    boots.push((Foot::Body(body.id), boot));
                 }
+                continue;
+            }
+            if !has_layers {
                 continue;
             }
             let (lo, hi) = body.bounds();
@@ -611,8 +732,13 @@ impl World {
                 snow.press(body);
             }
         }
+        for (foot, boot) in boots {
+            self.tread(foot, boot);
+        }
+        self.snow.slump();
     }
 }
 
+mod slump;
 #[cfg(test)]
 mod tests;

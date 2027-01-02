@@ -6,19 +6,22 @@ use crate::{
     chase::{Chase, Followed, View},
     input::PlayerInput,
     players::Player,
+    ripples::SEA,
     settings::Settings,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
     arms::Arm,
-    lab::{Lab, Stance},
+    lab::{Lab, Stance, life::LifeRules},
 };
 use sdfengine_core::{physics::World as Physics, timing};
 use std::f32::consts::{PI, TAU};
 
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
 const ABOVE: f32 = 1.6;
+/// Whoever falls off the level is watched from this far above the sea on, in metres.
+const STAYS_ABOVE_SEA: f32 = 50.0;
 /// Whoever moves this far in one step, in metres, was put there.
 const JUMPED: f32 = 2.0;
 
@@ -41,6 +44,8 @@ pub struct OnFoot {
     crouches: bool,
     /// Where the camera flew before it went behind the walker.
     flew_at: Option<Pov>,
+    /// How it looked at them at first.
+    looked: Option<Pov>,
 }
 
 impl OnFoot {
@@ -118,6 +123,17 @@ impl OnFoot {
         self.lab.hold(physics, facing, hands)
     }
 
+    /// Gives them a new body, where the old one started. `pov` and `chase` are their camera, which looks at that again as it
+    /// did then.
+    pub fn respawn(&mut self, physics: &mut Physics, pov: &mut Pov, chase: &mut Chase) {
+        self.lab.respawn(physics);
+        (self.was, self.crouches) = (None, false);
+        *chase = Chase::default();
+        if let Some(looked) = self.looked.clone().filter(|_| self.is_walking()) {
+            *pov = looked;
+        }
+    }
+
     pub fn is_walking(&self) -> bool {
         self.walks && self.lab.walker.is_some()
     }
@@ -175,6 +191,11 @@ pub fn walk(
         }
         body.was = body.stance();
         body.lab.abilities = settings.player;
+        body.lab.life_rules = LifeRules {
+            // Bodies of jelly are put back where they started.
+            sea: body.lab.soft_body.is_none().then_some(SEA),
+            ..settings.life
+        };
         let crouches = body.crouches;
         body.lab.crouch(crouches);
         (body.lab).walk(&mut simulation.0, go, input.jumps, time.delta_secs());
@@ -197,6 +218,14 @@ fn follow_walker(
         let Some(stance) = body.seen(steps.overstep_fraction()) else {
             continue;
         };
+        body.looked.get_or_insert_with(|| pov.clone());
+        if stance.at.y < SEA + STAYS_ABOVE_SEA {
+            // It stays up here, and looks after them.
+            let eye = pov.transform().translation;
+            let ahead = (stance.at - eye).normalize_or(Vec3::NEG_Y);
+            *pov = Pov::looking(eye, ahead);
+            continue;
+        }
         let view = View {
             ahead: pov.ahead(),
             distance: settings.camera_distance,

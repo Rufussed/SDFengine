@@ -135,6 +135,8 @@ pub struct Block {
     pub friction: Option<f32>,
     /// How much its surface resists that, if it isn't as usual.
     pub surface_friction: Option<f32>,
+    /// How well it takes prints, if that isn't up to its substance.
+    pub imprint: Option<f32>,
     /// Which of its sides are fused to what they touch.
     pub bonds: Bonds,
     /// Whether it is set into what it overlaps, like a window into a wall.
@@ -239,9 +241,10 @@ impl World {
         world.solids = std::mem::take(&mut level.solids);
         world.fade_rule = level.fade.change(FadeRule::USUAL);
         world.patch_limits = level.patch_limits;
-        for (shape, cell, color) in &level.snow {
-            world.snow.add_layer(shape, *cell, *color);
+        for plan in &level.snow {
+            world.snow.add_layer(plan);
         }
+        level.refine_imprintable();
         let block = |carvable: &Carvable| Block {
             shape: carvable.shape,
             substance: carvable.substance(),
@@ -259,6 +262,7 @@ impl World {
             is_leafy: carvable.surface.is_leafy,
             friction: carvable.friction,
             surface_friction: carvable.surface_friction,
+            imprint: carvable.imprint,
             bonds: carvable.bonds,
             inset: carvable.inset,
             hinge: carvable.hinge,
@@ -608,6 +612,7 @@ impl World {
                         body.unbreakable = block.unbreakable;
                         body.has_opening = has_opening;
                         body.surface_friction = block.surface_friction;
+                        body.imprint = block.imprint;
                         if block.friction.is_some() {
                             body.friction = block.friction;
                             body.anchored = true;
@@ -1809,6 +1814,7 @@ pub mod tests {
             is_leafy: false,
             friction: None,
             surface_friction: None,
+            imprint: None,
             bonds: Bonds::default(),
             inset,
         };
@@ -1917,6 +1923,7 @@ pub mod tests {
             is_leafy: false,
             friction: None,
             surface_friction: None,
+            imprint: None,
             bonds,
             inset: false,
         };
@@ -2003,6 +2010,7 @@ pub mod tests {
                 is_leafy: false,
                 friction: None,
                 surface_friction: None,
+                imprint: None,
                 bonds,
                 inset: false,
             });

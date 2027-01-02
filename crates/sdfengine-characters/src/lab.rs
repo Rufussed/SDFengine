@@ -1,23 +1,27 @@
 //! Somebody who walks about among the pieces and gets knocked over by them, and the crates and ragdolls of the
 //! experiment with Rapier. Masses are as elsewhere: 1 is a cubic metre of concrete.
 
+pub mod life;
+
 use crate::{
     arms::{self, Arm},
     crouch,
     enemies::Enemies,
     fallen::{Fallen, Next, Toughness},
     figure,
+    flesh::{Flesh, Limb},
     footing::{self, Ride},
     hanging::{self, Hanging},
     leap::Leap,
     parts::{self, Parts},
     pose::{Gait, Pose as Figure},
-    ragdoll::{DOLL, HEAD, Ragdolls, fallen_player},
+    ragdoll::{DOLL, HEAD, Ragdolls},
     spider::Spiders,
     strides::{self, Footing, Strides, Style},
     thud::Thud,
 };
 use glam::{Quat, Vec2, Vec3};
+use life::{Harm, Life, LifeRules};
 use sdfengine_core::rapier::rapier3d::{parry::query::ShapeCastOptions, prelude::*};
 use sdfengine_core::{
     elastic::Pusher,
@@ -72,6 +76,8 @@ const PRESSES: f32 = 2.0;
 const STIRS: f32 = 0.1;
 /// Something light that hits them doesn't do so again within this time, in seconds.
 const SAME_HIT: f32 = 0.1;
+/// Whatever changes their speed by more than this hurts, in metres a second.
+const HURTS: f32 = 1.0;
 /// Nothing knocks somebody over who got up less than this long ago, in seconds. Else whatever lay on them would do so again.
 const FINDS_FEET: f32 = 0.7;
 /// How quickly somebody tips over who loses their footing, in radians a second for each metre a second of what
@@ -207,6 +213,13 @@ pub struct Walker {
     finds_feet: f32,
     /// After they lost their footing, until they are up again.
     down: Option<Fallen>,
+    /// Their limbs, once something came close enough to hurt them. While they are down, those are in there.
+    flesh: Option<Flesh>,
+    /// What shots did to their speed since the last step, in metres a second, and whether anything hurt them in this one.
+    shot: Vec3,
+    is_hit: bool,
+    /// Where their arms are, in the world, and the turn from them to there.
+    arms: Option<([Arm; 2], Quat)>,
 }
 
 /// A push that something gets from the walker: which body, where, and the impulse.
@@ -261,6 +274,10 @@ pub struct Lab {
     /// Tells several players apart who walk in the same world, counted from 0. What they leave in it goes by that: what they
     /// push webs with, their footprints, and the ragdolls that they become. Set it before [`Self::add_walker`].
     pub seat: u32,
+    /// What hurts them, and how much they can take.
+    pub life_rules: LifeRules,
+    /// How they are doing.
+    pub life: Life,
 }
 
 impl Lab {
@@ -292,6 +309,19 @@ impl Lab {
         for (x, z) in [(-2.5, 0.5), (2.0, -2.5)] {
             let turn = Quat::from_rotation_x(-1.2);
             world.add_doll(Vec3::new(x, 0.6, z), turn, DOLL, Vec3::ZERO);
+        }
+    }
+
+    /// Puts a walker between the snow and the sand, a ragdoll that gets up in each, and a few crates to throw about.
+    pub fn furnish_beach(&mut self, world: &mut World) {
+        self.add_walker(world, Vec3::new(0.0, 0.0, 9.0));
+        for x in [-3.5, 3.5] {
+            let turn = Quat::from_rotation_x(-1.2);
+            world.add_doll(Vec3::new(x, 0.6, 0.0), turn, DOLL, Vec3::ZERO);
+        }
+        for (at, size) in [((-6.7, 2.6, -10.0), 0.6), ((6.7, 2.6, -10.0), 0.6)] {
+            let turn = Quat::from_rotation_y(0.5);
+            world.add_crate(Vec3::from(at), turn, Vec3::splat(size), Vec3::ZERO);
         }
     }
 
@@ -377,6 +407,10 @@ impl Lab {
             struck: Vec::new(),
             finds_feet: 0.0,
             down: None,
+            flesh: None,
+            shot: Vec3::ZERO,
+            is_hit: false,
+            arms: None,
         });
     }
 
@@ -385,9 +419,7 @@ impl Lab {
         let Some(mut walker) = self.walker.take() else {
             return;
         };
-        if let Some(fallen) = walker.down.take() {
-            fallen.remove(world);
-        }
+        walker.forget_flesh(world);
         let Some(engine) = &mut world.engine else {
             return;
         };
@@ -422,14 +454,17 @@ impl Lab {
         middle + way * shares.fold(1.0, f32::min)
     }
 
-    /// Whether the walker fell off the level. They are back where they started then.
+    /// Whether the walker fell off the level. They are back where they started then, or drown if there is a sea.
     fn catch_fallen(&mut self, world: &mut World) -> bool {
-        let Some(walker) = self.walker.as_mut().filter(|w| w.strides.at.y < LOST) else {
+        let lost = self.life_rules.sea.unwrap_or(LOST);
+        let Some(walker) = self.walker.as_mut().filter(|w| w.strides.at.y < lost) else {
             return false;
         };
-        if let Some(fallen) = walker.down.take() {
-            fallen.remove(world);
+        if self.life_rules.sea.is_some() {
+            self.drown(world);
+            return true;
         }
+        walker.forget_flesh(world);
         walker.strides.at = walker.home;
         if let Some(engine) = &mut world.engine {
             walker.get_up(engine);
@@ -447,7 +482,7 @@ impl Lab {
     /// Where the limbs of that ragdoll are.
     #[cfg(test)]
     pub(crate) fn fallen_places(&self, world: &World) -> Option<Vec<(Vec3, Quat)>> {
-        let fallen = self.walker.as_ref()?.down.as_ref()?;
+        let fallen = &self.walker.as_ref()?.down.as_ref()?.flesh;
         let limb = |n| {
             world
                 .bodies
@@ -461,22 +496,28 @@ impl Lab {
 
     /// The head of the ragdoll that lies in place of the walker, if they were knocked over.
     pub fn fallen_head(&self) -> Option<u32> {
-        self.walker.as_ref()?.down.as_ref()?.limb(HEAD)
+        self.walker.as_ref()?.down.as_ref()?.flesh.limb(HEAD)
     }
 
     pub fn stance(&self) -> Option<Stance> {
-        self.walker.as_ref().map(Walker::stance)
+        let stance = self.walker.as_ref()?.stance();
+        Some(Stance {
+            upright: stance.upright && !self.is_gone(),
+            ..stance
+        })
     }
 
     /// Has the walker reach for these places with the left and the right hand, after they moved. `facing` turns
     /// from the player to the world. Returns how far the arms get, unless the walker lies on the ground.
     pub fn hold(&mut self, world: &mut World, facing: Quat, hands: [Vec3; 2]) -> Option<[Arm; 2]> {
+        let is_gone = self.is_gone();
         let walker = self.walker.as_mut()?;
         let front = facing * Vec3::NEG_Z;
         walker.faces = maths::atan2(front.x, front.z);
         let feet = walker.strides.middle() - Vec3::Y * MIDDLE;
         let lean = walker.strides.lean();
-        let arms = walker.down.is_none().then(|| {
+        let is_up = walker.down.is_none() && !is_gone;
+        let arms = is_up.then(|| {
             let stance = walker.stance();
             let mut own: Vec<_> = figure::torso(&stance, facing).into();
             own.extend(figure::legs(&stance));
@@ -491,13 +532,14 @@ impl Lab {
             let right = reach(1.0, hands[1]);
             [reach(-1.0, hands[0]), right]
         });
+        walker.arms = arms.map(|arms| (arms, facing));
         for arm in arms.iter().flatten() {
             arms::wake_touched(world, arm);
         }
         if let Some(engine) = &mut world.engine {
             if let Some([left, right]) = &arms {
-                walker.parts.follow(engine, &figure::arm(0, left, facing));
-                walker.parts.follow(engine, &figure::arm(1, right, facing));
+                walker.follow(engine, &figure::arm(0, left, facing));
+                walker.follow(engine, &figure::arm(1, right, facing));
             }
             for (arm, wanted) in arms.iter().flatten().zip(hands) {
                 arms::press(engine, &world.bodies, arm, wanted, &mut walker.strength);
@@ -509,7 +551,7 @@ impl Lab {
     /// Moves the walker by one step, before the physics. `go` is the way on the ground: 1 long
     /// to walk, and up to [`Abilities::running`] to run.
     pub fn walk(&mut self, world: &mut World, go: Vec2, jump: bool, dt: f32) {
-        if self.catch_fallen(world) {
+        if self.lie_dead(world, dt) || self.catch_fallen(world) || self.feel_wounds(world) {
             return;
         }
         // One after the other, as the engine has to go back to the world.
@@ -521,6 +563,8 @@ impl Lab {
         };
         let able = &self.abilities;
         let is_soft = self.soft_body.is_some();
+        let (mut is_gone, mut harms) = (false, Vec::new());
+        let mut torn = None;
         let mut wake = Wake::default();
         if let Some(mut fallen) = walker.down.take() {
             let tough = Toughness {
@@ -534,16 +578,21 @@ impl Lab {
                     walker.down = Some(fallen);
                 }
                 Next::Up(feet) => {
-                    fallen.remove(world);
+                    let mut flesh = fallen.flesh;
+                    if flesh.is_hurt() {
+                        flesh.hide(world);
+                        walker.flesh = Some(flesh);
+                    } else {
+                        flesh.remove(world);
+                    }
                     walker.strides.at = feet;
                     walker.get_up(&mut engine);
                 }
+                Next::Gone => is_gone = true,
             }
-        } else if let Some(torn) = walker.feel(&engine, world, able, is_soft, dt, &mut wake.pushes)
-        {
-            engine.rapier.bodies[walker.body].set_enabled(false);
-            walker.parts.hide(&mut engine);
-            walker.down = Some(walker.fall(world, torn));
+        } else if let Some(by) = walker.feel(&engine, world, able, is_soft, dt, &mut wake.pushes) {
+            torn = Some(by);
+            harms.push(Harm::Knocked);
         } else {
             step_walker(
                 &mut engine,
@@ -556,15 +605,26 @@ impl Lab {
                 &mut wake,
             );
             for (n, leg) in walker.strides.footing().iter().enumerate() {
-                world
-                    .snow
-                    .tread(Foot::Walker(2 * walker.seat as usize + n), leg.boot());
+                world.tread(Foot::Walker(2 * walker.seat as usize + n), leg.boot());
             }
             if !is_soft {
                 walker.lean_on_elastics(world, able);
             }
         }
+        if std::mem::take(&mut walker.is_hit) {
+            harms.insert(0, Harm::Impact);
+        }
         world.engine = Some(engine);
+        for harm in harms {
+            self.harm(harm);
+        }
+        if is_gone {
+            self.end_without_body();
+        } else if self.is_spent() {
+            self.fall_to_knees(world);
+        } else if let Some(torn) = torn {
+            self.knock_over(world, torn);
+        }
         let is_light = |b: &&Body| b.piece.mass < push::STIRS;
         for id in wake.bumped {
             // It can be pushed from the next step on.
@@ -657,6 +717,33 @@ impl Walker {
         }
     }
 
+    /// Takes their limbs out of the world for good.
+    fn forget_flesh(&mut self, world: &mut World) {
+        let fallen = self.down.take().map(|fallen| fallen.flesh);
+        for flesh in fallen.into_iter().chain(self.flesh.take()) {
+            flesh.remove(world);
+        }
+    }
+
+    /// Takes whatever there is of them away from where others bump into it.
+    fn step_out(&self, world: &mut World) {
+        if let Some(engine) = &mut world.engine {
+            engine.rapier.bodies[self.body].set_enabled(false);
+            self.parts.hide(engine);
+        }
+    }
+
+    /// Moves the colliders of those of these limbs that they still have. Each arm has that of the other side, which is
+    /// just alike. Rapier goes through them in their order, so swapping them would play out differently.
+    fn follow(&self, engine: &mut Engine, places: &[(usize, figure::Place)]) {
+        for &(limb, place) in places {
+            let lost = (self.flesh.as_ref()).is_some_and(|f| f.limbs[limb] == Limb::Lost);
+            if !lost {
+                self.parts.follow(engine, &[(figure::swapped(limb), place)]);
+            }
+        }
+    }
+
     /// Forgets how they moved.
     fn stop(&mut self) {
         (self.velocity, self.moves) = (Vec3::ZERO, Vec3::ZERO);
@@ -690,11 +777,11 @@ impl Walker {
         }
         let mass = able.weight / push::CONCRETE;
         let ground = self.ride.velocity;
+        let mut change = std::mem::take(&mut self.shot);
         for (_, left) in &mut self.struck {
             *left -= dt;
         }
         self.struck.retain(|(_, left)| *left > 0.0);
-        let mut change = Vec3::ZERO;
         for hit in footing::hits(
             bodies,
             self.strides.at,
@@ -711,6 +798,7 @@ impl Walker {
                 self.struck.push((hit.id, SAME_HIT));
             }
             change += hit.change;
+            self.is_hit |= hit.change.length() > HURTS;
             // Light things bounce off by themselves, as Rapier sees to that.
             if hit.mass >= push::LIGHT {
                 pushes.push((hit.id, hit.at, -hit.change * mass));
@@ -772,13 +860,10 @@ impl Walker {
         let pose = Figure::running(strides, self.faces, gait);
         let own = self.moves + torn + Vec3::Y * strides.fall;
         let tips = (Vec3::Y.cross(torn) * TIPS).clamp_length_max(TIPS_MOST);
-        let fallen = Fallen::new(
-            world,
-            fallen_player(self.seat),
-            &pose,
-            self.ride.velocity + own,
-            tips,
-        );
+        let velocity = self.ride.velocity + own;
+        let flesh = self.flesh.take();
+        let flesh = flesh.unwrap_or_else(|| Flesh::new(world, self.seat, pose.root, velocity));
+        let fallen = Fallen::new(world, flesh, &pose, velocity, tips);
         self.stop();
         fallen
     }
@@ -1017,7 +1102,7 @@ fn step_walker(
     }
     walker.thud.step(is_held, off, dt);
 
-    walker.parts.follow(engine, &figure::legs(&walker.stance()));
+    walker.follow(engine, &figure::legs(&walker.stance()));
     let rapier = &mut engine.rapier;
     if walker.strides.squat.share() != was_ducked
         && let Some(collider) = rapier.colliders.get_mut(walker.collider)
@@ -1088,7 +1173,7 @@ fn step_walker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::hexagon;
+    use crate::{ragdoll::fallen_player, testing::hexagon};
     use sdfengine_core::{
         level::Level,
         saber::{Blade, Slash},

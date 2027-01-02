@@ -210,6 +210,11 @@ impl Tape {
         self.next = Doing::Busy;
     }
 
+    /// Whether any scene is open.
+    pub fn has_scene(&self) -> bool {
+        self.scene > 0
+    }
+
     /// Whether that scene isn't there yet.
     pub fn is_waiting(&self) -> bool {
         self.next == Doing::Busy

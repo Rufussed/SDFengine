@@ -12,12 +12,17 @@ use crate::{
     saved::Saved,
     shortcuts::{self, json_text},
     sky_settings::{self, SkySettings},
+    spawned,
     weapons::{self, Weapon},
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
 use sdfengine_characters::{
-    blood::BloodRule, enemies::EnemyRules, lab::Abilities, ragdoll, spider::SpiderRules,
+    blood::BloodRule,
+    enemies::EnemyRules,
+    lab::{Abilities, life::LifeRules},
+    ragdoll,
+    spider::SpiderRules,
 };
 use sdfengine_core::{
     balls::Ball, bullets::Hole, level::Level, physics::World as Physics, props::Cube, scoops,
@@ -91,8 +96,14 @@ pub struct Settings {
     pub scene: SceneSettings,
     /// What the scene says itself.
     pub scene_default: SceneSettings,
+    /// How many things that were thrown stay, see `spawned.rs`.
+    pub most_thrown: usize,
     pub sky: SkySettings,
     pub player: Abilities,
+    /// What hurts the players, and how much they can take. The sea in there is up to `on_foot.rs`.
+    pub life: LifeRules,
+    /// The dead are back after so many seconds, if they don't jump before.
+    pub respawns_after: f32,
     /// How far the camera is behind the player, in metres, where no wall is in the way.
     pub camera_distance: f32,
     /// How much it lags behind them.
@@ -124,8 +135,11 @@ impl Default for Settings {
         Self {
             scene: SceneSettings::default(),
             scene_default: SceneSettings::default(),
+            most_thrown: spawned::MOST,
             sky: SkySettings::default(),
             player: Abilities::default(),
+            life: LifeRules::default(),
+            respawns_after: 5.0,
             camera_distance: 5.0,
             leash: Leash::default(),
             enemies: enemies::RULES,
@@ -368,6 +382,15 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.scene.fade_seconds = to,
             )
             .wide(),
+            setting(
+                "most_thrown",
+                "Thrown things that stay",
+                "",
+                (0.0, 40.0, 1.0),
+                |s| s.most_thrown as f32,
+                |s, to| s.most_thrown = to.round() as usize,
+            )
+            .note("Crates, ragdolls, stones and scoops of all players together. Beyond that the oldest fades"),
         ],
     },
     Group {
@@ -589,6 +612,50 @@ pub const GROUPS: &[Group] = &[
                 |s| s.player.rises_for,
                 |s, to| s.player.rises_for = to,
             ),
+            setting(
+                "hit_points",
+                "Hit points",
+                "hp",
+                (1.0, 100.0, 1.0),
+                |s| s.life.hit_points,
+                |s, to| s.life.hit_points = to,
+            )
+            .wide()
+            .note("Without any left, they fall to their knees and die"),
+            setting(
+                "hurt_by_impact",
+                "An impact costs",
+                "hp",
+                (0.0, 20.0, 0.5),
+                |s| s.life.impact,
+                |s, to| s.life.impact = to,
+            ),
+            setting(
+                "hurt_by_fall",
+                "Being knocked over costs",
+                "hp",
+                (0.0, 20.0, 0.5),
+                |s| s.life.knocked,
+                |s, to| s.life.knocked = to,
+            ),
+            setting(
+                "hurt_by_cut",
+                "Being carved costs",
+                "hp",
+                (0.0, 20.0, 0.5),
+                |s| s.life.carved,
+                |s, to| s.life.carved = to,
+            )
+            .note("In the head or chest it kills, whatever this says"),
+            setting(
+                "respawns_after",
+                "The dead are back after",
+                "s",
+                (1.0, 30.0, 0.5),
+                |s| s.respawns_after,
+                |s, to| s.respawns_after = to,
+            )
+            .note("Or sooner, with a jump"),
             setting(
                 "camera_distance",
                 "Camera distance",

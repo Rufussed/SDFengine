@@ -14,13 +14,14 @@ use crate::{
 };
 use bevy::prelude::*;
 use sdfengine_bevy::{
-    pieces::{FLESH_ALPHA, OwnLook, PLAIN_ALPHA, SceneLook},
+    pieces::{self, FLESH_ALPHA, OwnLook, PLAIN_ALPHA, PlacedBetween, SceneLook},
     render::net_mesh,
-    simulation::SceneObject,
+    simulation::{SceneObject, Simulation},
     surfaces::SurfaceUniform,
 };
 use sdfengine_characters::{
     boot, figure,
+    flesh::{self, Limb},
     ragdoll::{DOLL, HEAD, LIMBS, fallen_player},
 };
 use sdfengine_core::timing;
@@ -57,7 +58,9 @@ impl Plugin for FigurePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            draw.after(crate::camera::fly).after(crate::weapons::swap),
+            draw.after(crate::camera::fly)
+                .after(crate::weapons::swap)
+                .before(pieces::draw_pieces),
         )
         .add_observer(remove);
     }
@@ -92,9 +95,12 @@ fn draw(
     lab: Res<LabState>,
     size: Res<SaberSize>,
     steps: Res<Time<Fixed>>,
+    simulation: Res<Simulation>,
+    mut placed: ResMut<PlacedBetween>,
 ) {
     let _time = timing::span("picture: players");
     let share_of_step = steps.overstep_fraction();
+    placed.0.clear();
     for (player, mut on_screen, mut arms, body, weapon, pov) in &mut players {
         if on_screen.scene != lab.scene() {
             // The entities went with the old scene.
@@ -148,6 +154,14 @@ fn draw(
             }
         }
 
+        if !(player.0 == 0 && lab.gingerbread.is_player()) {
+            // The engine draws what is left of limbs that were cut.
+            for (n, limb) in on_screen.limbs.iter().enumerate() {
+                let is_whole = body.lab.limb(n) == Limb::Whole;
+                commands.entity(*limb).insert(shown(is_whole));
+            }
+        }
+
         arms.gait = gait(&stance, BRISK);
         let mut set = |limb: usize, at: Transform| {
             commands.entity(on_screen.limbs[limb]).insert(at);
@@ -170,7 +184,7 @@ fn draw(
         for (limb, at) in figure::torso(&stance, place.rotation) {
             set(limb, seen(at));
         }
-        let holds = *weapon == Weapon::Lightsaber;
+        let holds = *weapon == Weapon::Lightsaber && body.lab.has_right_hand();
         let Some((now, dir)) = arms.seen(share_of_step) else {
             continue;
         };
@@ -178,6 +192,12 @@ fn draw(
             for (limb, (at, turn)) in figure::arm(n, arm, Quat::IDENTITY) {
                 set(limb, Transform::from_translation(at).with_rotation(turn));
             }
+        }
+        if stance.upright {
+            let feet = place.translation;
+            let held = now.map(|arm| arm.map(|p| feet + place.rotation * p));
+            let places = flesh::places(&stance, &held, place.rotation);
+            placed.0.extend(body.lab.cut_places(&simulation.0, &places));
         }
         // From the palm, wherever that got to, as something may be in its way.
         let at = glow::place(now[1].palm, dir, size.length);

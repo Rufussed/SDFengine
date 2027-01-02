@@ -218,15 +218,15 @@ pub fn move_on(mut sabers: Query<&mut Saber>, time: Res<Time>) {
 
 /// Cuts what the blade went through since the last time. It starts from where the hand really is.
 pub fn cut(
-    mut players: Query<(&Player, &mut Saber, &OnFoot, &Arms, &PlayerInput)>,
+    mut players: Query<(&Player, &mut Saber, &mut OnFoot, &Arms, &PlayerInput)>,
     mut simulation: ResMut<Simulation>,
     size: Res<SaberSize>,
 ) {
     let _time = timing::span("weapons: blades");
-    for (_, mut saber, body, arms, input) in players.iter_mut().sort::<&Player>() {
+    for (_, mut saber, mut body, arms, input) in players.iter_mut().sort::<&Player>() {
         let pov = &input.pov;
-        let holds = input.weapon == Weapon::Lightsaber;
-        let (Some((feet, turn)), Some([_, arm]), true) = (arms::stand(body, pov), arms.now, holds)
+        let holds = input.weapon == Weapon::Lightsaber && body.lab.has_right_hand();
+        let (Some((feet, turn)), Some([_, arm]), true) = (arms::stand(&body, pov), arms.now, holds)
         else {
             saber.last = None;
             continue;
@@ -242,16 +242,15 @@ pub fn cut(
         saber.dark += 1;
         if saber.dark >= SPARKS_EVERY {
             saber.dark = 0;
-            simulation.0.spark(&blade);
+            (body.lab).spare(&mut simulation.0, |world| world.spark(&blade));
         }
         let last = saber.last.unwrap_or(blade);
         let moved = blade.moved(&last);
         if moved > CUTS_EVERY || saber.steps >= STILL {
             if moved < JUMPED {
                 let (from, to) = (last, blade);
-                // Not their own body.
-                let own = body.lab.soft_body;
-                simulation.0.sparing(own, |w| w.slash(&Slash { from, to }));
+                let slash = Slash { from, to };
+                (body.lab).spare(&mut simulation.0, |world| world.slash(&slash));
             }
             (saber.last, saber.steps) = (Some(blade), 0);
         }

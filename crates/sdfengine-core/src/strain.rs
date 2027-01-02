@@ -1192,6 +1192,7 @@ mod tests {
             crumble: Some(0.0),
             friction: None,
             surface_friction: None,
+            imprint: None,
             bonds: Default::default(),
             inset: false,
         }

@@ -124,7 +124,8 @@ fn beside_camera(pov: &Pov) -> Vec3 {
 /// Stretches the arm out while the button is held, before the arms move.
 pub fn reach(mut players: Query<(&mut Beam, &PlayerInput, &OnFoot)>, time: Res<Time>) {
     for (mut beam, input, body) in &mut players {
-        let on_feet = body.stance().is_some_and(|stance| stance.upright);
+        let on_feet =
+            body.stance().is_some_and(|stance| stance.upright) && body.lab.has_right_hand();
         let can = input.weapon == Weapon::LaserBeam && (on_feet || !body.is_walking());
         beam.step(can && input.holds_fire, time.delta_secs());
     }
@@ -132,15 +133,15 @@ pub fn reach(mut players: Query<(&mut Beam, &PlayerInput, &OnFoot)>, time: Res<T
 
 /// Cuts what it went through since the last time.
 pub fn cut(
-    mut players: Query<(&Player, &mut Beam, &OnFoot, &Arms, &PlayerInput)>,
+    mut players: Query<(&Player, &mut Beam, &mut OnFoot, &Arms, &PlayerInput)>,
     mut simulation: ResMut<Simulation>,
     size: Res<BeamSize>,
 ) {
     let _time = timing::span("weapons: blades");
-    for (_, mut beam, body, arms, input) in players.iter_mut().sort::<&Player>() {
+    for (_, mut beam, mut body, arms, input) in players.iter_mut().sort::<&Player>() {
         let pov = &input.pov;
         let hilt = if body.is_walking() {
-            let stand = arms::stand(body, pov);
+            let stand = arms::stand(&body, pov);
             (stand.zip(arms.now)).map(|((feet, turn), [_, arm])| feet + turn * arm.palm)
         } else {
             Some(beside_camera(pov))
@@ -153,12 +154,11 @@ pub fn cut(
         beam.dark += 1;
         if beam.dark >= SPARKS_EVERY {
             beam.dark = 0;
-            simulation.0.spark(&to);
+            (body.lab).spare(&mut simulation.0, |world| world.spark(&to));
         }
         if let Some(from) = beam.cuts_from(to) {
-            // Not their own body.
-            let own = body.lab.soft_body;
-            simulation.0.sparing(own, |w| w.slash(&Slash { from, to }));
+            let slash = Slash { from, to };
+            (body.lab).spare(&mut simulation.0, |world| world.slash(&slash));
         }
     }
 }

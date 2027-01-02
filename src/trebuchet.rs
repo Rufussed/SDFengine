@@ -4,7 +4,7 @@
 
 use crate::{
     camera::{self, Eyes, Pov},
-    cast::{Fire, Launched},
+    cast::{Fire, Launched, Shooters},
     ripples::Ripples,
     settings::Settings,
     weapons::Weapon,
@@ -69,7 +69,10 @@ pub fn fire(
     let _time = timing::span("weapons");
     let ball = settings.stone;
     for Fire {
-        from, dir, number, ..
+        from,
+        dir,
+        launched,
+        ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::Trebuchet)
     {
         commands.spawn((
@@ -79,7 +82,7 @@ pub fn fire(
             Visibility::Hidden,
             Thrown(Stone::launch(ball, *from, **dir)),
             SceneObject,
-            Launched(*number),
+            *launched,
         ));
     }
 }
@@ -89,12 +92,16 @@ pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut ripples: ResMut<Ripples>,
     mut stones: Query<(Entity, &mut Thrown, &Launched)>,
+    mut shooters: Shooters,
     mut commands: Commands,
     time: Res<Time>,
 ) {
     let _time = timing::span("weapons");
-    for (entity, mut stone, _) in stones.iter_mut().sort::<&Launched>() {
-        simulation.0.advance_stone(&mut stone.0, time.delta_secs());
+    for (entity, mut stone, launched) in stones.iter_mut().sort::<&Launched>() {
+        let now = (stone.0.position, stone.0.ball.radius);
+        shooters.spare(launched, now, &mut simulation.0, |world| {
+            world.advance_stone(&mut stone.0, time.delta_secs());
+        });
         let stone = &stone.0;
         if stone.finished() || ripples.swallow_ball(stone.position, stone.ball.radius) {
             commands.entity(entity).despawn();

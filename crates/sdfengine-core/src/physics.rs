@@ -127,6 +127,10 @@ pub struct Body {
     pub friction: Option<f32>,
     /// The same for anything else. Ice has very little. It doesn't make a loose block of it.
     pub surface_friction: Option<f32>,
+    /// How well it takes prints, if that isn't up to its substance. See `imprint.rs`.
+    pub imprint: Option<f32>,
+    /// How many prints were pressed into it. Its version goes up with each, but it isn't broken because of that.
+    pub prints: u32,
     /// Whether nothing can cut or break it. It can still be pushed about, like an iron door.
     pub unbreakable: bool,
     /// How fast it burns, where wood has 1. It can't at 0. See `fire.rs`.
@@ -293,10 +297,7 @@ impl Body {
 
     /// Whether it is made of concrete or something else that can carry a building, and not of glass.
     pub fn is_concrete(&self) -> bool {
-        matches!(
-            self.piece.substance,
-            Substance::Concrete | Substance::Wood | Substance::Iron
-        )
+        self.piece.substance != Substance::Glass
     }
 
     /// Its shape as `strain.rs` sees it.
@@ -312,6 +313,12 @@ impl Body {
 
     pub fn friction(&self) -> f32 {
         self.friction.or(self.surface_friction).unwrap_or(FRICTION)
+    }
+
+    /// How well it takes prints, as in `substance.rs`.
+    pub fn imprint(&self) -> f32 {
+        self.imprint
+            .unwrap_or_else(|| self.piece.substance.imprint())
     }
 
     /// How it breaks, as in `substance.rs`.
@@ -643,6 +650,8 @@ impl World {
             crumble: None,
             friction: None,
             surface_friction: None,
+            imprint: None,
+            prints: 0,
             unbreakable: false,
             flammable: 0.0,
             foliage: None,
@@ -938,6 +947,8 @@ impl World {
                 crumble: old.crumble,
                 friction: old.friction,
                 surface_friction: old.surface_friction,
+                imprint: old.imprint,
+                prints: old.prints,
                 unbreakable: old.unbreakable,
                 flammable: old.flammable,
                 foliage: old.foliage,
@@ -1126,6 +1137,9 @@ impl World {
             }
         }
 
+        // Found before they are stopped, and made at the end, when they touch.
+        let dents = self.find_dents(&contacts, dt);
+
         // What gets crushed doesn't push back, so this comes before the contacts are resolved.
         let mut hard = hard;
         // Both, whatever the first one finds.
@@ -1205,6 +1219,7 @@ impl World {
         }
         self.wake_above_fading(&contacts);
         self.solve(&contacts, dt);
+        self.make_dents(dents);
         self.press_snow();
     }
 
