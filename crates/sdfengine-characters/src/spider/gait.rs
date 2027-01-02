@@ -143,6 +143,14 @@ const CLEARS: f32 = 0.9;
 const ROOM: f32 = 1.0;
 /// How far off its surface a foot may be before it isn't on it any more.
 const SLIPS: f32 = 0.2;
+/// A blow can bend a leg so that her own body is in its way whichever way it goes. If a foot in the air hasn't got
+/// further than this for so many seconds, in metres, it may pass through other parts of her on its way home, for no
+/// longer than the last of these.
+const HARDLY_MOVES: f32 = 0.25;
+const LOST_FOR: f32 = 2.5;
+const GETS_BACK_IN: f32 = 1.5;
+/// A foot comes off what it is on if its leg is this far from there, in metres.
+const LEFT_BEHIND: f32 = 0.4;
 /// A foot that was torn off something doesn't look for another hold for this long, in seconds.
 const TORN_FOR: f32 = 0.4;
 /// While she is loose she only steps on what faces her this much, as the cosine of an angle. So on her back, the floor
@@ -230,6 +238,9 @@ pub(super) struct Gait {
     paces: Vec<f32>,
     /// For how much longer each foot is no use after it was torn off, in seconds.
     torn: Vec<f32>,
+    /// Where each foot in the air has hardly moved from, as her body sees it, and for how long, in seconds. See
+    /// `LOST_FOR`.
+    lost: Vec<(Vec3, f32)>,
     velocity: Vec3,
     /// What keeps her body out of whatever is close to it, in metres.
     pushed: Vec3,
@@ -322,6 +333,7 @@ impl Gait {
             paces: vec![1.0; tips.len()],
             torn: vec![0.0; tips.len()],
             tips,
+            lost: vec![(Vec3::ZERO, 0.0); rig.legs.len()],
             velocity: Vec3::ZERO,
             pushed: Vec3::ZERO,
             size: rig.height / USUAL_HEIGHT,
@@ -543,7 +555,7 @@ impl Gait {
         let held = (0..count).filter(|&n| self.footing(n).is_some()).count();
         let is_slipping = held <= FEW;
         let mut late: Vec<(f32, usize)> = (0..count)
-            .filter(|&n| self.has[n] && self.torn[n] <= 0.0)
+            .filter(|&n| self.has[n] && self.torn[n] <= 0.0 && self.lost[n].1 < LOST_FOR)
             .filter_map(|n| match self.feet[n] {
                 Foot::On(_) => {
                     let far = self.off(rig, n);
@@ -923,6 +935,45 @@ impl Gait {
         self.blocked[n] = 0.0;
     }
 
+    /// Where each foot in the air really is. A blow moves her body faster than a leg can follow if its foot stands on
+    /// something, and a leg that is taken to be far from where it is can't make any step from there.
+    fn find_tips(&mut self, rig: &Rig, limbs: &Limbs) {
+        for (n, leg) in rig.legs.iter().enumerate() {
+            let tip = self.body * limbs.tip(leg);
+            let stands = matches!(self.feet[n], Foot::On(_));
+            if stands && tip.distance(self.tips[n]) < LEFT_BEHIND * self.size {
+                continue;
+            }
+            self.tips[n] = tip;
+            if stands {
+                self.feet[n] = Foot::Dangles;
+            }
+        }
+    }
+
+    /// Counts for how long each leg has been getting nowhere, and lets those out that are caught on her own body.
+    fn find_lost(&mut self, rig: &Rig, limbs: &mut Limbs, dt: f32) {
+        for (n, leg) in rig.legs.iter().enumerate() {
+            let tip = self.body.inverse_transform_point(self.tips[n]);
+            let (from, time) = self.lost[n];
+            let is_fine = !self.has[n]
+                || self.is_falling
+                || matches!(self.feet[n], Foot::On(_))
+                || self.is_home(rig, n)
+                || time < LOST_FOR && tip.distance(from) > HARDLY_MOVES * self.size;
+            self.lost[n] = if is_fine || time > LOST_FOR + GETS_BACK_IN {
+                (tip, 0.0)
+            } else {
+                (from, time + dt)
+            };
+            let passes = self.lost[n].1 >= LOST_FOR;
+            if passes {
+                self.feet[n] = Foot::Dangles;
+            }
+            limbs.passes[leg.which] = passes;
+        }
+    }
+
     /// Goes on by one step.
     pub fn step(
         &mut self,
@@ -932,6 +983,7 @@ impl Gait {
         ground: &impl Ground,
         dt: f32,
     ) {
+        self.find_tips(rig, limbs);
         self.check_feet(rig, ground);
         let pace = self.take_turns(rig, wish, dt);
         self.torn.iter_mut().for_each(|torn| *torn -= dt);
@@ -944,6 +996,7 @@ impl Gait {
             limbs.holds[leg.which] = !matches!(self.feet[n], Foot::Dangles);
         }
         limbs.start_step();
+        self.find_lost(rig, limbs, dt);
         self.swing(rig, limbs, ground, dt);
 
         let on = self

@@ -72,6 +72,8 @@ pub(super) struct Limbs {
     pub gone: Vec<bool>,
     /// Whether each leg has something to hold on to, or is on its way there.
     pub holds: [bool; 8],
+    /// Which legs may pass through other parts of her, as they can't get out of there any other way.
+    pub passes: [bool; 8],
     /// To which side the abdomen makes room for a leg that hit it, from -1 to 1. It forgets that in time.
     pub aside: f32,
     /// How far the abdomen hangs down, as an axis times an angle.
@@ -101,6 +103,7 @@ impl Limbs {
                 .collect(),
             gone: vec![false; count],
             holds: [true; 8],
+            passes: [false; 8],
             turn: Quat::IDENTITY,
             goal: neck.bend,
             sags: Vec3::ZERO,
@@ -218,6 +221,11 @@ impl Limbs {
         self.depth(leg, leg.segments.map(|n| self.places[n]), body, ground)
     }
 
+    /// Where the tip of a leg is now, as her body sees it.
+    pub fn tip(&self, leg: &Leg) -> Vec3 {
+        leg.tip_of(self.places[leg.segments[3]])
+    }
+
     /// Whether a leg with its tip there wouldn't be in anything.
     pub fn is_clear(
         &self,
@@ -254,6 +262,21 @@ impl Limbs {
             return false;
         }
         let moved: Vec<(usize, Place)> = leg.segments.into_iter().zip(places).collect();
+        if self.passes[leg.which] {
+            for &(segment, place) in &moved {
+                self.places[segment] = place;
+            }
+            // So that whatever it is in now lets it out again.
+            let (count, mut gaps) = (self.places.len(), Vec::new());
+            self.each_gap(&moved, |(a, b), gap| {
+                gaps.push((a, b, gap));
+                true
+            });
+            for (a, b, gap) in gaps {
+                (self.gaps[a * count + b], self.gaps[b * count + a]) = (gap, gap);
+            }
+            return true;
+        }
         self.move_to(&moved).is_ok()
     }
 
