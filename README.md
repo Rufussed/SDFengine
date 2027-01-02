@@ -34,7 +34,7 @@ With a game controller, in the browser or the Linux app:
 
 Browsers only tell the page about a controller once one of its buttons is pressed.
 
-The Linux app has the same controls. Start it with `cargo run --release`. Building it needs `libudev`, for the controllers: that is `libudev-dev` on Ubuntu, and already there on Arch. Its only button on the screen is the one for the panel. The others are part of the web page.
+The Linux app has the same controls. Start it with `cargo run --release`. Building it needs `libudev`, for the controllers: that is `libudev-dev` on Ubuntu, and already there on Arch. Its buttons on the screen are the one for the panel, the one with the weapon and Next. The others are part of the web page.
 
 Two can play together: in the Linux app, "Spawn Player 2" in the panel opens a second window, which can be put on another monitor. Each
 player has a controller of their own. If there is only one, player 2 has that, and player 1 the keyboard and the mouse. Player 2 is
@@ -344,6 +344,7 @@ The game, at the top of the repository:
 | `src/blood.rs`, `src/blood.wesl` | Drawing the blood. |
 | `src/gingerbread.rs` | Soft characters such as the gingerbread men of scene 17: who is the player, how the others go round in circles, and the icing. |
 | `src/weapons.rs` | Which weapon a tap fires. |
+| `src/weapon_tag.rs` | The name of each player's weapon at the bottom right of their window in the Linux app, and the button for the next scene. |
 | `src/shots.rs`, `src/singularity.wesl` | The singularityLauncher and its swirling black balls. |
 | `src/rifle.rs` | The autoRifle: firing and drawing its rounds. |
 | `src/lobber.rs` | The icecreamLobber: firing and drawing its scoops. |

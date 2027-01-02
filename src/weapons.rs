@@ -7,7 +7,7 @@ use crate::{
     controls,
     gamepad::Pad,
     patches,
-    players::HasKeys,
+    players::{HasKeys, Player},
     rifle,
     scenes::ctrl_held,
     settings::Settings,
@@ -135,17 +135,24 @@ impl Memory {
 }
 
 /// Goes to the next weapon when its button, Tab or the controller's B is pressed, back to the one before for X, or to the one
-/// picked on the page, and keeps the button's label right.
+/// picked on the page, and keeps the names on the page right. The desktop app has `weapon_tag.rs` for that.
 pub fn swap(
-    mut players: Query<(Entity, &mut Weapon, &mut Memory, &Pad, Has<HasKeys>)>,
+    mut players: Query<(
+        Entity,
+        &Player,
+        &mut Weapon,
+        &mut Memory,
+        &Pad,
+        Has<HasKeys>,
+    )>,
     mut taps: MessageReader<Tap>,
     keys: Res<ButtonInput<KeyCode>>,
 ) {
     let fired: Vec<Entity> = taps.read().map(|tap| tap.by).collect();
-    for (player, mut weapon, mut memory, pad, has_keys) in &mut players {
+    for (entity, player, mut weapon, mut memory, pad, has_keys) in &mut players {
         // The panel may have changed it.
         memory.note(*weapon, false);
-        memory.is_used |= fired.contains(&player);
+        memory.is_used |= fired.contains(&entity);
         let mut is_next = pad.next_weapon;
         if has_keys {
             // With Alt, Ctrl or Cmd, Tab is on its way to another window or browser tab.
@@ -168,9 +175,9 @@ pub fn swap(
             *weapon = before;
             memory.note(before, true);
         }
-        // Also true the first time, which gives the button its first label.
-        if has_keys && weapon.is_changed() {
-            controls::show_weapon(weapon.name());
+        // Also true the first time, which gives the page its first label.
+        if weapon.is_changed() {
+            controls::show_weapon(player.0, weapon.name());
         }
     }
 }
@@ -178,7 +185,6 @@ pub fn swap(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::players::Player;
 
     #[test]
     fn swapping_goes_through_all_of_them() {
