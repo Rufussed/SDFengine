@@ -2,7 +2,7 @@
 bl_info = {
     "name": "DungeonBuilder",
     "author": "SDFengine",
-    "version": (1, 7, 0),
+    "version": (1, 8, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > DungeonBuilder",
     "category": "Add Mesh",
@@ -2227,7 +2227,8 @@ HUMAN_BONES = [
     ("Hips", None, Vector((0, 0, 1.05)), Vector((0, 0, 1.35))),
     ("Spine2", "Hips", Vector((0, 0, 1.35)), Vector((0, 0, 1.6))),
     ("Head", "Spine2", Vector((0, 0, 1.6)), Vector((0, 0, 1.9))),
-    ("LeftArm", "Spine2", SHOULDER, ELBOW),
+    ("LeftShoulder", "Spine2", Vector((.08, 0, 1.55)), SHOULDER),
+    ("LeftArm", "LeftShoulder", SHOULDER, ELBOW),
     ("LeftForeArm", "LeftArm", ELBOW, HAND),
     ("LeftHand", "LeftForeArm", HAND, HAND + .1*ARM),
     ("LeftUpLeg", "Hips", HIP, KNEE),
@@ -2401,7 +2402,8 @@ def humanoid_problem(root):
     armature = next((thing for thing in root.children_recursive if thing.type == 'ARMATURE'), None)
     if not armature:
         return "It has no armature"
-    needed = {name for name, *_ in HUMAN_BONES}
+    # The game does without the shoulders, and older armatures don't have them.
+    needed = {name for name, *_ in HUMAN_BONES if name != "LeftShoulder"}
     needed |= {name.replace("Left", "Right") for name in needed}
     missing = sorted(needed - {bone.name.rpartition(":")[2] for bone in armature.data.bones})
     if missing:

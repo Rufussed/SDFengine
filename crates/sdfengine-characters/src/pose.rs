@@ -3,7 +3,10 @@
 
 use crate::{
     enemies::ease,
-    ragdoll::{ARMS, FEET, FORE_ARMS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SPINE2, UP_LEGS, boot_of},
+    ragdoll::{
+        ARMS, FEET, FORE_ARMS, HANDS, HEAD, HIPS, JOINTS, LEGS, LIMBS, SHOULDERS, SPINE2, UP_LEGS,
+        boot_of,
+    },
     strides::{ANKLE, Strides, bend},
 };
 use glam::{Quat, Vec3};
@@ -69,7 +72,20 @@ const ORDER: [[f32; 2]; COUNT] = [
     [0.2, 0.7],
     [0.0, 0.5],
     [0.2, 0.7],
+    [0.3, 0.85],
+    [0.3, 0.85],
+    [0.35, 0.9],
+    [0.45, 1.0],
 ];
+
+/// The shoulders go along with the chest, and the hands with the forearms.
+fn with_ends(mut turns: [Quat; COUNT]) -> [Quat; COUNT] {
+    for n in 0..2 {
+        turns[SHOULDERS[n]] = turns[SPINE2];
+        turns[HANDS[n]] = turns[FORE_ARMS[n]];
+    }
+    turns
+}
 
 impl Pose {
     /// See [`lies`].
@@ -110,7 +126,7 @@ impl Pose {
         Self {
             root: Vec3::ZERO,
             size: 1.0,
-            turns,
+            turns: with_ends(turns),
         }
     }
 
@@ -181,7 +197,7 @@ impl Pose {
         let mut pose = Self {
             root: strides.at + Vec3::Y * (lift + SOLE),
             size,
-            turns,
+            turns: with_ends(turns),
         };
         let soles = strides.soles();
         for (n, sole) in soles.into_iter().enumerate() {
@@ -239,7 +255,7 @@ impl Pose {
             turns[ARMS[n]] = turns[SPINE2] * Quat::from_rotation_z(-side * HANG);
             turns[FORE_ARMS[n]] = turns[ARMS[n]] * Quat::from_rotation_y(-side * 0.25);
         }
-        Self::on_ground(feet, size, turns)
+        Self::on_ground(feet, size, with_ends(turns))
     }
 
     /// Puts the lowest point of the legs on the ground.

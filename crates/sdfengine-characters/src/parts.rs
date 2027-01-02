@@ -2,12 +2,12 @@
 //! limb of a ragdoll, and goes wherever the walker holds it. Light things are pushed aside by them. Heavy ones
 //! aren't: those stop the arms, see `arms.rs`, and push the walker back.
 //!
-//! The hips, the chest and the head have none, as the capsule around them keeps everything away. See `strides.rs`.
+//! The hips, the chest, the shoulders and the head have none, as the capsule around them keeps everything away. See `strides.rs`.
 
 use crate::{
     arms::ARMS,
     figure::Place,
-    ragdoll::{self, FEET, LIMBS},
+    ragdoll::{self, FEET, HEAD, HIPS, LIMBS, SHOULDERS, SPINE2},
 };
 use glam::Vec3;
 use sdfengine_core::rapier::rapier3d::prelude::*;
@@ -28,7 +28,7 @@ impl Parts {
     pub fn new(engine: &mut Engine) -> Self {
         let pieces = ragdoll::limb_pieces(1.0);
         Self(std::array::from_fn(|limb| {
-            if [ragdoll::HIPS, ragdoll::SPINE2, ragdoll::HEAD].contains(&limb) {
+            if [HIPS, SPINE2, HEAD].contains(&limb) || SHOULDERS.contains(&limb) {
                 return None;
             }
             let body = RigidBodyBuilder::kinematic_position_based().enabled(false);
