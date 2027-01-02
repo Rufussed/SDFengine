@@ -1,6 +1,7 @@
 //! The flying camera, and the touches, keys, mouse and game controller that steer it.
 
 use crate::{
+    chase::Chase,
     controls,
     gamepad::Pad,
     lab::LabState,
@@ -78,6 +79,8 @@ pub struct Pov {
     pitch: f32,
     /// How far behind the pivot it is.
     distance: f32,
+    /// Who it follows, if anybody. They can be some way from the pivot, see `chase.rs`.
+    player: Option<Vec3>,
 }
 
 impl Default for Pov {
@@ -88,6 +91,7 @@ impl Default for Pov {
             yaw: 0.0,
             pitch: -0.05,
             distance: PIVOT_DISTANCE,
+            player: None,
         }
     }
 }
@@ -100,6 +104,7 @@ impl Pov {
             yaw: (-ahead.x).atan2(-ahead.z),
             pitch: ahead.y.clamp(-1.0, 1.0).asin(),
             distance: PIVOT_DISTANCE,
+            player: None,
         }
     }
 
@@ -109,14 +114,24 @@ impl Pov {
         self.pitch = (self.pitch + by.y).clamp(-1.5, 1.5);
     }
 
-    /// Goes behind something at `pivot`.
-    pub fn follow(&mut self, pivot: Vec3, distance: f32) {
+    /// Goes behind something at `pivot`, which is near the `player`.
+    pub fn follow(&mut self, pivot: Vec3, distance: f32, player: Vec3) {
         (self.pivot, self.distance) = (pivot, distance);
+        self.player = Some(player);
     }
 
-    /// How far the camera is behind what it looks at. 0 when it flies.
+    /// The same without any lag behind the player. They fire by this, straight out from themselves.
+    pub fn on_player(&self) -> Self {
+        Self {
+            pivot: self.player.unwrap_or(self.pivot),
+            ..self.clone()
+        }
+    }
+
+    /// How far ahead of the camera the player is. What is nearer than that isn't aimed at. 0 when it flies.
     pub fn distance(&self) -> f32 {
-        self.distance
+        let beyond = |player: Vec3| (player - self.pivot).dot(self.ahead());
+        (self.distance + self.player.map_or(0.0, beyond)).max(0.0)
     }
 
     /// The way from the camera to what it looks at.
@@ -183,6 +198,7 @@ fn spawn_camera(
         haze_in_air(),
         pov.transform(),
         pov,
+        Chase::default(),
         // Moves with the camera, so it always surrounds it.
         children![(
             views::View(0).alone(),
@@ -338,6 +354,19 @@ pub fn fly(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_aimed_at_is_past_the_player_even_if_the_camera_lags() {
+        let mut pov = Pov::looking(Vec3::ZERO, Vec3::NEG_Z);
+        assert_eq!(pov.distance(), 0.0);
+        // They ran two metres ahead, and one to the side.
+        pov.follow(Vec3::Y, 5.0, Vec3::new(1.0, 1.0, -2.0));
+        assert!((pov.distance() - 7.0).abs() < 1e-5);
+        // They fire as if it didn't lag.
+        let own = pov.on_player();
+        assert_eq!(own.distance(), 5.0);
+        assert!((own.transform().translation).distance(Vec3::new(1.0, 1.0, 3.0)) < 1e-5);
+    }
 
     #[test]
     fn keys_point_the_camera() {

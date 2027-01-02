@@ -24,6 +24,8 @@ other. The game may use all three. Nothing ever uses the game, and the core uses
 - No: game. "This spider stares at the player."
 
 If something is of two kinds, split it: the general part goes into the engine or the characters, and the game calls it with its own numbers.
+The game is also a demo, and a resource for building other games. So keep things such as how the player is animated, how they are
+controlled and how the camera moves in files of their own, which other games could take over, and only call them from the rest.
 What a particular character looks like (`figure.rs`, `eyes.rs`, `blood.rs` in `src/`) is game too, as it needs both.
 If you still can't tell, ask. Don't pick one silently.
 

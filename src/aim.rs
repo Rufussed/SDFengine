@@ -21,7 +21,8 @@ impl Sights<'_, '_> {
     /// The middle of the screen is straight ahead of the player.
     pub fn at(&self, on_screen: Vec2) -> Option<Aim> {
         let (camera, pov) = *self.view;
-        // Not the camera's own `Transform`, as that is only where the picture is taken from.
+        // Not the camera's own `Transform`, as that is only where the picture is taken from, and lags.
+        let pov = pov.on_player();
         let look = pov.transform();
         let ray = camera.viewport_to_world(&GlobalTransform::from(look), on_screen);
         let dir = ray.ok()?.direction;
