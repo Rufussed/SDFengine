@@ -255,6 +255,7 @@ fn walk(
     world: &mut World,
     wait: usize,
     way: usize,
+    crouches: bool,
     go: impl Fn(f32) -> (Vec2, f32),
 ) -> [Depths; 2] {
     let pieces = ragdoll::limb_pieces(1.0);
@@ -265,6 +266,7 @@ fn walk(
         ..RULES
     };
     lab.add_walker(world, Vec3::ZERO);
+    lab.crouch(crouches);
     let (mut own, mut others) = (Depths::default(), Depths::default());
     for step in 0..wait + 360 {
         let time = step as f32 * DT;
@@ -324,7 +326,7 @@ fn the_player_stays_out_of_ragdolls_and_enemies() {
                 let turn = Quat::from_rotation_x(1.4);
                 world.add_doll_of(build, at, turn, DOLL, Vec3::ZERO);
             }
-            let [own, others] = walk(&mut world, wait, way, ahead);
+            let [own, others] = walk(&mut world, wait, way, false, ahead);
             let what = format!("{height} m, after {wait} steps, hands {way}");
             own.assert(0.06, 3, &what);
             others.assert(0.1, 5, &what);
@@ -337,7 +339,7 @@ fn the_player_stays_out_of_crates_and_walls() {
     for way in 0..3 {
         let mut crates = world();
         lab::stack_crates(&mut crates, Vec3::NEG_Z * 3.0, 3);
-        let [own, others] = walk(&mut crates, 30, way, ahead);
+        let [own, others] = walk(&mut crates, 30, way, false, ahead);
         own.assert(0.06, 3, "crates");
         others.assert(0.06, 3, "crates");
 
@@ -345,11 +347,31 @@ fn the_player_stays_out_of_crates_and_walls() {
         let mut walled = world();
         let (at, size) = (Vec3::new(0.0, 2.0, -3.0), Vec3::new(40.0, 4.0, 2.0));
         wall(&mut walled, at, size, 0.5);
-        let [own, others] = walk(&mut walled, 30, way, |time| {
+        let [own, others] = walk(&mut walled, 30, way, false, |time| {
             (Vec2::new((time * 0.9).sin(), -0.6), time * 0.7)
         });
         // Where there isn't enough room for both legs, it is the wall that counts.
         own.assert(0.07, 8, "a wall");
         others.assert(0.05, 1, "a wall");
+    }
+}
+
+#[test]
+fn the_player_stays_out_of_everything_while_they_crouch() {
+    for way in 0..3 {
+        let mut crates = world();
+        lab::stack_crates(&mut crates, Vec3::NEG_Z * 2.0, 3);
+        let [own, others] = walk(&mut crates, 30, way, true, ahead);
+        own.assert(0.06, 3, "crouched, crates");
+        others.assert(0.06, 3, "crouched, crates");
+
+        let mut walled = world();
+        let (at, size) = (Vec3::new(0.0, 2.0, -2.0), Vec3::new(40.0, 4.0, 2.0));
+        wall(&mut walled, at, size, 0.5);
+        let [own, others] = walk(&mut walled, 30, way, true, |time| {
+            (Vec2::new((time * 0.9).sin(), -0.6), time * 0.7)
+        });
+        own.assert(0.07, 8, "crouched, a wall");
+        others.assert(0.05, 1, "crouched, a wall");
     }
 }

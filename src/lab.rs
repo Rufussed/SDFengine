@@ -41,6 +41,8 @@ const HOOP: &str = "hoop-web";
 const GINGERBREAD: &str = "gingerbread";
 /// How far above the walker's middle the camera looks, in metres. How far behind them it is, is in the settings.
 const ABOVE: f32 = 1.6;
+/// The space between that place and a ceiling above somebody who crouches, in metres.
+const BELOW_CEILING: f32 = 0.25;
 /// How far in front of the camera thrown things appear, in metres.
 const THROW_FROM: f32 = 2.0;
 
@@ -79,6 +81,10 @@ pub struct LabState {
     was_seen_at: f32,
     walks: bool,
     jumps: bool,
+    /// Whether the walker crouches.
+    crouches: bool,
+    /// How much lower the camera looks as something is above the walker, in metres.
+    under: f32,
     /// Where the camera flew before it went behind the walker.
     flew_at: Option<Pov>,
     /// How many shots at the foot of the building are still to come, and in how many seconds the next.
@@ -100,7 +106,7 @@ impl LabState {
         is_again: bool,
     ) -> Vec<String> {
         let walked = self.stance().map(|stance| stance.at - Vec3::Y);
-        let (walks, flew_at) = (self.walks, self.flew_at.take());
+        let (walks, crouches, flew_at) = (self.walks, self.crouches, self.flew_at.take());
         *self = Self {
             scene: self.scene + 1,
             ..default()
@@ -124,7 +130,7 @@ impl LabState {
         if is_again && let Some(feet) = walked {
             // A little higher, as the floor may be a little higher now.
             self.lab.add_walker(physics, feet + Vec3::Y * 0.1);
-            (self.walks, self.flew_at) = (walks, flew_at);
+            (self.walks, self.crouches, self.flew_at) = (walks, crouches, flew_at);
         }
         problems
     }
@@ -169,6 +175,9 @@ impl LabState {
             hips: was.hips + turn * share,
             lean: was.lean.slerp(stance.lean, share),
             bend: was.bend + (stance.bend - was.bend) * share,
+            ducked: was.ducked + (stance.ducked - was.ducked) * share,
+            coiled: was.coiled + (stance.coiled - was.coiled) * share,
+            released: was.released + (stance.released - was.released) * share,
             ..stance
         })
     }
@@ -208,7 +217,8 @@ const FOLLOWS: f32 = 7.0;
 
 /// P or V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is, or from
 /// the edge of the level if it is past that.
-/// On a controller, Y does that. Space or A jumps, and B on the keyboard shoots at the foot of the building.
+/// On a controller, Y does that. X crouches and stands up again, as the d-pad does down and up. Space or A jumps, and B on
+/// the keyboard shoots at the foot of the building.
 fn choose_view(
     time: Res<Time>,
     (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
@@ -232,6 +242,12 @@ fn choose_view(
         state.blasts = (BLASTS, 0.0);
     }
     state.blasts.1 -= time.delta_secs();
+    if state.is_walking() {
+        if keys.just_pressed(KeyCode::KeyX) {
+            state.crouches = !state.crouches;
+        }
+        state.crouches = pad.crouches.unwrap_or(state.crouches);
+    }
     state.jumps |= keys.just_pressed(KeyCode::Space) | controls::take_jump_button() | pad.jumped;
 }
 
@@ -258,6 +274,8 @@ pub fn walk(
     }
     state.was = state.stance();
     state.lab.abilities = settings.player;
+    let crouches = state.crouches;
+    state.lab.crouch(crouches);
     (state.lab).walk(&mut simulation.0, go, jumps, time.delta_secs());
 }
 
@@ -270,6 +288,7 @@ fn follow_walker(
     time: Res<Time>,
     mut pov: Single<&mut Pov>,
 ) {
+    let state = &mut *state;
     let Some(engine) = simulation.0.engine.as_ref().filter(|_| state.is_walking()) else {
         return;
     };
@@ -283,12 +302,20 @@ fn follow_walker(
         state.bump += rose;
     }
     state.bump *= (-FOLLOWS * time.delta_secs()).exp();
-    let pivot = stance.at + Vec3::Y * (ABOVE - state.bump);
-    let back = Ray::new(pivot, -pov.ahead());
     // Only walls that stand get in its way, and it sees past threads.
     let is_wall = |handle, _: &_| !engine.is_thread(handle);
     let fixed = QueryFilter::only_fixed().predicate(&is_wall);
     let queries = engine.rapier.query_pipeline_with_filter(fixed);
+    // Whoever crouches can be where there is no room for it above them.
+    let mut under = 0.0;
+    if stance.ducked > 0.0 {
+        let up = Ray::new(stance.at, Vec3::Y);
+        let room = queries.cast_ray(&up, ABOVE + BELOW_CEILING, true);
+        under = room.map_or(0.0, |(_, room)| ABOVE + BELOW_CEILING - room);
+    }
+    state.under += (under - state.under) * (1.0 - (-FOLLOWS * time.delta_secs()).exp());
+    let pivot = stance.at + Vec3::Y * (ABOVE - state.bump - state.under);
+    let back = Ray::new(pivot, -pov.ahead());
     let wanted = settings.camera_distance;
     let free = queries.cast_ray(&back, wanted, true);
     let distance = free.map_or(wanted, |(_, distance)| (distance - 0.3).max(0.5));

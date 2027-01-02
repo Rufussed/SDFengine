@@ -239,7 +239,7 @@ impl Circler {
         let gait = arms::gait(&stance, BRISK);
         let hands = [-1.0, 1.0].map(|side| {
             let shoulder = Strides::leaned(lean, SHOULDER * Vec3::new(side, 1.0, 1.0));
-            feet + turn * arms::hanging(side, shoulder, gait)
+            feet + turn * arms::hanging(side, shoulder, gait, &stance)
         });
         if let Some([left, right]) = self.lab.hold(physics, turn, hands) {
             let arms = [joints(right), joints(left)];
