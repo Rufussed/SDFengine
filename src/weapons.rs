@@ -2,14 +2,22 @@
 //! `lobber.rs`, `trebuchet.rs`, `patches.rs`, `lab.rs`, `saber.rs`, `beam.rs`,
 //! `fireball.rs` and `water_strike.rs`.
 
-use crate::{controls, patches, rifle, scenes::ctrl_held, settings::Settings};
+use crate::{
+    camera::{self, Tap},
+    controls,
+    gamepad::Pad,
+    patches, rifle,
+    scenes::ctrl_held,
+    settings::Settings,
+};
 use bevy::prelude::*;
 
 pub struct WeaponsPlugin;
 
 impl Plugin for WeaponsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Weapon>().add_systems(Update, swap);
+        app.init_resource::<Weapon>()
+            .add_systems(Update, swap.after(camera::fly));
     }
 }
 
@@ -92,17 +100,57 @@ impl Weapon {
     }
 }
 
-/// Goes to the next weapon when its button or Tab is pressed, or to the one picked on the page, and keeps the button's label right.
-pub fn swap(mut weapon: ResMut<Weapon>, keys: Res<ButtonInput<KeyCode>>) {
+/// Remembers which weapon was used before the one in hand, to go back and forth between two.
+#[derive(Default)]
+pub struct Memory {
+    in_hand: Weapon,
+    /// Whether that was fired since it was taken in hand.
+    is_used: bool,
+    before: Option<Weapon>,
+}
+
+impl Memory {
+    /// Notes what is in hand now. One that was only passed on the way to another doesn't count as used, unless the
+    /// player went back from it on purpose.
+    fn note(&mut self, now: Weapon, went_back: bool) {
+        if now == self.in_hand {
+            return;
+        }
+        let counts = self.is_used || went_back || self.before.is_none_or(|before| before == now);
+        if counts {
+            self.before = Some(self.in_hand);
+        }
+        (self.in_hand, self.is_used) = (now, false);
+    }
+}
+
+/// Goes to the next weapon when its button, Tab or the controller's B is pressed, back to the one before for X, or to the one
+/// picked on the page, and keeps the button's label right.
+pub fn swap(
+    mut weapon: ResMut<Weapon>,
+    mut memory: Local<Memory>,
+    mut taps: MessageReader<Tap>,
+    (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
+) {
+    // The panel may have changed it.
+    memory.note(*weapon, false);
+    memory.is_used |= taps.read().count() > 0;
     // With Alt, Ctrl or Cmd, Tab is on its way to another window or browser tab.
     let elsewhere = ctrl_held(&keys) || keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let tab = keys.just_pressed(KeyCode::Tab) && !elsewhere;
-    if controls::take_swap_weapon() || tab {
+    if controls::take_swap_weapon() || tab || pad.next_weapon {
         *weapon = weapon.next();
     }
     if let Some(name) = controls::take_chosen_weapon() {
         let named = Weapon::ALL.into_iter().find(|weapon| weapon.name() == name);
         *weapon = named.unwrap_or(*weapon);
+    }
+    memory.note(*weapon, false);
+    if pad.last_weapon
+        && let Some(before) = memory.before
+    {
+        *weapon = before;
+        memory.note(before, true);
     }
     // Also true the first time, which gives the button its first label.
     if weapon.is_changed() {
@@ -125,10 +173,51 @@ mod tests {
     }
 
     #[test]
+    fn x_goes_back_and_forth_between_the_two_used_last() {
+        use Weapon::{AutoRifle, IcecreamLobber, SingularityLauncher, Trebuchet};
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Pad>()
+            .add_message::<Tap>()
+            .add_plugins(WeaponsPlugin);
+        let mut press = |button: &str| {
+            *app.world_mut().resource_mut::<Pad>() = Pad {
+                next_weapon: button == "B",
+                last_weapon: button == "X",
+                ..default()
+            };
+            if button == "fire" {
+                app.world_mut().write_message(Tap(Vec2::ZERO));
+            }
+            app.update();
+            *app.world().resource::<Weapon>()
+        };
+        // There is none before the first.
+        assert_eq!(press("X"), SingularityLauncher);
+        assert_eq!(press("B"), AutoRifle);
+        press("fire");
+        // The lobber is only passed.
+        assert_eq!(press("B"), IcecreamLobber);
+        assert_eq!(press("B"), Trebuchet);
+        for expected in [AutoRifle, Trebuchet, AutoRifle, Trebuchet] {
+            assert_eq!(press("X"), expected);
+        }
+        // All the way round to the one it would go back to.
+        for _ in 0..Weapon::ALL.len() - 2 {
+            press("B");
+        }
+        assert_eq!(press("nothing"), AutoRifle);
+        assert_ne!(press("X"), AutoRifle);
+        assert_eq!(press("X"), AutoRifle);
+    }
+
+    #[test]
     fn tab_swaps_and_shift_or_alt_tab_does_not() {
         use Weapon::{AutoRifle, IcecreamLobber, SingularityLauncher};
         let mut app = App::new();
-        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Pad>()
+            .add_message::<Tap>();
         app.add_plugins(WeaponsPlugin);
         // Holds these keys for a frame.
         let mut after = |held: &[KeyCode]| {

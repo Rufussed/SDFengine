@@ -82,7 +82,7 @@ If a file seems to be in the wrong part, say so. **Don't move it as part of anot
 ```
 cargo fmt --all
 cargo test -p sdfengine-core -p sdfengine-characters    # without compiling Bevy
-cargo test --locked                               # everything, as GitHub does
+cargo test --locked                               # everything, as GitHub does. Needs `apt-get install libudev-dev`
 ```
 
 The addons have tests too: `pip install bpy`, then `python tools/test_sdfify.py` or `python tools/test_dungeon_builder.py`.
