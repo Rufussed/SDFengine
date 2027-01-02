@@ -263,6 +263,8 @@ pub struct Strides {
     pub fall: f32,
     /// Seconds since something held them up.
     pub in_air: f32,
+    /// How fast they came down if they landed in this step, in metres a second.
+    pub landed: f32,
     /// How fast the body goes up to the height of its feet, in metres a second.
     rise: f32,
     /// Where the hips face.
@@ -371,6 +373,7 @@ impl Strides {
             at,
             fall: 0.0,
             in_air: 1.0,
+            landed: 0.0,
             rise: 0.0,
             yaw,
             lean: Vec3::ZERO,
@@ -540,6 +543,7 @@ impl Strides {
         hits: &mut Vec<CharacterCollision>,
     ) {
         let held = self.is_held();
+        self.landed = 0.0;
         self.squat.go(dt);
         self.turn_hips(wish, yaw, dt);
         for foot in &mut self.feet {
@@ -1228,6 +1232,7 @@ impl Strides {
         self.crouch = (self.crouch - 0.02 * self.fall / size.sqrt()).clamp(0.0, low.max(0.3));
         self.at.y = ground.y;
         self.ground = ground.y;
+        self.landed = -self.fall;
         (self.in_air, self.fall) = (0.0, 0.0);
         self.leap = Leap::default();
         for n in 0..2 {

@@ -424,3 +424,44 @@ fn they_push_themselves_up_with_their_hands() {
         assert!(lab.stance().unwrap().upright);
     }
 }
+
+/// Somebody who comes down from so far above a slab that floats in the air. Returns how fast the slab goes down half a
+/// second after that, besides what their weight does, in metres a second.
+fn kicks_down(above: f32) -> f32 {
+    let mut world = World::default();
+    world.ground = false;
+    let slab = Piece::with_cell(Vec3::new(2.0, 0.25, 2.0), 0.05);
+    world.place(slab, Vec3::NEG_Y * 0.125, Quat::IDENTITY, false);
+    let mut lab = Lab::default();
+    lab.add_walker(&mut world, Vec3::Y * (above + 0.05));
+    let mut stood = 0;
+    for _ in 0..240 {
+        lab.walk(&mut world, Vec2::ZERO, false, DT);
+        stood += usize::from(lab.stance().unwrap().grounded);
+        // Nothing pulls it down, and it doesn't tip over.
+        let slab = &mut world.bodies[0];
+        slab.wake();
+        slab.velocity += Vec3::Y * 9.81 * DT;
+        slab.spin = Vec3::ZERO;
+        world.step(DT);
+        if stood == 30 {
+            break;
+        }
+    }
+    let mass = world.bodies[0].piece.mass;
+    let weight = 80.0 / 2400.0 * 9.81 * 0.5 / mass;
+    -world.bodies[0].velocity.y - weight
+}
+
+#[test]
+fn a_landing_passes_on_the_momentum_of_the_fall() {
+    assert!(kicks_down(0.0).abs() < 0.01);
+    for above in [1.0, 2.0, 4.0] {
+        // The slab weighs as much as a cubic metre of concrete, and both go on together.
+        let mass = 80.0 / 2400.0;
+        let should = (2.0 * 9.81_f32 * above).sqrt() * mass / (1.0 + mass);
+        let kick = kicks_down(above);
+        println!("from {above} m: {kick} m/s, and {should} by the book");
+        assert!((kick / should - 1.0).abs() < 0.1, "{kick} {should}");
+    }
+}
