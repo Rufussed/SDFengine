@@ -11,7 +11,9 @@ use crate::{
     figure::OnScreen,
     gamepad::Pad,
     input::{Gathered, PlayerInput},
+    made_of::Made,
     on_foot::OnFoot,
+    respawn::Dead,
     saber::Saber,
     weapons::{Memory, Weapon},
 };
@@ -30,6 +32,7 @@ const COLORS: [Color; 2] = [
     Gathered,
     OnFoot,
     Chase,
+    Dead,
     Weapon,
     Memory,
     Held,
@@ -37,6 +40,7 @@ const COLORS: [Color; 2] = [
     Saber,
     Beam,
     Arms,
+    Made,
     Pad,
     OnScreen
 )]

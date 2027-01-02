@@ -112,6 +112,13 @@ for key, ready in ready_made.READY.items():
 assert scene["substances"]["Wood"].to_dict().keys() == {
     "breaks_like", "surface", "inside_surface", "material", "inside_material", "inside_color"}
 assert scene["substances"]["Straw"]["flammable"] == 4
+# Snow and sand take prints as they are, which the game knows.
+snow = substances.named(scene, "Snow")
+assert is_near(snow.imprint, 1) and is_near(substances.named(scene, "Sand").imprint, 0.3)
+assert "imprint" not in scene["substances"]["Snow"] and scene["substances"]["Sand"]["breaks_like"] == "sand"
+snow.imprint = 0.5
+assert is_near(scene["substances"]["Snow"]["imprint"], 0.5)
+snow.imprint = 1
 ice = substances.named(scene, "Ice")
 assert is_near(scene["substances"]["Ice"]["surface_friction"], 0.05)
 ice.loose = True  # Then it has the friction of a loose block instead.

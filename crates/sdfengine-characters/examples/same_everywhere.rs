@@ -183,13 +183,22 @@ fn play(path: &str, seconds: u32, looks_at: Option<u32>) {
         let ahead = turn * Vec3::NEG_Z;
         let level_ahead = Vec2::new(ahead.x, ahead.z).normalize_or_zero();
         let go = level_ahead * [1.0, 2.0, 0.0][(step / 150 % 3) as usize];
+        lab.hide_wounds(&mut world);
         lab.walk(&mut world, go, step % 130 == 100, DT);
         let at = lab.stance().expect("somebody").at;
         let flat = Quat::from_rotation_y(maths::atan2(-ahead.x, -ahead.z));
         let hand = at + flat * Vec3::new(0.3, 0.4, -0.5);
         lab.hold(&mut world, flat, [hand - flat * Vec3::X * 0.6, hand]);
+        if let Some(dying) = lab.take_dying() {
+            lab.enemies.take_in(&world, dying);
+        }
+        if lab.is_dead(&lab.enemies) {
+            lab.respawn(&mut world);
+        }
         lab.enemies.step(&mut world, &[at], &RULES, DT);
         lab.spiders.step(&mut world, &[at], &SPIDER, DT);
+        // Their own blade and shots cut them too.
+        lab.expose(&mut world);
         if step % 40 == 20 {
             let chest = at + Vec3::Y * 0.4;
             // Half of them go where the player looks, and half to the middle.
@@ -216,6 +225,7 @@ fn play(path: &str, seconds: u32, looks_at: Option<u32>) {
         } else if step % 240 >= 120 {
             last_blade = None;
         }
+        lab.conceal(&mut world, DT);
         let looks = looks_at == Some(step + 1);
         if looks {
             print_bodies(&world);
@@ -236,6 +246,7 @@ fn play(path: &str, seconds: u32, looks_at: Option<u32>) {
                 water.step(&mut world, &changed);
             }
         }
+        lab.show_wounds(&mut world);
         blood.step(&mut world, DT);
         // The first steps show the best what the cause is.
         if step < 3 || step % 60 == 59 {
@@ -244,11 +255,12 @@ fn play(path: &str, seconds: u32, looks_at: Option<u32>) {
                 complex.as_ref().map_or(0, |water| water.print().short()),
             );
             println!(
-                "{:6} {} water {simple:08x} {complex:08x} blood {:08x} count {} {at}",
+                "{:6} {} water {simple:08x} {complex:08x} blood {:08x} count {} health {:?} {at}",
                 step + 1,
                 world.fingerprint(),
                 blood.litres().to_bits(),
                 world.bodies.len(),
+                lab.health(),
             );
         }
     }

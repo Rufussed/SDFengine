@@ -2,7 +2,7 @@
 
 use crate::{
     camera,
-    cast::{Fire, Launched},
+    cast::{Fire, Launched, Shooters},
     settings::Settings,
     weapons::Weapon,
 };
@@ -67,7 +67,10 @@ pub fn fire(
 ) {
     let wide = bullet_radius(settings.hole);
     for Fire {
-        from, dir, number, ..
+        from,
+        dir,
+        launched,
+        ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::AutoRifle)
     {
         let bullet =
@@ -84,7 +87,7 @@ pub fn fire(
                 is_new: true,
             },
             SceneObject,
-            Launched(*number),
+            *launched,
         ));
     }
 }
@@ -93,13 +96,18 @@ pub fn fire(
 pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut rounds: Query<(Entity, &mut Round, &Launched)>,
+    mut shooters: Shooters,
+    settings: Res<Settings>,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut round, _) in rounds.iter_mut().sort::<&Launched>() {
+    for (entity, mut round, launched) in rounds.iter_mut().sort::<&Launched>() {
         round.is_new = false;
         let distance = round.speed * time.delta_secs();
-        simulation.0.advance_bullet(&mut round.bullet, distance);
+        let now = (round.bullet.nose(), settings.hole.radius);
+        shooters.spare(launched, now, &mut simulation.0, |world| {
+            world.advance_bullet(&mut round.bullet, distance);
+        });
         if round.bullet.finished() {
             commands.entity(entity).despawn();
         }

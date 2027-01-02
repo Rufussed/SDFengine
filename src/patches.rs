@@ -4,7 +4,7 @@
 
 use crate::{
     camera::{self, Eyes, Pov},
-    cast::{Fire, Launched},
+    cast::{Fire, Launched, Shooters},
     settings::Settings,
     weapons::Weapon,
 };
@@ -67,7 +67,10 @@ pub fn fire(
     settings: Res<Settings>,
 ) {
     for Fire {
-        from, dir, number, ..
+        from,
+        dir,
+        launched,
+        ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::PatchGun)
     {
         // It never turns, so it is always lined up with the axes of the world.
@@ -78,7 +81,7 @@ pub fn fire(
             Visibility::Hidden,
             Fired(Cube::launch(*from, **dir, settings.patch_speed)),
             SceneObject,
-            Launched(*number),
+            *launched,
         ));
     }
 }
@@ -89,16 +92,21 @@ pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut growing: ResMut<Growing>,
     mut cubes: Query<(Entity, &mut Fired, &Launched)>,
+    mut shooters: Shooters,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut cube, _) in cubes.iter_mut().sort::<&Launched>() {
+    for (entity, mut cube, launched) in cubes.iter_mut().sort::<&Launched>() {
         let cube = &mut cube.0;
-        simulation.0.advance_cube(cube, time.delta_secs());
+        let now = (cube.position, WIDTH * 0.5);
+        shooters.spare(launched, now, &mut simulation.0, |world| {
+            world.advance_cube(cube, time.delta_secs());
+        });
         if !cube.finished() {
             continue;
         }
         commands.entity(entity).despawn();
+        shooters.land(launched, (cube.position, WIDTH * 0.5), Vec3::ZERO, 0.0);
         let bodies = &simulation.0.bodies;
         let body = bodies.iter().find(|body| Some(body.id) == cube.patch());
         if let Some(body) = body {

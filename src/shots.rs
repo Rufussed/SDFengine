@@ -2,7 +2,7 @@
 
 use crate::{
     camera,
-    cast::{Fire, Launched},
+    cast::{Fire, Launched, Shooters},
     lab::LabState,
     settings::{Settings, Singularity},
     weapons::Weapon,
@@ -82,24 +82,27 @@ pub fn fire(
 ) {
     let ball = settings.singularity;
     for (from, dir) in lab.blasts(time.delta_secs()) {
-        let number = Launched(lab.launch());
-        launch(&mut commands, &simulation, &look, ball, (from, dir), number);
-    }
-    for Fire {
-        from, dir, number, ..
-    } in fires
-        .read()
-        .filter(|fire| fire.weapon == Weapon::SingularityLauncher)
-    {
-        let way = (*from, **dir);
+        let launched = lab.launch(None);
         launch(
             &mut commands,
             &simulation,
             &look,
             ball,
-            way,
-            Launched(*number),
+            (from, dir),
+            launched,
         );
+    }
+    for Fire {
+        from,
+        dir,
+        launched,
+        ..
+    } in fires
+        .read()
+        .filter(|fire| fire.weapon == Weapon::SingularityLauncher)
+    {
+        let way = (*from, **dir);
+        launch(&mut commands, &simulation, &look, ball, way, *launched);
     }
 }
 
@@ -109,7 +112,7 @@ fn launch(
     look: &BallLook,
     ball: Singularity,
     (from, to): (Vec3, Vec3),
-    number: Launched,
+    launched: Launched,
 ) {
     let shot = simulation.0.launch(from, to, ball.radius, ball.range);
     commands.spawn((
@@ -125,7 +128,7 @@ fn launch(
             is_new: true,
         },
         SceneObject,
-        number,
+        launched,
     ));
 }
 
@@ -133,15 +136,17 @@ fn launch(
 pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut balls: Query<(Entity, &mut Ball, &Launched)>,
+    mut shooters: Shooters,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
+    for (entity, mut ball, launched) in balls.iter_mut().sort::<&Launched>() {
         ball.is_new = false;
-        let speed = ball.speed;
-        simulation
-            .0
-            .advance_shot(&mut ball.shot, speed * time.delta_secs());
+        let far = ball.speed * time.delta_secs();
+        let now = (ball.shot.position(), ball.shot.radius);
+        shooters.spare(launched, now, &mut simulation.0, |world| {
+            world.advance_shot(&mut ball.shot, far);
+        });
         if ball.shot.finished() {
             commands.entity(entity).despawn();
         }

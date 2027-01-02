@@ -20,6 +20,10 @@ pub enum Substance {
     Wood,
     /// Heavy, and hard to break.
     Iron,
+    /// Packed, so that it keeps its shape. Feet and whatever falls on it leave their print, see `imprint.rs`.
+    Snow,
+    /// Damp, as for a castle. The edges of what is pressed into it or cut out of it are round.
+    Sand,
 }
 
 /// No cut reaches further than this past its smooth shape, in metres.
@@ -35,12 +39,14 @@ const LUMPS: f32 = 2.2;
 const TEETH: f32 = 1.4;
 
 /// What they are called in the custom property `breaks_like`.
-const NAMES: [(&str, Substance); 5] = [
+const NAMES: [(&str, Substance); 7] = [
     ("concrete", Substance::Concrete),
     ("stone", Substance::Concrete),
     ("glass", Substance::Glass),
     ("wood", Substance::Wood),
     ("iron", Substance::Iron),
+    ("snow", Substance::Snow),
+    ("sand", Substance::Sand),
 ];
 
 impl Substance {
@@ -62,6 +68,8 @@ impl Substance {
             Self::Glass => 350.0,
             Self::Wood => 5_000.0,
             Self::Iron => 100_000.0,
+            Self::Snow => 60.0,
+            Self::Sand => 25.0,
         }
     }
 
@@ -71,13 +79,17 @@ impl Substance {
             Self::Concrete | Self::Glass => 1.0,
             Self::Wood => 0.3,
             Self::Iron => 3.2,
+            // Packed snow is about 0.4 times as heavy as water, and damp sand 1.8 times.
+            Self::Snow => 0.17,
+            Self::Sand => 0.75,
         }
     }
 
     /// The share of that which it can take when it is pulled apart or bent, and not pressed together.
     pub fn toughness(self) -> f32 {
         match self {
-            Self::Concrete => 0.4,
+            Self::Concrete | Self::Snow => 0.4,
+            Self::Sand => 0.3,
             Self::Glass | Self::Wood | Self::Iron => 1.0,
         }
     }
@@ -90,6 +102,18 @@ impl Substance {
             Self::Glass => 0.7,
             Self::Wood => 0.5,
             Self::Iron => 0.0,
+            Self::Snow => 0.8,
+            Self::Sand => 1.0,
+        }
+    }
+
+    /// How well it takes prints, from 0 for not at all to 1 for crisp ones that stay as they are. In between, they are
+    /// shallower and round out. Objects can have their own. See `imprint.rs`.
+    pub fn imprint(self) -> f32 {
+        match self {
+            Self::Snow => 1.0,
+            Self::Sand => 0.3,
+            Self::Concrete | Self::Glass | Self::Wood | Self::Iron => 0.0,
         }
     }
 
@@ -97,7 +121,7 @@ impl Substance {
     pub fn flammable(self) -> f32 {
         match self {
             Self::Wood => 1.0,
-            Self::Concrete | Self::Glass | Self::Iron => 0.0,
+            Self::Concrete | Self::Glass | Self::Iron | Self::Snow | Self::Sand => 0.0,
         }
     }
 
@@ -108,6 +132,8 @@ impl Substance {
             Self::Glass => MAX_ROUGHNESS,
             Self::Concrete => 0.9,
             Self::Wood => 0.6,
+            Self::Snow => 0.5,
+            Self::Sand => 0.3,
             Self::Iron => return 0.0,
         };
         most * scale_of(radius) * (radius / (6.0 * cell)).min(1.0)
@@ -126,7 +152,7 @@ impl Substance {
     ) -> f32 {
         let scale = scale_of(radius);
         let bump = match self {
-            Self::Concrete => lumps(p / scale),
+            Self::Concrete | Self::Snow | Self::Sand => lumps(p / scale),
             Self::Glass => teeth(p, centre, axis, radius),
             Self::Wood => splinters(p / scale),
             Self::Iron => 0.0,
@@ -154,7 +180,8 @@ impl Substance {
     ) -> f32 {
         let p = p / scale;
         let bump = match self {
-            Self::Concrete => 0.6 * lumps(p),
+            Self::Concrete | Self::Snow => 0.6 * lumps(p),
+            Self::Sand => 0.4 * lumps(p),
             Self::Wood => 0.4 * splinters(p),
             Self::Iron => 0.0,
             Self::Glass => {
@@ -238,12 +265,20 @@ pub(crate) fn random(n: IVec3) -> f32 {
 mod tests {
     use super::*;
 
+    const ROUGH: [Substance; 5] = [
+        Substance::Glass,
+        Substance::Concrete,
+        Substance::Wood,
+        Substance::Snow,
+        Substance::Sand,
+    ];
+
     /// Cuts skip the noise wherever these say that it can't matter.
     #[test]
     fn shortcuts_never_promise_too_much() {
         let (centre, axis) = (Vec3::new(20.3, 41.0, 6.1), Vec3::new(0.6, 0.0, 0.8));
         let (across, along) = axis.any_orthonormal_pair();
-        for substance in [Substance::Glass, Substance::Concrete, Substance::Wood] {
+        for substance in ROUGH {
             for i in 0..100_000 {
                 let spot = |k| random(IVec3::new(i, k, 7)) * 2.0 - 1.0;
                 let from = Vec3::new(spot(0), spot(1), spot(2)) * 9.0;
@@ -269,7 +304,7 @@ mod tests {
             Vec3::new(20.3, 41.0, 6.1),
             Vec3::new(0.2, -0.3, 1.0).normalize(),
         );
-        for substance in [Substance::Glass, Substance::Concrete, Substance::Wood] {
+        for substance in ROUGH {
             let hole = |p: Vec3| {
                 let from = p - centre;
                 let radial = (from - axis * from.dot(axis)).length() - 3.0;
@@ -293,7 +328,7 @@ mod tests {
             println!("{substance:?}: slope {steepest}, strays {widest} m");
             // Only right at the points of the teeth is it any steeper than the 1 it should be.
             assert!(steepest < 1.6);
-            assert!((0.5..=MAX_ROUGHNESS + 0.01).contains(&widest));
+            assert!((0.15..=MAX_ROUGHNESS + 0.01).contains(&widest));
         }
     }
 }

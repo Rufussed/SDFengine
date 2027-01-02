@@ -76,7 +76,9 @@ crumbliness, density, flammability and surface friction (0.05 is ice), and its f
   opens.
 - Soft things take a lot of work, so at most the 12 nearest objects of a kind become soft, and the others stay what they were.
 
-A right-click on a **player** opens everything that the panel has about players.
+A right-click on a **player** swaps that player for anything in the same list, and sets how flammable they are. Who isn't of
+flesh doesn't bleed, whoever is flammable burns, and a soft one wobbles and has no hit points, but dies without a leg. Below that
+is everything that the panel has about players, such as hit points and what costs how many of them. That is for both.
 
 Some things to know:
 
@@ -143,7 +145,7 @@ The camera rests while they stay within a metre of where they were, so that they
   the mouse button is held down, or a finger after a long press, and points at the crosshair. It works while flying
   too. The panel changes the length and thickness of both.
 - To fire anything else, the walker reaches out with both arms first, and the shot leaves at the height of
-  their chest, or higher up if it would be in the floor. All of it starts at least 2 m in front of them, so the middle of a big ball is further away. It flies where they face, wherever the camera is.
+  their chest, or higher up if it would be in the floor. It starts 1 m plus its own radius in front of them, so 4 m for the usual ball of the singularityLauncher. It flies where they face, wherever the camera is.
 - Arms never get into walls: hands slide along them, and elbows bend to where there is room. The player pushes
   with 2000 N, which the panel can change, with their body and arms together: enough for ragdolls and for things up to about 340 kg on the
   ground. A crate of solid wood, at 480 kg, takes 2800 N and stays where it is,
@@ -155,6 +157,12 @@ The camera rests while they stay within a metre of where they were, so that they
   Then they tumble as a ragdoll with tense muscles, and once they lie still
   they get up with their arms: they roll onto their belly, fold in the elbows, push up the chest, put one foot in front and stand up from that knee. It's in `footing.rs`, `fallen.rs` and `rising.rs` of the characters, and the panel has the numbers.
   On [ice](docs/blender-naming.md#ice) their feet hold much less, so they hardly get going, and glide on after they stop.
+- Players have ten hit points, which a bar over each head shows. An impact costs one, and so does being knocked over, and a cut. A cut
+  in the head or the chest brings them to their knees, and they die like the enemies, and so they do without any hit points
+  left. An arm that is cut off is gone, and without the right one there is no lightsaber and no laserBeam. Without a leg they lie there
+  and die a little later. The dead are back after 5 seconds, or sooner with a jump. Whoever falls off the level dies in the sea: the camera
+  stays 50 m above that, and 2 seconds later they start again. Nobody is hurt by their own blade, nor by their own
+  shots close to where those start. The numbers are in the panel, group Player.
 - Crates and ragdolls are carved like everything else. Ragdolls have a grid of 2.5 cm, and what is shot off
   them comes off. The autoRifle makes holes of 12 cm in them, and of 30 cm in crates.
 - Ragdolls are the enemies. The ragdollThrower fires them in random sizes from 2 to 5 m, and the big ones run faster
@@ -280,7 +288,9 @@ The engine, in `crates/sdfengine-core`:
 | `src/scoops.rs` | The scoops of the icecreamLobber: how they fly, stick and hang on. |
 | `src/trebuchet.rs` | The stones of the trebuchet: how they fly and land. |
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
-| `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
+| `src/snow.rs` | Soft layers of snow and sand, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
+| `src/snow/slump.rs` | How prints round out in a layer of sand. |
+| `src/imprint.rs` | Prints of feet and dents in solid things that take them, such as blocks of snow and sand. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
 | `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), what sticks to them (`glue.rs`), how they are cut and snap (`cuts.rs`), whoever climbs on them (`climbers.rs`), and their shape (`skin.rs`). |
 | `src/links.rs` | What belongs together without being one piece: links between bodies, and which part of what each one is. |
@@ -306,11 +316,12 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/crouch.rs`, `src/leap.rs` | What a crouch and a jump do to that: how low and how far bent, and the dip before a jump. They know no keys. |
 | `src/enemies.rs`, `src/pose.rs` | Ragdolls that get up and run away, and how they are pulled into a pose. |
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
+| `src/flesh.rs`, `src/lab/life.rs` | The player's limbs, which weapons can find and cut, and how much they can take: hit points, and how they die and come back. |
 | `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and lie there. |
 | `src/rising.rs` | How somebody gets up with the help of their arms, as poses and nothing else. |
 | `src/thud.rs` | How hard the player presses on what is below when they land or jump off. |
 | `src/hanging.rs` | How the player swings in a web that they are stuck in, to get out of it. |
-| `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
+| `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`), and the usual figure can become one too (`figure.rs`). |
 | `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). How she hangs on a web (`web.rs`). |
 | `examples/same_everywhere.rs` | Plays levels with made-up input and prints the state, to compare computers. `tools/run_wasi.mjs` runs it in WebAssembly. |
 
@@ -328,7 +339,7 @@ The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
 | `src/facades.rs` | Which side of a pane faces out of its building. |
 | `src/attached.rs` | Drawing what is parented to something carvable. |
 | `src/water_view.rs`, `src/water.wesl` | Running the water, and drawing it. |
-| `src/snow.rs`, `src/snow.wesl` | Drawing the snow. |
+| `src/snow.rs`, `src/snow.wesl` | Drawing layers of snow and sand. |
 | `src/jelly.rs`, `src/jelly.wesl` | Drawing what is elastic. |
 | `src/strings.rs` | Drawing the threads of webs. |
 | `src/fires.rs` | Hands the stages of burning cells to the shader of the pieces, and lets water put them out. |
@@ -378,6 +389,8 @@ The game, at the top of the repository:
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
 | `src/heavens.rs`, `src/heavens.wesl` | The orbits, eclipses and halos of the sky, the wind, and the shader that draws it and the ocean. |
+| `src/respawn.rs` | When weapons can find the players, and when the dead come back. |
+| `src/health_bar.rs` | The bar over each player's head. |
 | `src/spawned.rs` | How many crates, ragdolls, stones and scoops that were thrown can stay: 20 altogether, unless the panel says otherwise. |
 | `src/ripples.rs` | What falls into the sea vanishes there and leaves ripples. |
 | `src/sky_settings.rs` | What can be changed about the sky: each orbit, the clock and the clouds, with their usual numbers. |
@@ -389,6 +402,7 @@ The game, at the top of the repository:
 | `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |
 | `src/saved.rs`, `assets/scenes/*-overrides.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
 | `src/saved/old.rs`, `assets/settings.txt` | Moves what was saved in the old file into the new ones. |
+| `src/made_of.rs` | Players who are of something else than flesh: gives them the body for that, and its look. |
 | `src/substances.rs`, `src/substance_editor.rs` | What was changed about substances, and the window for that. The engine's part is `behaviour.rs`. |
 | `src/weapon_substance.rs` | The same about what the weapon in hand throws, for the panel of the web page. |
 | `src/shortcuts.rs` | The list of keys that the panel shows. |
@@ -480,6 +494,8 @@ A thread is a single line of points, about 25 cm apart, and looks round because 
 **19, hoop web.** A black hoop stands in the ground, 30 m wide and 2 m thick, with a web stretched across it, and the spiderCreature walks about on that. It is built like the webs of garden spiders: its middle is above that of the hoop, the threads outwards are closer together below, and the thread that goes around is one long spiral. Above, its gaps grow towards the edge, from half a metre to 1.2 m, and below they are all alike. The hoop can be carved, shot and brought down. `tools/make_hoop_web.py` made it, with Blender's Python module.
 
 On a web, each of her feet holds on to a single thread. It reaches over in the same arc as for a wall, and takes the thread that the arc passes closest to, if that is less than 75 cm off. So gaps can be about one and a half metres wide. From then on the foot stays on the thread wherever that goes. Her weight of about two tonnes hangs on those threads, shared out over her feet, and as her body is above the web, the upper feet pull at it and the lower ones push. So it sags and sways under her, and she goes along with it. Cut the threads and she falls. She climbs onto a web from the ground by herself, like up a wall. While she holds on to one, her legs don't bump into its threads. Once she has come loose, they catch her like anything else. That is in `spider/web.rs` and the engine's `strings/climbers.rs`.
+
+**20, snow and sand.** A field of snow on one side and a strip of beach on the other, with solid blocks of both behind them, and a sandcastle. Footprints stay crisp in the snow and round out in the sand. How well anything takes prints is its *imprintability*, from 0 to 1, which you can change with a right click in the Linux app, or [in Blender](docs/blender-naming.md#prints). `tools/make_snow_and_sand.py` made it.
 
 **The spiderCreature.** The first enemy, a black widow with a long human neck, a face with eight eyes, red lips and white fangs. The `Enemies` menu of [DungeonBuilder](tools/dungeon_builder.py) generates it, in a level or on its own, and exports it as a GLB file. It has 61 rigid parts with balls in sockets between the sections of its legs and neck, each with a grid of its own. `assets/blender/spider creature.blend` has it, and `assets/blender/spiderCreature.glb` is an export. It comes with an armature: 47 bones that follow the sliders, one for each part that turns at a joint, while eyes, lips and teeth sit on the head's. Nothing is skinned, so the parts stay rigid and carvable. Their names end in `.L` and `.R`, so Blender can mirror a pose. The .blend file is from before there were bones: `Add Armature` in the panel gives it some. `Export as GLB` saves the pose it is in, and any animation. In the game she walks by herself, see scene 16, and animations aren't played yet.
 

@@ -34,12 +34,18 @@ pub enum Role {
     /// `-water-source`: water keeps coming out of it. It isn't there itself. Anything else can be a source too,
     /// with the custom property `water_source`.
     Source,
-    /// `-snow`: a layer of soft snow that everything sinks into. See `snow.rs`.
+    /// `-snow` or `-sand`: a soft layer that everything sinks into. See `snow.rs`.
     Snow,
     /// `-string`: its edges are stretchy threads. See `strings.rs`.
     Strings,
     /// `-water-remover`: complex water that touches it is gone. It isn't drawn either.
     Remover,
+}
+
+/// Whether a layer is called sand, and not snow.
+pub fn is_sand(name: &str) -> bool {
+    let mut words = name.split(|c: char| !c.is_alphanumeric());
+    words.any(|word| word.eq_ignore_ascii_case("sand"))
 }
 
 /// Reads the markers in an object's name. They are whole words, so `column` isn't a `col`.
@@ -92,7 +98,7 @@ pub fn role(name: &str) -> Result<Role, String> {
         Role::Fluid {
             simple: has("simple"),
         }
-    } else if has("snow") {
+    } else if has("snow") || has("sand") {
         Role::Snow
     } else if has("string") {
         Role::Strings
@@ -136,7 +142,10 @@ mod tests {
         assert_eq!(role("pit-water-remover"), Ok(Role::Remover));
         assert!(role("water-source-remover").is_err());
         assert_eq!(role("garden-snow.002"), Ok(Role::Snow));
+        assert_eq!(role("beach-sand"), Ok(Role::Snow));
+        assert!(is_sand("beach-sand.001") && !is_sand("garden-snow"));
         assert_eq!(role("snowman"), Ok(Role::Visual));
+        assert_eq!(role("sandbox"), Ok(Role::Visual));
         assert_eq!(role("spider-web-string.001"), Ok(Role::Strings));
         assert_eq!(role("stringy"), Ok(Role::Visual));
         // Without water, those are ordinary words.

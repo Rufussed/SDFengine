@@ -16,11 +16,13 @@ mod fireball;
 mod gamepad;
 mod gingerbread;
 mod glow;
+mod health_bar;
 mod heavens;
 mod input;
 mod lab;
 mod launch;
 mod lobber;
+mod made_of;
 #[cfg(not(target_arch = "wasm32"))]
 mod mouse;
 mod on_foot;
@@ -29,6 +31,7 @@ mod panel;
 mod patches;
 mod players;
 mod replay;
+mod respawn;
 mod rifle;
 mod ripples;
 mod saber;
@@ -113,9 +116,10 @@ fn main() {
                 split_screen::SplitScreenPlugin,
                 eyes::EyesPlugin,
                 gingerbread::GingerbreadPlugin,
+                made_of::MadeOfPlugin,
             ),
             (
-                figure::FigurePlugin,
+                (figure::FigurePlugin, health_bar::HealthBarPlugin),
                 saber::SaberPlugin,
                 beam::BeamPlugin,
                 fireball::FireballPlugin,

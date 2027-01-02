@@ -1,4 +1,4 @@
-//! Draws the snow of a scene. What makes prints in it is in the engine's `snow.rs`.
+//! Draws the layers of snow and sand of a scene. What makes prints in it is in the engine's `snow.rs`.
 
 use crate::{
     pieces::{self},
@@ -13,7 +13,7 @@ use bevy::{
     render::render_resource::{AsBindGroup, ShaderType},
     shader::ShaderRef,
 };
-use sdfengine_core::snow::PatchId;
+use sdfengine_core::{snow::PatchId, substance::Substance};
 
 const SHADER: &str = "embedded://sdfengine_bevy/snow.wesl";
 
@@ -38,6 +38,7 @@ struct SnowMaterial {
 struct SnowUniform {
     color: Vec4,
     top: Vec4,
+    sand: Vec4,
 }
 
 impl Material for SnowMaterial {
@@ -89,6 +90,7 @@ fn draw(
             let uniform = SnowUniform {
                 color: color.extend(depth),
                 top,
+                sand: Vec4::X * f32::from(snow.substance(id.0) == Substance::Sand),
             };
             materials.add(SnowMaterial { uniform })
         });
