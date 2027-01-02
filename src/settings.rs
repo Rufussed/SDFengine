@@ -491,7 +491,9 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.player.trips_at = to,
             )
             .wide()
-            .note("Pushed slower than this, the player stays upright"),
+            .note(
+                "Pushed slower than this, the player stays upright, and so does the spiderCreature",
+            ),
             setting(
                 "hurry",
                 "Speeding up, stopping",

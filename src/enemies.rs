@@ -65,6 +65,9 @@ pub const SPIDER: SpiderRules = SpiderRules {
     rests_for: 3.0,
     // Each foot is torn off by more than this, where 1 is her own weight. Less makes it easier to knock her off a wall.
     grip: 0.7,
+    // Pushed along a floor she slides, and falls over if that is faster than this. It is in the player's settings, as it
+    // is the same for both, and `walk_spiders` fills it in.
+    trips_at: 0.0,
     // If something gets deeper into her than this, in metres, she loses her footing and is pushed out of there.
     overlaps: 0.3,
     // Once she lies on her back, it takes her about this long to roll over, in seconds. That is when she is helpless.
@@ -119,13 +122,12 @@ fn walk_spiders(
     let face = walker.map_or(pov.transform().translation, |stance| {
         stance.at + Vec3::Y * FACE
     });
+    let rules = SpiderRules {
+        trips_at: settings.player.trips_at,
+        ..settings.spider
+    };
     let spiders = state.spiders();
-    spiders.step(
-        &mut simulation.0,
-        Some(face),
-        &settings.spider,
-        time.delta_secs(),
-    );
+    spiders.step(&mut simulation.0, Some(face), &rules, time.delta_secs());
 }
 
 /// Fires one of a random size, whose middle starts at `from`.

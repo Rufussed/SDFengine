@@ -108,6 +108,7 @@ const RULES: SpiderRules = SpiderRules {
     walks_for: 1000.0,
     rests_for: 0.1,
     grip: 0.7,
+    trips_at: 5.0,
     overlaps: 0.3,
     gets_up: 3.0,
 };

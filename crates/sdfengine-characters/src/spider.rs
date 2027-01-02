@@ -52,6 +52,8 @@ pub struct SpiderRules {
     pub rests_for: f32,
     /// How much each foot holds before it is torn off, where 1 is her own weight. What tears at them all is shared out.
     pub grip: f32,
+    /// Pushed along a floor, she slides. Any faster than this she loses her footing, in metres a second.
+    pub trips_at: f32,
     /// How deep she can be in something before she loses her footing and is pushed out, in metres.
     pub overlaps: f32,
     /// How long she lies on her back before she gets herself turned over, in seconds, more or less.
@@ -294,14 +296,13 @@ impl Spiders {
                 continue;
             }
             let motion = Motion::of(held.iter().map(|&(i, _)| &world.bodies[i]));
-            let around = Around::new(world, &firm, spider.gait.body.translation);
-            spider.feel(&world.bodies, &held, &motion, &around, rules, dt);
             let feet = Feet {
                 engine: &engine,
                 bodies: &world.bodies,
                 firm: &firm,
-                around,
+                around: Around::new(world, &firm, spider.gait.body.translation),
             };
+            spider.feel(&held, &motion, &feet, rules, dt);
             // Before the first step of the physics there is nothing yet for her feet to feel.
             if engine.has_started() {
                 let wish = if spider.loose.is_some() {
@@ -550,14 +551,14 @@ impl Spider {
     /// hold her.
     fn feel(
         &mut self,
-        bodies: &[Body],
         held: &[(usize, Member)],
         motion: &Motion,
-        around: &Around,
+        ground: &Feet,
         rules: &SpiderRules,
         dt: f32,
     ) {
-        let is_stuck = self.is_stuck(bodies, held, around, rules.overlaps);
+        let bodies = ground.bodies;
+        let is_stuck = self.is_stuck(bodies, held, &ground.around, rules.overlaps);
         self.overlaps = if is_stuck { self.overlaps + dt } else { 0.0 };
         (self.grip).feel(held.iter().map(|&(i, _)| &bodies[i]), motion, dt);
         if let Some(loose) = &self.loose {
@@ -576,6 +577,15 @@ impl Spider {
             let feet = self.gait.stands_on();
             if let Some(foot) = self.grip.gives_way(&feet, motion, rules.grip) {
                 self.gait.let_go(foot);
+            }
+            let slides = self.grip.slide(&feet, motion, rules.grip, dt);
+            if slides.length() > rules.trips_at {
+                (0..self.gait.feet.len()).for_each(|foot| self.gait.let_go(foot));
+            } else if slides != Vec3::ZERO
+                && let Some(wall) = self.gait.slide(slides * dt, ground)
+            {
+                // Along that wall she can go on.
+                self.grip.slides = slides - wall * slides.dot(wall).min(0.0);
             }
         }
     }
@@ -626,10 +636,11 @@ impl Spider {
         if self.gait.is_falling() {
             let loose = self.loose.get_or_insert_with(|| {
                 // What tore her off throws her.
+                let slid = self.grip.slides != Vec3::ZERO;
                 let (push, turn) = self.grip.take();
                 motion.velocity += push / motion.mass;
                 motion.spin += motion.inv_inertia * turn;
-                Loose::start(push.length() > TORN * motion.mass)
+                Loose::start(slid || push.length() > TORN * motion.mass)
             });
             if self.overlaps > 0.0 {
                 motion.velocity = motion.velocity.clamp_length_max(PUSHED_OUT_AT);
@@ -788,6 +799,7 @@ mod tests {
         walks_for: 1000.0,
         rests_for: 0.1,
         grip: 0.7,
+        trips_at: 5.0,
         overlaps: 0.3,
         gets_up: 3.0,
     };
@@ -1258,7 +1270,7 @@ mod tests {
             // On a wall, on the ceiling, and on the ground.
             ((|up| up.z < -0.9) as fn(Vec3) -> bool, 1.0, 4.0),
             (|up| up.y < -0.95, 0.6, 3.0),
-            (|up| up.y > 0.95, 1.0, 6.0),
+            (|up| up.y > 0.95, 1.0, 8.0),
         ] {
             let up = |scene: &Scene| {
                 let up = scene.at().up;
@@ -1276,6 +1288,49 @@ mod tests {
             let (is_loose, time) = after_hit(&mut scene, push);
             assert!(is_loose && time < 14.0, "{push}: {time}");
         }
+    }
+
+    /// Pushes her along the ground, so hard that she would go this fast if nothing held her. Returns how far she gets in
+    /// 4 s, and for how many steps she was loose.
+    fn pushed(velocity: Vec3, grip: f32, walls: &[(Vec3, Vec3)]) -> (f32, usize) {
+        let mut scene = Scene::new(walls);
+        scene.spiders.all[0].walks = (false, 1e9);
+        (0..60).for_each(|_| scene.step());
+        let start = scene.at().at;
+        hit(&mut scene, velocity);
+        let rules = SpiderRules { grip, ..RULES };
+        let mut loose = 0;
+        for step in 0..60 * 4 {
+            scene.spiders.step(&mut scene.world, None, &rules, DT);
+            scene.world.step(DT);
+            loose += usize::from(scene.at().is_falling);
+            assert!(
+                scene.off() < 0.5 || loose > 0 || step < 20,
+                "{}",
+                scene.off()
+            );
+        }
+        let far = (scene.at().at - start).with_y(0.0).length();
+        println!("{velocity}: {far} m with a grip of {grip}, loose for {loose}");
+        (far, loose)
+    }
+
+    #[test]
+    fn pushed_along_the_ground_she_slides_before_she_tumbles() {
+        // Her feet hold against a light push, and brake a harder one.
+        let (far, loose) = pushed(Vec3::X * 0.5, 0.7, &[]);
+        assert!(far < 0.01 && loose == 0, "{far} {loose}");
+        let (far, loose) = pushed(Vec3::X * 4.0, 0.7, &[]);
+        assert!((0.03..0.5).contains(&far) && loose == 0, "{far} {loose}");
+        // With nothing but friction she gets further, up to a wall.
+        let (far, loose) = pushed(Vec3::X * 4.0, 0.0, &[]);
+        assert!((0.5..1.5).contains(&far) && loose == 0, "{far} {loose}");
+        let wall = (Vec3::new(3.2, 2.0, 0.0), Vec3::new(1.0, 4.0, 10.0));
+        let (short, loose) = pushed(Vec3::X * 4.0, 0.0, &[wall]);
+        assert!(short < 0.8 * far && loose == 0, "{short} {loose}");
+        // Faster than `trips_at` she falls over.
+        let (_, loose) = pushed(Vec3::X * 8.0, 0.7, &[]);
+        assert!(loose > 30, "{loose}");
     }
 
     #[test]

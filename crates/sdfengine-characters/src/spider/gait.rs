@@ -369,6 +369,46 @@ impl Gait {
         (self.body, self.velocity) = (body, velocity);
     }
 
+    /// Slides along the floor by this much, and her feet with her. Returns the surface of a wall that is in the way, and then
+    /// stays where she is. A foot that slides over an edge has nothing to stand on any more.
+    pub fn slide(&mut self, by: Vec3, ground: &impl Ground) -> Option<Vec3> {
+        let middle = self.body.translation;
+        let ahead = by.normalize_or_zero() * (ROOM * self.size);
+        let feet = self.feet.iter().filter_map(|foot| match foot {
+            Foot::On(footing) => Some(footing.at + footing.normal * (SLIPS * self.size)),
+            _ => None,
+        });
+        let wall = (feet.map(|at| (at, at + by)))
+            .chain([(middle, middle + ahead + by)])
+            .find_map(|(from, to)| ground.between(from, to));
+        if let Some(wall) = wall {
+            return Some(wall.normal);
+        }
+        self.body.translation += by;
+        for (foot, tip) in self.feet.iter_mut().zip(&mut self.tips) {
+            *tip += by;
+            match foot {
+                Foot::On(footing) => {
+                    let (at, off) = (footing.at + by, footing.normal * (SLIPS * self.size));
+                    *foot = match ground.between(at + off, at - off) {
+                        Some(found) => {
+                            *tip = found.at;
+                            Foot::On(found)
+                        }
+                        None => Foot::Dangles,
+                    };
+                }
+                Foot::Steps { from, to, .. } => {
+                    *from += by;
+                    let (at, off) = (to.at + by, to.normal * (SLIPS * self.size));
+                    *to = ground.between(at + off, at - off).unwrap_or(*to);
+                }
+                Foot::Dangles => {}
+            }
+        }
+        None
+    }
+
     /// How fast her body moves, in metres a second for the usual size.
     pub fn pace(&self) -> f32 {
         self.velocity.length() / self.size

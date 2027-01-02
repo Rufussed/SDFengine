@@ -1,6 +1,9 @@
 //! How well her feet hold on. Whatever hits her, lies on her or washes over her pulls at them, and so does her own weight.
 //! Each foot bears a share of that, and lets go if it is too much. The rest have more to bear then, so one after
 //! another may follow. With too few of them left she comes loose, see `loose.rs`.
+//!
+//! On a floor they are only torn off by what lifts them. What pushes her along it has them slide, and they brake that.
+//! She comes loose if she slides too fast, like the one who walks does, see `footing.rs`.
 
 use super::{
     gait::Footing,
@@ -22,6 +25,11 @@ const FRICTION: f32 = 0.8;
 /// it, as a share of what the foot holds.
 const SHOVES: f32 = 0.3;
 
+/// What faces up by at least this much is a floor, as the cosine of an angle.
+const FLOOR: f32 = 0.7;
+/// Slower than this she has stopped sliding, in metres a second.
+const STILL: f32 = 0.01;
+
 /// What her muscles had a body do in the last step.
 struct Meant {
     at: Vec3,
@@ -36,8 +44,13 @@ pub(super) struct Grip {
     /// What pulls at her besides her weight, as a force and as a moment about her centre of mass.
     force: Vec3,
     moment: Vec3,
+    /// What pushed and turned her in the last step alone. Her bodies still move like that, as her muscles have done
+    /// nothing about it yet.
+    last: (Vec3, Vec3),
     /// How long ago the last foot let go, in seconds.
     since: f32,
+    /// How fast she slides along the floor.
+    pub slides: Vec3,
 }
 
 impl Grip {
@@ -86,6 +99,7 @@ impl Grip {
             turn += (body.position - motion.centre).cross(push_here)
                 + inertia * (body.spin - meant.spin);
         }
+        self.last = (push, turn);
         let share = (dt / GIVES).min(1.0);
         self.force += (push / dt - self.force) * share;
         self.moment += (turn / dt - self.moment) * share;
@@ -99,16 +113,47 @@ impl Grip {
         motion: &Motion,
         holds: f32,
     ) -> Option<usize> {
-        let loads = loads(feet, motion, self.force, self.moment);
-        let usual = loads_of_weight(feet, motion);
+        let on_floor = floor(feet).is_some();
+        let of = |(n, load): (usize, Load)| (n, load.tears(on_floor));
+        let loads = loads(feet, motion, self.force, self.moment)
+            .into_iter()
+            .map(of);
+        let usual = loads_of_weight(feet, motion).into_iter().map(of);
         if self.since < ONE_BY_ONE {
             return None;
         }
-        let torn = (loads.into_iter().zip(usual))
+        let torn = (loads.zip(usual))
             .filter(|(load, usual)| load.1 > holds && load.1 - usual.1 > SHOVES * holds)
             .max_by(|(a, _), (b, _)| a.1.total_cmp(&b.1))?;
         self.since = 0.0;
         Some(torn.0.0)
+    }
+
+    /// Slides on by one step, if she stands on a floor: what pushes her along it makes her faster, and her feet brake her.
+    /// Each holds `holds` times her weight, and what friction adds to that. Returns how fast she slides.
+    pub fn slide(
+        &mut self,
+        feet: &[(usize, Footing)],
+        motion: &Motion,
+        holds: f32,
+        dt: f32,
+    ) -> Vec3 {
+        let Some(up) = floor(feet) else {
+            self.slides = Vec3::ZERO;
+            return Vec3::ZERO;
+        };
+        let brakes: f32 = (loads(feet, motion, self.force, self.moment).iter())
+            .map(|(_, load)| (holds + FRICTION * load.press - load.off).max(0.0))
+            .sum();
+        let faster = self.slides + self.last.0 / motion.mass;
+        let faster = faster.reject_from_normalized(up);
+        let left = faster.length() - brakes * GRAVITY.length() * dt;
+        self.slides = if left > STILL {
+            faster.normalize() * left
+        } else {
+            Vec3::ZERO
+        };
+        self.slides
     }
 
     /// How hard something pushes her up, as a force.
@@ -119,19 +164,52 @@ impl Grip {
     /// What hit her and wasn't passed on to what she held on to yet, as a push and its moment. It is what throws her
     /// once she comes loose. Forgets about it.
     pub fn take(&mut self) -> (Vec3, Vec3) {
-        let taken = (self.force * GIVES, self.moment * GIVES);
-        (self.force, self.moment) = (Vec3::ZERO, Vec3::ZERO);
+        let (push, turn) = self.last;
+        // What had her slide is in her speed already.
+        let share = if self.slides == Vec3::ZERO { 1.0 } else { 0.0 };
+        let taken = (
+            (self.force * GIVES - push) * share,
+            self.moment * GIVES - turn,
+        );
+        (self.force, self.moment, self.slides) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
         taken
     }
 }
 
-/// What each foot has to bear of her weight and of this, as a share of her weight.
+/// Which way is up for feet that stand on a floor.
+fn floor(feet: &[(usize, Footing)]) -> Option<Vec3> {
+    let up = feet.iter().map(|(_, foot)| foot.normal).sum::<Vec3>();
+    up.try_normalize().filter(|up| up.y > FLOOR)
+}
+
+/// What a foot has to bear, as shares of her weight: what pushes it aside, what pulls it off what it is on, and what
+/// presses it on that.
+#[derive(Clone, Copy)]
+struct Load {
+    aside: f32,
+    off: f32,
+    press: f32,
+}
+
+impl Load {
+    /// How much of it tears the foot off. On a floor it slides before anything to the side does that.
+    fn tears(self, on_floor: bool) -> f32 {
+        let aside = (self.aside - FRICTION * self.press).max(0.0);
+        if on_floor {
+            self.off
+        } else {
+            aside.hypot(self.off)
+        }
+    }
+}
+
+/// What each foot has to bear of her weight and of this.
 fn loads(
     feet: &[(usize, Footing)],
     motion: &Motion,
     force: Vec3,
     moment: Vec3,
-) -> Vec<(usize, f32)> {
+) -> Vec<(usize, Load)> {
     if feet.is_empty() {
         return Vec::new();
     }
@@ -151,15 +229,19 @@ fn loads(
     (feet.iter())
         .map(|&(n, foot)| {
             let pull = force * share + twist.cross(foot.at - middle);
-            let off = pull.dot(foot.normal);
-            let aside = pull.reject_from_normalized(foot.normal).length();
-            let aside = (aside - FRICTION * (-off).max(0.0)).max(0.0);
-            (n, aside.hypot(off.max(0.0)) / weight.length())
+            let off = pull.dot(foot.normal) / weight.length();
+            let aside = pull.reject_from_normalized(foot.normal).length() / weight.length();
+            let load = Load {
+                aside,
+                off: off.max(0.0),
+                press: (-off).max(0.0),
+            };
+            (n, load)
         })
         .collect()
 }
 
 /// The same for nothing but her weight.
-fn loads_of_weight(feet: &[(usize, Footing)], motion: &Motion) -> Vec<(usize, f32)> {
+fn loads_of_weight(feet: &[(usize, Footing)], motion: &Motion) -> Vec<(usize, Load)> {
     loads(feet, motion, Vec3::ZERO, Vec3::ZERO)
 }
