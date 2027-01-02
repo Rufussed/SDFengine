@@ -1133,7 +1133,7 @@ mod tests {
         let cracked = |cracks: Vec3| {
             let mut world = wall(0.6);
             let strike = Strike {
-                point: Vec3::new(0.0, 9.0, 1.0),
+                point: Vec3::new(2.0, 9.0, 1.0),
                 dir: Vec3::NEG_Z,
                 mass: 8.0,
                 speed: 40.0,
