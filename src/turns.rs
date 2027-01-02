@@ -10,7 +10,7 @@ use crate::{
     lab::{self, LabState},
     lobber, made_of, on_foot, patches,
     players::Player,
-    replay, rifle, ripples,
+    replay, respawn, rifle, ripples,
     saber::{self, Saber},
     shots, spawned, substances, trebuchet, water_strike,
 };
@@ -24,6 +24,7 @@ impl Plugin for TurnsPlugin {
         let player = (
             start_afresh,
             input::take,
+            respawn::hide_wounds,
             lab::start_blasts,
             on_foot::swap_view,
             made_of::turn,
@@ -33,6 +34,8 @@ impl Plugin for TurnsPlugin {
             beam::reach,
             arms::hold,
         );
+        // Weapons only find the limbs of those on their feet in between these two.
+        let (expose, conceal) = (respawn::expose, respawn::conceal);
         // Only the weapon in hand does something. What is fired flies from the next step on.
         let fire = (
             cast::cast,
@@ -67,13 +70,21 @@ impl Plugin for TurnsPlugin {
         );
         app.add_systems(
             FixedUpdate,
-            (player.chain(), fly.chain(), fire.chain(), others.chain())
+            (
+                player.chain(),
+                expose,
+                fly.chain(),
+                fire.chain(),
+                conceal,
+                respawn::end_and_begin,
+                others.chain(),
+            )
                 .chain()
                 .before(simulation::step),
         )
         .add_systems(
             FixedUpdate,
-            (ripples::swallow, blood::flow)
+            (ripples::swallow, respawn::show_wounds, blood::flow)
                 .chain()
                 .after(simulation::step)
                 .before(Flows),

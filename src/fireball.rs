@@ -2,7 +2,7 @@
 
 use crate::{
     camera,
-    cast::{Fire, Launched},
+    cast::{Fire, Launched, Shooters},
     settings::Settings,
     weapons::Weapon,
 };
@@ -104,7 +104,10 @@ pub fn fire(
 ) {
     let FireballSize { radius, speed } = settings.fireball;
     for Fire {
-        from, dir, number, ..
+        from,
+        dir,
+        launched,
+        ..
     } in fires.read().filter(|fire| fire.weapon == Weapon::Fireball)
     {
         commands.spawn((
@@ -123,7 +126,7 @@ pub fn fire(
             }),
             NotShadowCaster,
             SceneObject,
-            Launched(*number),
+            *launched,
         ));
     }
 }
@@ -133,10 +136,11 @@ pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut flood: ResMut<Flood>,
     mut balls: Query<(Entity, &mut Ball, &Launched)>,
+    mut shooters: Shooters,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut ball, _) in balls.iter_mut().sort::<&Launched>() {
+    for (entity, mut ball, launched) in balls.iter_mut().sort::<&Launched>() {
         let world = &mut simulation.0;
         let is_wet = flood.use_up(ball.0.position);
         if is_wet {
@@ -147,8 +151,17 @@ pub fn advance(
                 });
             }
         }
-        if is_wet || !world.advance_fireball(&mut ball.0, time.delta_secs()) {
+        let now = (ball.0.position, ball.0.radius);
+        let flies = !is_wet
+            && shooters.spare(launched, now, world, |world| {
+                world.advance_fireball(&mut ball.0, time.delta_secs())
+            });
+        if !flies {
             commands.entity(entity).despawn();
+            if !is_wet {
+                let now = (ball.0.position, ball.0.radius);
+                shooters.land(launched, now, Vec3::ZERO, 0.0);
+            }
         }
     }
 }

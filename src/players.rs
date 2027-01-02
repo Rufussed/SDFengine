@@ -13,6 +13,7 @@ use crate::{
     input::{Gathered, PlayerInput},
     made_of::MadeOf,
     on_foot::OnFoot,
+    respawn::Dead,
     saber::Saber,
     weapons::{Memory, Weapon},
 };
@@ -31,6 +32,7 @@ const COLORS: [Color; 2] = [
     Gathered,
     OnFoot,
     Chase,
+    Dead,
     Weapon,
     Memory,
     Held,
