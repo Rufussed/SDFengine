@@ -2,8 +2,13 @@
 //! enemies and the gingerbread men. What the players do is in `on_foot.rs`.
 
 use crate::{
-    cast::Fire, enemies, gingerbread::Gingerbread, input::PlayerInput, on_foot::OnFoot,
-    settings::Settings, weapons::Weapon,
+    cast::{Fire, Launched},
+    enemies,
+    gingerbread::Gingerbread,
+    input::PlayerInput,
+    on_foot::OnFoot,
+    settings::Settings,
+    weapons::Weapon,
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::{Simulation, StepTimes};
@@ -116,10 +121,11 @@ impl LabState {
         due
     }
 
-    /// The number of something that is launched now.
-    pub fn launch(&mut self) -> u32 {
+    /// Counts something that is launched now, `by` this player if it was one.
+    pub fn launch(&mut self, by: Option<Entity>) -> Launched {
         self.launched += 1;
-        self.launched
+        let number = self.launched;
+        Launched { number, by }
     }
 
     /// Changes with every scene that is opened.

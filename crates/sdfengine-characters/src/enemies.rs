@@ -135,6 +135,8 @@ pub struct Enemies {
 struct Enemy {
     doll: u32,
     state: State,
+    /// Whether they die whatever their limbs are like.
+    is_doomed: bool,
 }
 
 enum State {
@@ -210,13 +212,30 @@ struct Around<'a> {
 pub(crate) type Held = (usize, Member);
 
 /// What the state of its limbs means for a ragdoll.
-struct Health {
+pub(crate) struct Health {
     /// All that still hangs together with its belly.
-    held: Vec<Held>,
+    pub held: Vec<Held>,
     /// Whether its head or chest was cut, or is gone.
-    is_dying: bool,
+    pub is_dying: bool,
     /// Whether it lost a leg, or most of its belly.
-    is_lame: bool,
+    pub is_lame: bool,
+}
+
+/// Somebody else who ends like one of these: a player.
+pub struct Dying {
+    /// The number of the ragdoll that they are from now on.
+    pub(crate) doll: u32,
+    pub(crate) end: End,
+}
+
+/// How that goes on.
+pub(crate) enum End {
+    /// They were on their feet, moved like this and faced this way, and fall to their knees.
+    Kneels(Box<(Strides, Vec3, f32)>),
+    /// They lie there without a leg.
+    Lame,
+    /// They don't get up again.
+    Dead,
 }
 
 /// How many there are of each kind.
@@ -244,6 +263,48 @@ impl Enemies {
         count
     }
 
+    /// Takes in somebody who was something else until now. Call it before the next [`Self::step`].
+    pub fn take_in(&mut self, world: &World, dying: Dying) {
+        let Dying { doll, end } = dying;
+        let is_doomed = !matches!(end, End::Lame);
+        let state = match end {
+            End::Lame => State::Lame(0.0),
+            End::Dead => State::DEAD,
+            End::Kneels(stood) => {
+                let index: HashMap<u32, usize> =
+                    (world.bodies.iter().enumerate().map(|(i, b)| (b.id, i))).collect();
+                let belly = bellies(world, &index).get(&doll).copied();
+                let held = belly.map(|belly| look_over(world, &index, belly).held);
+                let lay = held.and_then(|held| Pose::turns_of(&world.bodies, &held));
+                let (strides, velocity, yaw) = *stood;
+                lay.map_or(State::DEAD, |(belly, turns)| {
+                    let lay = Pose::of(belly, strides.size, turns);
+                    let mut runner = Runner::new(strides, yaw, lay);
+                    runner.velocity = velocity;
+                    runner.kneel();
+                    State::Up(Box::new(runner))
+                })
+            }
+        };
+        let enemy = Enemy {
+            doll,
+            state,
+            is_doomed,
+        };
+        match self.known.binary_search_by_key(&doll, |e| e.doll) {
+            Ok(at) => self.known[at] = enemy,
+            Err(at) => self.known.insert(at, enemy),
+        }
+    }
+
+    /// Whether the one with this number is dead, or gone altogether.
+    pub fn is_dead(&self, doll: u32) -> bool {
+        let known = self.known.binary_search_by_key(&doll, |e| e.doll);
+        known.map_or(true, |at| {
+            matches!(self.known[at].state, State::Dead { .. })
+        })
+    }
+
     /// Moves them all by one step, before the physics. They run away from the closest of `threats`. Only with Rapier.
     pub fn step(&mut self, world: &mut World, threats: &[Vec3], rules: &EnemyRules, dt: f32) {
         if world.members.is_empty() && self.known.is_empty() {
@@ -258,7 +319,12 @@ impl Enemies {
         for &doll in &dolls {
             if let Err(at) = self.known.binary_search_by_key(&doll, |e| e.doll) {
                 let state = State::LIMP;
-                self.known.insert(at, Enemy { doll, state });
+                let enemy = Enemy {
+                    doll,
+                    state,
+                    is_doomed: false,
+                };
+                self.known.insert(at, enemy);
             }
         }
         let index: HashMap<u32, usize> =
@@ -291,7 +357,7 @@ impl Enemies {
                 continue;
             };
             let held = health.held;
-            if health.is_dying {
+            if health.is_dying || enemy.is_doomed {
                 match &mut enemy.state {
                     State::Up(runner) if !health.is_lame => runner.kneel(),
                     state => {
@@ -373,7 +439,7 @@ fn bellies(world: &World, index: &HashMap<u32, usize>) -> HashMap<u32, u32> {
 }
 
 /// Finds everything that is still joined to a belly, and what that means.
-fn look_over(world: &World, index: &HashMap<u32, usize>, belly: u32) -> Health {
+pub(crate) fn look_over(world: &World, index: &HashMap<u32, usize>, belly: u32) -> Health {
     let mut ids = vec![belly];
     let mut next = 0;
     while let Some(&id) = ids.get(next) {
@@ -519,8 +585,13 @@ impl Runner {
         let yaw = gets_up_to(rotations[SPINE2]);
         let mut strides = Strides::new(at, size, yaw);
         strides.in_air = 0.0;
-        Some(Self {
-            size,
+        Some(Self::new(strides, yaw, lay))
+    }
+
+    /// One that gets up from this pose, to stand like that.
+    fn new(strides: Strides, yaw: f32, lay: Pose) -> Self {
+        Self {
+            size: strides.size,
             strides,
             velocity: Vec3::ZERO,
             flees: false,
@@ -535,7 +606,7 @@ impl Runner {
             stuck_for: 0.0,
             dash: None,
             kneels: None,
-        })
+        }
     }
 
     /// Where its middle is.

@@ -3,7 +3,7 @@
 
 use crate::{
     camera::{self, Eyes, Pov},
-    cast::{Fire, Launched},
+    cast::{Fire, Launched, Shooters},
     settings::Settings,
     weapons::Weapon,
 };
@@ -75,7 +75,10 @@ pub fn fire(
         )
     });
     for Fire {
-        from, dir, number, ..
+        from,
+        dir,
+        launched,
+        ..
     } in fired
     {
         commands.spawn((
@@ -85,7 +88,7 @@ pub fn fire(
             Visibility::Hidden,
             Flying(Scoop::launch(ball, *from, **dir)),
             SceneObject,
-            Launched(*number),
+            *launched,
         ));
     }
 }
@@ -94,13 +97,20 @@ pub fn fire(
 pub fn advance(
     mut simulation: ResMut<Simulation>,
     mut scoops: Query<(Entity, &mut Flying, &Launched)>,
+    mut shooters: Shooters,
     mut commands: Commands,
     time: Res<Time>,
 ) {
-    for (entity, mut scoop, _) in scoops.iter_mut().sort::<&Launched>() {
-        simulation.0.advance_scoop(&mut scoop.0, time.delta_secs());
+    for (entity, mut scoop, launched) in scoops.iter_mut().sort::<&Launched>() {
+        let (now, velocity) = ((scoop.0.position, scoop.0.ball.radius), scoop.0.velocity);
+        shooters.spare(launched, now, &mut simulation.0, |world| {
+            world.advance_scoop(&mut scoop.0, time.delta_secs());
+        });
         if scoop.0.finished() {
             commands.entity(entity).despawn();
+            let now = (scoop.0.position, now.1);
+            let mass = scoop.0.ball.piece().mass;
+            shooters.land(launched, now, velocity, mass);
         }
     }
 }

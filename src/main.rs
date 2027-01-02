@@ -16,6 +16,7 @@ mod fireball;
 mod gamepad;
 mod gingerbread;
 mod glow;
+mod health_bar;
 mod heavens;
 mod input;
 mod lab;
@@ -28,6 +29,7 @@ mod panel;
 mod patches;
 mod players;
 mod replay;
+mod respawn;
 mod rifle;
 mod ripples;
 mod saber;
@@ -110,7 +112,7 @@ fn main() {
                 gingerbread::GingerbreadPlugin,
             ),
             (
-                figure::FigurePlugin,
+                (figure::FigurePlugin, health_bar::HealthBarPlugin),
                 saber::SaberPlugin,
                 beam::BeamPlugin,
                 fireball::FireballPlugin,

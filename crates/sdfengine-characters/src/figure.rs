@@ -71,7 +71,15 @@ pub fn torso(stance: &Stance, facing: Quat) -> [(usize, Place); 3] {
     }]
 }
 
-/// The shoulder, the upper arm, the forearm and the hand of the left (0) or the right (1) arm. `facing` turns from the
+/// The same part of the other arm, or any other limb itself.
+pub fn swapped(limb: usize) -> usize {
+    let pairs = [SHOULDERS, ARMS, FORE_ARMS, HANDS];
+    let pair = pairs.into_iter().find(|pair| pair.contains(&limb));
+    pair.map_or(limb, |[a, b]| a + b - limb)
+}
+
+/// The shoulder, the upper arm, the forearm and the hand of the left (0) or the right (1) arm. In [`LIMBS`] those are the other
+/// way around. `facing` turns from the
 /// player to wherever the arm is given.
 pub fn arm(n: usize, arm: &Arm, facing: Quat) -> [(usize, Place); 4] {
     let along = (arm.hand - arm.elbow).normalize_or(Vec3::NEG_Y);
@@ -82,11 +90,11 @@ pub fn arm(n: usize, arm: &Arm, facing: Quat) -> [(usize, Place); 4] {
     let turn = Quat::from_mat3(&Mat3::from_cols(back, fingers, back.cross(fingers)));
     [
         (
-            SHOULDERS[n],
+            SHOULDERS[1 - n],
             (arm.shoulder - facing * Vec3::X * side * SINKS, facing),
         ),
-        (ARMS[n], between(arm.shoulder, arm.elbow)),
-        (FORE_ARMS[n], between(arm.elbow, arm.hand)),
-        (HANDS[n], (arm.palm, turn)),
+        (ARMS[1 - n], between(arm.shoulder, arm.elbow)),
+        (FORE_ARMS[1 - n], between(arm.elbow, arm.hand)),
+        (HANDS[1 - n], (arm.palm, turn)),
     ]
 }

@@ -37,6 +37,7 @@ impl Plugin for PiecesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SceneLook>()
             .init_resource::<OnScreen>()
+            .init_resource::<PlacedBetween>()
             .add_systems(Update, draw_pieces.in_set(Draws));
     }
 }
@@ -177,6 +178,11 @@ impl SceneLook {
 #[derive(Resource, Default)]
 pub struct OnScreen(pub HashMap<u32, Drawn>);
 
+/// Bodies that are drawn in another place than where they are, by their id: that, and how they are turned. A game can use it for
+/// what has to fit to something that it draws between two steps of the physics.
+#[derive(Resource, Default)]
+pub struct PlacedBetween(pub HashMap<u32, (Vec3, Quat)>);
+
 /// What is on screen for one physics body.
 pub struct Drawn {
     entity: Entity,
@@ -271,6 +277,7 @@ pub fn draw_pieces(
     mut mirrors: ResMut<Mirrors>,
     queue: Res<RenderQueue>,
     uploads: Res<Uploads>,
+    between: Res<PlacedBetween>,
 ) {
     let bodies = &simulation.0.bodies;
     let drawn = &mut on_screen.0;
@@ -289,8 +296,10 @@ pub fn draw_pieces(
         let Some(tint) = look.glass_tint(body.tower) else {
             continue;
         };
-        let centre = body.position + body.rotation * body.piece.box_centre();
-        let mut transform = Transform::from_translation(centre).with_rotation(body.rotation);
+        let place = between.0.get(&body.id).copied();
+        let (at, turn) = place.unwrap_or((body.position, body.rotation));
+        let centre = at + turn * body.piece.box_centre();
+        let mut transform = Transform::from_translation(centre).with_rotation(turn);
         let tube = look.tube(body.tower);
         let floor = body.part == Some(Part::Slab) && !body.has_opening;
         // The column through a floor fills the hole for it, for as long as the floor hangs on that.

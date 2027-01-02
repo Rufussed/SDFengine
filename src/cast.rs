@@ -8,8 +8,9 @@ use crate::{
     aim::Aim, input::PlayerInput, lab::LabState, on_foot::OnFoot, players::Player,
     settings::Settings, weapons::Weapon,
 };
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use sdfengine_bevy::simulation::Simulation;
+use sdfengine_core::physics::World;
 use std::collections::VecDeque;
 
 /// How long it takes to reach out, how long the arms stay there after a shot, and how long they take to sink, in
@@ -25,6 +26,8 @@ const AHEAD: f32 = 1.0;
 const CHEST: f32 = 1.4;
 /// If something is closer than that, they start this far in front of it.
 const SPARE: f32 = 0.3;
+/// Once shots are further than this from whoever fired them, in metres, they can hit them too.
+const GOT_AWAY: f32 = 1.0;
 /// What is closer to the chest than this, in metres, isn't worth turning a shot for.
 const BESIDE: f32 = 2.0;
 /// Shots go to what is under the crosshair, as far as this.
@@ -36,13 +39,48 @@ pub struct Fire {
     pub weapon: Weapon,
     pub from: Vec3,
     pub dir: Dir3,
-    /// See [`Launched`].
-    pub number: u32,
+    pub launched: Launched,
 }
 
-/// The number of something in the air. What was launched first moves first, whatever order Bevy keeps them in.
+/// Is on everything in the air. What was launched first moves first, whatever order Bevy keeps them in.
 #[derive(Component, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Launched(pub u32);
+pub struct Launched {
+    pub number: u32,
+    /// Who fired it, if a player did.
+    pub by: Option<Entity>,
+}
+
+/// The bodies of those who fire, which their own shots start close to.
+#[derive(SystemParam)]
+pub struct Shooters<'w, 's>(Query<'w, 's, (Entity, &'static Player, &'static mut OnFoot)>);
+
+impl Shooters<'_, '_> {
+    /// Moves a shot with this radius on, which is here now. Nobody is hit by their own before that got away from them.
+    pub fn spare<T>(
+        &mut self,
+        shot: &Launched,
+        (at, radius): (Vec3, f32),
+        world: &mut World,
+        act: impl FnOnce(&mut World) -> T,
+    ) -> T {
+        let shooter = shot.by.and_then(|by| self.0.get_mut(by).ok());
+        let close = |body: &OnFoot| body.lab.is_touched(at, radius + GOT_AWAY);
+        match shooter.filter(|(.., body)| close(body)) {
+            Some((.., mut body)) => body.lab.spare(world, act),
+            None => act(world),
+        }
+    }
+
+    /// A shot with this radius, that went this fast and has this mass, got stuck or burst here. That hurts whoever it touches,
+    /// but never the one who fired it.
+    pub fn land(&mut self, shot: &Launched, (at, radius): (Vec3, f32), velocity: Vec3, mass: f32) {
+        for (player, _, mut body) in self.0.iter_mut().sort::<&Player>() {
+            if shot.by != Some(player) {
+                body.lab.get_hit(at, radius, velocity, mass);
+            }
+        }
+    }
+}
 
 /// The shots that wait for the arms, and how far those are.
 #[derive(Component, Default)]
@@ -91,14 +129,14 @@ impl Plugin for CastPlugin {
 
 /// Turns taps into shots.
 pub fn cast(
-    mut players: Query<(&Player, &PlayerInput, &mut Cast, &OnFoot)>,
+    mut players: Query<(Entity, &Player, &PlayerInput, &mut Cast, &mut OnFoot)>,
     mut fires: MessageWriter<Fire>,
     mut lab: ResMut<LabState>,
-    simulation: Res<Simulation>,
+    mut simulation: ResMut<Simulation>,
     settings: Res<Settings>,
     time: Res<Time>,
 ) {
-    for (_, input, mut cast, body) in players.iter_mut().sort::<&Player>() {
+    for (player, _, input, mut cast, mut body) in players.iter_mut().sort::<&Player>() {
         let (weapon, pov) = (input.weapon, &input.pov);
         let aim = |seen| Aim::new(pov, seen);
         if weapon != cast.weapon || weapon.is_blade() {
@@ -120,7 +158,7 @@ pub fn cast(
                     weapon,
                     from: eye + *dir * weapon.starts_ahead(),
                     dir,
-                    number: lab.launch(),
+                    launched: lab.launch(Some(player)),
                 });
             }
             continue;
@@ -137,23 +175,21 @@ pub fn cast(
         aim.eye += (stance.at - pov.player()).with_y(0.0);
         let chest = stance.at + Vec3::Y * (CHEST - 1.0);
         let radius = weapon.radius(&settings);
-        let (from, dir) = from_chest(&simulation.0, chest, aim, radius);
+        // What is under the crosshair is never the player's own body.
+        let (from, dir) = (body.lab).spare(&mut simulation.0, |world| {
+            from_chest(world, chest, aim, radius)
+        });
         fires.write(Fire {
             weapon,
             from,
             dir,
-            number: lab.launch(),
+            launched: lab.launch(Some(player)),
         });
     }
 }
 
 /// A shot from in front of the chest to what is aimed at, of something with this radius.
-fn from_chest(
-    world: &sdfengine_core::physics::World,
-    chest: Vec3,
-    Aim { eye, dir }: Aim,
-    radius: f32,
-) -> (Vec3, Dir3) {
+fn from_chest(world: &World, chest: Vec3, Aim { eye, dir }: Aim, radius: f32) -> (Vec3, Dir3) {
     let target = eye + *dir * world.first_hit(eye, *dir, SIGHT).unwrap_or(SIGHT);
     let dir = if (target - chest).dot(*dir) > BESIDE {
         Dir3::new(target - chest).unwrap_or(dir)
@@ -179,7 +215,6 @@ fn from_chest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sdfengine_core::physics::World;
 
     const DT: f32 = 1.0 / 60.0;
 

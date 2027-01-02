@@ -7,7 +7,7 @@ use sdfengine_bevy::simulation::Simulation;
 use sdfengine_core::physics::World as Physics;
 
 /// The height of the sea, in metres. `ALTITUDE` in `now.wesl` is the same.
-const SEA: f32 = -210.0;
+pub const SEA: f32 = -210.0;
 /// How many seconds ripples last. `heavens.wesl` has the same.
 const LAST: f32 = 7.0;
 /// What falls in within this many seconds of something right beside it joins its ripples, such as the limbs of a ragdoll.
@@ -33,7 +33,7 @@ impl Default for Ripples {
 }
 
 impl Ripples {
-    fn start(&mut self, at: Vec2, size: f32) {
+    pub fn start(&mut self, at: Vec2, size: f32) {
         let same = self.0.iter_mut().find(|ripple| {
             ripple.z < TOGETHER && ripple.xy().distance(at) < (size + ripple.w).max(2.0)
         });
