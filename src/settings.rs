@@ -14,7 +14,9 @@ use crate::{
 };
 use bevy::prelude::*;
 use sdfengine_bevy::simulation::Simulation;
-use sdfengine_characters::{blood::BloodRule, enemies::EnemyRules, lab::Abilities, ragdoll};
+use sdfengine_characters::{
+    blood::BloodRule, enemies::EnemyRules, lab::Abilities, ragdoll, spider::SpiderRules,
+};
 use sdfengine_core::{
     balls::Ball, bullets::Hole, level::Level, physics::World as Physics, props::Cube, scoops,
     splashes::WaterBall, trebuchet,
@@ -91,6 +93,7 @@ pub struct Settings {
     pub camera_distance: f32,
     /// All of their numbers are in `enemies.rs`.
     pub enemies: EnemyRules,
+    pub spider: SpiderRules,
     pub singularity: Singularity,
     pub hole: Hole,
     pub bullet_speed: f32,
@@ -119,6 +122,7 @@ impl Default for Settings {
             player: Abilities::default(),
             camera_distance: 5.0,
             enemies: enemies::RULES,
+            spider: enemies::SPIDER,
             singularity: Singularity {
                 radius: 3.0,
                 speed: 250.0,
@@ -164,6 +168,7 @@ pub enum About {
     SoftClouds,
     Player,
     Enemies,
+    Spider,
     Weapon(Weapon),
 }
 
@@ -186,6 +191,7 @@ impl Group {
             About::SoftClouds => "Soft clouds",
             About::Player => "Player",
             About::Enemies => "Enemies",
+            About::Spider => "spiderCreature",
             About::Weapon(weapon) => weapon.name(),
         }
     }
@@ -493,6 +499,48 @@ pub const GROUPS: &[Group] = &[
                 |s, to| s.enemies.lie_for = to,
             )
             .wide(),
+        ],
+    },
+    Group {
+        about: About::Spider,
+        settings: &[
+            setting(
+                "spider_speed",
+                "Walking speed",
+                SPEED,
+                (0.2, 3.0, 0.1),
+                |s| s.spider.speed,
+                |s, to| s.spider.speed = to,
+            ),
+            setting(
+                "spider_grip",
+                "Grip of each foot",
+                "x",
+                (0.05, 5.0, 0.05),
+                |s| s.spider.grip,
+                |s, to| s.spider.grip = to,
+            )
+            .wide()
+            .note("1 is her own weight. Less makes it easier to knock her off a wall"),
+            setting(
+                "spider_gets_up",
+                "Rolls over after",
+                "s",
+                (0.5, 30.0, 0.5),
+                |s| s.spider.gets_up,
+                |s, to| s.spider.gets_up = to,
+            )
+            .wide()
+            .note("About how long she lies on her back"),
+            setting(
+                "spider_overlaps",
+                "Overlap before she lets go",
+                METRES,
+                (0.1, 1.0, 0.05),
+                |s| s.spider.overlaps,
+                |s, to| s.spider.overlaps = to,
+            )
+            .note("If something is deeper in her than this, she is pushed out as a loose body"),
         ],
     },
     Group {

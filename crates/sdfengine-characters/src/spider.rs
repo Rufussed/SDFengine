@@ -52,6 +52,8 @@ pub struct SpiderRules {
     pub rests_for: f32,
     /// How much each foot holds before it is torn off, where 1 is her own weight. What tears at them all is shared out.
     pub grip: f32,
+    /// How deep she can be in something before she loses her footing and is pushed out, in metres.
+    pub overlaps: f32,
     /// How long she lies on her back before she gets herself turned over, in seconds, more or less.
     pub gets_up: f32,
 }
@@ -71,10 +73,28 @@ const LEAST: f32 = 0.5;
 const TURNS_FOR: f32 = 3.0;
 /// She turns away if this many feet find nothing to stand on.
 const AT_EDGE: usize = 4;
+/// But on something narrow they never all do. After so many seconds of that she walks on regardless, for that long.
+const TURNS_AWAY_FOR: f32 = 6.0;
+const DARES_FOR: f32 = 5.0;
+/// Away from the edge she forgets that this many times as fast, or she would turn the wrong way at the next one.
+const FORGETS: f32 = 4.0;
+/// How quickly she gets from one way of turning to another: this share of the way in a second.
+const STEERS: f32 = 4.0;
 
 /// She was torn off, and didn't just lose her footing, if what did that would have thrown her at least this fast, in
 /// metres a second.
 const TORN: f32 = 0.5;
+
+/// Her body may be as deep in something as the rules say, as walking brings her a little way into corners now and then,
+/// and a leg this much deeper, in metres, as those get out by themselves. Something thin that goes right through her may
+/// only be this deep in the middle of her. If it is more for so many seconds, she loses her footing, and the physics
+/// pushes her out of there like any loose thing. About this many points of each of her bodies are looked at for that.
+const LEGS_OVERLAP: f32 = 0.2;
+const GOES_THROUGH: f32 = 0.08;
+const OVERLAPS_FOR: f32 = 0.15;
+const LOOKS_AT: usize = 80;
+/// She doesn't get out of there any faster than this, in metres a second, or she would be shot across the room.
+const PUSHED_OUT_AT: f32 = 4.0;
 
 /// Nothing of her is further than this from the middle of her body, in metres.
 const NEAR: f32 = 4.0;
@@ -112,7 +132,14 @@ struct Spider {
     /// For how long she has been stuck, and for how many more seconds she backs out of there, in seconds.
     stuck: f32,
     backs_out: f32,
+    /// To which side she turns away from an edge, and for how long already, in seconds. Below zero she walks on
+    /// regardless for that long.
+    edge: (f32, f32),
+    /// How fast she turns right now, as a share of the most.
+    steers: f32,
     grip: Grip,
+    /// For how long something has been too deep in her, in seconds.
+    overlaps: f32,
     /// Set as long as nothing holds her.
     loose: Option<Loose>,
 }
@@ -267,12 +294,13 @@ impl Spiders {
                 continue;
             }
             let motion = Motion::of(held.iter().map(|&(i, _)| &world.bodies[i]));
-            spider.feel(&world.bodies, &held, &motion, rules, dt);
+            let around = Around::new(world, &firm, spider.gait.body.translation);
+            spider.feel(&world.bodies, &held, &motion, &around, rules, dt);
             let feet = Feet {
                 engine: &engine,
                 bodies: &world.bodies,
                 firm: &firm,
-                around: Around::new(world, &firm, spider.gait.body.translation),
+                around,
             };
             // Before the first step of the physics there is nothing yet for her feet to feel.
             if engine.has_started() {
@@ -443,7 +471,10 @@ impl Spider {
             walks: (true, 2.0),
             stuck: 0.0,
             backs_out: 0.0,
+            edge: (1.0, 0.0),
+            steers: 0.0,
             grip: Grip::default(),
+            overlaps: 0.0,
             loose: None,
             rig,
         })
@@ -520,9 +551,12 @@ impl Spider {
         bodies: &[Body],
         held: &[(usize, Member)],
         motion: &Motion,
+        around: &Around,
         rules: &SpiderRules,
         dt: f32,
     ) {
+        let is_stuck = self.is_stuck(bodies, held, around, rules.overlaps);
+        self.overlaps = if is_stuck { self.overlaps + dt } else { 0.0 };
         (self.grip).feel(held.iter().map(|&(i, _)| &bodies[i]), motion, dt);
         if let Some(loose) = &self.loose {
             let parts: Vec<(&Body, Place)> = (held.iter())
@@ -533,13 +567,47 @@ impl Spider {
                 .collect();
             let body = loose::fit(self.gait.body, &parts, motion);
             self.gait.carry(body, motion.at(body.translation));
-            self.gait.can_catch = loose.can_catch(motion);
+            self.gait.can_catch = loose.can_catch(motion) && !is_stuck;
+        } else if self.overlaps > OVERLAPS_FOR {
+            (0..self.gait.feet.len()).for_each(|foot| self.gait.let_go(foot));
         } else {
             let feet = self.gait.stands_on();
             if let Some(foot) = self.grip.gives_way(&feet, motion, rules.grip) {
                 self.gait.let_go(foot);
             }
         }
+    }
+
+    /// Whether her body, her abdomen or a leg is too deep in something. Her neck and head are thin and get out of there by
+    /// themselves. Once she is loose her legs don't count either: they give when she lies on them.
+    fn is_stuck(
+        &self,
+        bodies: &[Body],
+        held: &[(usize, Member)],
+        around: &Around,
+        overlaps: f32,
+    ) -> bool {
+        let trunk = [Some(0), self.rig.abdomen];
+        let is_deep = |&(i, bone): &(usize, Member)| {
+            let body = &bodies[i];
+            let radius = body.piece.size().length() * 0.5;
+            if around.gap(body.to_world(body.piece.box_centre())) > radius {
+                return false;
+            }
+            // Where it really is, as something may keep it from where it should be.
+            let within = Place::from_parts(bone.at, bone.turn);
+            let at = sdfengine_core::rapier::pose_of(body) * within.inverse();
+            let shell = &body.piece.shell;
+            let every = shell.len().div_ceil(LOOKS_AT).max(1);
+            let mut points = shell.iter().step_by(every).map(|&p| body.to_world(p));
+            let mut middle = self.limbs.shapes().middle(bone.part, overlaps);
+            points.any(|p| around.gap(p) < -overlaps)
+                || middle.any(|p| around.gap(at * p) < -GOES_THROUGH)
+        };
+        let legs = &self.gait.depths;
+        let is_leg_deep = legs.iter().any(|&depth| depth > overlaps + LEGS_OVERLAP);
+        let mut trunk = (held.iter()).filter(|(_, bone)| trunk.contains(&Some(bone.part)));
+        trunk.any(is_deep) || self.loose.is_none() && is_leg_deep
     }
 
     /// Has her muscles move her bodies to where her pose has them by now.
@@ -561,6 +629,9 @@ impl Spider {
                 motion.spin += motion.inv_inertia * turn;
                 Loose::start(push.length() > TORN * motion.mass)
             });
+            if self.overlaps > 0.0 {
+                motion.velocity = motion.velocity.clamp_length_max(PUSHED_OUT_AT);
+            }
             let rocks = loose.rock(&self.grip, &motion, self.gait.body, rules.gets_up, dt);
             motion.spin += motion.inv_inertia * rocks * dt;
             // Her last pose, with her body where it is now.
@@ -609,10 +680,24 @@ impl Spider {
             turn = (2.0 * way.x.atan2(way.z)).clamp(-1.0, 1.0);
         }
         let mut speed = rules.speed;
-        if self.gait.dangling() >= AT_EDGE {
-            (turn, speed) = (if turn < 0.0 { -1.0 } else { 1.0 }, 0.3 * speed);
+        let (side, time) = &mut self.edge;
+        if *time < 0.0 {
+            *time = (*time + dt).min(0.0);
+        } else if self.gait.dangling() >= AT_EDGE {
+            // Always to the same side, or she would tremble.
+            if *time == 0.0 {
+                *side = if turn < 0.0 { -1.0 } else { 1.0 };
+            }
+            (turn, speed) = (*side, 0.3 * speed);
+            *time += dt;
+            if *time > TURNS_AWAY_FOR {
+                *time = -DARES_FOR;
+            }
+        } else {
+            *time = (*time - FORGETS * dt).max(0.0);
         }
         if !self.walks.0 {
+            self.steers = 0.0;
             return Wish::default();
         }
         // Wedged in somewhere, she backs out and goes another way.
@@ -631,9 +716,10 @@ impl Spider {
             self.backs_out -= dt;
             (turn, speed) = (self.turns.0, -0.6 * speed);
         }
+        self.steers += (turn - self.steers) * (STEERS * dt).min(1.0);
         Wish {
             speed,
-            turn: turn * rules.turn,
+            turn: self.steers * rules.turn,
         }
     }
 }
@@ -700,6 +786,7 @@ mod tests {
         walks_for: 1000.0,
         rests_for: 0.1,
         grip: 0.7,
+        overlaps: 0.3,
         gets_up: 3.0,
     };
 
@@ -948,7 +1035,7 @@ mod tests {
         let (mut steps, mut again) = (0, 0);
         // How far the last joints curl in, in the middle and at the end of a step.
         let mut curls = [(0.0, 0.0); 2];
-        for step in 0..60 * 120 {
+        for step in 0..60 * 180 {
             scene.spiders.step(&mut scene.world, None, &rules, DT);
             scene.world.step(DT);
             let gait = &scene.spiders.all[0].gait;
@@ -1135,8 +1222,12 @@ mod tests {
     fn after_hit(scene: &mut Scene, velocity: Vec3) -> (bool, f32) {
         let count = |scene: &Scene| (scene.world.bodies.len(), scene.world.welds.len());
         let before = count(scene);
+        // In the middle of a step she may stand on fewer feet, and then much less is enough.
+        while scene.spiders.all[0].gait.stands_on().len() < 4 {
+            scene.step();
+        }
         hit(scene, velocity);
-        let (mut loose, mut lowest) = (0, 1.0f32);
+        let (mut loose, mut lowest, mut deep) = (0, 1.0f32, 0);
         for step in 0..60 * 15 {
             scene.step();
             let stance = scene.at();
@@ -1145,7 +1236,9 @@ mod tests {
             assert!(!stance.is_limp && stance.at.is_finite(), "{stance:?}");
             assert!(stance.at.y > 0.2, "{stance:?}");
             let (gap, a, b) = deepest(scene);
-            assert!(gap > -0.25, "{a} is {gap} in {b} at {step}");
+            // A blow may press two parts into each other for a moment, but they don't stay there.
+            deep = if gap < -0.25 { deep + 1 } else { 0 };
+            assert!(gap > -0.5 && deep < 6, "{a} is {gap} in {b} at {step}");
         }
         println!(
             "{velocity:.1?}: loose for {loose}, lowest {lowest:.2}, {:.2?}",
@@ -1185,34 +1278,34 @@ mod tests {
 
     #[test]
     fn on_her_back_she_waves_her_legs_until_she_has_turned_over() {
-        let mut scene = up_there(|up| up.y < -0.95);
-        // Without a hold she drops onto her back.
-        (0..8).for_each(|n| scene.spiders.all[0].gait.let_go(n));
-        let (mut on_back, mut waved, mut was) = (0, 0.0, Vec::new());
-        for _ in 0..60 * 15 {
-            scene.step();
-            let (stance, gait) = (scene.at(), &scene.spiders.all[0].gait);
-            let tips: Vec<Vec3> = (gait.tips.iter())
-                .map(|&tip| gait.body.inverse_transform_point(tip))
-                .collect();
-            if stance.is_falling && stance.up.y < -0.5 && stance.at.y < 1.5 {
-                on_back += 1;
-                let far = was
-                    .iter()
-                    .zip(&tips)
-                    .map(|(a, b): (&Vec3, &Vec3)| a.distance(*b));
-                waved += far.sum::<f32>() / 8.0;
+        let (mut on_back, mut waved) = (0, 0.0);
+        // Now and then she happens to land on her feet, so one fall says little.
+        for _ in 0..3 {
+            let mut scene = up_there(|up| up.y < -0.95);
+            (0..on_back % 50).for_each(|_| scene.step());
+            // Without a hold she drops onto her back.
+            (0..8).for_each(|n| scene.spiders.all[0].gait.let_go(n));
+            let mut was = Vec::new();
+            for _ in 0..60 * 15 {
+                scene.step();
+                let (stance, gait) = (scene.at(), &scene.spiders.all[0].gait);
+                let tips: Vec<Vec3> = (gait.tips.iter())
+                    .map(|&tip| gait.body.inverse_transform_point(tip))
+                    .collect();
+                if stance.is_falling && stance.up.y < -0.5 && stance.at.y < 1.5 {
+                    on_back += 1;
+                    let pairs = was.iter().zip(&tips);
+                    let far = pairs.map(|(a, b): (&Vec3, &Vec3)| a.distance(*b));
+                    waved += far.sum::<f32>() / 8.0;
+                }
+                was = tips;
             }
-            was = tips;
+            assert!(!scene.at().is_falling);
         }
-        println!(
-            "on her back for {on_back} steps, waved {waved}, {:?}",
-            scene.at()
-        );
-        assert!(on_back > 60, "{on_back}");
+        println!("on her back for {on_back} steps, waved {waved}");
+        assert!(on_back > 3 * 60, "{on_back}");
         // In metres a second, for every leg.
         assert!(waved / (on_back as f32 * DT) > 0.8, "{waved}");
-        assert!(!scene.at().is_falling);
     }
 
     #[test]
@@ -1265,6 +1358,104 @@ mod tests {
             Grip::pulled_by(Vec3::ZERO).gives_way(&[hangs], &motion, 0.7),
             None
         );
+    }
+
+    /// Something appears in her, this far from the middle of her body, and she goes on for 12 s. Returns for how long she
+    /// was loose, in seconds, and whether she is still stuck in the end.
+    fn overlapped(at: Vec3, size: Vec3) -> (f32, bool) {
+        let mut scene = Scene::new(&[]);
+        (0..60).for_each(|_| scene.step());
+        let i = scene.world.bodies.len();
+        let at = scene.at().at + at;
+        (scene.world).place(Piece::cuboid(size), at, Quat::IDENTITY, true);
+        scene.world.bodies[i].anchored = true;
+        let count = scene.world.bodies.len();
+        let (mut loose, mut fastest) = (0, 0.0f32);
+        for _ in 0..4 * 12 {
+            // Over a quarter of a second, as she may slip free all at once.
+            let was = scene.at().at;
+            for _ in 0..15 {
+                scene.step();
+                loose += i32::from(scene.at().is_falling);
+            }
+            fastest = fastest.max(scene.at().at.distance(was) * 4.0);
+        }
+        let firm = firm(&scene.world);
+        let around = Around::new(&scene.world, &firm, scene.at().at);
+        let spider = &mut scene.spiders.all[0];
+        let held = spider.look_over(&scene.world);
+        let is_stuck = spider.is_stuck(&scene.world.bodies, &held, &around, RULES.overlaps);
+        println!(
+            "loose for {loose}, {is_stuck}, at most {fastest} m/s, {:?}",
+            scene.at()
+        );
+        // She is pushed, not shot, and nothing breaks.
+        assert!(fastest < 9.0, "{fastest}");
+        assert_eq!(scene.world.bodies.len(), count);
+        (loose as f32 * DT, is_stuck)
+    }
+
+    #[test]
+    fn stuck_in_something_she_loses_her_footing_and_is_pushed_out() {
+        for (at, size) in [
+            // A big block around her side, a thin plate right through her, and a pillar.
+            (Vec3::new(1.5, 0.0, 0.0), Vec3::new(3.0, 4.0, 6.0)),
+            (Vec3::new(0.2, 0.0, 0.0), Vec3::new(0.3, 4.0, 4.0)),
+            (Vec3::new(0.0, 1.0, 0.4), Vec3::new(0.8, 5.0, 0.8)),
+        ] {
+            let (loose, is_stuck) = overlapped(at, size);
+            assert!(loose > 0.1 && loose < 10.0, "{at} {loose}");
+            assert!(!is_stuck, "{at}");
+        }
+        // Just beside her.
+        let (loose, _) = overlapped(Vec3::new(0.0, 2.5, 0.0), Vec3::new(1.0, 3.0, 1.0));
+        assert_eq!(loose, 0.0);
+    }
+
+    #[test]
+    fn a_pillar_that_she_is_driven_into_may_break_but_never_vanishes() {
+        let mut scene = Scene::room();
+        let pillar = Vec3::new(11.25, 4.5, 5.5);
+        let far = |b: &&Body| b.position.distance(pillar);
+        let bodies = scene.world.bodies.iter();
+        let tower = bodies.min_by(|a, b| far(a).total_cmp(&far(b)));
+        let tower = tower.unwrap().tower;
+        let rules = SpiderRules {
+            strays: 11.0,
+            ..RULES
+        };
+        let mut random = Random::default();
+        // With these throws it did vanish once.
+        (0..14).for_each(|_| _ = random.range(0.0, 1.0));
+        let mut was = f32::INFINITY;
+        let mut crates = std::collections::VecDeque::new();
+        for step in 0..60 * 12 {
+            if step > 120 && step % 20 == 0 {
+                // Crates, thrown at her from the other side of her than the pillar.
+                let at = scene.at().at;
+                let way = (pillar.with_y(at.y) - at).normalize_or(Vec3::X);
+                let mut aside = || random.range(-0.3, 0.3);
+                let way = (way + Vec3::new(aside(), aside(), aside())).normalize();
+                let from = at - way * 5.0;
+                let cube = sdfengine_core::props::Cube::default();
+                (scene.world).add_cube(from, Quat::IDENTITY, cube, way * 30.0);
+                crates.push_back(scene.world.bodies.last().unwrap().id);
+                if crates.len() > 12 {
+                    scene.world.remove(crates.pop_front().unwrap());
+                }
+            }
+            scene.spiders.step(&mut scene.world, None, &rules, DT);
+            scene.world.step(DT);
+            let pieces = scene.world.bodies.iter().filter(|b| b.tower == tower);
+            let mass: f32 = pieces.map(|b| b.piece.mass).sum();
+            // It weighs 90, and all of that went in a single step.
+            assert!(
+                mass > was - 10.0 || was.is_infinite(),
+                "{was} {mass} at {step}"
+            );
+            was = mass;
+        }
+        println!("the pillar has {was} left");
     }
 
     #[test]

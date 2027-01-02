@@ -1,7 +1,7 @@
 //! The enemies of this game: every number that says how they behave, and what connects them to the player.
 //!
-//! This is the place to tune them. The first three of [`RULES`] can also be changed during play, in the panel that
-//! C opens. How they move is in the crate of the characters, in `enemies.rs` and `pose.rs`, and how much they bleed
+//! This is the place to tune them. The first three of [`RULES`] and the main ones of [`SPIDER`] can also be
+//! changed during play, in the panel that C opens. How they move is in the crate of the characters, in `enemies.rs` and `pose.rs`, and how much they bleed
 //! is in `BloodRule` in its `blood.rs`.
 
 use crate::{camera::Pov, lab::LabState, settings::Settings};
@@ -65,6 +65,8 @@ pub const SPIDER: SpiderRules = SpiderRules {
     rests_for: 3.0,
     // Each foot is torn off by more than this, where 1 is her own weight. Less makes it easier to knock her off a wall.
     grip: 0.7,
+    // If something gets deeper into her than this, in metres, she loses her footing and is pushed out of there.
+    overlaps: 0.3,
     // Once she lies on her back, it takes her about this long to roll over, in seconds. That is when she is helpless.
     gets_up: 3.0,
 };
@@ -107,6 +109,7 @@ const FACE: f32 = 0.65;
 
 /// Lets them walk about, and look at the player, or at the camera while that flies.
 fn walk_spiders(
+    settings: Res<Settings>,
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     pov: Single<&Pov>,
@@ -117,7 +120,12 @@ fn walk_spiders(
         stance.at + Vec3::Y * FACE
     });
     let spiders = state.spiders();
-    spiders.step(&mut simulation.0, Some(face), &SPIDER, time.delta_secs());
+    spiders.step(
+        &mut simulation.0,
+        Some(face),
+        &settings.spider,
+        time.delta_secs(),
+    );
 }
 
 /// Fires one of a random size, whose middle starts at `from`.

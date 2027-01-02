@@ -120,7 +120,6 @@ impl Limbs {
         limbs
     }
 
-    #[cfg(test)]
     pub fn shapes(&self) -> &Shapes {
         &self.shapes
     }

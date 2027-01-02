@@ -20,6 +20,8 @@ struct Shape {
     /// A ball around all of it.
     middle: Vec3,
     radius: f32,
+    /// How far its ends are from the middle.
+    reach: f32,
 }
 
 pub(super) struct Shapes {
@@ -78,6 +80,7 @@ impl Shape {
             balls,
             middle,
             radius,
+            reach: way.length() * 0.5,
         }
     }
 }
@@ -119,6 +122,15 @@ impl Shapes {
             .filter(|&(p, _)| !leaves_out(p))
             .map(|(p, radius)| (radius - gap(p), p))
             .fold((0.0, middle), |a, b| if b.0 > a.0 { b } else { a })
+    }
+
+    /// Points along the middle of a segment that are at least `deep` from its outside, more or less.
+    pub fn middle(&self, a: usize, deep: f32) -> impl Iterator<Item = Vec3> {
+        let shape = &self.all[a];
+        let inside = move |&&(p, radius): &&(Vec3, f32)| {
+            radius > deep && p.distance(shape.middle) < shape.reach - deep
+        };
+        shape.balls.iter().filter(inside).map(|ball| ball.0)
     }
 
     /// How far two segments are apart, or how deep one is in the other if that is below zero.

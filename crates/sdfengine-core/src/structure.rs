@@ -1081,6 +1081,10 @@ impl World {
     /// whether it broke anything.
     pub fn unsettle(&mut self, cluster: u32, centre: Vec3, contacts: &[Contact]) -> bool {
         let members = self.bodies.iter().filter(|b| b.cluster == cluster);
+        // A creature that leans on a pillar is no top of a building, however many parts it has.
+        if members.clone().any(|b| self.members.contains_key(&b.id)) {
+            return false;
+        }
         let columns = members.clone().filter(|b| b.part == Some(Part::Column));
         let upright = columns
             .clone()
