@@ -9,7 +9,7 @@ use super::{
     rig::{Leg, Rig},
 };
 use glam::{Quat, Vec3};
-use sdfengine_core::random::Random;
+use sdfengine_core::{random::Random, strings::Grasp};
 use std::f32::consts::PI;
 
 /// These lengths and speeds are for a body that is this high above the ground, in metres, and grow with it.
@@ -164,19 +164,45 @@ const WAVES: f32 = 5.0;
 /// How quickly they do that, in radians a second, for two waves that hardly ever meet. That looks like panic.
 const PANIC: [f32; 2] = [7.3, 11.9];
 
+/// She holds on to a thread that her foot would pass within this distance of, in metres. It reaches over to that, so this
+/// is how wide the gaps of a web can be: twice as much.
+const HOOKS: f32 = 0.75;
+/// A surface in the same place as a thread comes first, unless the thread is closer than this, in metres.
+const ON_THREAD: f32 = 0.2;
+
+/// What a foot stands on, if that can move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum On {
+    /// A body, by its id, with the place and the normal as that sees it.
+    Body(u32, Vec3, Vec3),
+    Thread(Grasp),
+}
+
 /// Something to stand on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Footing {
     pub at: Vec3,
     pub normal: Vec3,
-    /// The body that it is on, if that can move, and the place and the normal as that sees it.
-    pub on: Option<(u32, Vec3, Vec3)>,
+    pub on: Option<On>,
+}
+
+impl Footing {
+    /// The thread that she holds on to there, if it is one.
+    pub fn thread(&self) -> Option<Grasp> {
+        match self.on {
+            Some(On::Thread(grasp)) => Some(grasp),
+            _ => None,
+        }
+    }
 }
 
 /// What she can feel of the world around her.
 pub(super) trait Ground {
     /// The first surface on the way from one point to another.
     fn between(&self, from: Vec3, to: Vec3) -> Option<Footing>;
+    /// The threads that come this close to the way from one point to another, and how far they are from that. The closest
+    /// comes first. What counts is where they come closest.
+    fn threads(&self, from: Vec3, to: Vec3, reach: f32) -> Vec<(f32, Footing)>;
     /// How far a point is from the nearest surface, or how deep it is in something if that is below zero.
     fn gap(&self, at: Vec3) -> f32;
     /// Where something that she stood on is now, or nothing if it is gone.
@@ -250,6 +276,8 @@ pub(super) struct Gait {
     is_falling: bool,
     pub can_catch: bool,
     waved: f32,
+    /// Whether she is still where the level has put her.
+    is_new: bool,
 }
 
 /// How straight the last joint of a leg is to be at this share of a step, from 0 to 1.
@@ -340,6 +368,7 @@ impl Gait {
             is_falling: false,
             can_catch: true,
             waved: 0.0,
+            is_new: true,
         }
     }
 
@@ -411,20 +440,40 @@ impl Gait {
         let level = (to - hip).with_y(0.0);
         let along = |deeper: f32| {
             let mut from = body * hip;
+            let accepts = |found: &Footing| {
+                let is_near = found.at.distance(body * hip) < leg.reach() * 0.95;
+                let is_astray = self.is_astray(rig, n, body.inverse_transform_point(found.at));
+                let fits = || limbs.is_none_or(|limbs| self.fits(leg, limbs, body, *found, ground));
+                is_near && !is_astray && fits()
+            };
+            // The thread that it came closest to so far, and how close.
+            let mut thread: Option<(f32, Footing)> = None;
             for (out, up) in FEELS {
                 let next = hip + (level * out + Vec3::Y * (up * self.size)) * deeper;
                 let next = body * next;
                 // The first thing in the way, so that she doesn't step through a wall that is right next to her.
-                if let Some(found) = ground.between(from, next) {
-                    let is_near = found.at.distance(body * hip) < leg.reach() * 0.95;
-                    let is_astray = self.is_astray(rig, n, body.inverse_transform_point(found.at));
-                    let fits =
-                        || limbs.is_none_or(|limbs| self.fits(leg, limbs, body, found, ground));
-                    return (is_near && !is_astray && fits()).then_some(found);
+                let surface = ground.between(from, next);
+                let end = surface.map_or(next, |found| found.at);
+                let threads = ground.threads(from, end, HOOKS * self.size);
+                let closer = (threads.into_iter())
+                    .take_while(|(far, _)| thread.is_none_or(|(best, _)| *far < best))
+                    .find(|(_, found)| accepts(found));
+                // Once it gets further away from one again, that is the one.
+                if let (Some((_, found)), None) = (thread, closer) {
+                    return Some(found);
+                }
+                thread = closer.or(thread);
+                if let Some(found) = surface {
+                    let is_closer = |far: f32| far < ON_THREAD * self.size;
+                    let thread = thread.filter(|(far, _)| is_closer(*far) || !accepts(&found));
+                    return match thread {
+                        Some((_, thread)) => Some(thread),
+                        None => accepts(&found).then_some(found),
+                    };
                 }
                 from = next;
             }
-            None
+            thread.map(|(_, found)| found)
         };
         DEEPER.into_iter().find_map(along)
     }
@@ -456,7 +505,18 @@ impl Gait {
             }
             let hip = self.body * leg.joints[0];
             let still = |footing: &Footing| {
+                if self.is_new {
+                    // Put on a web, she holds on to the threads that are closest to where her feet are.
+                    let mut near = ground.threads(footing.at, footing.at, HOOKS * self.size);
+                    near.retain(|(_, found)| found.at.distance(hip) < leg.reach());
+                    if let Some((_, found)) = near.first() {
+                        return Some(*found);
+                    }
+                }
                 let now = ground.moved(footing)?;
+                if now.thread().is_some() {
+                    return (now.at.distance(hip) < leg.reach()).then_some(now);
+                }
                 let off = now.normal * (SLIPS * self.size);
                 let found = ground.between(now.at + off, now.at - off)?;
                 (found.at.distance(hip) < leg.reach()).then_some(found)
@@ -985,6 +1045,7 @@ impl Gait {
     ) {
         self.find_tips(rig, limbs);
         self.check_feet(rig, ground);
+        self.is_new = false;
         let pace = self.take_turns(rig, wish, dt);
         self.torn.iter_mut().for_each(|torn| *torn -= dt);
         if !self.is_falling || self.can_catch {
@@ -1198,6 +1259,13 @@ impl Gait {
                         };
                     }
                 }
+            }
+        }
+        // Nor does she fall through between the threads of a web.
+        if let Some((far, found)) = ground.threads(at, at, room).first() {
+            let need = (at - found.at).normalize_or_zero() * (room - far);
+            if need.length() > push.length() {
+                push = need;
             }
         }
         // What is just at the end of a feeler is there in one step and gone in the next, and she would tremble.

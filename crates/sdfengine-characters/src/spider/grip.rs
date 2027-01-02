@@ -111,6 +111,11 @@ impl Grip {
         Some(torn.0.0)
     }
 
+    /// How hard each of these feet pulls at what it is on.
+    pub fn pulls(&self, feet: &[(usize, Footing)], motion: &Motion) -> Vec<(usize, Vec3)> {
+        pulls(feet, motion, self.force, self.moment)
+    }
+
     /// How hard something pushes her up, as a force.
     pub fn holds_up(&self) -> f32 {
         self.force.y
@@ -125,13 +130,13 @@ impl Grip {
     }
 }
 
-/// What each foot has to bear of her weight and of this, as a share of her weight.
-fn loads(
+/// What each foot has to bear of her weight and of this, as a force.
+fn pulls(
     feet: &[(usize, Footing)],
     motion: &Motion,
     force: Vec3,
     moment: Vec3,
-) -> Vec<(usize, f32)> {
+) -> Vec<(usize, Vec3)> {
     if feet.is_empty() {
         return Vec::new();
     }
@@ -149,8 +154,20 @@ fn loads(
         });
     let twist = spread.inverse() * moment;
     (feet.iter())
-        .map(|&(n, foot)| {
-            let pull = force * share + twist.cross(foot.at - middle);
+        .map(|&(n, foot)| (n, force * share + twist.cross(foot.at - middle)))
+        .collect()
+}
+
+/// The same as a share of her weight, for how hard that tears at the foot.
+fn loads(
+    feet: &[(usize, Footing)],
+    motion: &Motion,
+    force: Vec3,
+    moment: Vec3,
+) -> Vec<(usize, f32)> {
+    let weight = motion.mass * GRAVITY;
+    (pulls(feet, motion, force, moment).into_iter().zip(feet))
+        .map(|((n, pull), (_, foot))| {
             let off = pull.dot(foot.normal);
             let aside = pull.reject_from_normalized(foot.normal).length();
             let aside = (aside - FRICTION * (-off).max(0.0)).max(0.0);

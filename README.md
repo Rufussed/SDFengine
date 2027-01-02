@@ -88,7 +88,7 @@ skyscraper scene (2) starts out with them, and has crates and ragdolls to play w
 snow (add `?scene=9` to the address). Everybody there leaves footprints, and whoever falls over leaves their shape. Scene 11 has three
 flights of stairs, 20, 26 and 40 cm high, to walk up and down (`?scene=11`). `tools/make_stairs.py` made it.
 Scene 15 has a cube of jelly to push, climb and cut up (`?scene=15`), and in scene 17 you are a gingerbread man made of it.
-In scene 18 you can walk into a spider web (`?scene=18`).
+In scene 18 you can walk into a spider web (`?scene=18`), and in scene 19 the spiderCreature walks about on a huge one (`?scene=19`).
 
 - P, or V, goes from walking to flying and back. WASD walks, and holding Shift runs, twice as fast. Space jumps 2 m high, and 3 m further each time it is pressed in the air.
 - The feet carry the walker: each one is lifted 30 cm, swings ahead and comes down until it meets something, and only
@@ -240,7 +240,7 @@ The engine, in `crates/sdfengine-core`:
 | `src/patch_gun.rs` | The cubes of the patchGun: how they fly, find out where a hole ends, and fill it. The numbers are at the top. |
 | `src/snow.rs` | Soft snow, in tiles of about a metre that only get a grid once something is in them, and how boots and bodies are subtracted from it. |
 | `src/elastic.rs`, `src/elastic/` | Elastic things: how they stretch, wobble, tear, get cut and push others. The top of the first one explains how. |
-| `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), what sticks to them (`glue.rs`), how they are cut and snap (`cuts.rs`), and their shape (`skin.rs`). |
+| `src/strings.rs`, `src/strings/` | Nets of stretchy threads, such as spider webs: how they hang, stretch and carry others (`motion.rs`), what sticks to them (`glue.rs`), how they are cut and snap (`cuts.rs`), whoever climbs on them (`climbers.rs`), and their shape (`skin.rs`). |
 | `src/links.rs` | What belongs together without being one piece: links between bodies, and which part of what each one is. |
 | `src/props.rs` | Crates, and what small things have in common: how big the holes in them are, and what is left as scrap. |
 | `src/saber.rs` | What a blade cuts as it moves. |
@@ -263,7 +263,7 @@ Everything alive, in `crates/sdfengine-characters`:
 | `src/lab.rs`, `src/arms.rs`, `src/parts.rs` | The player who walks, their arms, and what keeps their body out of everything else. |
 | `src/footing.rs`, `src/fallen.rs` | What the player stands on and how well their feet hold, and how they tumble and get up again. |
 | `src/jelly_man.rs`, `src/jelly_man/` | The bones of a soft character, such as the gingerbread man, and how they follow a walker. Where its joints are is read from an armature in the level (`build.rs`). |
-| `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). |
+| `src/spider.rs`, `src/spider/` | How the spiderCreature walks: her steps (`gait.rs`), her legs (`rig.rs`), her neck and head (`neck.rs`), and what keeps her parts out of each other (`limbs.rs`, `shape.rs`). What her feet hold (`grip.rs`), and what becomes of her when that isn't enough (`loose.rs`, `motion.rs`). How she hangs on a web (`web.rs`). |
 
 The engine's drawing with Bevy, in `crates/sdfengine-bevy`:
 
@@ -406,6 +406,10 @@ Her feet don't hold on for ever. Whatever hits or pushes her is shared out among
 **18, web.** Two spider webs. One stands between two pillars, which can be shot away, and the other lies flat in a frame, where two crates drop into it. They sag, swing and spring back, hold up who walks or falls into them, and can be shot, sliced and torn, thread by thread. The rings of the upright one are sticky: crates hang in them, and you get caught, until you pull hard enough or cut yourself out. Its threads from the middle outwards are dry, and so is all of the flat one. `tools/make_web.py` made it. Any object of edges without faces can be like that if its name ends in [`-string`](docs/blender-naming.md#strings-and-webs).
 
 A thread is a single line of points, about 25 cm apart, and looks round because a smooth tube is drawn around that. Where threads cross they share a point. Between two points are two springs side by side, and one of them gives way after a moment, which is what makes a web swallow a blow instead of throwing it back. A web of some 800 such sections takes about half a millisecond of a step natively while it moves, and nothing once it hangs still.
+
+**19, hoop web.** A black hoop stands in the ground, 30 m wide and 2 m thick, with a web stretched across it, and the spiderCreature walks about on that. It is built like the webs of garden spiders: its middle is above that of the hoop, the threads outwards are closer together below, and the thread that goes around is one long spiral. Above, its gaps grow towards the edge, from half a metre to 1.2 m, and below they are all alike. The hoop can be carved, shot and brought down. `tools/make_hoop_web.py` made it, with Blender's Python module.
+
+On a web, each of her feet holds on to a single thread. It reaches over in the same arc as for a wall, and takes the thread that the arc passes closest to, if that is less than 75 cm off. So gaps can be about one and a half metres wide. From then on the foot stays on the thread wherever that goes. Her weight of about two tonnes hangs on those threads, shared out over her feet, and as her body is above the web, the upper feet pull at it and the lower ones push. So it sags and sways under her, and she goes along with it. Cut the threads and she falls. She climbs onto a web from the ground by herself, like up a wall. While she holds on to one, her legs don't bump into its threads. Once she has come loose, they catch her like anything else. That is in `spider/web.rs` and the engine's `strings/climbers.rs`.
 
 **The spiderCreature.** The first enemy, a black widow with a long human neck, a face with eight eyes, red lips and white fangs. The `Enemies` menu of [DungeonBuilder](tools/dungeon_builder.py) generates it, in a level or on its own, and exports it as a GLB file. It has 61 rigid parts with balls in sockets between the sections of its legs and neck, each with a grid of its own. `assets/blender/spider creature.blend` has it, and `assets/blender/spiderCreature.glb` is an export. It comes with an armature: 47 bones that follow the sliders, one for each part that turns at a joint, while eyes, lips and teeth sit on the head's. Nothing is skinned, so the parts stay rigid and carvable. Their names end in `.L` and `.R`, so Blender can mirror a pose. The .blend file is from before there were bones: `Add Armature` in the panel gives it some. `Export as GLB` saves the pose it is in, and any animation. In the game she walks by herself, see scene 16, and animations aren't played yet.
 

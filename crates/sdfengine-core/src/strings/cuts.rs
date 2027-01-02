@@ -144,9 +144,10 @@ impl Strings {
             }
         }
         self.sweep();
+        // First, as the sections have other numbers now, and what hangs on them has to look for its own again.
+        self.version += 1;
         self.weigh();
         self.wake();
-        self.version += 1;
     }
 
     /// A new point on a section, which moves as that did there.
