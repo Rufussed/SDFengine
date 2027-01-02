@@ -1,7 +1,8 @@
-//! The flying camera, and the touches, keys and mouse that steer it.
+//! The flying camera, and the touches, keys, mouse and game controller that steer it.
 
 use crate::{
     controls,
+    gamepad::Pad,
     lab::LabState,
     sky::SkyMaterial,
     sky_map::{CloudImage, HeavensBuffer},
@@ -44,7 +45,9 @@ impl Plugin for CameraPlugin {
             .add_systems(Startup, (spawn_camera, dont_sort_lamps))
             .add_systems(
                 Update,
-                (follow_touch, follow_mouse, fly).chain().before(Draws),
+                (follow_touch, follow_mouse, follow_pad, fly)
+                    .chain()
+                    .before(Draws),
             );
     }
 }
@@ -53,16 +56,17 @@ impl Plugin for CameraPlugin {
 #[derive(Message)]
 pub struct Tap(pub Vec2);
 
-/// Whether the mouse button is held down, or a finger after a long press. For what lasts as long as that.
+/// Whether the mouse button or the controller's trigger is held down, or a finger after a long press. For what lasts as long as that.
 #[derive(Resource, Default)]
 pub struct Held {
     mouse: bool,
     finger: bool,
+    trigger: bool,
 }
 
 impl Held {
     pub fn is_down(&self) -> bool {
-        self.mouse || self.finger
+        self.mouse || self.finger || self.trigger
     }
 }
 
@@ -266,6 +270,22 @@ fn follow_mouse(
     *was_captured = captured;
 }
 
+/// The right stick turns the camera, and the trigger fires at the crosshair in the middle of the screen.
+fn follow_pad(
+    pad: Res<Pad>,
+    time: Res<Time>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut pov: Single<&mut Pov>,
+    mut taps: MessageWriter<Tap>,
+    mut held: ResMut<Held>,
+) {
+    pov.turn(pad.turn * time.delta_secs());
+    if pad.fired {
+        taps.write(Tap(window.size() * 0.5));
+    }
+    held.trigger = pad.fires;
+}
+
 /// Which way the held keys point: right, up and forward, each -1, 0 or 1.
 pub fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec3 {
     let axis = |plus: [KeyCode; 2], minus: [KeyCode; 2]| {
@@ -285,12 +305,13 @@ pub fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec3 {
     )
 }
 
-/// Flies the camera while the on-screen buttons or keys are held. Forward is wherever it looks, but
+/// Flies the camera while the on-screen buttons, keys or the controller's stick are held. Forward is wherever it looks, but
 /// up is always straight up.
 pub fn fly(
     camera: Single<(&mut Pov, &mut Transform)>,
     simulation: Res<Simulation>,
     keys: Res<ButtonInput<KeyCode>>,
+    pad: Res<Pad>,
     lab: Res<LabState>,
     time: Res<Time>,
 ) {
@@ -300,10 +321,10 @@ pub fn fly(
         *transform = pov.transform();
         return;
     }
-    let buttons = controls::direction();
+    let buttons = controls::direction() + pad.go;
     let held = key_direction(&keys) + Vec3::new(buttons.x, 0.0, buttons.y);
     // Limited to 1 before `up` joins in, and again after, so that no mix of keys is faster.
-    let level = Vec2::new(held.x, held.z).normalize_or_zero();
+    let level = Vec2::new(held.x, held.z).clamp_length_max(1.0);
     let ahead = pov.transform().rotation * Vec3::new(level.x, 0.0, -level.y);
     let heading = (ahead + Vec3::Y * held.y).clamp_length_max(1.0);
     // Capped so that a slow frame can't step through a wall.

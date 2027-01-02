@@ -5,6 +5,7 @@ use crate::{
     camera::{self, Pov},
     cast::{self, Fire},
     controls, enemies,
+    gamepad::Pad,
     gingerbread::Gingerbread,
     settings::Settings,
     weapons::Weapon,
@@ -207,15 +208,16 @@ const FOLLOWS: f32 = 7.0;
 
 /// P or V goes from walking to flying and back, in any scene. The first time, somebody drops from where the camera is, or from
 /// the edge of the level if it is past that.
-/// Space jumps, and B shoots at the foot of the building.
+/// On a controller, Y does that. Space or A jumps, and B on the keyboard shoots at the foot of the building.
 fn choose_view(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     mut pov: Single<&mut Pov>,
 ) {
-    if keys.any_just_pressed([KeyCode::KeyP, KeyCode::KeyV]) | controls::take_walk_button() {
+    let asked = controls::take_walk_button() || pad.swapped_view;
+    if asked || keys.any_just_pressed([KeyCode::KeyP, KeyCode::KeyV]) {
         state.walks = !state.walks;
         if state.walks && state.lab.walker.is_none() {
             let at = pov.transform().translation;
@@ -230,12 +232,12 @@ fn choose_view(
         state.blasts = (BLASTS, 0.0);
     }
     state.blasts.1 -= time.delta_secs();
-    state.jumps |= keys.just_pressed(KeyCode::Space) | controls::take_jump_button();
+    state.jumps |= keys.just_pressed(KeyCode::Space) | controls::take_jump_button() | pad.jumped;
 }
 
-/// Moves the walker where the keys or the buttons point, as seen by the camera. They run while Shift is held.
+/// Moves the walker where the keys, the buttons or the controller's stick point, as seen by the camera. They run while Shift is held.
 pub fn walk(
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, pad): (Res<ButtonInput<KeyCode>>, Res<Pad>),
     mut state: ResMut<LabState>,
     mut simulation: ResMut<Simulation>,
     settings: Res<Settings>,
@@ -246,7 +248,7 @@ pub fn walk(
     let mut go = Vec2::ZERO;
     if state.is_walking() {
         let held = camera::key_direction(&keys);
-        let held = Vec2::new(held.x, held.z) + controls::direction();
+        let held = Vec2::new(held.x, held.z) + controls::direction() + pad.go;
         let ahead = pov.ahead();
         let ahead = Vec2::new(ahead.x, ahead.z).normalize_or(Vec2::NEG_Y);
         go = (ahead * held.y - ahead.perp() * -held.x).clamp_length_max(1.0);

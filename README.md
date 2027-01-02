@@ -23,7 +23,17 @@ On a laptop or desktop, click the game to take control:
 - **C** opens and closes the panel with all keys and settings.
 - **Esc** lets go of the mouse.
 
-The Linux app has the same mouse and keyboard controls. Start it with `cargo run --release`. Its only button on the screen is the one for the panel. The others are part of the web page.
+With a game controller, in the browser or the Linux app:
+
+- The **left stick** walks or flies, and the **right stick** looks around.
+- The **right trigger** fires at the crosshair. Hold it for the laserBeam.
+- **A** jumps, and **Y** goes from flying to walking and back.
+- **B** swaps weapons. **X** goes back to the one you used before, and pressed again to this one. Those you only passed on the way don't count.
+- The **right bumper** goes to the next scene, and the **left bumper** to the one before.
+
+Browsers only tell the page about a controller once one of its buttons is pressed.
+
+The Linux app has the same controls. Start it with `cargo run --release`. Building it needs `libudev`, for the controllers: that is `libudev-dev` on Ubuntu, and already there on Arch. Its only button on the screen is the one for the panel. The others are part of the web page.
 
 ### Changing things while you play
 
@@ -310,7 +320,8 @@ The game, at the top of the repository:
 | `src/patches.rs` | The patchGun: firing and drawing its cubes. |
 | `src/fireball.rs`, `src/fireball.wesl` | The fireball: firing it, and drawing its flames. |
 | `src/water_strike.rs` | The waterStrike: firing its balls and drawing them in the air. |
-| `src/camera.rs` | The flying camera, and the touches, keys and mouse that steer it. |
+| `src/camera.rs` | The flying camera, and the touches, keys, mouse and game controller that steer it. |
+| `src/gamepad.rs` | What each stick and button of a game controller does. |
 | `src/sharpness.rs` | Draws fewer pixels on the web when the graphics chip can't keep up. |
 | `web/timings.js` | Shows where the time of each frame goes, for `?timings`. |
 | `src/mouse.rs` | Capturing the mouse in the desktop app, and its crosshair. |
