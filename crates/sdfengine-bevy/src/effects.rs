@@ -6,6 +6,7 @@ use crate::{
     pieces::{self, SceneLook},
     rehearsal,
     simulation::Simulation,
+    views::View,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -32,7 +33,7 @@ impl Plugin for EffectsPlugin {
         embedded_asset!(app, "particle.wesl");
         app.add_plugins(MaterialPlugin::<ParticleMaterial>::default())
             .init_resource::<Trails>()
-            .add_systems(Startup, spawn_cloud)
+            .add_systems(Startup, prepare_look)
             .add_systems(Update, update_cloud.after(pieces::draw_pieces));
     }
 }
@@ -41,13 +42,16 @@ impl Plugin for EffectsPlugin {
 #[derive(Resource, Default)]
 pub struct Trails(pub Vec<(Vec3, Vec3, f32)>);
 
-/// The single mesh that shows all particles.
+/// The single mesh that shows all particles to one camera, since they are turned towards it.
 #[derive(Component)]
-pub struct ParticleCloud;
+pub struct ParticleCloud(View);
+
+#[derive(Resource)]
+pub struct ParticleLook(Handle<ParticleMaterial>);
 
 /// Draws both dust and sparks, told apart by their uv.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
-struct ParticleMaterial {}
+pub struct ParticleMaterial {}
 
 impl Material for ParticleMaterial {
     fn fragment_shader() -> ShaderRef {
@@ -78,7 +82,7 @@ impl Material for ParticleMaterial {
     }
 }
 
-fn spawn_cloud(
+fn prepare_look(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ParticleMaterial>>,
@@ -91,14 +95,7 @@ fn spawn_cloud(
         colors: vec![[0.0; 4]; 3],
     });
     commands.spawn(rehearsal::of(meshes.add(nothing), material.clone()));
-    commands.spawn((
-        ParticleCloud,
-        MeshMaterial3d(material),
-        Transform::default(),
-        Visibility::Hidden,
-        // The mesh changes shape all the time, so its bounds can't be trusted.
-        NoFrustumCulling,
-    ));
+    commands.insert_resource(ParticleLook(material));
 }
 
 /// Turns what happened in the simulation into particles, then moves and draws them.
@@ -111,8 +108,9 @@ pub fn update_cloud(
     mut trails: ResMut<Trails>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    cloud: Single<(Entity, &mut Visibility), With<ParticleCloud>>,
-    camera: Single<&Transform, With<Camera3d>>,
+    material: Res<ParticleLook>,
+    mut clouds: Query<(Entity, &ParticleCloud, &mut Visibility)>,
+    cameras: Query<(&Transform, &View), With<Camera3d>>,
     time: Res<Time>,
 ) {
     for effect in std::mem::take(&mut simulation.0.effects) {
@@ -135,15 +133,35 @@ pub fn update_cloud(
     particles.burn(dt, &simulation.0, &leaves, leaves.len() as f32 * LEAF_AREA);
     particles.step(dt, &simulation.0);
 
-    let (entity, mut visibility) = cloud.into_inner();
-    let vertices = particles.vertices(camera.translation, Mat3::from_quat(camera.rotation));
-    if vertices.positions.is_empty() {
-        visibility.set_if_neq(Visibility::Hidden);
-    } else {
-        visibility.set_if_neq(Visibility::Visible);
-        commands
-            .entity(entity)
-            .insert(Mesh3d(meshes.add(cloud_mesh(vertices))));
+    for (entity, ParticleCloud(of), _) in &clouds {
+        if !cameras.iter().any(|(_, view)| view == of) {
+            commands.entity(entity).despawn();
+        }
+    }
+    for (camera, view) in &cameras {
+        let vertices = particles.vertices(camera.translation, Mat3::from_quat(camera.rotation));
+        let cloud = clouds.iter_mut().find(|(_, cloud, _)| cloud.0 == *view);
+        if vertices.positions.is_empty() {
+            if let Some((.., mut visibility)) = cloud {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
+            continue;
+        }
+        let mesh = Mesh3d(meshes.add(cloud_mesh(vertices)));
+        if let Some((entity, _, mut visibility)) = cloud {
+            visibility.set_if_neq(Visibility::Visible);
+            commands.entity(entity).insert(mesh);
+        } else {
+            commands.spawn((
+                ParticleCloud(*view),
+                view.alone(),
+                mesh,
+                MeshMaterial3d(material.0.clone()),
+                Transform::default(),
+                // The mesh changes shape all the time, so its bounds can't be trusted.
+                NoFrustumCulling,
+            ));
+        }
     }
 }
 

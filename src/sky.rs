@@ -155,7 +155,7 @@ fn shine_on(
     clock: Res<SkyClock>,
     sun: Option<Single<(&mut DirectionalLight, &mut Transform), With<SkySun>>>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    fog: Option<Single<(&mut DistanceFog, &Transform), Without<SkySun>>>,
+    mut fogs: Query<(&mut DistanceFog, &Transform), Without<SkySun>>,
 ) {
     let now = &clock.now;
     if let Some(sun) = sun {
@@ -171,9 +171,10 @@ fn shine_on(
     ambient.color = Color::linear_rgb(around.x, around.y, around.z);
     // For the camera's exposure.
     ambient.brightness = 1.2;
-    if let Some((mut fog, camera)) = fog.map(Single::into_inner)
-        && matches!(fog.falloff, FogFalloff::Linear { .. })
-    {
+    for (mut fog, camera) in &mut fogs {
+        if !matches!(fog.falloff, FogFalloff::Linear { .. }) {
+            continue;
+        }
         // What is behind the middle of the picture, at the horizon.
         let ahead = camera.forward().with_y(0.0).normalize_or(Vec3::NEG_Z);
         let haze = to_screen(now.air(ahead));
