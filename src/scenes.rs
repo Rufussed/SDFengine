@@ -6,7 +6,7 @@ use crate::{
     controls, figure,
     files::{self, OwnScene},
     lab,
-    saved::Saved,
+    saved::{self, Saved},
     settings::{SceneSettings, Settings},
     sky::{SkyShine, SkySun},
     substances::Substances,
@@ -200,22 +200,9 @@ impl Choice {
         }
     }
 
-    /// The name that its settings are saved under. It stays the same if the scene gets another number.
+    /// The name that its settings are saved under.
     fn key(&self) -> String {
-        let of = |scene: &OwnScene| match scene.name() {
-            "" => format!("scene {}", scene.number),
-            name => name.to_owned(),
-        };
-        match self {
-            Self::Listed(scene) => of(scene),
-            Self::Opened(path) => {
-                let file = files::name(path);
-                OwnScene::from_file(file).map_or_else(
-                    || file.strip_suffix(".glb").unwrap_or(file).to_owned(),
-                    |scene| of(&scene),
-                )
-            }
-        }
+        saved::key(&self.path())
     }
 
     /// The scene that is this many further among these. An opened file comes before the first one.
@@ -388,6 +375,9 @@ fn change_scene(
     };
     // Starting the same scene again keeps what the player changed about it.
     let is_same = (showing.built.as_ref()).is_some_and(|(built, _)| *built == scene);
+    #[cfg(not(target_arch = "wasm32"))]
+    saved::old::move_to(&scene.key());
+    saved.look_up(&scene.key());
     let mut cell_factor = if is_same { settings.cell_factor() } else { 1.0 };
     let level = (file.contents).and_then(|bytes| {
         let level = Level::from_glb_with(&bytes, cell_factor, CREATURES)?;

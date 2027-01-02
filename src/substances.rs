@@ -1,6 +1,6 @@
 //! What was changed about the substances of the showing scene, and where that goes. The engine's `behaviour.rs` knows
 //! what can be changed and does it. Here is what is to be different, as long as the game runs and in
-//! `assets/settings.txt`, see `saved.rs`. The window to change it with is `substance_editor.rs`.
+//! the `-overrides.txt` files beside the levels, see `saved.rs`. The window to change it with is `substance_editor.rs`.
 
 // Without that window, the page only shows what is saved.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -315,10 +315,12 @@ mod tests {
     }
 
     #[test]
-    fn the_projects_file_makes_sense() {
-        let saved = Saved::load();
+    fn the_projects_files_make_sense() {
+        let mut saved = Saved::load();
         for scene in crate::files::own_scenes() {
-            let texts = saved.texts(scene.name(), START);
+            let scene = crate::saved::key(&crate::files::listed(&scene.file));
+            saved.look_up(&scene);
+            let texts = saved.texts(&scene, START);
             assert!(read(&texts).1.is_empty());
         }
     }

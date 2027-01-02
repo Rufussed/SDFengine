@@ -36,11 +36,14 @@ In the Linux app, each section can be saved with the two buttons below it:
 
 - **per scene** saves it for the scene that is showing, and **global** for all scenes that have nothing saved of their
   own. The button has a green border while what is saved there is what you see.
-- Both write into `assets/settings.txt`, which belongs to the project like the scenes do: commit and push it, and the
-  web page has the same settings after the next build. It is plain text and can be changed by hand.
-- **Reset** goes back to what is saved. **Forget**, next to the two buttons, takes a section out of the file again.
-- What is saved counts more than the settings in a scene's file from Blender. Scenes go by their names there, so they
-  can get other numbers.
+- The first writes into a file beside the level in `assets/scenes/`, with the same name and `-overrides`, such as
+  `scene16-spider-room-overrides.txt`. The second writes into `global-overrides.txt` there. Both belong to the project
+  like the scenes do: commit and push them, and the web page has the same settings after the next build. They are plain
+  text and can be changed by hand. Without them, everything is as the level's file and the game's own numbers say.
+- What was saved in `assets/settings.txt`, where all of it was before, moves into these files when the app starts.
+- **Reset** goes back to what is saved. **Forget**, next to the two buttons, takes a section out of its file again.
+- What is saved counts more than the settings in a scene's file from Blender. If a level gets
+  another name, give its `-overrides` file the same one.
 
 In the Linux app, a **right-click** on an object opens what its substance is like: what it breaks like, its strength,
 crumbliness, density and flammability, and its flex, from rigid at 0 to floppy as wet cloth at 1.
@@ -308,7 +311,8 @@ The game, at the top of the repository:
 | `src/sky_map.rs`, `src/sky_map.wesl` | Images of the sky for mirrors, water and matte surfaces. |
 | `src/main.rs` | Puts the parts together. |
 | `src/settings.rs` | Everything that can be changed while the game runs, with its limits. A new setting is one entry there. |
-| `src/saved.rs`, `assets/settings.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
+| `src/saved.rs`, `assets/scenes/*-overrides.txt` | What was saved from the panel, for one scene or for all of them, and which of it counts. |
+| `src/saved/old.rs`, `assets/settings.txt` | Moves what was saved in the old file into the new ones. |
 | `src/substances.rs`, `src/substance_editor.rs` | What was changed about substances, and the window for that. The engine's part is `behaviour.rs`. |
 | `src/shortcuts.rs` | The list of keys that the panel shows. |
 | `src/panel.rs`, `web/panel.js`, `web/panel.css` | That panel, in the Linux app and on the web page. |
