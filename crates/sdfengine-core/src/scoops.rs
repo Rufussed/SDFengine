@@ -12,7 +12,7 @@ use crate::{
     chunks,
     impact::{LEAST_ANGLE, random},
     masonry::Strike,
-    physics::{BOUNCE, Body, CRACK_PAUSE, CRACK_SPEED, Contact, Effect, World},
+    physics::{BOUNCE, Body, CRACK_PAUSE, CRACK_SPEED, Contact, Effect, SEA, World},
     piece::{EVERYWHERE, Piece},
     structure::{Part, Weld},
 };
@@ -38,8 +38,6 @@ const SQUASHING_MASS: f32 = 2.0;
 const SQUASHING_SPEED: f32 = 1.0;
 /// How fast the bits of a broken scoop fly apart, in metres per second.
 const BURST: f32 = 4.0;
-/// Scoops that fell into nothing are gone below this height.
-const ABYSS: f32 = -300.0;
 /// The tower number of all scoops, which decides their colour.
 pub const TOWER: u32 = u32::MAX;
 
@@ -136,7 +134,7 @@ impl World {
                 scoop.finished = true;
             }
             scoop.buried = buried;
-            scoop.finished |= scoop.position.y < ABYSS;
+            scoop.finished |= scoop.position.y < SEA;
         }
     }
 

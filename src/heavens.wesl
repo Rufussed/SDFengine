@@ -9,12 +9,14 @@ import sdfengine::now::{ALTITUDE, HOME, Heavens, apart};
 
 // Where the rings begin, as a share of their outer radius.
 const RING_INSIDE: f32 = 0.56;
+// How many seconds ripples last, as in sky.rs.
+const RIPPLES_LAST: f32 = 7.0;
 // How much of everything the haze hides at the horizon.
 const HAZE: f32 = 0.7;
+// How much the layer of haze on the sea hides at most.
+const LAYER: f32 = 0.55;
 
 // The halo of the sun: sky blue, white near it, and how far it reaches. As in `heavens.rs`.
-const SUN_BLUE: vec3<f32> = vec3<f32>(0.08, 0.50, 1.35);
-const SUN_WHITE: vec3<f32> = vec3<f32>(1.10, 1.00, 0.85);
 const SUN_REACH: f32 = 1.95;
 // How rich the colours are. 1 leaves them as they are.
 const RICH: f32 = 1.22;
@@ -33,7 +35,7 @@ fn air(h: Heavens, dir: vec3<f32>, bend: vec3<f32>) -> vec3<f32> {
     var color = mix(h.empty_low.rgb, h.empty.rgb, smoothstep(0.0, 0.7, dir.y + 0.12));
     let near = max(1.0 - apart(dir, h.sun.xyz) / SUN_REACH, 0.0);
     let near2 = near * near;
-    color += (SUN_BLUE * near2 + SUN_WHITE * near2 * near2 * near2 * near2) * h.sun_glow.x;
+    color += (h.sun_far.rgb * near2 + h.sun_near.rgb * near2 * near2 * near2 * near2) * h.sun_glow.x;
     var bodies = array<vec4<f32>, 3>(h.planet, h.moon_a, h.moon_b);
     for (var n = 0; n < 3; n++) {
         let off = apart(dir, normalize(bodies[n].xyz));
@@ -222,6 +224,26 @@ fn space(h: Heavens, dir: vec3<f32>, px: f32, base: vec3<f32>, air: vec3<f32>) -
     return color;
 }
 
+// How much brighter ripples make a point of the sea: a few rings around each place where something fell in, which grow
+// and fade away. `pixel` is how much of the sea one covers, in metres.
+fn ripples(h: Heavens, at: vec2<f32>, pixel: f32) -> f32 {
+    var sum = 0.0;
+    for (var n = 0; n < i32(h.more.w); n++) {
+        let ripple = h.ripples[n];
+        let age = ripple.z / RIPPLES_LAST;
+        if age >= 1.0 { continue; }
+        // The outermost ring is fast at first. The others follow at even distances.
+        let reach = ripple.w + (10.0 + 2.5 * ripple.w) * sqrt(age);
+        let gap = 1.5 + 0.35 * ripple.w + 2.0 * age;
+        let behind = (reach - distance(at, ripple.xy)) / gap;
+        if behind < -0.5 || behind > 3.5 { continue; }
+        let off = abs(behind - clamp(round(behind), 0.0, 3.0));
+        let line = 1.0 - smoothstep(0.0, max(0.28, pixel / gap), off);
+        sum += line * (1.0 - 0.25 * max(behind, 0.0)) * (1.0 - age) * (1.0 - age);
+    }
+    return min(sum, 1.0);
+}
+
 // All that can be seen from `eye`, in metres. `cloud_map` is the image of the soft clouds, and `px` the size of a pixel
 // in radians.
 fn heavens(h: Heavens, cloud_map: texture_2d<f32>, cloud_sampler: sampler, eye: vec3<f32>, dir: vec3<f32>, px: f32) -> vec3<f32> {
@@ -279,8 +301,12 @@ fn heavens(h: Heavens, cloud_map: texture_2d<f32>, cloud_sampler: sampler, eye: 
     }
     sky = sky * (1.0 - cloud.a) + cloud.rgb;
     let horizon = air(h, normalize(vec3(dir.x, edge, dir.z)), vec3(0.0));
-    // Haze over the water. Right at the horizon, the water has as much of it.
-    if is_sky { return mix(sky, horizon, HAZE * exp(-(dir.y - edge) * 22.0)); }
+    // A pale layer of haze lies on the sea. It is thinner in front of the water, so that the horizon stays a clear line.
+    let pale = horizon * 1.35 + soft_light(h, vec3(0.0, 1.0, 0.0)) * 0.30;
+    if is_sky {
+        let hazy = mix(sky, horizon, HAZE * exp(-(dir.y - edge) * 22.0));
+        return mix(hazy, pale, LAYER * exp(-pow((dir.y - edge) / 0.085, 1.5)));
+    }
 
     let streak = pow(max(dot(mirrored, h.sun.xyz), 0.0), 90.0) * h.sunlight.w;
     // Darker and lighter depths, which take some of the colour from the sky above.
@@ -288,8 +314,10 @@ fn heavens(h: Heavens, cloud_map: texture_2d<f32>, cloud_sampler: sampler, eye: 
     let deep = (h.ocean.rgb + max(h.soft[0].rgb + h.soft[2].rgb, vec3(0.0)) * 0.07) * (0.45 + 0.8 * depths);
     var water = mix(deep * (1.0 + 0.9 * chop.x + 0.4 * swell.x), sky, fresnel);
     water += h.sunlight.rgb * streak * 0.9 * smoothstep(-0.2, 0.05, h.sun.y);
+    water += (soft_light(h, vec3(0.0, 1.0, 0.0)) * 0.9 + h.sunlight.rgb * h.sunlight.w * h.more.z * 0.25) * ripples(h, at, pixel);
     let haze = 1.0 - exp(-pow(distance / 1500.0, 3.0));
-    return mix(water, horizon, HAZE * haze);
+    let hazy = mix(water, horizon, HAZE * 0.8 * haze);
+    return mix(hazy, pale, LAYER * 0.25 * exp((dir.y - edge) * 30.0));
 }
 
 // The light that something matte gets from all of that, apart from the sun, if it faces this way.

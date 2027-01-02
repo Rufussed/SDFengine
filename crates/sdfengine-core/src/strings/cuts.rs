@@ -1,9 +1,9 @@
 //! What weapons do to threads, and how they snap. A clean cut turns one section into two with loose ends. Anything wider
 //! takes away the whole stretch that it covers.
 
-use super::{ABYSS, Holder, Node, Section, Strings};
+use super::{Holder, Node, Section, Strings};
 use crate::{
-    physics::{Body, World},
+    physics::{Body, SEA, World},
     piece::Bounds,
 };
 use glam::Vec3;
@@ -188,7 +188,7 @@ impl Strings {
         }
         let nodes = &self.nodes;
         self.sections.retain(|section| {
-            let fell = section.ends.iter().any(|&n| nodes[n as usize].at.y < ABYSS);
+            let fell = section.ends.iter().any(|&n| nodes[n as usize].at.y < SEA);
             !fell && lengths[first(&mut group, section.ends[0]) as usize] > CRUMB
         });
         let mut numbers = vec![u32::MAX; self.nodes.len()];

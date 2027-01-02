@@ -3,7 +3,7 @@
 //! images of all that for mirrors and matte surfaces. This here moves the clock and steers the light.
 
 use crate::{
-    heavens::{DAY, Heavens, smooth, to_screen},
+    heavens::{DAY, Heavens, RIPPLES, smooth, to_screen},
     settings::Settings,
     sky_map::{self, CloudImage, HeavensBuffer, SkyMapPlugin},
 };
@@ -22,6 +22,7 @@ use bevy::{
     shader::{ShaderRef, load_shader_library},
 };
 use sdfengine_bevy::pieces::SceneLook;
+use sdfengine_bevy::simulation::Simulation;
 use sdfengine_bevy::sky_image::SkyImage;
 
 /// How wide each of the sun's shadow maps is. `sharpness.rs` halves it where that is too much.
@@ -56,7 +57,8 @@ impl Plugin for SkyPlugin {
                 size: SHADOW_PIXELS,
             })
             .init_resource::<SkyClock>()
-            .add_systems(Update, turn)
+            .init_resource::<Ripples>()
+            .add_systems(Update, (ripple, turn).chain())
             .add_systems(PostUpdate, shine_on.before(TransformSystems::Propagate));
     }
 }
@@ -126,6 +128,7 @@ fn turn(
     settings: Res<Settings>,
     look: Res<SceneLook>,
     time: Res<Time>,
+    ripples: Res<Ripples>,
     buffer: Res<HeavensBuffer>,
     queue: Res<RenderQueue>,
 ) {
@@ -143,7 +146,51 @@ fn turn(
     let hurry = 1.0 + (sky.night_speed - 1.0) * night;
     clock.seconds += time.delta_secs() * hurry * sky.speed * DAY / (sky.day * 60.0);
     clock.now = Heavens::at(clock.seconds + sky.ahead / 24.0 * DAY, clock.leads, sky);
+    clock.now.ripples = ripples.0;
+    clock.now.more.w = RIPPLES as f32;
     buffer.show(&clock.now, &queue);
+}
+
+/// What fell into the sea lately, as [`Heavens::ripples`] has it.
+#[derive(Resource)]
+struct Ripples([Vec4; RIPPLES]);
+
+/// How many seconds ripples last. `heavens.wesl` has the same.
+const RIPPLES_LAST: f32 = 7.0;
+
+impl Default for Ripples {
+    fn default() -> Self {
+        Self([Vec4::new(0.0, 0.0, RIPPLES_LAST, 0.0); RIPPLES])
+    }
+}
+
+impl Ripples {
+    fn start(&mut self, at: Vec3, size: f32) {
+        // Parts of one thing, such as the limbs of a ragdoll, make one splash.
+        let same = self.0.iter_mut().find(|ripple| {
+            let apart = Vec2::new(ripple.x, ripple.y).distance(at.xz());
+            ripple.z < 0.5 && apart < (size + ripple.w).max(2.0)
+        });
+        if let Some(ripple) = same {
+            ripple.w = ripple.w.max(size);
+            return;
+        }
+        // In place of the oldest.
+        let oldest = self.0.iter_mut().max_by(|a, b| a.z.total_cmp(&b.z));
+        *oldest.expect("there are some") = Vec4::new(at.x, at.z, 0.0, size);
+    }
+}
+
+/// Starts ripples where something fell into the sea, and lets the others grow.
+fn ripple(mut ripples: ResMut<Ripples>, mut simulation: ResMut<Simulation>, time: Res<Time>) {
+    for ripple in &mut ripples.0 {
+        ripple.z = (ripple.z + time.delta_secs()).min(RIPPLES_LAST);
+    }
+    if !simulation.0.drowned.is_empty() {
+        for (at, size) in std::mem::take(&mut simulation.0.drowned) {
+            ripples.start(at, size);
+        }
+    }
 }
 
 /// Is on the sun of `lamps.rs` while that follows the sky, which is in scenes without a sun of their own.
