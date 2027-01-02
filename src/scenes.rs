@@ -491,7 +491,8 @@ fn change_scene(
     let removers = std::mem::take(&mut level.removers);
     let (simple, water_cell) = (level.simple_water, level.water_cell);
     let own_cell = level.own_cell;
-    let creatures = std::mem::take(&mut level.rig_parts);
+    let parts = std::mem::take(&mut level.rig_parts);
+    let creatures = std::mem::take(&mut level.creatures);
     (simulation.0, *look) = build_level(level, &pictures, &mut images);
     figure::add_looks(&mut look);
     let attached = Attached::new(hanging, &simulation.0);
@@ -500,7 +501,7 @@ fn change_scene(
         Choice::Listed(scene) => scene.name(),
         Choice::Opened(_) => "",
     };
-    lab.open(&mut simulation.0, &creatures, name, keep_view);
+    problems.extend(lab.open(&mut simulation.0, &parts, &creatures, name, keep_view));
     if !spaces.is_empty() || !sources.is_empty() {
         let made = if simple {
             Water::new(&spaces, &simulation.0).map(|water| flood.simple = Some(water))

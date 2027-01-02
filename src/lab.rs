@@ -21,7 +21,7 @@ use sdfengine_core::{
     physics::World as Physics,
     random::Random,
     rapier::rapier3d::prelude::{QueryFilter, Ray},
-    rig::RigPart,
+    rig::{Creature, RigPart},
 };
 use std::f32::consts::{PI, TAU};
 
@@ -86,29 +86,35 @@ pub struct LabState {
 }
 
 impl LabState {
-    /// Called for each new scene, with the parts of the creatures in it. Some of the game's own get things to play with, by their `name`. If it is a new version of the one
-    /// that was showing, whoever walks there stays where they are.
+    /// Called for each new scene, with the parts of the creatures in it and those as a whole. Some of the game's own get
+    /// things to play with, by their `name`. If it is a new version of the one that was showing, whoever walks there stays
+    /// where they are. Returns what is wrong with any of the creatures.
     pub fn open(
         &mut self,
         physics: &mut Physics,
-        creatures: &[RigPart],
+        parts: &[RigPart],
+        creatures: &[Creature],
         name: &str,
         is_again: bool,
-    ) {
+    ) -> Vec<String> {
         let walked = self.stance().map(|stance| stance.at - Vec3::Y);
         let (walks, flew_at) = (self.walks, self.flew_at.take());
         *self = Self {
             scene: self.scene + 1,
             ..default()
         };
-        self.lab.spiders = Spiders::awaken(physics, creatures);
+        self.lab.spiders = Spiders::awaken(physics, parts);
+        let (soft, problems) = Gingerbread::awaken(physics, &mut self.lab, creatures);
+        self.gingerbread = soft;
         match name {
             SKYSCRAPER => self.lab.furnish_skyscraper(physics),
             GARDEN => self.lab.furnish_garden(physics),
             STAIRS => self.lab.furnish_stairs(physics),
             WEB => self.lab.furnish_web(physics),
             JELLY => self.lab.furnish_jelly(physics),
-            GINGERBREAD => self.gingerbread = Gingerbread::wake(physics, &mut self.lab),
+            GINGERBREAD if !self.gingerbread.is_player() => {
+                self.gingerbread = Gingerbread::wake(physics, &mut self.lab);
+            }
             _ => {}
         }
         self.walks = self.lab.walker.is_some();
@@ -117,6 +123,7 @@ impl LabState {
             self.lab.add_walker(physics, feet + Vec3::Y * 0.1);
             (self.walks, self.flew_at) = (walks, flew_at);
         }
+        problems
     }
 
     /// The shots that are due now: where they start, and which way they fly. They are the same each time,
