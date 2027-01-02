@@ -188,8 +188,8 @@ fn play(path: &str, seconds: u32, looks_at: Option<u32>) {
         let flat = Quat::from_rotation_y(maths::atan2(-ahead.x, -ahead.z));
         let hand = at + flat * Vec3::new(0.3, 0.4, -0.5);
         lab.hold(&mut world, flat, [hand - flat * Vec3::X * 0.6, hand]);
-        lab.enemies.step(&mut world, Some(at), &RULES, DT);
-        lab.spiders.step(&mut world, Some(at), &SPIDER, DT);
+        lab.enemies.step(&mut world, &[at], &RULES, DT);
+        lab.spiders.step(&mut world, &[at], &SPIDER, DT);
         if step % 40 == 20 {
             let chest = at + Vec3::Y * 0.4;
             // Half of them go where the player looks, and half to the middle.
