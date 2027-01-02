@@ -28,7 +28,7 @@ mod skin;
 mod tests;
 
 use crate::{
-    physics::{SEA, World, splash},
+    physics::World,
     piece::{Bounds, Piece},
     solid::Solid,
 };
@@ -56,6 +56,8 @@ pub(crate) const DENSITY: f32 = 1000.0 / CONCRETE;
 /// Something slower than this for that long falls asleep, in metres a second and seconds.
 const SLEEP_SPEED: f32 = 0.03;
 const SLEEP_DELAY: f32 = 1.0;
+/// What falls off the level is gone below this height.
+const ABYSS: f32 = -300.0;
 
 /// How something stretches.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -322,15 +324,7 @@ impl World {
 
     /// Moves everything elastic by one step, and pushes what it touches. Comes before the bodies move.
     pub(crate) fn step_elastics(&mut self, dt: f32) {
-        let drowned = &mut self.drowned;
-        self.elastics.retain(|e| {
-            let (lo, hi) = e.bounds();
-            let is_above = lo.y + hi.y > 2.0 * SEA;
-            if !is_above {
-                drowned.push(splash(e.bounds()));
-            }
-            is_above
-        });
+        self.elastics.retain(|e| e.bounds().1.y > ABYSS);
         if self.elastics.is_empty() {
             return;
         }

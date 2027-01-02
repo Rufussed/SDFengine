@@ -9,7 +9,7 @@ import sdfengine::now::{ALTITUDE, HOME, Heavens, apart};
 
 // Where the rings begin, as a share of their outer radius.
 const RING_INSIDE: f32 = 0.56;
-// How many seconds ripples last, as in sky.rs.
+// How many seconds ripples last, as in ripples.rs.
 const RIPPLES_LAST: f32 = 7.0;
 // How much of everything the haze hides at the horizon.
 const HAZE: f32 = 0.7;
@@ -230,16 +230,16 @@ fn ripples(h: Heavens, at: vec2<f32>, pixel: f32) -> f32 {
     var sum = 0.0;
     for (var n = 0; n < i32(h.more.w); n++) {
         let ripple = h.ripples[n];
-        let age = ripple.z / RIPPLES_LAST;
-        if age >= 1.0 { continue; }
+        let age = min(ripple.z / RIPPLES_LAST, 1.0);
         // The outermost ring is fast at first. The others follow at even distances.
         let reach = ripple.w + (10.0 + 2.5 * ripple.w) * sqrt(age);
         let gap = 1.5 + 0.35 * ripple.w + 2.0 * age;
         let behind = (reach - distance(at, ripple.xy)) / gap;
-        if behind < -0.5 || behind > 3.5 { continue; }
-        let off = abs(behind - clamp(round(behind), 0.0, 3.0));
-        let line = 1.0 - smoothstep(0.0, max(0.28, pixel / gap), off);
-        sum += line * (1.0 - 0.25 * max(behind, 0.0)) * (1.0 - age) * (1.0 - age);
+        if behind > -0.5 && behind < 3.5 {
+            let off = abs(behind - clamp(round(behind), 0.0, 3.0));
+            let line = 1.0 - smoothstep(0.0, max(0.28, pixel / gap), off);
+            sum += line * (1.0 - 0.25 * max(behind, 0.0)) * (1.0 - age) * (1.0 - age);
+        }
     }
     return min(sum, 1.0);
 }

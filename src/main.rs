@@ -25,6 +25,7 @@ mod mouse;
 mod panel;
 mod patches;
 mod rifle;
+mod ripples;
 mod saber;
 mod saved;
 mod scenes;

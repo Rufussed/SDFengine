@@ -8,7 +8,7 @@
 use crate::{
     balls::{Ball, lob_speed},
     masonry::Strike,
-    physics::{Body, SEA, World},
+    physics::{Body, World},
     scoops,
     touch::Touch,
 };
@@ -22,6 +22,8 @@ const DENSITY: f32 = 2.0;
 const STRIDE: f32 = 0.15;
 /// When there are more stones than this, the oldest one disappears, to keep phones fast.
 const MAX_STONES: usize = 40;
+/// Stones that fell into nothing are gone below this height.
+const ABYSS: f32 = -300.0;
 /// The tower number of all stones, which decides their colour.
 pub const TOWER: u32 = scoops::TOWER - 1;
 
@@ -104,7 +106,7 @@ impl World {
                 stone.finished = true;
                 self.land(stone.ball, before, stone.velocity, None);
             }
-            stone.finished |= stone.position.y < SEA;
+            stone.finished |= stone.position.y < ABYSS;
         }
     }
 

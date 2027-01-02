@@ -299,7 +299,7 @@ impl Heavens {
     /// Which share of the sun isn't covered by anything, from 0 to 1.
     fn sun_seen(&self) -> f32 {
         // Points spread evenly over its disc.
-        const POINTS: usize = 256;
+        const POINTS: usize = 1024;
         let sun = self.sun.truncate();
         let (across, up) = sun.any_orthonormal_pair();
         let clear = |n: usize| {
@@ -543,7 +543,7 @@ mod tests {
         for pair in beams.windows(2) {
             let step = pair[0].towards * pair[0].strength - pair[1].towards * pair[1].strength;
             // The sun coming out of an eclipse is the fastest change, 2% in a tenth of a second.
-            assert!(step.length() < 0.15, "{pair:?}");
+            assert!(step.length() < 0.12, "{pair:?}");
         }
     }
 
