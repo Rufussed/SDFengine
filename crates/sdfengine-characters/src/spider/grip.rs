@@ -156,6 +156,11 @@ impl Grip {
         self.slides
     }
 
+    /// How hard each of these feet pulls at what it is on.
+    pub fn pulls(&self, feet: &[(usize, Footing)], motion: &Motion) -> Vec<(usize, Vec3)> {
+        pulls(feet, motion, self.force, self.moment)
+    }
+
     /// How hard something pushes her up, as a force.
     pub fn holds_up(&self) -> f32 {
         self.force.y
@@ -176,8 +181,11 @@ impl Grip {
     }
 }
 
-/// Which way is up for feet that stand on a floor.
+/// Which way is up for feet that stand on a floor. Those that hold on to a thread can't slide.
 fn floor(feet: &[(usize, Footing)]) -> Option<Vec3> {
+    if feet.iter().any(|(_, foot)| foot.thread().is_some()) {
+        return None;
+    }
     let up = feet.iter().map(|(_, foot)| foot.normal).sum::<Vec3>();
     up.try_normalize().filter(|up| up.y > FLOOR)
 }
@@ -203,13 +211,13 @@ impl Load {
     }
 }
 
-/// What each foot has to bear of her weight and of this.
-fn loads(
+/// What each foot has to bear of her weight and of this, as a force.
+fn pulls(
     feet: &[(usize, Footing)],
     motion: &Motion,
     force: Vec3,
     moment: Vec3,
-) -> Vec<(usize, Load)> {
+) -> Vec<(usize, Vec3)> {
     if feet.is_empty() {
         return Vec::new();
     }
@@ -227,12 +235,23 @@ fn loads(
         });
     let twist = spread.inverse() * moment;
     (feet.iter())
-        .map(|&(n, foot)| {
-            let pull = force * share + twist.cross(foot.at - middle);
-            let off = pull.dot(foot.normal) / weight.length();
-            let aside = pull.reject_from_normalized(foot.normal).length() / weight.length();
+        .map(|&(n, foot)| (n, force * share + twist.cross(foot.at - middle)))
+        .collect()
+}
+
+/// The same as shares of her weight, for how hard that tears at the foot.
+fn loads(
+    feet: &[(usize, Footing)],
+    motion: &Motion,
+    force: Vec3,
+    moment: Vec3,
+) -> Vec<(usize, Load)> {
+    let weight = (motion.mass * GRAVITY).length();
+    (pulls(feet, motion, force, moment).into_iter().zip(feet))
+        .map(|((n, pull), (_, foot))| {
+            let off = pull.dot(foot.normal) / weight;
             let load = Load {
-                aside,
+                aside: pull.reject_from_normalized(foot.normal).length() / weight,
                 off: off.max(0.0),
                 press: (-off).max(0.0),
             };

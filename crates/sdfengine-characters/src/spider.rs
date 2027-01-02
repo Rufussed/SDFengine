@@ -7,7 +7,8 @@
 //! walks on with the legs that are left. With too few of them, she drops for good.
 //!
 //! `spider/grip.rs` says how much her feet hold. Whoever pulls or hits harder than that has her come loose, and then
-//! `spider/loose.rs` has her tumble like any other thing until her feet find something again.
+//! `spider/loose.rs` has her tumble like any other thing until her feet find something again. `spider/web.rs` hangs her on the
+//! threads that she climbs on.
 
 mod gait;
 mod grip;
@@ -17,8 +18,11 @@ mod motion;
 mod neck;
 mod rig;
 mod shape;
+mod web;
+#[cfg(test)]
+mod web_tests;
 
-use gait::{Footing, Gait, Ground, Wish};
+use gait::{Footing, Gait, Ground, On, Wish};
 use glam::{Quat, Vec3};
 use grip::Grip;
 use limbs::Limbs;
@@ -35,9 +39,11 @@ use sdfengine_core::{
     rapier::{BODY, Engine, SOLID, push, rapier3d::prelude::Pose as Place},
     rig::RigPart,
     solid::Solid,
+    strings::{Grasp, Strings, Threads},
     structure::{Weld, is_firm},
 };
 use shape::Shapes;
+use web::Web;
 
 /// What a game can decide about her. Lengths and speeds are for the usual size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,6 +150,7 @@ struct Spider {
     overlaps: f32,
     /// Set as long as nothing holds her.
     loose: Option<Loose>,
+    web: Web,
 }
 
 /// How one of them is doing.
@@ -165,6 +172,22 @@ struct Feet<'a> {
     /// Where each body that she can stand on is in that list.
     firm: &'a HashMap<u32, usize>,
     around: Around<'a>,
+    /// The nets, and the threads that are close to her.
+    nets: &'a [Strings],
+    threads: Threads,
+    /// Which way is up for her. A thread has no side of its own, so she stands on it as she is.
+    up: Vec3,
+}
+
+impl Feet<'_> {
+    fn on_thread(&self, grasp: Grasp) -> Footing {
+        let normal = self.up.reject_from_normalized(grasp.along);
+        Footing {
+            at: grasp.at,
+            normal: normal.normalize_or(self.up),
+            on: Some(On::Thread(grasp)),
+        }
+    }
 }
 
 /// What she could stand on, as far as it is close to her.
@@ -218,8 +241,17 @@ impl Ground for Feet<'_> {
             .flatten()
             .map(|&i| &self.bodies[i])
             .filter(|body| !body.anchored);
-        let on = body.map(|body| (body.id, body.to_local(at), body.rotation.inverse() * normal));
+        let on =
+            body.map(|body| On::Body(body.id, body.to_local(at), body.rotation.inverse() * normal));
         Some(Footing { at, normal, on })
+    }
+
+    fn threads(&self, from: Vec3, to: Vec3, reach: f32) -> Vec<(f32, Footing)> {
+        let found = self.threads.along([from, to], reach);
+        let found = found.into_iter();
+        found
+            .map(|(far, grasp)| (far, self.on_thread(grasp)))
+            .collect()
     }
 
     fn gap(&self, at: Vec3) -> f32 {
@@ -227,8 +259,13 @@ impl Ground for Feet<'_> {
     }
 
     fn moved(&self, footing: &Footing) -> Option<Footing> {
-        let Some((id, at, normal)) = footing.on else {
-            return Some(*footing);
+        let (id, at, normal) = match footing.on {
+            None => return Some(*footing),
+            Some(On::Thread(grasp)) => {
+                let net = self.nets.iter().find(|net| net.id == grasp.net)?;
+                return Some(self.on_thread(net.follow(&grasp)?));
+            }
+            Some(On::Body(id, at, normal)) => (id, at, normal),
         };
         let body = &self.bodies[*self.firm.get(&id)?];
         Some(Footing {
@@ -290,6 +327,7 @@ impl Spiders {
         };
         let firm = firm(world);
         world.held.clear();
+        let mut hangs = web::Hangs::default();
         for spider in self.all.iter_mut().filter(|spider| !spider.is_limp) {
             let held = spider.look_over(world);
             if spider.is_limp {
@@ -301,6 +339,9 @@ impl Spiders {
                 bodies: &world.bodies,
                 firm: &firm,
                 around: Around::new(world, &firm, spider.gait.body.translation),
+                nets: &world.strings,
+                threads: Threads::near(world, spider.gait.body.translation, NEAR),
+                up: spider.gait.body.rotation * Vec3::Y,
             };
             spider.feel(&held, &motion, &feet, rules, dt);
             // Before the first step of the physics there is nothing yet for her feet to feel.
@@ -318,8 +359,12 @@ impl Spiders {
                 let watches = player.map(|player| player - gait.body.translation);
                 limbs.move_neck(rig, gait.body.rotation, watches, dt);
             }
+            let feet = spider.gait.stands_on();
+            let ids = held.iter().map(|&(i, _)| world.bodies[i].id);
+            (spider.web).hang(&feet, &spider.grip, &motion, ids, &mut hangs, dt);
             spider.pull(world, &held, motion, rules, dt);
         }
+        world.hang_on_strings(&hangs.loads, &hangs.climbers);
         world.engine = Some(engine);
     }
 }
@@ -479,6 +524,7 @@ impl Spider {
             grip: Grip::default(),
             overlaps: 0.0,
             loose: None,
+            web: Web::default(),
             rig,
         })
     }
@@ -791,8 +837,8 @@ mod tests {
         saber::{Blade, Slash},
     };
 
-    const DT: f32 = 1.0 / 60.0;
-    const RULES: SpiderRules = SpiderRules {
+    pub const DT: f32 = 1.0 / 60.0;
+    pub const RULES: SpiderRules = SpiderRules {
         speed: 1.0,
         turn: 0.4,
         strays: 100.0,
@@ -805,16 +851,16 @@ mod tests {
     };
 
     /// Where she stands at first.
-    const STARTS: Vec3 = Vec3::new(1.0, 0.0, 1.0);
+    pub const STARTS: Vec3 = Vec3::new(1.0, 0.0, 1.0);
 
-    struct Scene {
-        world: World,
-        spiders: Spiders,
+    pub struct Scene {
+        pub world: World,
+        pub spiders: Spiders,
     }
 
     impl Scene {
         /// Her on the ground, in a room of these walls: the middle and the size of each.
-        fn new(walls: &[(Vec3, Vec3)]) -> Self {
+        pub fn new(walls: &[(Vec3, Vec3)]) -> Self {
             let mut scene = Self::room();
             let bones = &scene.world.members;
             scene.world.bodies.retain(|b| bones.contains_key(&b.id));
@@ -830,18 +876,23 @@ mod tests {
             Self { world, ..scene }
         }
 
-        fn step(&mut self) {
+        pub fn step(&mut self) {
             self.spiders.step(&mut self.world, None, &RULES, DT);
             self.world.step(DT);
         }
 
-        fn at(&self) -> Stance {
+        pub fn at(&self) -> Stance {
             self.spiders.stances()[0]
         }
 
         /// The room that she walks about in.
         fn room() -> Self {
-            let file = include_bytes!("../../sdfengine-core/tests/data/spider-room.glb");
+            Self::load(include_bytes!(
+                "../../sdfengine-core/tests/data/spider-room.glb"
+            ))
+        }
+
+        pub fn load(file: &[u8]) -> Self {
             let mut level = Level::from_glb_with(file, 1.0, crate::CREATURES).unwrap();
             assert_eq!(level.problems, Vec::<String>::new());
             let mut world = World::from_level(&mut level);
@@ -857,7 +908,7 @@ mod tests {
         }
 
         /// How far the part that is furthest from its place is.
-        fn off(&self) -> f32 {
+        pub fn off(&self) -> f32 {
             let spider = &self.spiders.all[0];
             let bodies = self.world.bodies.iter();
             let parts = bodies.filter_map(|b| Some((b, self.world.members.get(&b.id)?)));

@@ -14,6 +14,7 @@ from glb import Scene
 from hexagon import put_on_platform
 from merge import put_into
 from output import scene_file
+from spider import make_her
 
 # ---------------------------------------------------------------------------------------------
 # Sizes are in metres, with y up. The room is open towards +z, where the player starts.
@@ -29,22 +30,6 @@ SHE_STARTS = (1.0, 0.0, 1.0)
 # ---------------------------------------------------------------------------------------------
 
 OUTPUT = scene_file("scene16-spider-room.glb")
-
-
-def make_her(path):
-    """Has DungeonBuilder make her, with the settings above."""
-    import bpy
-    for thing in list(bpy.data.objects):
-        bpy.data.objects.remove(thing)
-    import dungeon_builder
-    dungeon_builder.register()
-    assert bpy.ops.dungeon.enemy() == {"FINISHED"}
-    root = dungeon_builder.enemy_root(bpy.context.object)
-    root.dungeon_enemy.neck_pieces = NECK_PIECES
-    root.dungeon_enemy.neck = NECK_LENGTH
-    dungeon_builder.update_enemies()
-    assert bpy.ops.dungeon.export_enemy(filepath=str(path)) == {"FINISHED"}
-
 
 scene = Scene()
 ground = scene.material("ground", (0.20, 0.17, 0.16), 1.0)
@@ -72,6 +57,6 @@ scene.save(OUTPUT)
 put_on_platform(OUTPUT, 32)
 with tempfile.TemporaryDirectory() as folder:
     her = Path(folder) / "her.glb"
-    make_her(her)
+    make_her(her, NECK_PIECES, NECK_LENGTH)
     put_into(OUTPUT, her, SHE_STARTS)
 print(f"wrote {OUTPUT}")
